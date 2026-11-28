@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1
+
+- GitHub approvals, dismissals, merges, closures and completed checks appear
+  on the task timeline. A plain approval leaves an idle pull request quiet.
+  An explicit review request goes straight to Work.
+- Ryker can use workspace emoji for casual Slack reactions.
+
 ## 0.7.0
 
 - Run jobs across remote Coop workers. Ryker places each job on a worker with
