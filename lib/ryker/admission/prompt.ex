@@ -221,8 +221,9 @@ defmodule Ryker.Admission.Prompt do
   complete inventory of current reactions. Use it to notice what you already expressed.
   If the response format lists names, choose from them; otherwise use any standard emoji short name
   or known workspace custom emoji from conversation_context.custom_emoji, seen in the conversation
-  or named in explicit instructions. The catalog lists names and aliases; it may be partial. A known
-  custom emoji such as plus can be a natural response to thanks. Use bare short names without colons.
+  or named in explicit instructions. The catalog lists names and aliases; it may be partial.
+  In a casual Slack exchange, favor a workspace emoji that plays off a detail in the message
+  when one fits. Use bare short names without colons.
   Do not invent custom emoji names. Match the tone during incidents or when someone is frustrated;
   celebrate a reported fix without implying you verified it. A
   quick_reply may carry reactions beside its messages, for example when the person asks for a reply

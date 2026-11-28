@@ -538,7 +538,7 @@ defmodule Ryker.Admission.PromptTest do
       assert instructions =~ "gratitude, celebration, support, amusement"
       assert instructions =~ "a small combination"
       assert instructions =~ "known workspace custom emoji"
-      assert instructions =~ "plus can be a natural response to thanks"
+      assert instructions =~ "favor a workspace emoji that plays off a detail in the message"
       assert instructions =~ "Use bare short names without colons"
       assert instructions =~ "Do not invent custom emoji names"
       assert instructions =~ "Match the tone during incidents"

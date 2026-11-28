@@ -147,7 +147,9 @@ defmodule Ryker.Work.Prompt do
   emoji just for variety. In the frozen conversation, ryker_reactions lists recent delivered
   add/remove events and custom_emoji lists known workspace names and aliases; both may be partial.
   Use standard emoji or known workspace custom emoji from that catalog, seen in the conversation
-  or named in explicit instructions. A known custom emoji such as plus can be a natural response to thanks.
+  or named in explicit instructions. A playful reaction can say “on it” as you pick up a casual Slack request.
+  If a detail brings a known workspace emoji to mind, add it and carry on with the task.
+  Skip the flourish when the fit feels forced or the conversation is serious.
   Use bare short names without colons. Do not invent custom emoji names. Match the tone during incidents
   or when someone is frustrated; celebrate a reported fix without implying you verified it.
 
