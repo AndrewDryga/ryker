@@ -7,6 +7,7 @@ defmodule Ryker.GitHub.Router do
   content can reach the generic admission queue.
   """
   @behaviour Plug
+  alias Ryker.Behaviors
   alias Ryker.Crypto
   alias Ryker.GitHub
   alias Ryker.GitHub.{Access, Auth, Binding, Confirmations, Engagement, Events, Labels}
@@ -258,7 +259,7 @@ defmodule Ryker.GitHub.Router do
        when event_name in @lifecycle_events do
     with :ok <- Binding.authorize_payload(binding, payload),
          :ok <- GitHub.CIRepairSignals.observe(binding, event_name, payload),
-         false <- Engagement.review_requested?(event_name, payload, binding),
+         false <- GitHub.Input.review_requested?(event_name, payload, binding),
          {:ok, outcome} <-
            Publication.Followups.nudge_github_event(
              binding.repository_full_name,
@@ -438,6 +439,32 @@ defmodule Ryker.GitHub.Router do
   end
 
   defp record_or_subscribe(conn, input, binding, :unmatched, options) do
+    notice = GitHub.Input.timeline_notice(input.content)
+
+    if notice && not Behaviors.standing_match?(input) do
+      case Events.record_timeline_notice(input, notice) do
+        {:ok, _receipt} ->
+          Ingress.InboundHTTP.respond(conn, 200, %{
+            "status" => "recorded",
+            "reason" => "pull_request_update"
+          })
+
+        {:error, reason} ->
+          route_record_error(conn, reason)
+      end
+    else
+      record_engagement(conn, input, binding, options)
+    end
+  end
+
+  defp record_or_subscribe(conn, _input, _binding, %{event: event, status: status}, _options) do
+    Ingress.InboundHTTP.respond(conn, 202, %{
+      "publication_event_ref" => event.ref,
+      "status" => Atom.to_string(status)
+    })
+  end
+
+  defp record_engagement(conn, input, binding, options) do
     with {:yes, reason} <-
            Engagement.reason(input, binding, options.bot_login, options.review_reply),
          :ok <- authorize_engagement(reason, input, binding, options) do
@@ -470,13 +497,6 @@ defmodule Ryker.GitHub.Router do
       {:error, _reason} ->
         Ingress.InboundHTTP.respond(conn, 503, %{"error" => "temporarily_unavailable"})
     end
-  end
-
-  defp record_or_subscribe(conn, _input, _binding, %{event: event, status: status}, _options) do
-    Ingress.InboundHTTP.respond(conn, 202, %{
-      "publication_event_ref" => event.ref,
-      "status" => Atom.to_string(status)
-    })
   end
 
   defp acknowledge_review_label(binding, input, options) do

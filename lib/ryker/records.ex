@@ -509,6 +509,17 @@ defmodule Ryker.Records do
 
   def open_event_wait?(_episode_id, _wait_ref), do: false
 
+  @doc "Whether the event matches the source subscription that owns this task’s wait."
+  def matching_source_wait?(episode, input) do
+    case Repo.fetch(Record.Query.open_wait(episode.id, episode.owner_ref)) do
+      {:ok, %Record{payload: %{"event_matcher" => %{"type" => "source_event"}} = payload}} ->
+        event_wait_matches?(payload, input)
+
+      _other ->
+        false
+    end
+  end
+
   @doc "Whether an input meets a side watch while an event wait owns the task."
   @spec matching_side_watch?(Episodes.Episode.t(), Ingress.Input.t()) :: boolean()
   def matching_side_watch?(%Episodes.Episode{} = episode, %Ingress.Input{} = input) do

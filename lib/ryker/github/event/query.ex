@@ -9,6 +9,21 @@ defmodule Ryker.GitHub.Event.Query do
   def by_id(queryable \\ all(), id),
     do: where(queryable, [github_repository_events: e], e.id == ^id)
 
+  def filed_notice(binding, digest) do
+    from(e in all(),
+      where:
+        e.binding_ref == ^binding and e.payload_digest == ^digest and not is_nil(e.episode_id)
+    )
+  end
+
+  def recent_for_episode(episode_id, count) do
+    from(e in all(),
+      where: e.episode_id == ^episode_id,
+      order_by: [desc: e.occurred_at, desc: e.id],
+      limit: ^count
+    )
+  end
+
   def by_delivery_refs(queryable \\ all(), delivery_refs),
     do: where(queryable, [github_repository_events: e], e.delivery_ref in ^delivery_refs)
 

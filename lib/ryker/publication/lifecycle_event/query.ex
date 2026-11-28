@@ -49,6 +49,14 @@ defmodule Ryker.Publication.LifecycleEvent.Query do
     )
   end
 
+  def recent_for_episode(episode_id, count) do
+    from(e in all(),
+      where: e.episode_id == ^episode_id,
+      order_by: [desc: e.occurred_at, desc: e.id],
+      limit: ^count
+    )
+  end
+
   def select_latest_occurrence(queryable),
     do: select(queryable, [episode_publication_lifecycle_events: e], max(e.occurred_at))
 

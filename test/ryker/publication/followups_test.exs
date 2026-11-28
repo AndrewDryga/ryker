@@ -98,6 +98,56 @@ defmodule Ryker.Publication.FollowupsTest do
     end
   end
 
+  for {kind, revision, expected} <- [
+        {:input, :current, :none},
+        {:event, :other, :none},
+        {:event, :current, :pending}
+      ] do
+    test "a bare review on the #{revision} revision while waiting for #{kind} has wakeup #{expected}" do
+      %{episode: episode, publication: publication} =
+        publication_wait!("review-wait", unquote(kind))
+
+      if unquote(kind) == :event do
+        wait = Repo.get_by!(Records.Record, ref: episode.owner_ref)
+
+        payload =
+          wait.payload
+          |> put_in(["event_matcher", "source_kind"], "github")
+          |> put_in(["event_matcher", "match"], %{
+            "event_name" => "pull_request_review",
+            "payload" => %{"review" => %{"state" => "approved"}}
+          })
+
+        wait |> Ecto.Changeset.change(payload: payload) |> Repo.update!()
+      end
+
+      commit =
+        if unquote(revision) == :current,
+          do: publication.commit_sha,
+          else: String.duplicate("f", 40)
+
+      base = feedback_input("review-wait")
+
+      content = %{
+        "event_name" => "pull_request_review",
+        "payload" => %{
+          "action" => "submitted",
+          "review" => %{"state" => "approved", "commit_id" => commit},
+          "repository" => %{"full_name" => publication.github_repository},
+          "pull_request" => %{"number" => publication.pull_request_number}
+        }
+      }
+
+      input = %{base | content: content, occurred_at: Repo.now!(), event_kind: :message}
+      assert {:ok, %{event: event}} = Followups.observe_github_feedback(input)
+      assert event.wakeup_state == unquote(expected)
+      assert {:ok, claim} = Followups.claim_delivery("review-wait", 60)
+      assert {:ok, _} = Followups.admit_wakeup(event.ref, claim.lease_ref)
+      expected_state = if unquote(expected) == :pending, do: :working, else: episode.state
+      assert Repo.get!(Episodes.Episode, episode.id).state == expected_state
+    end
+  end
+
   test "bot feedback does not answer a person's outstanding question" do
     %{episode: episode} = publication_wait!("bot-question", :input)
 

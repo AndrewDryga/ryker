@@ -60,10 +60,40 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
 
       # An answer on Ryker's own question card joins the work that asked it with nothing to
       # decide, so it has no participation to explain (Andrew, 2026-10-01).
-      if answer?(input),
-        do: queue_steps(input, Map.get(transitions, input.id, []), now),
-        else: [participation_step | queue_steps(input, Map.get(transitions, input.id, []), now)]
+      queue = queue_steps(input, Map.get(transitions, input.id, []), now)
+
+      cond do
+        answer?(input) ->
+          queue
+
+        input.decision_ref == "host:github_review_request:#{input.id}" ->
+          [review_request_step(input) | queue]
+
+        true ->
+          [participation_step | queue]
+      end
     end)
+  end
+
+  defp review_request_step(input) do
+    payload = input.content["payload"]
+    number = get_in(payload, ["pull_request", "number"])
+    sender = get_in(payload, ["sender", "login"]) || "A GitHub user"
+
+    method =
+      if payload["action"] == "labeled",
+        do: "applied ryker:review to",
+        else: "requested a review of"
+
+    step("review-request-#{input.id}", :ready, input.inserted_at, %{
+      actor: "GitHub",
+      owner: {:input, input.id},
+      input_id: input.id,
+      stage: "GitHub review",
+      title: "Pull request review requested",
+      summary: "#{sender} #{method} PR ##{number}. Ryker queued the review directly.",
+      details: compact_details([{"Repository", get_in(payload, ["repository", "full_name"])}])
+    })
   end
 
   defp answer?(%{content: %{"input_request_ref" => _, "interaction_kind" => "button"}}), do: true

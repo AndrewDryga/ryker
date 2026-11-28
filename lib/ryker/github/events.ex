@@ -13,7 +13,9 @@ defmodule Ryker.GitHub.Events do
   """
   alias Ecto.Changeset
   alias Ryker.{AdvisoryLock, CanonicalJSON, Repo, UTCDateTime}
+  alias Ryker.Episodes
   alias Ryker.GitHub.{Binding, DeliveryCursor, Event}
+  alias Ryker.Ingress
 
   @dispositions ~w(metadata routed continued duplicate failed)
   @abandoned_seconds 10 * 60
@@ -49,6 +51,37 @@ defmodule Ryker.GitHub.Events do
       _unexpected ->
         {:error, :github_event_persistence_failed}
     end
+  end
+
+  @doc "File a structured GitHub update with the work that handled its PR."
+  def record_timeline_notice(input, notice) do
+    Repo.transaction(fn ->
+      receipt =
+        Repo.fetch!(Event.Query.by_delivery(input.source.ref, input.content["delivery_ref"]))
+
+      AdvisoryLock.hold!("github-timeline:#{receipt.binding_ref}:#{receipt.payload_digest}")
+
+      # A dismissal without its own timestamp carries the original review's submission time.
+      at =
+        if notice["action"] == "dismissed" and
+             is_nil(get_in(input.content, ["payload", "review", "updated_at"])),
+           do: receipt.inserted_at,
+           else: input.occurred_at
+
+      with false <-
+             Repo.exists?(Event.Query.filed_notice(receipt.binding_ref, receipt.payload_digest)),
+           id when is_binary(id) <-
+             Repo.one(Ingress.Inbox.Entry.Query.github_thread_episode(%{input | occurred_at: at})) do
+        receipt
+        |> Changeset.change(
+          episode_id: id,
+          timeline_notice: Map.put(notice, "observed_at", DateTime.to_iso8601(at))
+        )
+        |> Repo.update!()
+
+        Episodes.broadcast_episode_updated(id)
+      end
+    end)
   end
 
   @doc "Reserves one fixed denial per discussion and ten per repository per rolling hour."

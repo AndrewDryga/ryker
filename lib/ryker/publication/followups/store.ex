@@ -11,6 +11,7 @@ defmodule Ryker.Publication.Followups.Store do
   """
   alias Ryker.CanonicalJSON
   alias Ryker.Crypto
+  alias Ryker.Episodes
   alias Ryker.Publication.Custody
   alias Ryker.Publication.{Followup, LifecycleEvent}
   alias Ryker.Reference
@@ -141,6 +142,7 @@ defmodule Ryker.Publication.Followups.Store do
 
       if count == 1 do
         Custody.broadcast_publication_updated(event.publication_id)
+        Episodes.broadcast_episode_updated(event.episode_id)
         {:ok, event}
       else
         {:duplicate, event}

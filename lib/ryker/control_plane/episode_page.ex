@@ -2081,6 +2081,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
     """
   end
 
+  defp message_title(%{github_notice: title}) when is_binary(title), do: title
   defp message_title(%{transport: "github"}), do: "New GitHub message"
   defp message_title(%{title: title}) when is_binary(title), do: title
   defp message_title(%{actor: "Ryker"}), do: "Sent response"
@@ -2517,7 +2518,9 @@ defmodule Ryker.ControlPlane.EpisodePage do
 
   defp event_details(assigns) do
     ~H"""
-    <a :if={@step.href} href={@step.href}>Inspect related record →</a>
+    <a :if={@step.href} href={@step.href}>{if @step.stage == "Publication update",
+      do: "Open in GitHub",
+      else: "Inspect related record"} →</a>
     <.fact_list :if={@step.details != []} facts={@step.details} />
     """
   end

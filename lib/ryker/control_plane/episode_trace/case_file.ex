@@ -9,6 +9,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
   alias Ryker.ControlPlane.{SlackMarkdown, SourceText}
   alias Ryker.Delivery
   alias Ryker.Episodes
+  alias Ryker.GitHub
   alias Ryker.Ingress
   alias Ryker.InspectionRedactor
   alias Ryker.Repo
@@ -263,12 +264,21 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
 
   defp case_reply(_, _, _), do: []
 
+  defp github_notice(%{operational_pruned_at: nil, source_kind: "github", content: content}) do
+    GitHub.Input.timeline_notice(content)
+  end
+
+  defp github_notice(_input), do: nil
+
   defp case_message(input, options) do
     expired = not is_nil(input.operational_pruned_at)
+
+    notice = github_notice(input)
 
     text =
       cond do
         expired -> nil
+        notice -> GitHub.Input.notice_summary(notice)
         input.event_kind == :delete -> "Message deleted"
         true -> SourceText.from_content(input.content)
       end
@@ -281,6 +291,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
       owner: {:input, input.id},
       at: input.occurred_at,
       transport: input.destination_transport,
+      github_notice: notice && GitHub.Input.notice_title(notice),
       # "User" told a reader nothing they could act on. Slack writes a person as
       # @name, so the page does too, linked to their Slack profile and never as
       # a raw ID; an app or a bot there is named by Slack as well.

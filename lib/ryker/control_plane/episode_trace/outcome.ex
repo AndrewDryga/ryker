@@ -8,6 +8,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Outcome do
   alias Ryker.ControlPlane.Emoji
   alias Ryker.ControlPlane.Paths
   alias Ryker.Delivery
+  alias Ryker.GitHub
   alias Ryker.InspectionRedactor
   alias Ryker.Publication
   alias Ryker.Repo
@@ -215,6 +216,126 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Outcome do
       end
     end)
   end
+
+  @doc "What GitHub and deployment providers reported, at the time of each observation."
+  def lifecycle_steps(episode_id) do
+    notices =
+      episode_id
+      |> GitHub.Event.Query.recent_for_episode(200)
+      |> Repo.all()
+      |> Enum.map(&notice_step/1)
+
+    episode_id
+    |> Publication.LifecycleEvent.Query.recent_for_episode(200)
+    |> Repo.all()
+    |> Enum.reject(&comment_feedback?/1)
+    |> Enum.map(&lifecycle_step/1)
+    |> Enum.concat(notices)
+  end
+
+  # A comment already has a conversation card with the person's words.
+  defp comment_feedback?(%{kind: :review_feedback, observation: observation}) do
+    payload = get_in(observation, ["content", "payload"]) || %{}
+
+    payload["action"] != "dismissed" and
+      get_in(payload, ["review", "state"]) not in ["approved", "changes_requested"]
+  end
+
+  defp comment_feedback?(_event), do: false
+
+  defp notice_step(event) do
+    payload = event.timeline_notice
+
+    {:ok, observed_at, _offset} = DateTime.from_iso8601(payload["observed_at"])
+
+    kind =
+      case payload do
+        %{"action" => "closed", "pull_request" => %{"merged" => true}} -> :merged
+        %{"action" => "closed"} -> :closed
+        %{"check" => %{}} -> :check_run
+        _review -> :review_feedback
+      end
+
+    lifecycle_step(%{
+      id: event.id,
+      kind: kind,
+      occurred_at: observed_at,
+      observation: %{"content" => %{"payload" => payload}},
+      summary: GitHub.Input.notice_summary(payload) <> " No work requested."
+    })
+  end
+
+  defp lifecycle_step(event) do
+    payload = get_in(event.observation, ["content", "payload"]) || %{}
+    actor = get_in(payload, ["sender", "login"])
+
+    commit =
+      get_in(payload, ["review", "commit_id"]) || get_in(payload, ["check", "head_sha"]) ||
+        event.observation["head_sha"]
+
+    href =
+      Enum.find_value(
+        ~w(review comment check pull_request),
+        github_url(event.observation["url"]),
+        &github_url(get_in(payload, [&1, "html_url"]))
+      )
+
+    {title, tone} = lifecycle_title(event, payload)
+
+    step("publication-event-#{event.id}", :outcome, observed_at(event, payload), %{
+      actor: actor || "Publication",
+      stage: "Publication update",
+      title: title,
+      summary: event.summary,
+      tone: tone,
+      href: href,
+      details:
+        compact_details([
+          {"Reported by", actor},
+          {"Repository", get_in(payload, ["repository", "full_name"])},
+          {"Commit", commit, identifier: true}
+        ])
+    })
+  end
+
+  defp observed_at(%{inserted_at: received_at} = event, %{
+         "action" => "dismissed",
+         "review" => review
+       }) do
+    if review["updated_at"], do: event.occurred_at, else: received_at
+  end
+
+  defp observed_at(event, _payload), do: event.occurred_at
+
+  defp github_url(url) when is_binary(url) do
+    if String.starts_with?(url, GitHub.web_url() <> "/"), do: url
+  end
+
+  defp github_url(_url), do: nil
+
+  defp lifecycle_title(%{kind: :check_run}, payload),
+    do: {GitHub.Input.notice_title(payload), nil}
+
+  defp lifecycle_title(%{kind: :review_feedback}, %{"action" => "dismissed"}),
+    do: {"Review dismissed", nil}
+
+  defp lifecycle_title(%{kind: :review_feedback}, %{"review" => %{"state" => "approved"}}),
+    do: {"Pull request approved", :good}
+
+  defp lifecycle_title(%{kind: :review_feedback}, %{"review" => %{"state" => "changes_requested"}}),
+       do: {"Changes requested", :warn}
+
+  defp lifecycle_title(%{kind: :review_feedback}, _payload), do: {"Pull request feedback", nil}
+
+  defp lifecycle_title(%{kind: :checks, state: :succeeded}, _payload),
+    do: {"Checks passed", :good}
+
+  defp lifecycle_title(%{kind: :checks, state: :failed}, _payload), do: {"Checks failed", :bad}
+  defp lifecycle_title(%{kind: :merged}, _payload), do: {"Pull request merged", :good}
+  defp lifecycle_title(%{kind: :closed}, _payload), do: {"Pull request closed", nil}
+
+  defp lifecycle_title(%{kind: kind, state: state}, _payload),
+    do: {capitalize(human(kind)) <> " " <> human(state), state_tone(state)}
 
   @doc """
   What is still outstanding, as it stands now.

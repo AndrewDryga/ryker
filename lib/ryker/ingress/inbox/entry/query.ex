@@ -43,6 +43,22 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
     )
   end
 
+  @doc "The episode handling this GitHub pull request when the source event occurred."
+  def github_thread_episode(input) do
+    from(e in all(),
+      where:
+        e.source_kind == "github" and e.source_ref == ^input.source.ref and
+          e.execution_mode == :live,
+      where:
+        e.destination_conversation_ref == ^input.destination.conversation_ref and
+          e.destination_thread_ref == ^input.destination.thread_ref and not is_nil(e.episode_id) and
+          e.occurred_at <= ^input.occurred_at,
+      order_by: [desc: e.occurred_at, desc: e.inserted_at, desc: e.id],
+      select: e.episode_id,
+      limit: 1
+    )
+  end
+
   @doc "Human Slack revisions received in the same thread and execution mode since the opening input."
   def thread_updates(%Entry{} = opening, count) do
     thread =

@@ -207,6 +207,12 @@ defmodule Ryker.Waits.Inputs do
 
   defp restore_input(_event), do: {:error, :not_found}
 
+  @doc "Whether a review decision matches the task’s current source-event wait."
+  def review_wait?(episode, input) do
+    waiting?(episode) and input_after_wait?(episode, input.occurred_at) and
+      Records.matching_source_wait?(episode, input)
+  end
+
   @doc "Whether this input can release the episode's own wait, without changing it."
   @spec resumable?(Episodes.Episode.t(), Ingress.Input.t()) :: boolean()
   def resumable?(%Episodes.Episode{} = episode, %Ingress.Input{} = input) do

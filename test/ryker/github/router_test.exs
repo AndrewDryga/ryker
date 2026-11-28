@@ -1,8 +1,10 @@
 defmodule Ryker.GitHub.RouterTest do
   use Ryker.DataCase, async: true
   import Ecto.Query
+  import Phoenix.LiveViewTest, only: [render_component: 2]
   import Plug.Conn
   import Plug.Test
+  alias Ryker.ControlPlane.{EpisodePage, EpisodeProjection, ModelRequests}
   alias Ryker.Fixtures.Publication, as: PublicationFixture
   alias Ryker.GitHub.{Auth, Binding, Router}
   alias Ryker.Ingress.Inbox
@@ -446,6 +448,7 @@ defmodule Ryker.GitHub.RouterTest do
     assert Jason.decode!(duplicate.resp_body)["status"] == "duplicate"
     assert {:ok, entry} = Inbox.fetch(Jason.decode!(first.resp_body)["input_ref"])
     assert entry.destination_thread_ref == "github:github-main:pull:42"
+    assert entry.content["request"] == "Review this pull request and post your findings."
     assert entry.engagement_receipt == %{"reason" => "review_request"}
     assert Repo.aggregate(Ryker.Ingress.Inbox.Entry, :count) == 1
   end
@@ -469,6 +472,7 @@ defmodule Ryker.GitHub.RouterTest do
     assert Repo.aggregate(Ryker.Ingress.Inbox.Entry, :count) == 0
   end
 
+  @tag isolation: "REPEATABLE READ"
   test "an explicit review request requires write access even on an engaged pull request" do
     payload = review_request_payload()
     body = Jason.encode!(payload)
@@ -702,6 +706,160 @@ defmodule Ryker.GitHub.RouterTest do
              {200, %{"reason" => "no_request_or_rule", "status" => "ignored"}}
 
     assert Repo.aggregate(Ryker.Ingress.Inbox.Entry, :count) == 0
+  end
+
+  # A reviewer approved an idle PR and GitHub immediately showed Ryker working again.
+  test "an approval on a published PR records one timeline card without asking for work" do
+    %{episode: episode} =
+      PublicationFixture.published!("approval-card",
+        github_repository: "octo/example",
+        pull_request_number: 42
+      )
+
+    body =
+      review_payload()
+      |> put_in(["review", "state"], "approved")
+      |> put_in(["review", "body"], "  ")
+      |> put_in(["review", "commit_id"], String.duplicate("a", 40))
+      |> Jason.encode!()
+
+    response = request(body, delivery_ref: "approval", event_name: "pull_request_review")
+    assert response.status == 202
+    ref = Jason.decode!(response.resp_body)["publication_event_ref"]
+    event = Repo.get_by!(LifecycleEvent, ref: ref)
+    assert event.wakeup_state == :none
+    refute 42 in Ryker.GitHub.Labels.active_pulls("github-main", binding!())
+    retry = request(body, delivery_ref: "approval-again", event_name: "pull_request_review")
+
+    assert Jason.decode!(retry.resp_body) == %{
+             "status" => "duplicate",
+             "publication_event_ref" => ref
+           }
+
+    assert Repo.aggregate(Inbox.Entry, :count) == 0
+
+    html = timeline_html(episode)
+    assert html =~ "Pull request approved"
+    assert html =~ "octocat"
+    assert html =~ "PR #42"
+    assert html =~ String.duplicate("a", 7)
+    assert html =~ "No work requested"
+    assert length(Regex.scan(~r/Pull request approved/, html)) == 1
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "an explicit review request goes straight to Work and shows how the review started" do
+    request =
+      request(Jason.encode!(review_label_payload()),
+        delivery_ref: "explicit-review",
+        event_name: "pull_request"
+      )
+
+    assert request.status == 202
+    input_ref = Jason.decode!(request.resp_body)["input_ref"]
+    assert {:ok, entry} = Inbox.fetch(input_ref)
+    now = DateTime.add(entry.inserted_at, 10, :second)
+    assert {:ok, claim} = Inbox.claim_next("review-router", now, 300)
+    api = Ryker.TestSupport.FakeCoopAPI
+    {:ok, fake} = api.start_link([])
+
+    assert {:ok, execution} =
+             Ryker.Admission.Executor.run(input_ref,
+               max_polls: 1,
+               poll_interval_ms: 0,
+               api: api,
+               client: fake,
+               lease_ref: claim.lease_ref,
+               now: fn -> now end,
+               renew_lease: fn -> :ok end,
+               policy: "admission-read-only",
+               policy_digest: String.duplicate("a", 64)
+             )
+
+    assert execution.result.entry.decision_ref == "host:github_review_request:#{entry.id}"
+    assert api.state(fake).submit_count == 0
+    assert Repo.aggregate(Ryker.Admission.Attempt, :count) == 0
+
+    html = timeline_html(execution.result.episode)
+    assert html =~ "Pull request review requested"
+    refute html =~ "Routing briefing"
+
+    approval =
+      review_payload()
+      |> put_in(["review", "state"], "approved")
+      |> put_in(["review", "body"], nil)
+
+    body = Jason.encode!(approval)
+
+    for delivery <- ["reviewed-approval", "reviewed-approval-replay"] do
+      assert request(body, delivery_ref: delivery, event_name: "pull_request_review").status in [
+               200,
+               202
+             ]
+    end
+
+    closed =
+      review_request_payload()
+      |> Map.put("action", "closed")
+      |> put_in(["pull_request", "merged"], true)
+
+    check =
+      review_payload()
+      |> Map.take(~w(installation repository sender))
+      |> Map.merge(%{
+        "action" => "completed",
+        "check_run" => %{
+          "id" => 874,
+          "status" => "completed",
+          "conclusion" => "success",
+          "name" => "build",
+          "completed_at" => "2026-08-28T12:05:00Z",
+          "pull_requests" => [%{"number" => 42}]
+        }
+      })
+
+    assert request(Jason.encode!(closed),
+             delivery_ref: "reviewed-merge",
+             event_name: "pull_request"
+           ).status == 200
+
+    assert request(Jason.encode!(check), delivery_ref: "reviewed-check", event_name: "check_run").status ==
+             200
+
+    html = timeline_html(execution.result.episode)
+    assert html =~ "Pull request merged"
+    assert html =~ "Check passed"
+    assert length(Regex.scan(~r/Pull request approved/, html)) == 1
+    assert Repo.aggregate(Inbox.Entry, :count) == 1
+  end
+
+  test "a dismissed review leaves a receipt without repeating the reviewer's withdrawn request" do
+    %{episode: episode} =
+      PublicationFixture.published!("dismissed-review-card",
+        github_repository: "octo/example",
+        pull_request_number: 42
+      )
+
+    deleted = Map.put(review_payload(), "action", "dismissed")
+    event = record_feedback!(deleted, "pull_request_review", "dismissed")
+    assert event.wakeup_state == :none
+    html = timeline_html(episode)
+    assert html =~ "Review dismissed"
+    refute html =~ deleted["review"]["body"]
+  end
+
+  defp timeline_html(episode) do
+    {:ok, detail} = EpisodeProjection.fetch(episode.key)
+    {:ok, timeline} = ModelRequests.timeline(detail.episode.ref, %{})
+
+    render_component(&EpisodePage.render/1,
+      snapshot: detail,
+      timeline: timeline,
+      params: %{},
+      requests: nil
+    )
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
   end
 
   test "authenticated review feedback resumes the exact published engineering episode" do
@@ -955,8 +1113,7 @@ defmodule Ryker.GitHub.RouterTest do
 
   for {event_name, action} <- [
         {"issue_comment", "deleted"},
-        {"pull_request_review_comment", "deleted"},
-        {"pull_request_review", "dismissed"}
+        {"pull_request_review_comment", "deleted"}
       ] do
     test "fresh Work consumes only an authenticated #{event_name} #{action} notice" do
       # GitHub retains the original body in deletion webhooks. Blocking that body
@@ -1015,7 +1172,13 @@ defmodule Ryker.GitHub.RouterTest do
                | turn: %{claim.turn | submission: submission}
              }) == :ok
     end
+  end
 
+  for {event_name, action} <- [
+        {"issue_comment", "deleted"},
+        {"pull_request_review_comment", "deleted"},
+        {"pull_request_review", "dismissed"}
+      ] do
     test "a #{event_name} #{action} notice never rehabilitates a session exposed to its body" do
       PublicationFixture.published!("withdrawal-warm-#{unquote(event_name)}",
         github_repository: "octo/example",
@@ -1051,7 +1214,8 @@ defmodule Ryker.GitHub.RouterTest do
     publication_id = publication.id
 
     events = [
-      {"pull_request_review", review_payload(), "delivery-pr-review"},
+      {"pull_request_review", put_in(review_payload(), ["review", "state"], "approved"),
+       "delivery-pr-review"},
       {"pull_request_review_comment", review_comment_payload(), "delivery-pr-review-comment"}
     ]
 

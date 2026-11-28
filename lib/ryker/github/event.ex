@@ -3,6 +3,8 @@ defmodule Ryker.GitHub.Event do
   use Ryker, :schema
 
   schema "github_repository_events" do
+    belongs_to(:episode, Ryker.Episodes.Episode)
+    field(:timeline_notice, :map)
     field(:delivery_ref, :string)
     field(:binding_ref, :string)
     field(:repository_id, :integer)

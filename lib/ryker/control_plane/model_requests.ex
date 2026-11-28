@@ -215,7 +215,7 @@ defmodule Ryker.ControlPlane.ModelRequests do
          shown:
            length(turns) + length(attempts) +
              Enum.count(entries, fn entry ->
-               not MapSet.member?(retained_inputs, entry.id) and not host_answer?(entry)
+               not MapSet.member?(retained_inputs, entry.id) and not host_routed?(entry)
              end),
          more: if(truncated && page < @timeline_max_pages, do: page + 1)
        }
@@ -299,7 +299,7 @@ defmodule Ryker.ControlPlane.ModelRequests do
   end
 
   defp admission_events(entry, nil, reading) do
-    if host_answer?(entry), do: [], else: recorded_admission_events(entry, nil, reading)
+    if host_routed?(entry), do: [], else: recorded_admission_events(entry, nil, reading)
   end
 
   defp admission_events(entry, attempt, reading) do
@@ -308,11 +308,11 @@ defmodule Ryker.ControlPlane.ModelRequests do
       else: search_event(entry, attempt, reading)
   end
 
-  # The deterministic question-card answer path never submitted a model call.
+  # A host decision with no attempt never submitted a model call.
   # Only its exact durable marker suppresses a missing-attempt placeholder;
   # an actual retained attempt always remains visible, including after pruning.
-  defp host_answer?(%Ingress.Inbox.Entry{id: id, decision_ref: ref}),
-    do: ref == "host:answer:#{id}"
+  defp host_routed?(%Ingress.Inbox.Entry{id: id, decision_ref: ref}),
+    do: ref in ["host:answer:#{id}", "host:github_review_request:#{id}"]
 
   defp recorded_admission_events(entry, attempt, reading) do
     generation = if attempt, do: attempt.generation, else: entry.execution_generation

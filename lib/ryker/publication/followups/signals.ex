@@ -11,6 +11,8 @@ defmodule Ryker.Publication.Followups.Signals do
   same delivery recorded twice is one event.
   """
   alias Ryker.CanonicalJSON
+  alias Ryker.Episodes
+  alias Ryker.GitHub
   alias Ryker.Ingress
   alias Ryker.Learning
   alias Ryker.Memories
@@ -18,6 +20,7 @@ defmodule Ryker.Publication.Followups.Signals do
   alias Ryker.Publication.Followups.Store
   alias Ryker.Publication.Publication
   alias Ryker.Repo
+  alias Ryker.Waits
 
   def observe_input(
         %Ingress.Input{
@@ -281,6 +284,22 @@ defmodule Ryker.Publication.Followups.Signals do
         "review_feedback"
       ])
 
+    notice? = GitHub.Input.review_notice?(input.content)
+    resume? = notice? and matching_review_wait?(publication, input)
+
+    summary =
+      cond do
+        resume? ->
+          GitHub.Input.notice_summary(input.content["payload"]) <>
+            " This matched the task’s review wait."
+
+        notice? ->
+          GitHub.Input.notice_summary(input.content["payload"]) <> " No work requested."
+
+        true ->
+          "GitHub review feedback arrived for PR ##{publication.pull_request_number}; continuing the task."
+      end
+
     %{
       key: key,
       kind: :review_feedback,
@@ -292,9 +311,16 @@ defmodule Ryker.Publication.Followups.Signals do
         transport: input.destination.transport
       },
       state: :pending,
-      summary:
-        "GitHub review feedback arrived for PR ##{publication.pull_request_number}; continuing the task.",
-      wakeup?: true
+      summary: summary,
+      wakeup?: not notice? or resume?
     }
+  end
+
+  defp matching_review_wait?(publication, input) do
+    episode = Repo.fetch!(Episodes.Episode.Query.by_id(publication.episode_id))
+
+    is_binary(publication.commit_sha) and
+      get_in(input.content, ["payload", "review", "commit_id"]) == publication.commit_sha and
+      Waits.Inputs.review_wait?(episode, input)
   end
 end

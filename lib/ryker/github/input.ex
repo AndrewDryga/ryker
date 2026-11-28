@@ -133,6 +133,112 @@ defmodule Ryker.GitHub.Input do
 
   def body(_content), do: nil
 
+  @doc "Whether this event explicitly requests a review from the configured bot."
+  @spec review_requested?(String.t(), map(), Binding.t()) :: boolean()
+  def review_requested?(
+        "pull_request",
+        %{
+          "action" => "review_requested",
+          "requested_reviewer" => %{"id" => id, "type" => "Bot"}
+        },
+        %Binding{ryker_actor_id: id}
+      ),
+      do: true
+
+  def review_requested?(event_name, payload, _binding),
+    do: Labels.review_request?(event_name, payload)
+
+  @doc "A GitHub review decision whose contents do not ask for more work."
+  def review_notice?(%{
+        "event_name" => "pull_request_review",
+        "payload" => %{"action" => "dismissed"}
+      }),
+      do: true
+
+  def review_notice?(%{
+        "event_name" => "pull_request_review",
+        "payload" => %{
+          "action" => "submitted",
+          "review" => %{"state" => "approved"} = review
+        }
+      }),
+      do: String.trim(item_body(review) || "") == ""
+
+  def review_notice?(_content), do: false
+
+  @doc "Only the facts retained on a PR timeline, excluding the review body and PR description."
+  def timeline_notice(%{"event_name" => event_name, "payload" => payload} = content) do
+    cond do
+      review_notice?(content) or (event_name == "pull_request" and payload["action"] == "closed") ->
+        notice_fields(payload, payload["pull_request"])
+
+      event_name in ~w(check_run check_suite workflow_run) and payload["action"] == "completed" ->
+        check_notice(payload, payload[event_name])
+
+      true ->
+        nil
+    end
+  end
+
+  def timeline_notice(_content), do: nil
+
+  defp check_notice(
+         payload,
+         %{"pull_requests" => [%{"number" => number} = pr], "conclusion" => result} = check
+       )
+       when is_integer(number) and is_binary(result) do
+    notice_fields(payload, pr)
+    |> Map.put("check", Map.take(check, ~w(name conclusion head_sha html_url)))
+  end
+
+  defp check_notice(_payload, _check), do: nil
+
+  defp notice_fields(payload, pr) do
+    %{
+      "action" => payload["action"],
+      "review" => Map.take(payload["review"] || %{}, ~w(id state commit_id html_url)),
+      "pull_request" => Map.take(pr, ~w(number merged html_url)),
+      "repository" => Map.take(payload["repository"] || %{}, ~w(full_name)),
+      "sender" => Map.take(payload["sender"] || %{}, ~w(login))
+    }
+  end
+
+  def notice_title(%{"check" => %{"conclusion" => "success"}}), do: "Check passed"
+  def notice_title(%{"check" => %{"conclusion" => "failure"}}), do: "Check failed"
+  def notice_title(%{"check" => %{}}), do: "Check completed"
+  def notice_title(%{"action" => "dismissed"}), do: "Review dismissed"
+
+  def notice_title(%{"action" => "closed", "pull_request" => %{"merged" => true}}),
+    do: "Pull request merged"
+
+  def notice_title(%{"action" => "closed"}), do: "Pull request closed"
+  def notice_title(_approval), do: "Pull request approved"
+
+  @doc "The actor, PR and revision GitHub named in a review or close notice."
+  def notice_summary(%{
+        "check" => %{"conclusion" => result} = check,
+        "pull_request" => %{"number" => number}
+      }) do
+    "#{check["name"] || "GitHub checks"} reported #{result} for PR ##{number}."
+  end
+
+  def notice_summary(payload) do
+    actor = get_in(payload, ["sender", "login"]) || "GitHub"
+    number = get_in(payload, ["pull_request", "number"])
+
+    verb =
+      case payload do
+        %{"action" => "dismissed"} -> "dismissed the review on"
+        %{"action" => "closed", "pull_request" => %{"merged" => true}} -> "merged"
+        %{"action" => "closed"} -> "closed"
+        _review -> "approved"
+      end
+
+    commit = get_in(payload, ["review", "commit_id"])
+    revision = if is_binary(commit), do: " at " <> String.slice(commit, 0, 7), else: ""
+    "#{actor} #{verb} PR ##{number}#{revision}."
+  end
+
   defp item_body(%{"body" => body}) when is_binary(body), do: body
   defp item_body(_item), do: nil
 
@@ -146,7 +252,7 @@ defmodule Ryker.GitHub.Input do
   defp input(event, binding, details, actor, occurred_at) do
     Ingress.Input.new(%{
       actor: actor,
-      content: content(event),
+      content: content(event, binding),
       destination: %{
         conversation_ref: "github:#{binding.name}:repository:#{binding.repository_id}",
         thread_ref: thread_ref(binding, details),
@@ -188,14 +294,14 @@ defmodule Ryker.GitHub.Input do
     end
   end
 
-  defp content(event) do
+  defp content(event, binding) do
     content = %{
       "delivery_ref" => event.delivery_ref,
       "event_name" => event.event_name,
       "payload" => event.payload
     }
 
-    if Labels.review_request?(event.event_name, event.payload),
+    if review_requested?(event.event_name, event.payload, binding),
       do: Map.put(content, "request", "Review this pull request and post your findings."),
       else: content
   end

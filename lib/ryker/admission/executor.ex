@@ -80,7 +80,7 @@ defmodule Ryker.Admission.Executor do
   defp deletion_decision(%Context{input: %Ingress.Input{event_kind: :delete}} = context) do
     case Admission.fetch_source_owner(context) do
       {:error, :not_found} ->
-        deletion(:ignore, nil, :unrelated, nil, "The person deleted a message no work was using.")
+        decision(:ignore, nil, :unrelated, nil, "The person deleted a message no work was using.")
 
       {:ok, owner} ->
         case Enum.find(context.candidates, &(&1.episode.id == owner.id)) do
@@ -88,7 +88,7 @@ defmodule Ryker.Admission.Executor do
             nil
 
           candidate ->
-            deletion(
+            decision(
               :continue_episode,
               candidate.ref,
               :same_work,
@@ -106,7 +106,7 @@ defmodule Ryker.Admission.Executor do
   # it and no work starts.
   defp decision_receipt(%Context{input: input}) do
     if Learning.Decisions.receipt?(input) do
-      deletion(
+      decision(
         :ignore,
         nil,
         :unrelated,
@@ -122,12 +122,31 @@ defmodule Ryker.Admission.Executor do
       decision = decision_receipt(context) -> {:decision, decision}
       decision = deletion_decision(context) -> {:deletion, decision}
       decision = replaced_decision(context) -> {:replaced, decision}
+      decision = review_request_decision(context) -> {:github_review_request, decision}
       decision = answer_decision(context) -> {:answer, decision}
       decision = unfurled_decision(context) -> {:unfurled, decision}
       decision = Admission.BatchRouting.related_decision(context) -> {:same_request, decision}
       true -> nil
     end
   end
+
+  defp review_request_decision(%Context{
+         input_entry: %Ingress.Inbox.Entry{
+           source_kind: "github",
+           engagement_receipt: %{"reason" => "review_request"},
+           content: %{"event_name" => "pull_request"}
+         }
+       }) do
+    decision(
+      :start_episode,
+      nil,
+      :unrelated,
+      :standard,
+      "A GitHub user requested a pull request review."
+    )
+  end
+
+  defp review_request_decision(_context), do: nil
 
   # Slack's unfurl of a posted link arrives as an edit with the same words, usually while routing
   # reads the first version, which the commit then sets aside. The model's decision on those words
@@ -168,7 +187,7 @@ defmodule Ryker.Admission.Executor do
   defp replaced_decision(%Context{input_entry: %Ingress.Inbox.Entry{} = entry}) do
     if Repo.one(Ingress.Inbox.Entry.Query.newest_later_revision(entry)) do
       reason = "A newer version of the message arrived before Ryker read it."
-      deletion(:ignore, nil, :unrelated, nil, reason)
+      decision(:ignore, nil, :unrelated, nil, reason)
     end
   end
 
@@ -189,7 +208,7 @@ defmodule Ryker.Admission.Executor do
     with {:ok, %Records.Record{kind: "input_request", episode_id: episode_id}} <-
            Repo.fetch(Records.Record.Query.by_ref(ref)),
          %{ref: candidate_ref} <- Enum.find(candidates, &(&1.episode.id == episode_id)) do
-      deletion(
+      decision(
         :continue_episode,
         candidate_ref,
         :same_work,
@@ -265,7 +284,7 @@ defmodule Ryker.Admission.Executor do
     end
   end
 
-  defp deletion(action, episode_ref, relation, work_class, reason) do
+  defp decision(action, episode_ref, relation, work_class, reason) do
     %Decision{
       action: action,
       episode_ref: episode_ref,

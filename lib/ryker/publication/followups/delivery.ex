@@ -164,13 +164,24 @@ defmodule Ryker.Publication.Followups.Delivery do
 
     # Passing CI resumes a promised check, but does not create new work for a
     # completed task. Its lifecycle event remains visible in either case.
-    if event.kind == :checks and event.state == :succeeded and episode.state != :working and
-         not Waits.Inputs.resumable?(episode, input) do
+    if skip_wakeup?(event, publication, episode, input) do
       Store.update_event!(event, %{wakeup_state: :none}, now)
     else
       admit_input(event, publication, input, command, now)
     end
   end
+
+  defp skip_wakeup?(%{kind: :checks, state: :succeeded}, _publication, episode, input),
+    do: episode.state != :working and not Waits.Inputs.resumable?(episode, input)
+
+  defp skip_wakeup?(%{kind: :review_feedback}, publication, episode, input) do
+    GitHub.Input.review_notice?(input.content) and
+      (is_nil(publication.commit_sha) or
+         get_in(input.content, ["payload", "review", "commit_id"]) != publication.commit_sha or
+         not Waits.Inputs.review_wait?(episode, input))
+  end
+
+  defp skip_wakeup?(_event, _publication, _episode, _input), do: false
 
   defp admit_input(event, publication, input, command, now) do
     case Episodes.apply_batch_in_transaction([command]) do

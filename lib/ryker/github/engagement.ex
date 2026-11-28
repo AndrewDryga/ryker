@@ -2,7 +2,7 @@ defmodule Ryker.GitHub.Engagement do
   @moduledoc "Host-owned quiet-default eligibility for authenticated GitHub inputs."
   alias Ryker.Behaviors
   alias Ryker.Episodes
-  alias Ryker.GitHub.{Binding, Confirmations, Labels}
+  alias Ryker.GitHub.{Binding, Confirmations}
   alias Ryker.GitHub.Input, as: GitHubInput
   alias Ryker.Ingress
   alias Ryker.Repo
@@ -21,7 +21,11 @@ defmodule Ryker.GitHub.Engagement do
           | {:error, term()}
   def reason(%Ingress.Input{} = input, %Binding{} = binding, bot_login, review_reply) do
     cond do
-      review_requested?(input.content["event_name"], input.content["payload"], binding) ->
+      GitHubInput.review_requested?(
+        input.content["event_name"],
+        input.content["payload"],
+        binding
+      ) ->
         {:yes, :review_request}
 
       engaged_input?(input) ->
@@ -45,7 +49,7 @@ defmodule Ryker.GitHub.Engagement do
   # A denied sender must not cause a parent-comment API read. Direct review
   # replies without a mention are recognized only after Write authorization.
   def explicit_request?(%Ingress.Input{actor: %{kind: :user}} = input, binding, bot_login) do
-    review_requested?(input.content["event_name"], input.content["payload"], binding) or
+    GitHubInput.review_requested?(input.content["event_name"], input.content["payload"], binding) or
       mentioned?(input, bot_login) or
       Confirmations.required_repository_role(input.content["payload"]) == :maintain
   end
@@ -71,21 +75,6 @@ defmodule Ryker.GitHub.Engagement do
   end
 
   defp addressed_reply(_input, _binding, _review_reply), do: :metadata
-
-  @doc "Whether this event explicitly requests a review from the configured bot."
-  @spec review_requested?(String.t(), map(), Binding.t()) :: boolean()
-  def review_requested?(
-        "pull_request",
-        %{
-          "action" => "review_requested",
-          "requested_reviewer" => %{"id" => id, "type" => "Bot"}
-        },
-        %Binding{ryker_actor_id: id}
-      ),
-      do: true
-
-  def review_requested?(event_name, payload, _binding),
-    do: Labels.review_request?(event_name, payload)
 
   @doc "The operator-selected review profile for an authorized review request on this pull request."
   def work_profile(_reason, _input, %{review_work_profile: nil} = binding, _login),

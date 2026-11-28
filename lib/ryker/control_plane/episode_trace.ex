@@ -119,6 +119,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
       |> Kernel.++(Outcome.platform_action_steps(platform_actions))
       |> Kernel.++(Outcome.incident_steps(episode.id))
       |> Kernel.++(Outcome.publication_steps(publications))
+      |> Kernel.++(Outcome.lifecycle_steps(episode.id))
       |> Kernel.++(Outcome.schedule_steps(episode.id))
       |> Kernel.++(Maintenance.steps(sessions))
       |> chronological()
