@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.3
+
+- Slack file expiry no longer sends a reply to an old mention. When someone
+  follows up, Ryker can use the voice transcript still retained in the thread's
+  local history.
+
 ## 0.7.2
 
 - Slack conversation history includes recorded pull request updates, including
