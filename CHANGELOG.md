@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2
+
+- Slack conversation history includes recorded pull request updates, including
+  merges. The timeline shows the merge summary and saved verification request
+  when a merge resumes work.
+
 ## 0.7.1
 
 - GitHub approvals, dismissals, merges, closures and completed checks appear
