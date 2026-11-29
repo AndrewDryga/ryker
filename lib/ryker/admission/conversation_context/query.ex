@@ -25,12 +25,13 @@ defmodule Ryker.Admission.ConversationContext.Query do
         other.destination_transport == ^entry.destination_transport and
           other.destination_conversation_ref == ^entry.destination_conversation_ref and
           other.execution_mode == ^entry.execution_mode and
-          other.id != ^entry.id and
-          is_nil(other.operational_pruned_at),
+          other.id != ^entry.id,
       where: other.occurred_at < ^entry.occurred_at
     )
     |> tie_break(entry)
     |> entry_scope(entry, kind)
+    |> retained_revisions(kind)
+    |> where([ingress_inbox_entries: other], is_nil(other.operational_pruned_at))
     |> order_by([ingress_inbox_entries: other],
       desc: other.occurred_at,
       desc: other.source_item_ref
@@ -49,7 +50,6 @@ defmodule Ryker.Admission.ConversationContext.Query do
           other.destination_conversation_ref == ^entry.destination_conversation_ref and
           other.execution_mode == ^entry.execution_mode and
           other.id != ^entry.id and
-          is_nil(other.operational_pruned_at) and
           other.occurred_at == ^entry.occurred_at and
           other.source_item_ref < ^entry.source_item_ref
     )
@@ -66,18 +66,63 @@ defmodule Ryker.Admission.ConversationContext.Query do
 
   defp entry_scope(queryable, _entry, :conversation), do: queryable
 
-  @doc "The latest kept revision of thread root `root_ref` in `entry`'s conversation."
+  defp retained_revisions(queryable, :conversation), do: queryable
+
+  defp retained_revisions(queryable, _slack_scope) do
+    latest =
+      queryable
+      |> without_file_expiry()
+      |> distinct([ingress_inbox_entries: other], other.native_input_id)
+      |> order_by([ingress_inbox_entries: other],
+        desc: other.revision,
+        desc: other.inserted_at,
+        desc: other.id
+      )
+
+    # Filter after choosing the revision so a deleted message, or a newer
+    # revision whose body has expired, cannot reveal an older version.
+    from(other in subquery(latest),
+      as: :ingress_inbox_entries,
+      where: other.event_kind != :delete
+    )
+  end
+
+  # Ingress ignores these metadata updates now. Apply the same rule when the
+  # update was already recorded, based on its saved Slack envelope rather
+  # than the download result (a real edit can also contain unavailable files).
+  defp without_file_expiry(queryable) do
+    where(
+      queryable,
+      [ingress_inbox_entries: o],
+      o.event_kind != :edit or
+        fragment(
+          """
+          NOT EXISTS (
+            SELECT 1 FROM (SELECT ?::jsonb AS event) AS slack
+            WHERE event @> '{"type":"message","subtype":"message_changed",
+                "message":{"files":[{"mode":"tombstone"}]}}'::jsonb
+              AND (event #>> '{message,edited,ts}' IS NULL OR
+                event #>> '{message,edited,ts}' IS DISTINCT FROM
+                  coalesce(event->>'event_ts', event->>'ts', event #>> '{message,edited,ts}'))
+          )
+          """,
+          o.source_envelope
+        )
+    )
+  end
+
+  @doc "The latest revision of thread root `root_ref`, including a deletion or pruned body."
   def retained_root(entry, root_ref) do
     from(other in Ingress.Inbox.Entry.Query.all(),
       where:
         other.destination_transport == ^entry.destination_transport and
           other.destination_conversation_ref == ^entry.destination_conversation_ref and
           other.execution_mode == ^entry.execution_mode and
-          other.source_item_ref == ^root_ref and other.occurred_at <= ^entry.occurred_at and
-          is_nil(other.operational_pruned_at),
-      order_by: [desc: other.revision],
+          other.source_item_ref == ^root_ref and other.occurred_at <= ^entry.occurred_at,
+      order_by: [desc: other.revision, desc: other.inserted_at, desc: other.id],
       limit: 1
     )
+    |> without_file_expiry()
   end
 
   @doc """

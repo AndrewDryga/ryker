@@ -316,6 +316,37 @@ defmodule Ryker.Slack.EventTest do
     assert input.event_kind == :edit
   end
 
+  test "Slack expiring a file does not reissue the old mention" do
+    # The 2026-11-29 file expiry re-routed a month-old voice request and posted
+    # an unsolicited request to resend a recording the bot had already answered.
+    event = %{
+      "type" => "message",
+      "subtype" => "message_changed",
+      "hidden" => true,
+      "channel" => "C456",
+      "event_ts" => "1795986456.015500",
+      "message" => %{
+        "type" => "message",
+        "user" => "U123",
+        "ts" => "1793332733.098479",
+        "text" => "<@U-BOT>",
+        "files" => [%{"id" => "F123", "mode" => "tombstone"}],
+        "reply_count" => 3
+      }
+    }
+
+    assert Event.from_socket(events_api(event), identity()) == :ignore
+
+    stale_editor = %{"user" => "U123", "ts" => "1793332734.000000"}
+    stale = put_in(event, ["message", "edited"], stale_editor)
+    assert Event.from_socket(events_api(stale), identity()) == :ignore
+
+    actual_edit = put_in(stale, ["message", "edited", "ts"], event["event_ts"])
+
+    assert {:ok, %{audience: :mention, input: %{event_kind: :edit}}} =
+             Event.from_socket(events_api(actual_edit), identity())
+  end
+
   defp own_card_message do
     "testdata/slack/card-lab-own-message.json"
     |> File.read!()

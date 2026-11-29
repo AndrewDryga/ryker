@@ -106,10 +106,7 @@ defmodule Ryker.Slack.Event do
   defp event_details(%{"subtype" => "message_changed", "type" => "message"} = event) do
     case event["message"] do
       %{} = message ->
-        message
-        |> Map.put_new("channel", event["channel"])
-        |> Map.put("event_ts", event["event_ts"] || get_in(message, ["edited", "ts"]))
-        |> message_details(:ambient, :edit)
+        edit_details(message, event)
 
       _invalid ->
         {:error, {:invalid_slack_event, :message}}
@@ -141,6 +138,35 @@ defmodule Ryker.Slack.Event do
   end
 
   defp event_details(_event), do: :ignore
+
+  defp edit_details(message, event) do
+    edited_at = edited_at(message)
+    changed_at = event["event_ts"] || event["ts"] || edited_at
+
+    # Slack emits this revision when retention replaces a file with a tombstone.
+    # It can carry an older editor timestamp, but the author did not edit the
+    # request this time. A genuine edit can still contain an already-deleted file.
+    if (is_nil(edited_at) or edited_at != changed_at) and tombstoned_file?(message["files"]) do
+      :ignore
+    else
+      message
+      |> Map.put_new("channel", event["channel"])
+      |> Map.put("event_ts", changed_at)
+      |> message_details(:ambient, :edit)
+    end
+  end
+
+  defp edited_at(%{"edited" => %{"ts" => ts}}) when is_binary(ts), do: ts
+  defp edited_at(_message), do: nil
+
+  defp tombstoned_file?(files) when is_list(files) do
+    Enum.any?(files, fn
+      %{"mode" => "tombstone"} -> true
+      _file -> false
+    end)
+  end
+
+  defp tombstoned_file?(_files), do: false
 
   defp message_details(event, audience, event_kind) do
     with {:ok, actor} <- actor(event),

@@ -463,18 +463,28 @@ defmodule Ryker.Admission.ConversationContext do
   defp root_message(entry, :thread_reply, messages, reader) do
     root_ref = entry.destination_thread_ref
 
-    cond do
-      Enum.any?(messages, &(&1["source_message_ref"] == root_ref)) ->
-        %{"source_message_ref" => root_ref, "status" => "deduplicated"}
+    if Enum.any?(messages, &(&1["source_message_ref"] == root_ref)) do
+      %{"source_message_ref" => root_ref, "status" => "deduplicated"}
+    else
+      entry |> retained_root(root_ref) |> root_document(entry, root_ref, reader)
+    end
+  end
 
-      root = retained_root(entry, root_ref) ->
-        root |> message_document(:retained, @root_bytes) |> Map.put("status", "included")
+  defp root_document(%Ingress.Inbox.Entry{event_kind: :delete}, _entry, root_ref, _reader),
+    do: %{"source_message_ref" => root_ref, "status" => "unavailable"}
 
-      true ->
-        case read_request_message(entry, root_ref, reader) do
-          nil -> %{"source_message_ref" => root_ref, "status" => "unavailable"}
-          document -> Map.put(document, "status", "included")
-        end
+  defp root_document(
+         %Ingress.Inbox.Entry{operational_pruned_at: nil} = root,
+         _entry,
+         _ref,
+         _reader
+       ),
+       do: root |> message_document(:retained, @root_bytes) |> Map.put("status", "included")
+
+  defp root_document(_root, entry, root_ref, reader) do
+    case read_request_message(entry, root_ref, reader) do
+      nil -> %{"source_message_ref" => root_ref, "status" => "unavailable"}
+      document -> Map.put(document, "status", "included")
     end
   end
 

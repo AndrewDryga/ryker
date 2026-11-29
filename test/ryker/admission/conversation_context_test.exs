@@ -92,6 +92,76 @@ defmodule Ryker.Admission.ConversationContextTest do
     assert %{manifest: %{"root" => "unavailable"}} = read.(@workspace, [])
   end
 
+  test "a new follow-up reads the saved voice transcript when Slack has removed the file" do
+    # The 2026-11-29 retention event recorded an unavailable file as a new
+    # revision. A later request needs the words Ryker already transcribed.
+    root_ref = "1793332733.098479"
+    expiry_at = "1795986456.015500"
+    mention = "<@UBOT>"
+    transcript = "Roll back the payments deploy"
+
+    original = record!(mention, ts: root_ref, files: [%{"transcript" => transcript}])
+
+    record!(mention,
+      ts: root_ref,
+      event_ts: expiry_at,
+      kind: :edit,
+      revision: 2,
+      files: [%{"status" => "unavailable", "reason" => "file_unavailable"}],
+      addressing: [
+        source_envelope: %{
+          "type" => "message",
+          "subtype" => "message_changed",
+          "event_ts" => expiry_at,
+          "message" => %{"files" => [%{"id" => "F123", "mode" => "tombstone"}]}
+        }
+      ]
+    )
+
+    follow_up = record!("What did I ask for?", ts: "1795986460.000100", thread_ref: root_ref)
+    reader = {:slack_request, @workspace, __MODULE__.MissingThreadReader, self()}
+
+    assert %{bundle: %{"messages" => [message]}} =
+             ConversationContext.capture(follow_up, reader: reader)
+
+    assert message["revision"] == original.revision
+    assert message["content"]["text"] == mention <> "\n" <> transcript
+    refute_received :read_missing_thread
+
+    # Once the original has left the recent window, the exact root lookup
+    # still finds its transcript without fetching the expired Slack file.
+    for index <- 10..30 do
+      record!("Thread reply", ts: "17959865#{index}.000100", thread_ref: root_ref)
+    end
+
+    later = record!("What started this?", ts: "1795986600.000100", thread_ref: root_ref)
+    assert %{bundle: %{"root" => root}} = ConversationContext.capture(later, reader: reader)
+    assert root["content"]["text"] == mention <> "\n" <> transcript
+    refute_received :read_missing_thread
+  end
+
+  test "deleting the message itself removes its transcript from later context" do
+    root_ref = "1793332733.098479"
+    record!("<@UBOT>", ts: root_ref, files: [%{"transcript" => "Roll back the payments deploy"}])
+
+    record!("", ts: root_ref, event_ts: "1795986456.015500", kind: :delete, revision: 2)
+
+    follow_up = record!("What did I ask for?", ts: "1795986460.000100", thread_ref: root_ref)
+    reader = {:slack_request, @workspace, __MODULE__.MissingThreadReader, self()}
+
+    assert %{bundle: %{"messages" => [], "root" => %{"status" => "unavailable"}}} =
+             ConversationContext.capture(follow_up, reader: reader)
+
+    refute_received :read_missing_thread
+  end
+
+  defmodule MissingThreadReader do
+    def read_messages(owner, _channel, _thread, _document) do
+      send(owner, :read_missing_thread)
+      {:error, {:slack_api_error, "thread_not_found"}}
+    end
+  end
+
   defmodule FakeRootReader do
     def read_messages({owner, messages}, channel, thread, document) do
       send(owner, {:read_root, channel, thread, document})
@@ -543,18 +613,19 @@ defmodule Ryker.Admission.ConversationContextTest do
 
   defp record!(text, options) do
     ts = Keyword.fetch!(options, :ts)
+    event_ts = Keyword.get(options, :event_ts, ts)
     thread_ref = Keyword.get(options, :thread_ref)
 
     {:ok, input} =
       SlackInput.new(%{
         actor: %{kind: :user, ref: "U1"},
         channel_ref: @channel,
-        content: %{"text" => text},
-        event_kind: :message,
-        event_ref: "Ev-#{ts}",
+        content: %{"text" => text, "files" => Keyword.get(options, :files, [])},
+        event_kind: Keyword.get(options, :kind, :message),
+        event_ref: "Ev-#{event_ts}",
         message_ref: ts,
-        occurred_at: slack_time(ts),
-        revision: 1,
+        occurred_at: slack_time(event_ts),
+        revision: Keyword.get(options, :revision, 1),
         thread_ref: thread_ref,
         workspace_ref: @workspace
       })
