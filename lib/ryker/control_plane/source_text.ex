@@ -52,11 +52,29 @@ defmodule Ryker.ControlPlane.SourceText do
     }
   end
 
+  def event_preview(%{"kind" => "publication_lifecycle"} = event) do
+    lifecycle = if is_map(event["lifecycle"]), do: event["lifecycle"], else: %{}
+    publication = if is_map(event["publication"]), do: event["publication"], else: %{}
+
+    parts = [
+      lifecycle["summary"] || event["text"],
+      publication["pull_request_url"],
+      event["verification_request"]
+    ]
+
+    text = parts |> Enum.filter(&Reference.text?/1) |> Enum.join("\n\n")
+
+    %{
+      actor: "Publication update",
+      text: if(text == "", do: "Publication details unavailable.", else: text)
+    }
+  end
+
   def event_preview(%{"content" => %{} = content}), do: event_preview(content)
   def event_preview(_input), do: nil
 
   def from_content(%{"kind" => kind} = event)
-      when kind in ~w(timer_due scheduled_task publication_result) do
+      when kind in ~w(timer_due scheduled_task publication_result publication_lifecycle) do
     case event_preview(event) do
       %{text: text} -> text
       _ -> nil

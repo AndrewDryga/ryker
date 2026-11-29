@@ -1,6 +1,7 @@
 defmodule Ryker.Publication.FollowupsTest do
   use Ryker.DataCase, async: true
   import Ecto.Query
+  alias Ryker.Admission.ConversationContext
   alias Ryker.Continuity
   alias Ryker.ControlPlane.{FailureExplanation, FailureProjection}
   alias Ryker.Episodes
@@ -425,6 +426,56 @@ defmodule Ryker.Publication.FollowupsTest do
     assert content["verification_request"] =~ "read-only"
     assert content["verification_request"] =~ "resume automatically"
     assert Followups.claim_delivery("duplicate-merge", 60) == {:ok, nil}
+  end
+
+  test "a recorded merge appears in later history for its own thread" do
+    # PR #91 stands in for the production merge that appeared on the task
+    # timeline and woke verification, but was missing from conversation history.
+    %{publication: publication} = PublicationFixture.published!("merge-history")
+    assert {:ok, claim} = Followups.claim_poll("merge-history", 60)
+
+    assert {:ok, _followup} =
+             Followups.store_poll(
+               publication.ref,
+               claim.lease_ref,
+               ended_status(publication, "merged")
+             )
+
+    event = Repo.get_by!(LifecycleEvent, publication_id: publication.id, kind: :merged)
+
+    {:ok, workspace, _channel} =
+      Ryker.ConversationRef.parse_slack(publication.destination_conversation_ref)
+
+    current = %Entry{
+      id: Ecto.UUID.generate(),
+      actor_kind: :user,
+      actor_ref: "U1",
+      content: %{"text" => "Did it merge?"},
+      event_kind: :message,
+      execution_mode: :live,
+      source_kind: "slack",
+      source_ref: workspace,
+      source_item_ref: "1789000023.000100",
+      destination_transport: publication.destination_transport,
+      destination_conversation_ref: publication.destination_conversation_ref,
+      destination_thread_ref: publication.destination_thread_ref,
+      occurred_at: DateTime.add(event.inserted_at, 1, :microsecond)
+    }
+
+    assert %{bundle: %{"messages" => [reply, merge]}, previous_answer: answer} =
+             ConversationContext.capture(current)
+
+    assert merge["source_message_ref"] == event.ref
+    assert merge["content"]["text"] =~ "Draft PR #91 was merged."
+    assert answer["message_ref"] == reply["source_message_ref"]
+
+    assert ConversationContext.capture(%{current | occurred_at: event.inserted_at}).bundle[
+             "messages"
+           ] == [reply]
+
+    assert ConversationContext.capture(%{current | destination_thread_ref: "another-thread"}).bundle[
+             "messages"
+           ] == []
   end
 
   test "merge verification follows the exact queued input into its eventual consumer" do

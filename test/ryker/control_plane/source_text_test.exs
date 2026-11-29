@@ -2,6 +2,25 @@ defmodule Ryker.ControlPlane.SourceTextTest do
   use ExUnit.Case, async: true
   alias Ryker.ControlPlane.SourceText
 
+  test "a merge wakeup reads as a publication update with the saved verification request" do
+    # On the live briefing, the merge input showed a raw system actor and an
+    # empty body, hiding why verification resumed until the reader opened JSON.
+    event = %{
+      "kind" => "publication_lifecycle",
+      "lifecycle" => %{"kind" => "merged", "summary" => "Draft PR #91 was merged."},
+      "publication" => %{"pull_request_url" => "https://github.com/acme/ryker/pull/91"},
+      "verification_request" => "Verify the merged change against the original task."
+    }
+
+    assert %{actor: "Publication update", text: text} =
+             SourceText.event_preview(%{"content" => %{"content" => event}})
+
+    assert text =~ event["lifecycle"]["summary"]
+    assert text =~ event["publication"]["pull_request_url"]
+    assert text =~ event["verification_request"]
+    assert SourceText.from_content(event) == text
+  end
+
   test "a publication result reads only its saved status and receipt" do
     event = %{
       "kind" => "publication_result",

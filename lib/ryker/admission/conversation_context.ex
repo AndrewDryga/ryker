@@ -46,7 +46,8 @@ defmodule Ryker.Admission.ConversationContext do
     {ryker, answers} = ryker_messages(entry, kind, limit)
 
     retained =
-      (retained_predecessors(entry, kind, limit) ++ ryker)
+      (retained_predecessors(entry, kind, limit) ++
+         ryker ++ publication_updates(entry, kind, limit))
       |> Enum.sort_by(&{&1["occurred_at"], &1["source_message_ref"]})
       |> Enum.take(-limit)
 
@@ -289,6 +290,27 @@ defmodule Ryker.Admission.ConversationContext do
   end
 
   defp ryker_message(_sent, _entry), do: []
+
+  # A task card can show several publication changes on one Slack message.
+  # Keep each recorded update under its own identity, without making it the
+  # answer a later message might be referring to or claiming a separate post.
+  defp publication_updates(entry, kind, limit) do
+    entry
+    |> ConversationContext.Query.publication_updates(kind, limit)
+    |> Repo.all()
+    |> Enum.map(fn update ->
+      %{
+        "actor_ref" => "ryker",
+        "content" => %{
+          "kind" => "publication_lifecycle",
+          "text" => bounded_text(update.summary, @message_bytes)
+        },
+        "occurred_at" => DateTime.to_iso8601(update.at),
+        "retained" => true,
+        "source_message_ref" => update.ref
+      }
+    end)
+  end
 
   defp fill(retained, entry, :channel_root, limit, {:slack_request, _, _, _} = reader) do
     with true <- bare_dm_ping?(entry),

@@ -11,6 +11,7 @@ defmodule Ryker.Admission.ConversationContext.Query do
   alias Ryker.Delivery
   alias Ryker.Episodes
   alias Ryker.Ingress
+  alias Ryker.Publication
   alias Ryker.Work
 
   @doc """
@@ -178,6 +179,40 @@ defmodule Ryker.Admission.ConversationContext.Query do
       thread_ref: response.thread_ref
     })
   end
+
+  @doc "Publication updates Ryker had recorded in the same place before this input."
+  def publication_updates(entry, kind, limit) do
+    from(event in Publication.LifecycleEvent.Query.all(),
+      join: publication in Publication.Publication,
+      as: :episode_publications,
+      on: publication.id == event.publication_id,
+      join: episode in Episodes.Episode,
+      on: episode.id == event.episode_id,
+      where:
+        publication.destination_transport == ^entry.destination_transport and
+          publication.destination_conversation_ref == ^entry.destination_conversation_ref and
+          episode.execution_mode == ^entry.execution_mode and
+          event.inserted_at < ^entry.occurred_at and event.occurred_at < ^entry.occurred_at,
+      order_by: [desc: event.inserted_at, desc: event.ref],
+      limit: ^limit,
+      select: %{at: event.inserted_at, ref: event.ref, summary: event.summary}
+    )
+    |> publication_scope(entry, kind)
+  end
+
+  defp publication_scope(queryable, entry, :thread_reply) do
+    where(
+      queryable,
+      [episode_publications: p],
+      p.destination_thread_ref == ^entry.destination_thread_ref
+    )
+  end
+
+  defp publication_scope(queryable, _entry, :channel_root) do
+    where(queryable, [episode_publications: p], is_nil(p.destination_thread_ref))
+  end
+
+  defp publication_scope(queryable, _entry, :conversation), do: queryable
 
   @doc "Recent reaction receipts on the captured messages, before the triggering input."
   def delivered_routing_reactions(entry, message_refs, limit) do
