@@ -396,8 +396,9 @@ here, the environments that have none.
 **What Ryker knows** shows recent learned topics and conversation summaries as rows.
 Each opens its saved record, and longer lists can be browsed from the channel page.
 The **Usage** card groups fresh and cached input, output and reasoning below the run
-count and recorded cost. **Usage & cost** opens the **By channel** breakdown with
-the same time window and execution scope.
+count and total cost. The total includes estimates from saved model rates, marked with ≈,
+and shows how many runs could be priced. **Usage & cost** opens the **By channel** breakdown
+with the same time window and execution scope.
 
 An environment's editor offers **Check diagnostic access** for its saved settings.
 The read-only check lists whether its repositories remain visible to the GitHub App and

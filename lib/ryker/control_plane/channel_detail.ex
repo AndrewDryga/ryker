@@ -137,6 +137,8 @@ defmodule Ryker.ControlPlane.ChannelDetail do
       executions: totals.attempts,
       measured: totals.usage_measured,
       costed: totals.costed,
+      estimated: totals.estimated,
+      estimated_cost_usd: totals.estimated_cost_usd,
       input_tokens: totals.input_tokens,
       cached_input_tokens: totals.cached_input_tokens,
       output_tokens: totals.output_tokens,

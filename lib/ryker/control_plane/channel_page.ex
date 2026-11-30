@@ -101,7 +101,7 @@ defmodule Ryker.ControlPlane.ChannelPage do
       <.knows view={@view} base={@base} now={@now} />
       <.schedules view={@view} base={@base} now={@now} />
       <.work view={@view} base={@base} now={@now} />
-      <.usage view={@view} />
+      <.usage usage={@view.usage} />
       <Kit.remove_card
         :if={leavable?(@view)}
         id="leave-channel"
@@ -914,59 +914,62 @@ defmodule Ryker.ControlPlane.ChannelPage do
     """
   end
 
-  attr(:view, :map, required: true)
+  attr(:usage, :map, required: true)
 
   defp usage(assigns) do
+    assigns = assign(assigns, :priced, assigns.usage.costed + assigns.usage.estimated)
+
     ~H"""
     <Kit.section_card
       id="usage"
       class="channel-section"
       title="Usage"
-      lede={window(@view.usage.window) <> ", " <> mode(@view.usage.mode) <> "."}
+      lede={window(@usage.window) <> ", " <> mode(@usage.mode) <> "."}
     >
       <:actions>
-        <a href={@view.usage.link}>Requests</a>
-        <a href={@view.usage.usage_path} aria-label="Usage & cost by channel">Usage &amp; cost</a>
+        <a href={@usage.link}>Requests</a>
+        <a href={@usage.usage_path} aria-label="Usage & cost by channel">Usage &amp; cost</a>
       </:actions>
       <Kit.empty
-        :if={@view.usage.executions == 0}
+        :if={@usage.executions == 0}
         variant={:hint}
         icon={:usage}
         title="No model work here in this window"
         text="What Ryker's work in this channel costs shows here once it runs."
       />
-      <%= if @view.usage.executions > 0 do %>
+      <%= if @usage.executions > 0 do %>
         <dl class="channel-usage-headlines">
           <div>
             <dt>Runs</dt>
-            <dd class="channel-usage-value">{Wording.number(@view.usage.executions)}</dd>
+            <dd class="channel-usage-value">{Wording.number(@usage.executions)}</dd>
             <dd class="channel-usage-note">
-              {@view.usage.measured} of {@view.usage.executions} reported tokens
+              {@usage.measured} of {@usage.executions} reported tokens
             </dd>
           </div>
           <div>
             <dt>Cost</dt>
-            <dd class={["channel-usage-value", @view.usage.cost_usd && "channel-usage-cost"]}>
-              {if @view.usage.cost_usd, do: Units.money(@view.usage.cost_usd), else: "Not recorded"}
+            <dd class={["channel-usage-value", @priced > 0 && "channel-usage-cost"]}>
+              {if @priced > 0, do: Units.cost(@usage), else: "Not recorded"}
             </dd>
-            <dd :if={@view.usage.costed > 0} class="channel-usage-note">
-              {@view.usage.costed} of {@view.usage.executions} recorded a cost
+            <dd :if={@priced > 0} class="channel-usage-note">
+              {@priced} of {@usage.executions} priced{if @usage.estimated > 0,
+                do: " · #{@usage.estimated} estimated"}
             </dd>
           </div>
         </dl>
-        <div :if={@view.usage.measured > 0} class="channel-token-groups">
+        <div :if={@usage.measured > 0} class="channel-token-groups">
           <.usage_tokens
             group="Input"
             values={[
-              {"Fresh input", @view.usage.input_tokens},
-              {"Cached input", @view.usage.cached_input_tokens}
+              {"Fresh input", @usage.input_tokens},
+              {"Cached input", @usage.cached_input_tokens}
             ]}
           />
           <.usage_tokens
             group="Output"
             values={[
-              {"Output", @view.usage.output_tokens},
-              {"Reasoning", @view.usage.reasoning_tokens}
+              {"Output", @usage.output_tokens},
+              {"Reasoning", @usage.reasoning_tokens}
             ]}
           />
         </div>

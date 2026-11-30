@@ -1280,6 +1280,29 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
       :ok
     end
 
+    # The channel showed no cost for 33 live runs that all had saved-rate estimates.
+    test "channel cost shows estimated runs and combines them with reported runs" do
+      {:ok, _snapshot} = Ryker.Settings.initialize("control-plane:local")
+      now = DateTime.utc_now()
+
+      execution!("slack:T123:C456",
+        recorded_at: now,
+        target: "codex:gpt-5.6-terra/medium@default",
+        tokens: {1_161, 21_760, 46, 0}
+      )
+
+      estimated = page("/channels/T123/C456") |> usage_text()
+      assert estimated =~ "Cost ≈ $0.0072"
+      assert estimated =~ "1 of 1 priced · 1 estimated"
+
+      execution!("slack:T123:C456", recorded_at: now, cost: "0.50")
+      execution!("slack:T123:C456", recorded_at: now, tokens: {100, 20, 30, 0})
+
+      mixed = page("/channels/T123/C456") |> usage_text()
+      assert mixed =~ "Cost ≈ $0.51"
+      assert mixed =~ "2 of 3 priced · 1 estimated"
+    end
+
     test "usage is the conversation's own measured ledger with explicit coverage, never a free zero" do
       # Nine executions, two without token reports and one without a price:
       # summing them as zero would have shown a cheaper channel than the
@@ -1354,7 +1377,7 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
 
       assert text =~ "Runs 3"
       assert text =~ "2 of 3 reported tokens"
-      assert text =~ "1 of 3 recorded a cost"
+      assert text =~ "1 of 3 priced"
       assert text =~ "$0.50"
       assert text =~ "110"
       hrefs = section |> LazyHTML.query("a") |> LazyHTML.attribute("href")
@@ -2148,7 +2171,7 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
       conversation_ref: conversation,
       execution_mode: Keyword.get(options, :mode, "live"),
       status: "completed",
-      execution_target: "unpriced:model/none@none",
+      execution_target: Keyword.get(options, :target, "unpriced:model/none@none"),
       usage_recorded: not is_nil(tokens),
       usage_input_tokens: input,
       usage_cached_input_tokens: cached,
