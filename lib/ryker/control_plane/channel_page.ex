@@ -718,11 +718,11 @@ defmodule Ryker.ControlPlane.ChannelPage do
           name={item.title}
           href={item.path}
           link_row
-          state={if !item.available, do: {:off, "Not in use"}}
+          state={if item.available == false, do: {:off, "Not in use"}}
           text={clamp(item.text)}
           meta={[
             "Learned topic",
-            if(!item.available, do: "a source changed, was removed or expired"),
+            if(item.available == false, do: "a source changed, was removed or expired"),
             ShortTime.time(%{__changed__: nil, at: item.updated_at, now: @now, prefix: "updated "})
           ]}
         />
@@ -926,7 +926,7 @@ defmodule Ryker.ControlPlane.ChannelPage do
     >
       <:actions>
         <a href={@view.usage.link}>Requests</a>
-        <a href={@view.usage.usage_path}>Usage &amp; cost</a>
+        <a href={@view.usage.usage_path} aria-label="Usage & cost by channel">Usage &amp; cost</a>
       </:actions>
       <Kit.empty
         :if={@view.usage.executions == 0}
@@ -936,31 +936,59 @@ defmodule Ryker.ControlPlane.ChannelPage do
         text="What Ryker's work in this channel costs shows here once it runs."
       />
       <%= if @view.usage.executions > 0 do %>
-        <div class="usage-summary">
-          <strong>{Wording.count(@view.usage.executions, "run")}</strong>
-          <span>{if @view.usage.cost_usd,
-            do: "Recorded cost " <> Units.money(@view.usage.cost_usd),
-            else: "Cost not recorded"}</span>
-        </div>
-        <dl :if={@view.usage.measured > 0} class="token-breakdown" aria-label="Tokens by type">
-          <div :for={
-            {label, value} <- [
-              {"Input", @view.usage.input_tokens},
-              {"Cached input", @view.usage.cached_input_tokens},
-              {"Output", @view.usage.output_tokens},
-              {"Reasoning", @view.usage.reasoning_tokens}
-            ]
-          }>
-            <dt>{label}</dt>
-            <dd>{number(value)}</dd>
+        <dl class="channel-usage-headlines">
+          <div>
+            <dt>Runs</dt>
+            <dd class="channel-usage-value">{Wording.number(@view.usage.executions)}</dd>
+            <dd class="channel-usage-note">
+              {@view.usage.measured} of {@view.usage.executions} reported tokens
+            </dd>
+          </div>
+          <div>
+            <dt>Cost</dt>
+            <dd class={["channel-usage-value", @view.usage.cost_usd && "channel-usage-cost"]}>
+              {if @view.usage.cost_usd, do: Units.money(@view.usage.cost_usd), else: "Not recorded"}
+            </dd>
+            <dd :if={@view.usage.costed > 0} class="channel-usage-note">
+              {@view.usage.costed} of {@view.usage.executions} recorded a cost
+            </dd>
           </div>
         </dl>
-        <p :if={@view.usage.measured == 0} class="channel-usage-note">Tokens not recorded</p>
-        <p class="channel-usage-note">
-          {@view.usage.measured} of {@view.usage.executions} reported tokens · {@view.usage.costed} of {@view.usage.executions} recorded a cost
-        </p>
+        <div :if={@view.usage.measured > 0} class="channel-token-groups">
+          <.usage_tokens
+            group="Input"
+            values={[
+              {"Fresh input", @view.usage.input_tokens},
+              {"Cached input", @view.usage.cached_input_tokens}
+            ]}
+          />
+          <.usage_tokens
+            group="Output"
+            values={[
+              {"Output", @view.usage.output_tokens},
+              {"Reasoning", @view.usage.reasoning_tokens}
+            ]}
+          />
+        </div>
       <% end %>
     </Kit.section_card>
+    """
+  end
+
+  attr(:group, :string, required: true)
+  attr(:values, :list, required: true)
+
+  defp usage_tokens(assigns) do
+    ~H"""
+    <div class="channel-token-group" role="group" aria-label={@group}>
+      <p class="usage-group-label">{@group}</p>
+      <dl class="channel-token-metrics">
+        <div :for={{label, value} <- @values}>
+          <dt>{label}</dt>
+          <dd class="channel-usage-value">{Wording.number(value)}</dd>
+        </div>
+      </dl>
+    </div>
     """
   end
 
@@ -976,23 +1004,27 @@ defmodule Ryker.ControlPlane.ChannelPage do
   # One paged list in a section: its rows, then its own pager, which carries
   # every other list's page and lands back on this list.
   defp relation(assigns) do
-    assigns = assign(assigns, :anchor, assigns[:anchor] || assigns.id)
+    assigns =
+      assign(assigns,
+        anchor: assigns[:anchor] || assigns.id,
+        recent: Map.get(assigns.relation, :recent, false)
+      )
 
     ~H"""
     <div :if={@relation.total > 0} id={@id} class="channel-relation">
+      <Kit.entity_list label={@many}>
+        {render_slot(@inner_block)}
+      </Kit.entity_list>
       <.link
-        :if={!Map.has_key?(@relation, :items)}
+        :if={@recent and @relation.total > length(@relation.items)}
         patch={page_path(@base, @params, @relation, 1, @anchor)}
         class="channel-learned-link"
       >
-        {Wording.count(@relation.total, @one, @many)}
+        View all {Wording.count(@relation.total, @one, @many)}
         <Components.icon name={:arrow} />
       </.link>
-      <Kit.entity_list :if={Map.has_key?(@relation, :items)} label={@many}>
-        {render_slot(@inner_block)}
-      </Kit.entity_list>
       <Components.pager
-        :if={Map.has_key?(@relation, :items)}
+        :if={!@recent}
         page={@relation.page}
         pages={@relation.pages}
         path={&page_path(@base, @params, @relation, &1, @anchor)}
@@ -1089,6 +1121,7 @@ defmodule Ryker.ControlPlane.ChannelPage do
   defp recalled(%{recall_count: 0}), do: "not recalled yet"
   defp recalled(%{recall_count: 1}), do: "recalled once"
   defp recalled(%{recall_count: count}), do: "recalled #{count} times"
+  defp recalled(_item), do: nil
 
   defp expiry(nil, _now), do: nil
 
@@ -1103,10 +1136,4 @@ defmodule Ryker.ControlPlane.ChannelPage do
   defp mode("live"), do: "live work only"
   defp mode("shadow"), do: "evaluation runs only"
   defp mode(_all), do: "live work and evaluation runs"
-
-  defp number(value) when is_integer(value), do: Wording.number(value)
-
-  defp number(_missing), do: "0"
-
-  # Recorded cost only; a channel without a price is "Cost not recorded", never $0.
 end

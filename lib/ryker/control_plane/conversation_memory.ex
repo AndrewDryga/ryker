@@ -245,6 +245,33 @@ defmodule Ryker.ControlPlane.ConversationMemory do
     end)
   end
 
+  @doc "The saved titles and excerpts for a channel's overview, without checking source history."
+  def channel_previews([]), do: []
+
+  def channel_previews(rows) do
+    secrets = InspectionRedactor.configured_secrets()
+    Enum.map(rows, &channel_preview(&1, secrets))
+  end
+
+  defp channel_preview(%Knowledge.ConversationKnowledge{} = topic, secrets) do
+    Map.merge(preview(topic, secrets), %{
+      id: topic.id,
+      path: topic_path(topic.id),
+      updated_at: topic.updated_at,
+      available: nil
+    })
+  end
+
+  defp channel_preview(%Continuity.ConversationSummary{} = summary, secrets) do
+    Map.merge(continuity_state(summary.state, secrets), %{
+      ref: summary.ref,
+      path: summary_path(summary.id),
+      thread_ref: summary.thread_ref,
+      repository_ref: summary.repository_ref,
+      updated_at: summary.updated_at
+    })
+  end
+
   # The human-readable heading, text and fact groups of one continuity state.
   @spec continuity_state(term(), [String.t()]) :: %{
           title: String.t(),

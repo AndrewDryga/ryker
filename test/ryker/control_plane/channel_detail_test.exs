@@ -49,9 +49,9 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
   @summary_page_size 5
 
   # Rebuilding two pages of source histories twice made a busy channel take 43 seconds to open.
-  test "opening a channel counts its learned records and reads only the list requested" do
+  test "opening a channel shows recent learned records without reading their source histories" do
     membership!("T123", "C456", private: false, external_shared: false)
-    summary!("slack:T123", "slack:T123:C456", situation: "Replication is stalled")
+    summary = summary!("slack:T123", "slack:T123:C456", situation: "Replication is stalled")
     topic = knowledge!("slack:T123:C456", title: "Replication")
 
     handler = make_ref()
@@ -62,22 +62,28 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
     on_exit(fn -> :telemetry.detach(handler) end)
 
     assert {:ok, overview} = ChannelDetail.fetch("T123", "C456", %{})
-    refute_received :learned_row_read
+    refute_received {:learned_history_read, _source}
     assert overview.summaries.total == 1
     assert overview.knowledge.total == 1
-    refute Map.has_key?(overview.summaries, :items)
-    refute Map.has_key?(overview.knowledge, :items)
 
     document = page("/channels/T123/C456") |> LazyHTML.from_document()
 
-    assert ["/channels/T123/C456?knowledge_page=1#knowledge"] ==
-             document |> LazyHTML.query("#knowledge a") |> LazyHTML.attribute("href")
+    assert [ConversationMemory.topic_path(topic.id)] ==
+             document |> LazyHTML.query("#knowledge .entity-name a") |> LazyHTML.attribute("href")
+
+    assert [ConversationMemory.summary_path(summary.id)] ==
+             document |> LazyHTML.query("#summaries .entity-name a") |> LazyHTML.attribute("href")
+
+    assert LazyHTML.text(LazyHTML.query(document, "#summaries .entity-text")) =~
+             "Replication is stalled"
+
+    refute_received {:learned_history_read, _source}
 
     assert {:ok, opened} = ChannelDetail.fetch("T123", "C456", %{"knowledge_page" => "1"})
     assert [%{id: id}] = opened.knowledge.items
     assert id == topic.id
-    assert_received :learned_row_read
-    refute Map.has_key?(opened.summaries, :items)
+    assert_received {:learned_history_read, "conversation_knowledge"}
+    refute_received {:learned_history_read, "conversation_summaries"}
   end
 
   test "a canonical summary appears only on the channel page it belongs to" do
@@ -108,8 +114,8 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
 
   def learned_row_read(_event, _measurements, %{source: source, query: sql}, pid)
       when pid == self() and source in ["conversation_summaries", "conversation_knowledge"] do
-    if String.starts_with?(sql, "SELECT") and not String.starts_with?(sql, "SELECT count("),
-      do: send(pid, :learned_row_read)
+    if String.starts_with?(sql, "SELECT") and String.contains?(sql, ~s("source_dependencies")),
+      do: send(pid, {:learned_history_read, source})
   end
 
   def learned_row_read(_, _, _, _), do: :ok
@@ -650,6 +656,16 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
             scope_ref: "slack:T123:C456"
           ).ref
         end
+
+      document = page("/channels/T123/C456") |> LazyHTML.from_document()
+
+      for {id, key} <- [{"knowledge", "knowledge_page"}, {"summaries", "summary_page"}] do
+        section = LazyHTML.query(document, "#" <> id)
+        assert Enum.count(LazyHTML.query(section, ".entity-row")) == 3
+
+        assert section |> LazyHTML.query(".channel-learned-link") |> LazyHTML.attribute("href") ==
+                 ["/channels/T123/C456?#{key}=1##{id}"]
+      end
 
       for {section, key, refs} <- [
             {:episodes, "episode_page", episode_refs},
@@ -1317,7 +1333,9 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
       assert Enum.all?(Map.keys(params), &(&1 in UsageProjection.filter_keys() or &1 == "mode"))
 
       assert view.usage.usage_path ==
-               "/usage?" <> URI.encode_query(%{"mode" => "all", "window" => "7d"})
+               "/usage?" <>
+                 URI.encode_query(%{"mode" => "all", "window" => "7d"}) <>
+                 "#usage-channels"
 
       assert {:ok, live} = ChannelDetail.fetch("T123", "C456", %{"mode" => "live"})
       assert %{executions: 2, measured: 1, costed: 1, mode: "live"} = live.usage
@@ -1330,8 +1348,11 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
       text = section |> LazyHTML.text() |> String.replace(~r/\s+/, " ")
       assert text =~ "Last 7 days"
       assert text =~ "live work and evaluation runs"
-      assert LazyHTML.query(section, ".token-breakdown dt") |> Enum.count() == 4
-      assert text =~ "3 runs"
+
+      assert section |> LazyHTML.query(".channel-token-metrics dt") |> Enum.map(&LazyHTML.text/1) ==
+               ["Fresh input", "Cached input", "Output", "Reasoning"]
+
+      assert text =~ "Runs 3"
       assert text =~ "2 of 3 reported tokens"
       assert text =~ "1 of 3 recorded a cost"
       assert text =~ "$0.50"
@@ -1339,6 +1360,9 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
       hrefs = section |> LazyHTML.query("a") |> LazyHTML.attribute("href")
       assert view.usage.link in hrefs
       assert view.usage.usage_path in hrefs
+
+      breakdown = page(view.usage.usage_path) |> LazyHTML.from_document()
+      assert LazyHTML.text(LazyHTML.query(breakdown, "#usage-channels h2")) == "By channel"
     end
 
     test "measured zero, missing measurement and missing cost read differently" do
@@ -1358,8 +1382,8 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
       assert %{executions: 1, measured: 1, costed: 0, input_tokens: 0, cost_usd: nil} = view.usage
       measured_zero = page("/channels/T123/C456") |> usage_text()
       assert measured_zero =~ "1 of 1 reported tokens"
-      assert measured_zero =~ "Input 0"
-      assert measured_zero =~ "Cost not recorded"
+      assert measured_zero =~ "Fresh input 0"
+      assert measured_zero =~ "Cost Not recorded"
       refute measured_zero =~ "$0"
 
       Repo.delete_all(Execution)
@@ -1368,9 +1392,8 @@ defmodule Ryker.ControlPlane.ChannelDetailTest do
       assert %{executions: 1, measured: 0, costed: 0} = view.usage
       missing = page("/channels/T123/C456") |> usage_text()
       assert missing =~ "0 of 1 reported tokens"
-      assert missing =~ "Tokens not recorded"
-      assert missing =~ "Cost not recorded"
-      refute missing =~ "0 input"
+      assert missing =~ "Cost Not recorded"
+      refute missing =~ "Fresh input"
     end
 
     test "the window is explicit and its boundaries hold for every choice" do

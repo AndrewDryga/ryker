@@ -393,6 +393,12 @@ repository. The Repositories page says which environments each repository is in,
 the Emisar page says which environments use each account and counts, with a link
 here, the environments that have none.
 
+**What Ryker knows** shows recent learned topics and conversation summaries as rows.
+Each opens its saved record, and longer lists can be browsed from the channel page.
+The **Usage** card groups fresh and cached input, output and reasoning below the run
+count and recorded cost. **Usage & cost** opens the **By channel** breakdown with
+the same time window and execution scope.
+
 An environment's editor offers **Check diagnostic access** for its saved settings.
 The read-only check lists whether its repositories remain visible to the GitHub App and
 whether its saved Emisar key can fetch a fresh tool catalog. It reports missing, paused,

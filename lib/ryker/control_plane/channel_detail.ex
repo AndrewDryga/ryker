@@ -102,7 +102,8 @@ defmodule Ryker.ControlPlane.ChannelDetail do
   # so a link from one pager carries the others exactly where they are. Page
   # one stays in the URL for the two learned lists a reader explicitly opened.
   defp link_params(relations) do
-    for %{key: key, page: page} <- relations,
+    for %{key: key, page: page} = relation <- relations,
+        !Map.get(relation, :recent),
         page > 1 or key in ~w(summary_page knowledge_page),
         into: %{} do
       {key, Integer.to_string(page)}
@@ -148,7 +149,8 @@ defmodule Ryker.ControlPlane.ChannelDetail do
             "usage_window" => window,
             "mode" => mode
           }),
-      usage_path: Paths.query("/usage", %{"window" => window, "mode" => mode})
+      usage_path:
+        Paths.query("/usage", %{"window" => window, "mode" => mode}) <> "#usage-channels"
     }
   end
 

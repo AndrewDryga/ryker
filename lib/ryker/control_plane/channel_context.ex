@@ -13,6 +13,8 @@ defmodule Ryker.ControlPlane.ChannelContext do
   alias Ryker.Learning
   alias Ryker.Repo
 
+  @learned_preview_size 3
+
   @doc """
   Standing rules that target exactly this conversation and are current.
 
@@ -174,10 +176,9 @@ defmodule Ryker.ControlPlane.ChannelContext do
   end
 
   @doc "Durable summaries of this conversation, newest first, presented as `/memory` presents them."
-  @spec summaries(ChannelScope.t(), map()) ::
-          PagedRelation.t() | %{key: String.t(), total: non_neg_integer()}
+  @spec summaries(ChannelScope.t(), map()) :: PagedRelation.t()
   def summaries(%ChannelScope{} = scope, params) when not is_map_key(params, "summary_page") do
-    %{key: "summary_page", total: Repo.aggregate(ChannelContext.Query.summaries(scope), :count)}
+    learned_preview(ChannelContext.Query.recent_summaries(scope), "summary_page")
   end
 
   def summaries(%ChannelScope{} = scope, params) do
@@ -219,10 +220,9 @@ defmodule Ryker.ControlPlane.ChannelContext do
   end
 
   @doc "Learned knowledge scoped to exactly this conversation, with its recall availability."
-  @spec knowledge(ChannelScope.t(), map()) ::
-          PagedRelation.t() | %{key: String.t(), total: non_neg_integer()}
+  @spec knowledge(ChannelScope.t(), map()) :: PagedRelation.t()
   def knowledge(%ChannelScope{} = scope, params) when not is_map_key(params, "knowledge_page") do
-    %{key: "knowledge_page", total: Repo.aggregate(ChannelContext.Query.knowledge(scope), :count)}
+    learned_preview(ChannelContext.Query.recent_knowledge(scope), "knowledge_page")
   end
 
   def knowledge(%ChannelScope{} = scope, params) do
@@ -251,6 +251,18 @@ defmodule Ryker.ControlPlane.ChannelContext do
       end)
 
     %{relation | items: items}
+  end
+
+  # The overview shows saved titles and excerpts. Checking inherited sources
+  # and recall eligibility waits until the reader opens a list or record.
+  defp learned_preview(query, key) do
+    relation =
+      PagedRelation.read(query, [desc: :updated_at, desc: :id], key, 1,
+        page_size: @learned_preview_size
+      )
+
+    %{relation | items: ConversationMemory.channel_previews(relation.items)}
+    |> Map.put(:recent, true)
   end
 
   @doc """

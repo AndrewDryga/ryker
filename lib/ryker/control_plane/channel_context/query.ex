@@ -138,6 +138,13 @@ defmodule Ryker.ControlPlane.ChannelContext.Query do
     )
   end
 
+  @doc "Saved summary previews for the channel overview, without source histories."
+  def recent_summaries(scope) do
+    from(summary in summaries(scope),
+      select: struct(summary, [:id, :ref, :state, :thread_ref, :updated_at, :repository_ref])
+    )
+  end
+
   @doc "Summary drafts of requests answered in this conversation."
   def summary_drafts(scope) do
     from(draft in Continuity.ConversationSummaryDraft,
@@ -167,6 +174,13 @@ defmodule Ryker.ControlPlane.ChannelContext.Query do
         item.transport == "slack" and
           item.workspace_ref == ^scope.canonical_workspace_ref and
           item.conversation_ref == ^scope.conversation_ref
+    )
+  end
+
+  @doc "Saved topic previews for the channel overview, without source histories."
+  def recent_knowledge(scope) do
+    from(item in knowledge(scope),
+      select: struct(item, [:id, :state, :updated_at, :forgotten_at])
     )
   end
 end

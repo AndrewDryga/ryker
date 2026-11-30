@@ -2064,11 +2064,10 @@ a.entity-icon:hover { box-shadow:inset 0 0 0 1px var(--ryker-stroke-strong); }
 /* The channel page: its state sits under the header's sentence; sections are Kit heads. */
 .channel-lead .channel-facts { margin:4px 0 0; }
 /* The settings card's lists share one label column, so the environment group lines up with the rows around it. */
-.channel-page .channel-lead .channel-facts { grid-template-columns:180px minmax(0,1fr); }
-.channel-page .channel-lead .channel-facts + .channel-facts { margin-top:6px; }
-/* The environment and what it decides for the channel: one framed group whose labels stay on the shared column. */
-.channel-page .channel-environment-group { margin:10px -15px; padding:12px 14px; border:1px solid var(--ryker-stroke); border-radius:10px; background:var(--ryker-surface-sunken); }
-.channel-page .channel-lead .channel-environment-group + .channel-facts { margin-top:0; }
+.channel-lead .channel-facts { grid-template-columns:140px minmax(0,1fr); }
+.channel-lead .channel-facts + .channel-facts { margin-top:12px; }
+/* The environment, code and Emisar share the same surface and label column as the other settings. */
+.channel-environment-group { border-block:1px solid var(--ryker-stroke); padding-block:12px; }
 .channel-repositories { display:grid; gap:4px; margin:0; padding:0; list-style:none; }
 .channel-repositories li { display:flex; flex-wrap:wrap; gap:0 10px; align-items:baseline; }
 .channel-page .channel-repositories a { margin-right:0; }
@@ -2077,19 +2076,27 @@ a.entity-icon:hover { box-shadow:inset 0 0 0 1px var(--ryker-stroke-strong); }
 .channel-page .channel-note { max-width:720px; margin:6px 0 0; font-size:14px; line-height:20px; color:var(--ryker-warning); }
 .channel-page .channel-health { display:flex; flex-wrap:wrap; gap:4px 16px; margin:0 0 8px; font-size:14px; line-height:20px; color:var(--ryker-text-secondary); }
 .channel-page .channel-relation .pagination { margin:8px 0 0; }
+#knows .channel-relation + .channel-relation { border-top:1px solid var(--ryker-stroke); }
 .channel-page .channel-entry-text { margin:0; max-width:720px; white-space:pre-line; font-size:15px; line-height:22px; color:var(--ryker-text); }
 .channel-page .section-actions a { font-size:14px; line-height:20px; }
 .connection-summary { flex:1; min-width:0; }
 .connection-summary > p + p { margin-top:4px; }
-.channel-learned-link { display:inline-flex; align-items:center; gap:6px; min-height:32px; }
+.channel-learned-link { display:inline-flex; align-items:center; gap:6px; min-height:44px; font-size:14px; }
 .channel-learned-link .ui-icon { width:15px; height:15px; }
-.channel-page .usage-summary { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 20px; font-variant-numeric:tabular-nums; }
-.channel-page .usage-summary strong { font-size:20px; }
-.channel-page .usage-summary span { color:var(--ryker-text-secondary); }
-.token-breakdown { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr)); margin:14px 0 10px; padding:12px 0; border-block:1px solid var(--ryker-stroke); gap:10px; }
-.token-breakdown dt { color:var(--ryker-text-secondary); font-size:14px; }
-.token-breakdown dd { margin:2px 0 0; font-size:16px; font-variant-numeric:tabular-nums; }
-.channel-page .channel-usage-note { margin:4px 0 0; font-size:14px; line-height:20px; color:var(--ryker-text-secondary); }
+.channel-usage-headlines, .channel-token-groups, .channel-token-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:16px; margin:0; }
+.channel-usage-headlines dt, .channel-token-metrics dt { color:var(--ryker-text-secondary); font-size:14px; }
+.channel-usage-value { margin:2px 0 0; color:var(--ryker-text); font-size:clamp(20px,2.8vw,30px); line-height:1.15; font-weight:600; font-variant-numeric:tabular-nums; letter-spacing:-.025em; overflow-wrap:anywhere; }
+.channel-usage-cost { color:var(--ryker-accent-strong); }
+.channel-usage-note { margin:6px 0 0; font-size:13px; line-height:18px; color:var(--ryker-text-secondary); }
+.channel-token-groups { margin-top:16px; border-top:1px solid var(--ryker-stroke); }
+.channel-token-group { min-width:0; padding-top:12px; }
+.channel-token-group + .channel-token-group { border-left:1px solid var(--ryker-stroke); padding-left:16px; }
+.channel-token-group .usage-group-label { margin:0 0 6px; }
+.channel-token-metrics .channel-usage-value { font-size:20px; }
+@media (max-width:600px) {
+  .channel-token-groups { grid-template-columns:minmax(0,1fr); }
+  .channel-token-group + .channel-token-group { margin-top:12px; border-left:0; border-top:1px solid var(--ryker-stroke); padding-left:0; }
+}
 /* Add repositories (/repositories/new): the list loads as the page opens. */
 .repository-import-body { display:grid; justify-items:start; gap:16px; }
 .repository-import-body > :is(form, .kit-empty, .repository-discovery-error, .form-feedback) { justify-self:stretch; }
@@ -2515,9 +2522,11 @@ a.entity-icon:hover { box-shadow:inset 0 0 0 1px var(--ryker-stroke-strong); }
    select, a quiet note and the saved mark on one line, the label beside it
    level with the select's words. */
 .channel-page .channel-setting { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin:0; }
-.ryker-app .channel-page .channel-setting select { box-sizing:border-box; width:min(100%, 400px); min-height:32px; padding:5px 32px 5px 10px; border:1px solid var(--ryker-control-border); border-radius:8px; background-color:var(--ryker-control-bg); background-position:right 15px center,right 10px center; color:var(--ryker-control-text); font-size:15px; line-height:22px; }
+.ryker-app .channel-page .channel-setting select { box-sizing:border-box; width:min(100%, 400px); min-height:44px; padding:5px 32px 5px 10px; border:1px solid var(--ryker-control-border); border-radius:8px; background-color:var(--ryker-control-bg); background-position:right 15px center,right 10px center; color:var(--ryker-control-text); font-size:15px; line-height:22px; }
 .ryker-app .channel-page .channel-setting select:focus-visible { outline:2px solid var(--ryker-focus-ring); outline-offset:1px; }
-.channel-page .channel-facts > div:has(.channel-setting) > dt { padding-top:6px; }
+@media (min-width:801px) {
+  .channel-page .channel-facts > div:has(.channel-setting) > dt { padding-top:11px; }
+}
 .channel-page .channel-facts dd > .form-feedback { margin:6px 0 0; }
 .channel-page #channel-environment-notice { max-width:560px; margin:8px 0 0; }
 
