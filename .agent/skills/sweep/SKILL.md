@@ -39,8 +39,8 @@ Build *to* them, then *check the diff against them*.
 2. **Build** — wear the hats; obey `AGENTS.md`, match `.agent/kb/rules/` and the
    surrounding style exactly. `/spec` first if it spans more than one file (writes the
    task's `spec.md`). `/verify-api` before calling anything you're not certain exists.
-3. **Gate green** — the repo's exact gate (`AGENTS.md` → "The gate"). No green, no
-   review, no commit.
+3. **Verify the change.** Use the local checks that cover this task
+   (`AGENTS.md` → "The gate"). Fix failures in the affected behavior before committing.
 4. **Self-review the diff** from every angle it touches — correctness, security /
    abuse path, UX, tests (including the failure path), docs, readability — against
    the house rules. Fix what you find; iterate until you'd defend it.
@@ -60,6 +60,6 @@ Build *to* them, then *check the diff against them*.
 ## 3. Finish
 - When `00_todo/` and `10_in_progress/` are empty, run a completeness pass: re-check every task
   you moved to `99_done/` against `git log` —
-  gate green *and* a commit exists. Reopen anything that doesn't hold up with
+  the applicable checks passed and a commit exists. Reopen anything that doesn't hold up with
   `coop tasks claim <id>` when available, or move it back to `10_in_progress/`, and go again.
-- Report: tasks shipped, anything parked in the backlog or `50_blocked/`, gate status.
+- Report shipped tasks, anything parked in the backlog or `50_blocked/`, and validation results.

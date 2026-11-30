@@ -15,9 +15,9 @@ If there's no plan yet and the change is non-trivial, run `/spec` first.
 2. **Build it** in the surrounding style. If you're unsure a function, option, or
    flag exists — yours or a dependency's — `/verify-api` before you write it; don't
    guess. Obey `AGENTS.md` and match `.agent/kb/rules/`.
-3. **Prove the step before moving on** — run the owning tests for what you touched
-   (`AGENTS.md` → "The gate", step 1). The full `make dev-check` runs once, on the
-   finished change, before the commit — not after every step.
+3. **Prove the step before moving on.** Run the checks that cover what you touched
+   (`AGENTS.md` → "The gate"). Broaden local checks when there is a concrete gap in
+   the focused evidence. CI runs the full suite.
 4. **Red test → stop.** Don't pile the next step on a broken one. Fix it, or report
    the blocker with the error and your read on it. Never edit a test to make a real
    failure pass.

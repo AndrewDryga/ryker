@@ -36,42 +36,29 @@ hold the rules.
 
 ## The gate
 
-Use the narrowest validation that proves the current edit while iterating:
+Match local validation to the change. CI runs the full deterministic suite in parallel on pull
+requests and every push to `main`.
 
-1. Run the owning test after each code change, for example
-   `scripts/elixir-test.sh test/ryker/work/executor_test.exs:120`. It runs against the
-   shared test database and finishes in about a second. A run that names a file committing
-   for real (`Ryker.ConcurrencyCase`, an unboxed run), or names no file, gets a database of
-   its own instead, so a killed run cannot leave work there for every later claim test.
-   `scripts/elixir-test.sh --stale` runs only the test files that reference what changed
-   since its previous `--stale` run.
-   `make quick` checks everything changed since HEAD in about ten seconds: format and Credo
-   on the changed files, compile warnings, the compile-time cycle check, ShellCheck and the
-   self-test of each changed script, the three source audits and each changed file's owning
-   test. The pre-commit hook runs it on what the commit takes; `git commit --no-verify`
-   skips it.
-2. Run `scripts/gate.sh` once before committing. It runs `make dev-check`, the
-   deterministic repository gate, on a snapshot of the checkout (HEAD plus every change,
-   new files included) in a worktree and build directory of its own, one gate per host:
-   formatting, warnings-as-errors, no compile-time dependency cycle, Credo, Sobelow,
-   control-plane JavaScript and ShellCheck first, then ExUnit except slow capacity tests in
-   parallel partitions with a fresh database each. A file that fails is run again alone,
-   and passing then means the host's load failed it. It takes a few minutes and never
-   calls a model. Do not copy the tree into a worktree by hand or stash to gate it.
-3. Commit, then run `scripts/deploy.sh` (see "Finish by deploying").
-4. `make check` is the full gate: dev-check plus the deterministic host replay in an
-   isolated database, the watchdog, deploy, live-acceptance and runtime-release script
-   self-tests, the thirty-day retention simulation, slow capacity tests, the eval-trend
-   self-test, and the advisory and retirement audits of the locked Hex packages. CI runs its
-   parts as parallel jobs on pull requests and on every push to `main`.
-   Run it locally before a tagged release or when a change touches retention custody or the
-   release scripts, not before every deploy.
-5. Run live Slack, Coop, or Emisar acceptance only when the changed integration boundary
-   requires it. Do not substitute live smoke tests for focused offline tests.
+- For documentation and agent guidance, review the diff and check affected links and references.
+- For UI changes, check the affected page in a browser and run the owning tests for changed
+  rendering or behavior. For code changes, run the owning regression test and any callers whose
+  behavior could change. For example, `scripts/elixir-test.sh test/ryker/work/executor_test.exs:120`
+  runs one test, and `scripts/elixir-test.sh --stale` finds tests that reference changed files.
+  A test file that commits for real gets a database of its own.
+- Use `make quick` for changed-file checks and owning tests. The pre-commit hook runs it on
+  staged changes. For a documentation-only commit, the diff and reference checks are sufficient
+  and `git commit --no-verify` can skip the runtime hook.
+- Run `scripts/gate.sh` locally when a change can reach several parts of Ryker and focused checks
+  leave a concrete gap in what needs to be verified before deployment. It runs `make dev-check`
+  on an isolated snapshot of the checkout. Run `make check` locally when you need its release,
+  retention, or capacity checks before CI can supply that evidence. If a broad run hits host
+  contention, rerun the affected files in isolation and use CI for the rest of the suite.
+- Run live Slack, Coop, or Emisar acceptance when the changed integration boundary requires it.
+  Use focused offline tests to verify the underlying behavior.
 
-Do not repeatedly run credentialed model evals during ordinary edit-test cycles. Agents
-working in parallel run their owning tests; one `scripts/gate.sh` on the merged tree before
-the commit is the gate, not one per agent.
+Commit runtime changes and run `scripts/deploy.sh` (see "Finish by deploying"). Documentation
+and agent guidance changes finish with the checked commit. Avoid repeated credentialed model
+evals during ordinary edit-test cycles.
 
 Others commit in this checkout too. An agent that needs a tree of its own makes one with
 `scripts/agent-worktree.sh NAME` (from local main, with its own build) and moves main to its
@@ -138,7 +125,7 @@ its people and its hosts never go into a tracked file or a commit message.
 
 For a prompt wording change, `make eval-world-smoke` is the focused model gate. Run the full
 `make eval-world` matrix for contract, schema, operation-list, and release changes. A live fix
-waits for `dev-check` and nothing else.
+uses the local checks that cover the behavior it changes.
 
 The split is diagnostic. When a correction fires repeatedly on one episode, ask which side it
 belongs to before writing anything: a correction the model *cannot* satisfy is a host bug, and
@@ -148,7 +135,7 @@ list of verdicts.
 
 ## Finish by deploying
 
-Work is not done when the gate is green. It is done when the code is running.
+A runtime change is complete when the committed code is running.
 
 The only deployment is the Docker Compose project `ryker` in this checkout; `.ryker/compose.env`
 holds its pins (`RYKER_VERSION`, `RYKER_IMAGE`) and its roots, and `scripts/compose.sh` is its

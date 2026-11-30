@@ -69,7 +69,12 @@ what the commit takes; `git commit --no-verify` skips it.
 
 ## Deterministic repository gates
 
-Before committing, run:
+Use focused checks for local commits and deploys. For documentation and guidance, check the diff
+and affected references. For UI work, check the affected page and run the tests that own any
+changed rendering or behavior. CI runs the full suite on pull requests and pushes to `main`.
+
+Use the local repository gate when the change reaches multiple areas and focused checks leave a
+specific gap in the evidence needed before deployment:
 
 ```bash
 scripts/gate.sh
@@ -92,8 +97,7 @@ Sobelow's security checks, migrations, and the ExUnit suite except slow capacity
 control-plane JavaScript tests and ShellCheck. Sobelow fails on any finding; a reviewed false
 positive carries `# sobelow_skip ["Check"]` with its reason above the function (`.sobelow-conf`). Nothing in it calls a model. Plugs initialize at runtime in development and
 tests, as in Emisar, so the endpoint and router do not compile their plugs in; production keeps
-compile-time initialization. It is the gate for every commit and every deploy; `make check` also runs the slow capacity
-tests.
+compile-time initialization. `make check` also runs the slow capacity tests.
 
 Most of the suite's time is `async: false` modules, which one VM runs one at a time. So the gate
 runs every async file together in one VM and deals the serial files across more VMs beside it,
@@ -127,14 +131,13 @@ host tests use them to check that a run freezes its history, rejects invented or
 citations, and labels observed naming habits. These structural tests do not measure whether a
 model correctly infers a naming convention.
 
-For customer-facing Slack, incident, memory, or response-contract changes, run:
+Use the affected end-to-end journeys when a change touches Slack, incidents, memory, or response
+contracts. Run `make product-e2e` for the journey suite, or run it together with `dev-check` when
+broader local coverage is warranted:
 
 ```bash
 make customer-check
 ```
-
-This adds the Elixir end-to-end customer journeys. Run only those journeys with
-`make product-e2e` while iterating on a workflow.
 
 The full deterministic gate is:
 
@@ -145,9 +148,8 @@ make check
 It adds the isolated host replay, the watchdog, deploy, live-acceptance and runtime-release script
 self-tests, the accelerated thirty-day retention simulation, the evaluation-trend script's
 self-test, and two audits of the locked Hex packages that read the network: known advisories
-(`mix deps.audit`) and packages their maintainers retired (`mix hex.audit`). Run it locally before a
-tagged release or when a change touches retention custody or the release scripts, not before every
-deploy.
+(`mix deps.audit`) and packages their maintainers retired (`mix hex.audit`). Run it locally when
+you need its release, retention, or capacity checks before CI can supply that evidence.
 
 CI runs the same parts as parallel jobs on pull requests and every push to `main`
 (`.github/workflows/ci.yml`): the static checks with the script self-tests and package audits, the

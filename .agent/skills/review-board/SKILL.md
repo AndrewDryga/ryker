@@ -26,8 +26,10 @@ Resolve the argument into a concrete diff + file list, then read it yourself fir
 
 **Announce the resolved scope** (input mode + exact file list) and note what it touches — logic, user-facing surface, docs, config — which drives the hats.
 
-## 2. Run the gate first
-Run the repo's gate (`AGENTS.md` → "The gate"). A **red gate is an automatic BLOCKER** — reviewing code that doesn't build or pass is moot. If you can't run it (a historical commit/PR you can't build locally), record `gate: unverified` rather than guessing.
+## 2. Check validation
+Use the local checks that cover the diff (`AGENTS.md` → "The gate") and reuse results
+for the exact revision under review. A failing applicable check is a **BLOCKER**.
+If validation is unavailable, record `gate: unverified`.
 
 ## 3. Convene the hats the change earns
 **Standing — always, for any code change:**
