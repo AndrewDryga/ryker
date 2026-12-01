@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0
+
+- Ryker can join Slack group DM conversations proactively and keeps recent
+  messages and replies in context when someone follows up.
+- GitHub review labels and assignments start reviews in the bound repository
+  when several repositories share a work environment.
+- The console shows GitHub usernames from webhook events in people, usage and
+  request views, including retained events that recorded a login.
+- The channel overview links to channel usage, which includes estimated cost
+  from saved rates where provider billing is unavailable.
+
 ## 0.7.3
 
 - Slack file expiry no longer sends a reply to an old mention. When someone
