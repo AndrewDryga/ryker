@@ -348,6 +348,8 @@ defmodule Ryker.Fixtures.ControlPlaneOptions do
                  executions: 0,
                  measured: 0,
                  costed: 0,
+                 estimated: 0,
+                 estimated_cost_usd: nil,
                  input_tokens: 0,
                  cached_input_tokens: 0,
                  output_tokens: 0,
