@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2
+
+- Ryker reads the recent Slack thread before answering a short follow-up. A ping
+  can now get a reply about the conversation already in progress.
+
 ## 0.8.1
 
 - When a repository writer pushes fixes after Ryker requests changes, Ryker reviews
