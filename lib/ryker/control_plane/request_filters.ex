@@ -15,7 +15,7 @@ defmodule Ryker.ControlPlane.RequestFilters do
   use Phoenix.Component
   import Ryker.ControlPlane.Components
   alias Phoenix.LiveView.JS
-  alias Ryker.ControlPlane.{Activity, UsagePage, UsageProjection}
+  alias Ryker.ControlPlane.{Activity, GitHubNames, UsagePage, UsageProjection}
   alias Ryker.Episodes
   alias Ryker.Slack
   alias Ryker.UTCDateTime
@@ -442,6 +442,13 @@ defmodule Ryker.ControlPlane.RequestFilters do
   defp user_label(value, %{"usage_source" => "slack", "usage_workspace" => workspace}, _values),
     do: Slack.name(workspace, value)
 
+  defp user_label("github-user:" <> _id = value, _params, rows) do
+    case Enum.find(rows, &(&1[:source] == "github" and &1[:actor] == value)) do
+      nil -> GitHubNames.label(value, nil)
+      row -> user_name(row)
+    end
+  end
+
   # A person the loaded choices no longer list is still a person, never their
   # bare Slack ID (Andrew, 2026-09-26); Ryker serves one workspace.
   defp user_label(value, _params, values) do
@@ -496,6 +503,10 @@ defmodule Ryker.ControlPlane.RequestFilters do
   defp options(values, _rows), do: Enum.map(values, &{&1, choice_label(&1), nil})
 
   defp user_name(%{source: "slack"} = row), do: Slack.name(row.workspace, row.actor)
+
+  defp user_name(%{source: "github", actor: actor} = row),
+    do: GitHubNames.label(actor, row[:github_actor_login])
+
   defp user_name(row), do: row.actor
 
   # Typed words find a value by its name or where it is, in any case.

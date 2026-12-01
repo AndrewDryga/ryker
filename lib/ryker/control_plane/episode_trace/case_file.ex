@@ -4,7 +4,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
   that came in with their retained bodies and provenance, the replies that
   went out, and the heading the whole page carries.
   """
-  alias Ryker.ControlPlane.{ConsolePeople, EpisodeTrace, Paths, ProviderMessage}
+  alias Ryker.ControlPlane.{ConsolePeople, EpisodeTrace, GitHubNames, Paths, ProviderMessage}
   alias Ryker.ControlPlane.EpisodeTrace.Attachments
   alias Ryker.ControlPlane.{SlackMarkdown, SourceText}
   alias Ryker.Delivery
@@ -366,6 +366,9 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
   end
 
   defp slack_sender_name(_envelope), do: nil
+
+  defp actor_label(%{source_kind: "github", actor_ref: "github-user:" <> _id = ref} = input),
+    do: GitHubNames.label(ref, input.github_actor_login)
 
   defp actor_label(%{actor_kind: :user, source_kind: "slack"}), do: "Slack user"
 

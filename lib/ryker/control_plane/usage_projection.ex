@@ -1,7 +1,7 @@
 defmodule Ryker.ControlPlane.UsageProjection do
   @moduledoc "Comparable usage breakdowns from the same deduplicated execution ledger."
   alias Ryker.Accounting
-  alias Ryker.ControlPlane.{Activity, RepositoryNames, Usage}
+  alias Ryker.ControlPlane.{Activity, GitHubNames, RepositoryNames, Usage}
   alias Ryker.Repo
   alias Ryker.Work
 
@@ -108,7 +108,8 @@ defmodule Ryker.ControlPlane.UsageProjection do
       channels: query |> Usage.Query.in_slack() |> groups([:transport, :conversation_ref]),
       repositories: query |> groups([:repository_ref]) |> named_repositories(),
       kinds: groups(query, [:work_kind]),
-      users: query |> Usage.Query.people() |> groups([:source, :workspace, :actor]),
+      users:
+        query |> Usage.Query.people() |> groups([:source, :workspace, :actor]) |> named_users(),
       days: days(query),
       prices: prices
     }
@@ -122,12 +123,40 @@ defmodule Ryker.ControlPlane.UsageProjection do
     Enum.map(rows, &Map.put(&1, :repository_name, RepositoryNames.name(names, &1.repository_ref)))
   end
 
-  def filter_options do
-    nil
-    |> Accounting.Execution.Query.ledger("all")
-    |> Usage.Query.dimensions()
-    |> Usage.Query.filter_options(500)
-    |> Repo.all()
+  def filter_options(params) do
+    rows =
+      nil
+      |> Accounting.Execution.Query.ledger("all")
+      |> Usage.Query.dimensions()
+      |> Usage.Query.filter_options(500)
+      |> Repo.all()
+
+    rows
+    |> include_selected_github_user(params)
+    |> named_users()
+  end
+
+  # An older selection linked from Usage can be outside the bounded Activity menu.
+  defp include_selected_github_user(rows, %{"usage_actor" => "github-user:" <> _id = actor})
+       when byte_size(actor) <= 512 do
+    if Enum.any?(
+         rows,
+         &(&1.source == "github" and &1.actor == actor and &1.actor_kind == "user")
+       ),
+       do: rows,
+       else: rows ++ [%{source: "github", actor: actor, actor_kind: "user"}]
+  end
+
+  defp include_selected_github_user(rows, _params), do: rows
+
+  defp named_users(rows) do
+    github_rows = Enum.filter(rows, &(&1.source == "github"))
+    logins = GitHubNames.read(Enum.map(github_rows, & &1.actor))
+
+    Enum.map(rows, fn
+      %{source: "github", actor: actor} = row -> Map.put(row, :github_actor_login, logins[actor])
+      row -> row
+    end)
   end
 
   defp groups(query, fields) do

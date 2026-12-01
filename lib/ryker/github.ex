@@ -13,6 +13,7 @@ defmodule Ryker.GitHub do
 
   @github "https://github.com"
   @maximum_id 9_223_372_036_854_775_807
+  @sender_login ~r/\A[A-Za-z0-9][A-Za-z0-9_-]{0,38}(?:\[bot\])?\z/
   @login ~r/\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\z/
   @repository_name ~r/\A[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\z/
   @github_api "https://api.github.com/"
@@ -75,6 +76,16 @@ defmodule Ryker.GitHub do
   """
   @spec login?(term()) :: boolean()
   def login?(value), do: is_binary(value) and Regex.match?(@login, value)
+
+  @doc "The login GitHub recorded for this exact sender, including GitHub App bots."
+  @spec sender_login(term(), String.t() | nil) :: String.t() | nil
+  def sender_login(%{"payload" => %{"sender" => %{"id" => id, "login" => login}}}, ref)
+      when is_integer(id) and id > 0 and is_binary(login) do
+    if ref == "github-user:#{id}" and Regex.match?(@sender_login, login),
+      do: login
+  end
+
+  def sender_login(_content, _ref), do: nil
 
   @doc """
   Whether `secret` is a sealed webhook secret Ryker checks GitHub's deliveries

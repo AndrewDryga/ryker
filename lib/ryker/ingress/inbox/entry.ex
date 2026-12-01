@@ -28,6 +28,7 @@ defmodule Ryker.Ingress.Inbox.Entry do
     field(:slack_bot_user_ref, :string)
     field(:actor_kind, Ecto.Enum, values: [:user, :app, :bot, :system])
     field(:actor_ref, :string)
+    field(:github_actor_login, :string)
     field(:source_capabilities, CanonicalJSON.Type)
     field(:destination_transport, :string)
     field(:destination_conversation_ref, :string)

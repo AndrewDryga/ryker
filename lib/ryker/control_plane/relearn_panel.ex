@@ -16,7 +16,8 @@ defmodule Ryker.ControlPlane.RelearnPanel do
 
   alias Ryker.CanonicalJSON
   alias Ryker.ControlPlane.{ConversationMemory, CSRF, Kit, LearningActivity, Paths, SlackMarkdown}
-  alias Ryker.ControlPlane.SourceText
+  alias Ryker.ControlPlane.{GitHubNames, SourceText}
+  alias Ryker.GitHub
   alias Ryker.InspectionRedactor
   alias Ryker.Slack
 
@@ -269,7 +270,9 @@ defmodule Ryker.ControlPlane.RelearnPanel do
         person:
           if(Slack.person_ref?(entry.actor_ref), do: Slack.person(workspace, entry.actor_ref)),
         actor:
-          InspectionRedactor.artifact(actor(workspace, entry.actor_ref), secrets: secrets).text,
+          InspectionRedactor.artifact(actor(workspace, entry.actor_ref, entry.content),
+            secrets: secrets
+          ).text,
         mode: mode(Map.get(entry, :execution_mode)),
         suggested: entry.suggested?,
         html: SlackMarkdown.html(text, workspace),
@@ -279,12 +282,15 @@ defmodule Ryker.ControlPlane.RelearnPanel do
     end)
   end
 
-  defp actor(workspace, ref) when is_binary(workspace) and is_binary(ref) do
+  defp actor(_workspace, "github-user:" <> _id = ref, content),
+    do: GitHubNames.label(ref, GitHub.sender_login(content, ref))
+
+  defp actor(workspace, ref, _content) when is_binary(workspace) and is_binary(ref) do
     ref = ref |> String.replace_prefix("slack:user:", "") |> String.replace_prefix("bot:", "")
     Slack.name(workspace, ref)
   end
 
-  defp actor(_workspace, ref), do: ref
+  defp actor(_workspace, ref, _content), do: ref
 
   defp mode(mode) when mode in [:shadow, "shadow"], do: "Shadow mode"
   defp mode(mode) when mode in [:live, "live"], do: "Live mode"

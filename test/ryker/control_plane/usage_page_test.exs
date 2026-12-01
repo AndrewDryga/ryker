@@ -2,7 +2,7 @@ defmodule Ryker.ControlPlane.UsagePageTest do
   use Ryker.DataCase, async: false
   alias Ryker.Accounting.Execution
   alias Ryker.ControlPlane.{Activity, Assets, ConsolePeople, ShortTime, UsagePage}
-  alias Ryker.ControlPlane.UsageProjection
+  alias Ryker.ControlPlane.{RequestFilters, UsageProjection}
   alias Ryker.Episodes
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Ingress.Inbox
@@ -11,6 +11,7 @@ defmodule Ryker.ControlPlane.UsagePageTest do
   alias Ryker.Settings
   alias Ryker.Slack.Input
   alias Ryker.Work.{Session, Turn}
+  require Phoenix.LiveViewTest
 
   @actor "control-plane:local"
 
@@ -467,6 +468,62 @@ defmodule Ryker.ControlPlane.UsagePageTest do
 
     assert document |> LazyHTML.query("#usage-users tbody tr") |> LazyHTML.text() =~ "andrew"
     refute document |> LazyHTML.query("#usage-users") |> LazyHTML.text() =~ "reasoning"
+  end
+
+  # The VA1 ledger and its Activity drilldown exposed two numeric GitHub account
+  # references even though GitHub had named the people in the triggering events.
+  test "GitHub usage and Activity show the last observed login while filtering by account ID" do
+    actor = "github-user:42"
+    opening = github_entry!(actor, %{"id" => 42, "login" => "previous-login"})
+    renamed = github_entry!(actor, %{"id" => 42, "login" => "current-login"})
+    github_entry!(actor, %{"id" => 58, "login" => "different-account"})
+    unknown = github_entry!("github-user:59", %{"id" => 59})
+
+    for entry <- [opening, unknown] do
+      execution!("admission",
+        source_id: entry.id,
+        transport: "github",
+        conversation_ref: entry.destination_conversation_ref
+      )
+    end
+
+    # Retention keeps attribution and removes the body the username came with.
+    [opening.id, renamed.id]
+    |> Ryker.Ingress.Inbox.Entry.Query.by_ids()
+    |> Repo.update_all(
+      set: [content: %{"retention" => "pruned"}, operational_pruned_at: DateTime.utc_now()]
+    )
+
+    section =
+      %{"window" => "all"}
+      |> UsageProjection.page()
+      |> UsagePage.render()
+      |> IO.iodata_to_binary()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#usage-users")
+
+    names = LazyHTML.query(section, ".usage-identity a")
+    assert Enum.map(names, &LazyHTML.text/1) == ["@current-login", "GitHub user"]
+
+    [href, _unknown] = LazyHTML.attribute(names, "href")
+    params = URI.decode_query(URI.parse(href).query)
+    assert params["usage_actor"] == actor
+    assert Activity.list(params).total == 1
+
+    filters =
+      Phoenix.LiveViewTest.render_component(&RequestFilters.render/1, %{
+        params: params,
+        path: "/activity",
+        menu: "usage_actor",
+        values: UsageProjection.filter_options(params)
+      })
+      |> LazyHTML.from_fragment()
+
+    assert filters |> LazyHTML.query(".filter-chip-value") |> LazyHTML.text() =~ "@current-login"
+
+    assert filters
+           |> LazyHTML.query(~s(button[phx-value-choice="github-user:42"]))
+           |> LazyHTML.text() =~ "@current-login"
   end
 
   test "each user says quietly where they come from" do
@@ -1066,6 +1123,33 @@ defmodule Ryker.ControlPlane.UsagePageTest do
           "react" => %{"emoji_names" => nil}
         },
         source_item_ref: "control-plane-item:" <> id
+      })
+
+    {:ok, %{entry: entry}} = Inbox.record(input)
+    entry
+  end
+
+  defp github_entry!(actor, sender) do
+    id = Ecto.UUID.generate()
+
+    {:ok, input} =
+      ChatInput.new(%{
+        actor: %{kind: :user, ref: actor},
+        content: %{"payload" => %{"sender" => sender, "comment" => %{"body" => "Check this"}}},
+        destination: %{
+          transport: "github",
+          conversation_ref: "github:demo:repository:99",
+          thread_ref: "github:demo:pull:42"
+        },
+        event_kind: :message,
+        event_ref: id,
+        native_input_id: id,
+        occurred_at: DateTime.utc_now(),
+        occurred_at_source: :source,
+        revision: 1,
+        source: %{kind: "github", ref: "demo"},
+        source_capabilities: %{},
+        source_item_ref: id
       })
 
     {:ok, %{entry: entry}} = Inbox.record(input)

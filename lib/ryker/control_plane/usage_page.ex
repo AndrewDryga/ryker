@@ -7,7 +7,8 @@ defmodule Ryker.ControlPlane.UsagePage do
   alias Phoenix.HTML.Safe
   alias Ryker.{Accounting, Settings}
   alias Ryker.ControlPlane.ChartAxis
-  alias Ryker.ControlPlane.{Components, ConsolePeople, Kit, Paths, SettingsRows, ShortTime, Units}
+  alias Ryker.ControlPlane.{Components, ConsolePeople, GitHubNames, Kit, Paths}
+  alias Ryker.ControlPlane.{SettingsRows, ShortTime, Units}
   alias Ryker.ControlPlane.UsageChart
   alias Ryker.Episodes
   alias Ryker.Slack
@@ -454,6 +455,9 @@ defmodule Ryker.ControlPlane.UsagePage do
   # Someone in Chat, by the name their sign-in gave them.
   defp user(%{source: "control_plane", actor: actor}),
     do: (ConsolePeople.person(actor) || %{name: actor}).name
+
+  defp user(%{source: "github", actor: actor} = row),
+    do: GitHubNames.label(actor, row[:github_actor_login])
 
   defp user(row), do: row.actor
 

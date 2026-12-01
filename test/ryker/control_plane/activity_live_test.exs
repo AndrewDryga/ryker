@@ -51,7 +51,7 @@ defmodule Ryker.ControlPlane.ActivityLiveTest do
             }
           end,
           schedules: fn _params -> [] end,
-          usage_filter_options: fn ->
+          usage_filter_options: fn _params ->
             send(owner, :read_filter_choices)
             [%{conversation_ref: "slack:T123:C456", conversation_label: "#deploys"}]
           end

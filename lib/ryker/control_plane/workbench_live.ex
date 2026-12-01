@@ -1703,7 +1703,8 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
         assigns.filter_values
 
       assigns.filter_menu || Enum.any?(RequestFilters.keys(), &is_binary(assigns.params[&1])) ->
-        Activity.conversation_filter_options() ++ options.projection.usage_filter_options.()
+        Activity.conversation_filter_options() ++
+          options.projection.usage_filter_options.(assigns.params)
 
       true ->
         nil

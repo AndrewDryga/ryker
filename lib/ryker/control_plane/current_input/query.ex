@@ -138,6 +138,7 @@ defmodule Ryker.ControlPlane.CurrentInput.Query do
         destination_thread_ref: current.destination_thread_ref,
         actor_kind: current.actor_kind,
         actor_ref: current.actor_ref,
+        github_actor_login: current.github_actor_login,
         source_kind: current.source_kind,
         source_ref: current.source_ref,
         repository_ref: current.repository_ref

@@ -43,6 +43,17 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
     )
   end
 
+  @doc "Each account's last observed GitHub login, independent of the request being viewed."
+  def github_actor_logins(refs) do
+    from(e in all(),
+      where: e.source_kind == "github" and e.actor_ref in ^refs,
+      where: not is_nil(e.github_actor_login),
+      distinct: e.actor_ref,
+      order_by: [desc: e.occurred_at, desc: e.id],
+      select: {e.actor_ref, e.github_actor_login}
+    )
+  end
+
   @doc "The episode handling this GitHub pull request when the source event occurred."
   def github_thread_episode(input) do
     from(e in all(),

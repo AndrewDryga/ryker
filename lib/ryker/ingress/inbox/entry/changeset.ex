@@ -3,6 +3,7 @@ defmodule Ryker.Ingress.Inbox.Entry.Changeset do
   use Ryker, :changeset
   alias Ryker.Admission
   alias Ryker.ErrorDetail
+  alias Ryker.GitHub
   alias Ryker.Ingress.Inbox.Entry
   alias Ryker.Ingress.Input
   alias Ryker.Ingress.WorkProfile
@@ -58,6 +59,7 @@ defmodule Ryker.Ingress.Inbox.Entry.Changeset do
     fields = %{
       actor_kind: input.actor.kind,
       actor_ref: input.actor.ref,
+      github_actor_login: github_actor_login(input),
       content: input.content,
       source_envelope: bounded_envelope(Keyword.get(evidence, :source_envelope)),
       engagement_receipt: bounded_receipt(Keyword.get(evidence, :engagement_receipt)),
@@ -96,6 +98,7 @@ defmodule Ryker.Ingress.Inbox.Entry.Changeset do
         [
           :destination_thread_ref,
           :engagement_receipt,
+          :github_actor_login,
           :repository_ref,
           :source_envelope,
           :source_item_ref,
@@ -115,6 +118,11 @@ defmodule Ryker.Ingress.Inbox.Entry.Changeset do
     |> check_constraint(:work_policy, name: :ingress_inbox_work_profile_valid)
     |> check_constraint(:status, name: :ingress_inbox_decision_matches_status)
   end
+
+  defp github_actor_login(%Input{source: %{kind: "github"}} = input),
+    do: GitHub.sender_login(input.content, input.actor.ref)
+
+  defp github_actor_login(_input), do: nil
 
   # An oversized envelope is recorded as an explicit omission with its size, so
   # the reader can tell "the adapter never supplied one" from "it was too big".

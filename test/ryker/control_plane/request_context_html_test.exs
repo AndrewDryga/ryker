@@ -676,6 +676,28 @@ defmodule Ryker.ControlPlane.RequestContextHTMLTest do
     end
   end
 
+  # A saved GitHub request already carries the sender as it was known at the time.
+  test "a GitHub request shows the sender in its frozen payload" do
+    message =
+      %{
+        "input" => %{
+          "source" => %{"kind" => "github", "ref" => "demo"},
+          "actor" => %{"kind" => "user", "ref" => "github-user:42"},
+          "content" => %{
+            "payload" => %{"sender" => %{"id" => 42, "login" => "previous-login"}}
+          },
+          "text" => "Check this"
+        }
+      }
+      |> InspectionRedactor.artifact()
+      |> RequestContextHTML.assembly("$.context", "context")
+      |> IO.iodata_to_binary()
+      |> LazyHTML.from_fragment()
+
+    assert message |> LazyHTML.query(".ui-message-header strong") |> LazyHTML.text() ==
+             "@previous-login"
+  end
+
   # "Who can manage Ryker" read "Slack user U0BHTNFCW6S" on 2026-09-26, and so
   # did every sender, note and routing candidate kept with a Slack ID in a
   # request's context. A Slack person reads as their name linked to their

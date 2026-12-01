@@ -251,6 +251,7 @@ defmodule Ryker.ControlPlane.ProjectionTest do
                  "delivery_ref" => "delivery-github-trace",
                  "event_name" => "issue_comment",
                  "payload" => %{
+                   "sender" => %{"id" => 7, "login" => "example-user"},
                    "comment" => %{"body" => "github-secret-body", "id" => 9_001},
                    "issue" => %{"number" => 42, "pull_request" => %{"url" => "withheld"}},
                    "repository" => %{"full_name" => "acme/ryker"}
@@ -345,7 +346,9 @@ defmodule Ryker.ControlPlane.ProjectionTest do
     # The source link must omit the body; the readable conversation intentionally
     # includes it, just as it does for Slack and Lab messages.
     refute inspect(detail.trace.source, limit: :infinity) =~ "github-secret-body"
-    assert [%{text: "github-secret-body"}] = detail.trace.case_file.messages
+
+    assert [%{actor: "@example-user", text: "github-secret-body"}] =
+             detail.trace.case_file.messages
 
     for {source_item_ref, payload, expected} <- [
           {
@@ -785,11 +788,12 @@ defmodule Ryker.ControlPlane.ProjectionTest do
     # A bot with the same account name cannot sneak back into the drilldown.
     assert Activity.list(params).total == 2
 
-    options = UsageProjection.filter_options()
+    options = UsageProjection.filter_options(%{})
 
     assert Enum.all?(
              options,
-             &(Map.keys(&1) -- ~w(source workspace actor actor_kind transport conversation_ref)a ==
+             &(Map.keys(&1) --
+                 ~w(source workspace actor actor_kind transport conversation_ref github_actor_login)a ==
                  [])
            )
 

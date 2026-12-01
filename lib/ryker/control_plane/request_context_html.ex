@@ -5,6 +5,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
   alias Ryker.ControlPlane.Components
   alias Ryker.ControlPlane.ConsolePeople
   alias Ryker.ControlPlane.ConversationMemory
+  alias Ryker.ControlPlane.GitHubNames
   alias Ryker.ControlPlane.KnowledgeDocument
   alias Ryker.ControlPlane.MemoryFormat
   alias Ryker.ControlPlane.PromptDocument
@@ -14,6 +15,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
   alias Ryker.ControlPlane.SourceText
   alias Ryker.ControlPlane.ToolCard
   alias Ryker.ControlPlane.Units
+  alias Ryker.GitHub
   alias Ryker.Slack
   alias Ryker.Wording
 
@@ -3732,14 +3734,17 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
   defp actor_reference(_input, _actor, name) when is_binary(name) and name != "", do: name
 
   defp actor_reference(input, actor, _name) do
-    ref = input["actor_ref"] || actor["ref"]
+    ref = actor_ref(input, actor)
 
-    case {slack_workspace(input), ref} do
-      {workspace, ref} when is_binary(workspace) and is_binary(ref) ->
+    case {GitHubNames.account_ref(ref), slack_workspace(input)} do
+      {account, _workspace} when is_binary(account) ->
+        GitHubNames.label(ref, GitHub.sender_login(input["content"], account))
+
+      {nil, workspace} when is_binary(workspace) and is_binary(ref) ->
         user = String.replace_prefix(ref, "slack:user:", "")
         Slack.Names.name(workspace, user)
 
-      _ ->
+      _other ->
         actor_name(ref, actor)
     end
   end
@@ -3773,7 +3778,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
   defp actor_name("slack:user:" <> _, _actor), do: "Slack user"
   defp actor_name("slack:bot:" <> ref, _actor), do: Slack.Names.name(Slack.Names.workspace(), ref)
   defp actor_name("slack:app:" <> ref, _actor), do: Slack.Names.name(Slack.Names.workspace(), ref)
-  defp actor_name("github:user:" <> _, _actor), do: "GitHub user"
+  defp actor_name("github:user:" <> _id, _actor), do: "GitHub user"
   defp actor_name("ryker", _actor), do: "Ryker"
   defp actor_name("control_plane:user:" <> ref, actor), do: actor_name(ref, actor)
   defp actor_name("local-operator", _actor), do: "You"
