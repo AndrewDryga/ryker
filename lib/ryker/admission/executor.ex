@@ -134,16 +134,22 @@ defmodule Ryker.Admission.Executor do
          input_entry: %Ingress.Inbox.Entry{
            source_kind: "github",
            engagement_receipt: %{"reason" => "review_request"},
-           content: %{"event_name" => "pull_request"}
-         }
+           content: %{"event_name" => "pull_request"},
+           repository_ref: repository_ref
+         },
+         repository_choices: choices
        }) do
-    decision(
-      :start_episode,
-      nil,
-      :unrelated,
-      :standard,
-      "A GitHub user requested a pull request review."
-    )
+    review =
+      decision(
+        :start_episode,
+        nil,
+        :unrelated,
+        :standard,
+        "A GitHub user requested a pull request review."
+      )
+
+    # GitHub freezes the binding's Work placement before admission runs.
+    %{review | repository: if(choices != [], do: repository_ref)}
   end
 
   defp review_request_decision(_context), do: nil

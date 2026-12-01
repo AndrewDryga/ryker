@@ -833,6 +833,76 @@ defmodule Ryker.GitHub.RouterTest do
     assert Repo.aggregate(Inbox.Entry, :count) == 1
   end
 
+  # One review label consumed eight admission attempts without starting Work
+  # when the repository belonged to a shared environment (2026-12-01).
+  @tag isolation: "REPEATABLE READ"
+  test "a labeled review starts Work in the bound repository in a shared environment" do
+    review_policy = %{
+      authority_digest: String.duplicate("e", 64),
+      policy: "review-preset",
+      policy_digest: String.duplicate("c", 64)
+    }
+
+    review_classes = %{
+      conversational: review_policy,
+      standard: review_policy,
+      deep: review_policy
+    }
+
+    other_classes =
+      Map.new(review_classes, fn {class, policy} ->
+        {class, %{policy | policy: "companion-#{class}"}}
+      end)
+
+    binding =
+      binding!(%{
+        review_work_profile: %{
+          environment_ref: "platform",
+          parallel_goal_limit: 2,
+          policies: %{"octo/example" => review_classes, "octo/companion" => other_classes},
+          repositories: ["octo/example", "octo/companion"]
+        }
+      })
+
+    response =
+      request(Jason.encode!(review_label_payload()),
+        delivery_ref: "shared-environment-review",
+        event_name: "pull_request",
+        bindings: %{"github-main" => binding}
+      )
+
+    assert response.status == 202
+    input_ref = Jason.decode!(response.resp_body)["input_ref"]
+    assert {:ok, entry} = Inbox.fetch(input_ref)
+    now = DateTime.add(entry.inserted_at, 10, :second)
+    assert {:ok, claim} = Inbox.claim_next("review-router", now, 300)
+    api = Ryker.TestSupport.FakeCoopAPI
+    {:ok, fake} = api.start_link([])
+
+    assert {:ok, execution} =
+             Ryker.Admission.Executor.run(input_ref,
+               max_polls: 1,
+               poll_interval_ms: 0,
+               api: api,
+               client: fake,
+               lease_ref: claim.lease_ref,
+               now: fn -> now end,
+               renew_lease: fn -> :ok end,
+               policy: "admission-read-only",
+               policy_digest: String.duplicate("a", 64)
+             )
+
+    assert execution.decision.repository == "octo/example"
+    assert api.state(fake).submit_count == 0
+
+    assert {:ok, work} = Custody.claim_next("review-work", 60, :work)
+    assert work.episode.id == execution.result.episode.id
+    assert work.session.repository_ref == "octo/example"
+    assert work.session.policy == "review-preset"
+    assert work.session.repository_context["primary_repository"] == "octo/example"
+    assert work.session.repository_context["read_only_repositories"] == ["octo/companion"]
+  end
+
   test "a dismissed review leaves a receipt without repeating the reviewer's withdrawn request" do
     %{episode: episode} =
       PublicationFixture.published!("dismissed-review-card",
