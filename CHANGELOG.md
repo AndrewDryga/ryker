@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.8.0
 
 - Ryker can participate proactively in Slack group DMs it belongs to and keeps
