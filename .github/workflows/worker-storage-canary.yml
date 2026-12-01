@@ -1,0 +1,47 @@
+name: Worker storage canary image
+
+on:
+  push:
+    branches: [canary/worker-storage-20261201]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test the worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RYKER_VERSION="canary-${GITHUB_SHA}"
+          export RYKER_IMAGE_REPOSITORY="ghcr.io/${GITHUB_REPOSITORY,,}"
+          worker="$RYKER_IMAGE_REPOSITORY-worker-vm:$RYKER_VERSION"
+          expected=$(sed -n 's/^ARG COOP_VERSION=//p' deploy/compose/coop/Dockerfile)
+          test -n "$expected"
+          python3 -B deploy/worker-vm/test-launch.py
+          docker buildx bake -f deploy/worker-vm/docker-bake.hcl --load worker-vm
+          docker run --rm --network none --entrypoint isoinfo "$worker" -i /opt/worker/tools.iso -R -f > worker-files.txt
+          for path in /coop /connect.sh /egress.sh /engine/dockerd; do
+            grep -Fx "$path" worker-files.txt
+          done
+          version=$(docker run --rm --network none --entrypoint sh "$worker" -ec \
+            'isoinfo -i /opt/worker/tools.iso -R -x /coop > /tmp/coop && chmod +x /tmp/coop && /tmp/coop version')
+          test "$version" = "coop $expected"
+          mkdir built
+          docker image save "$worker" | gzip -1 > built/worker-image.tar.gz
+          (cd built && sha256sum worker-image.tar.gz > SHA256SUMS)
+          printf '%s\n%s\n' "$worker" "$version" > built/version.txt
+          cat built/version.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-storage-canary-image
+          path: built/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
