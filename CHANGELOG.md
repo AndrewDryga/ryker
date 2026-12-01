@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.8.2
 
 - Ryker reads the recent Slack thread before answering a short follow-up. A ping
