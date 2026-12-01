@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.8.1
 
+- When a repository writer pushes fixes after Ryker requests changes, Ryker reviews
+  the new commit. If the fixes pass review, Ryker approves the pull request when
+  permitted or dismisses its own earlier change request on GitHub.
 - Mac installations can pin their Docker VM disk to an external volume and check it at
   engine startup. Linux worker VMs can require their provisioned storage before starting.
   See the [disk monitoring and recovery guide](docs/worker-storage-recovery.md).
