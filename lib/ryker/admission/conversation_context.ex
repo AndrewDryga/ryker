@@ -211,11 +211,8 @@ defmodule Ryker.Admission.ConversationContext do
          actor_kind: :user,
          slack_bot_user_ref: bot,
          content: %{"text" => text}
-       })
-       when is_binary(bot) and is_binary(text) do
-    Regex.run(~r/\A\s*<@([^>|]+)(?:\|[^<>|]+)?>[\s!?.…]*\z/u, text, capture: :all_but_first) ==
-      [bot]
-  end
+       }),
+       do: Slack.bare_mention?(text, bot)
 
   defp bare_ping?(_entry), do: false
 

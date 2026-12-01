@@ -28,7 +28,7 @@ defmodule Ryker.Evals.RoutingReplayCase do
   @compared ~w(action episode_ref relation)
 
   @enforce_keys [:eval_id, :prompt, :schema, :recorded, :candidates, :labels]
-  defstruct @enforce_keys ++ [sentiment_offered: false]
+  defstruct @enforce_keys ++ [sentiment_offered: false, capture_messages?: false]
 
   @type t :: %__MODULE__{
           eval_id: String.t(),
@@ -37,7 +37,8 @@ defmodule Ryker.Evals.RoutingReplayCase do
           recorded: map(),
           candidates: %{String.t() => [String.t()]},
           labels: map(),
-          sentiment_offered: boolean()
+          sentiment_offered: boolean(),
+          capture_messages?: boolean()
         }
 
   @doc "The name its sessions and operations carry (`Ryker.Evals.CoopRunner`)."
@@ -80,6 +81,9 @@ defmodule Ryker.Evals.RoutingReplayCase do
 
   def new(_line), do: {:error, {:invalid_routing_example, nil}}
 
+  @doc "Keeps the proposed wording for an explicitly selected, pseudonymized quality case."
+  def capture_messages(%__MODULE__{} = replay), do: %{replay | capture_messages?: true}
+
   @doc """
   The host's reading of one answer: accepted and scored when routing could act
   on it, or sent back with what to fix.
@@ -92,7 +96,10 @@ defmodule Ryker.Evals.RoutingReplayCase do
          :ok <- offered(replayed, replay.candidates) do
       {:accept,
        %{
-         document: with_sentiment(replayed, decision.sentiment),
+         document:
+           replayed
+           |> with_sentiment(decision.sentiment)
+           |> with_messages(decision.messages, replay.capture_messages?),
          passed: replayed == replay.recorded
        }}
     else
@@ -126,6 +133,9 @@ defmodule Ryker.Evals.RoutingReplayCase do
     do: Map.put(replayed, "sentiment", Atom.to_string(feeling))
 
   defp with_sentiment(replayed, _none), do: replayed
+
+  defp with_messages(replayed, messages, true), do: Map.put(replayed, "messages", messages)
+  defp with_messages(replayed, _messages, false), do: replayed
 
   # A person's message from Slack or Chat that follows one of Ryker's messages
   # in the recorded conversation, as routing reads it today

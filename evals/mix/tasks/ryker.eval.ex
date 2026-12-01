@@ -52,7 +52,7 @@ defmodule Mix.Tasks.Ryker.Eval do
   alias Ryker.CoopFleet.Server, as: FleetServer
   alias Ryker.Evals.{CoopRunner, ImprovementReplay, Job, RoutingReplay, WorldCase, WorldCassette}
   alias Ryker.Evals.{Evidence, PrivateFile, SessionCleanup}
-  alias Ryker.Evals.ReactionConversation
+  alias Ryker.Evals.{QuickReplyReplay, ReactionConversation}
   alias Ryker.Evals.Runtime, as: EvalRuntime
   alias Ryker.Evals.{WeeklyReviewCase, WorldAdmissionCase, WorldCoverage, WorldDatabase}
   alias Ryker.Evals.{WorldJudgeCase, WorldReport, WorldRunner}
@@ -89,6 +89,29 @@ defmodule Mix.Tasks.Ryker.Eval do
 
   def run(["routing-replay" | arguments]) do
     run_routing_replay(arguments)
+  end
+
+  def run(["quick-replies" | arguments]) do
+    with {:ok, flags, []} <- parse_flags(arguments, results: :string),
+         :ok <- absolute_paths(flags[:results], flags[:results], :quick_replies_absolute_results),
+         path = flags[:results],
+         {:ok, subject} <- Job.routing(),
+         {:ok, judge} <- Job.new(:judge, System.get_env("RYKER_EVAL_JUDGE_TARGET")),
+         {:ok, finch} <- start_finch(),
+         {:ok, client} <- eval_client(finch),
+         {:ok, report} <-
+           QuickReplyReplay.run([client: client, job: subject], client: client, job: judge),
+         report = Map.put(report, :routing_targets, subject.document["targets"]),
+         :ok <- write_report(path, report) do
+      if not report.passed, do: Mix.raise("quick reply evaluation failed; report at #{path}")
+      Mix.shell().info("quick reply evaluation passed; report at #{path}")
+    else
+      {:error, :quick_replies_absolute_results} ->
+        Mix.raise("quick-replies requires an absolute --results path")
+
+      reason ->
+        Mix.raise("quick reply evaluation failed: #{inspect(reason)}")
+    end
   end
 
   def run(["reactions" | arguments]) do
