@@ -319,6 +319,21 @@ compares with what routing decided, not with a right answer: it shows what a pro
 and whether each move is better is for a person to read on the request's page. The export holds
 what people said: keep it outside the repository; the report holds only identities and decisions.
 
+### Thread quick-reply quality
+
+The pseudonymized group-DM case under `testdata/admission/quick-replies/` replays the same
+standalone ping with the context the router originally received and with the missing Slack turns
+restored. It also checks a fresh greeting, an unresolved reference, and a message the humans sent
+to each other. It records route changes and per-case elapsed worker time, and a judge scores the
+actual reply text. An unexpected work start or unsolicited verbal reply fails before judging.
+
+Run the fixture on the routing model used by the installation, with a separate judge target and
+the dedicated evaluation worker configured above.
+
+```bash
+MIX_ENV=test scripts/elixir-mix.sh ryker.eval quick-replies --results /absolute/quick-replies.json
+```
+
 ### Self-analysis replay
 
 A change to the self-analysis instructions or contract (`Ryker.Improvement.Prompt`) needs a

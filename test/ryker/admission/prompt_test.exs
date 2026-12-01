@@ -24,6 +24,60 @@ defmodule Ryker.Admission.PromptTest do
     assert instructions =~ "Only choose same_work when that relation is offered"
   end
 
+  # The Dec 1 reply was a generic greeting even though the routing submission
+  # contained the objection, the bot's answer, and a same-thread candidate.
+  test "a bare thread mention identifies the sender's previous turn and Ryker's delivered answer" do
+    fixture =
+      "testdata/admission/quick-replies/thread-follow-ups.json"
+      |> File.read!()
+      |> Jason.decode!()
+
+    previous =
+      Enum.map(fixture["captured"], fn message ->
+        %{
+          "actor_ref" => message["actor"],
+          "occurred_at" => message["at"],
+          "content" => %{"text" => message["text"]},
+          "source_message_ref" => message["at"]
+        }
+      end)
+
+    opening = lean_context!()
+    sender = %{kind: :user, ref: "UALICE"}
+    input = %{opening.input | actor: sender, content: %{"text" => "<@URYKER>!!!"}}
+    addressing = %{"audience" => "mention", "ryker_user_ref" => "URYKER"}
+    last = List.last(previous)
+
+    context = %{
+      opening
+      | input: input,
+        conversation_context: %{"messages" => previous},
+        context_manifest: %{"included" => 6, "requested" => 20, "root" => "deduplicated"},
+        previous_answer: %{
+          "at" => last["occurred_at"],
+          "message_ref" => last["source_message_ref"]
+        },
+        slack_addressing: addressing
+    }
+
+    request = Prompt.build(context)
+    messages = request["context"]["conversation_context"]["messages"]
+
+    assert Enum.map(messages, & &1["text"]) == Enum.map(fixture["captured"], & &1["text"])
+
+    assert Enum.map(messages, & &1["follow_up_reference"]) ==
+             [nil, nil, "sender_previous_turn", nil, nil, "ryker_previous_answer"]
+
+    assert request["instructions"] =~ "specific point in the exchange"
+    assert Prompt.replay(request) == request
+
+    ambient = %{context | slack_addressing: %{addressing | "audience" => "ambient"}}
+    refute get_in(Prompt.build(ambient), ["context", "thread_follow_up"])
+
+    top_level = %{context | context_manifest: %{"root" => "not_applicable"}}
+    refute get_in(Prompt.build(top_level), ["context", "thread_follow_up"])
+  end
+
   test "required custom instructions survive fitting before optional conversation knowledge" do
     text = String.duplicate("\"\\\n🌱", 500)
 

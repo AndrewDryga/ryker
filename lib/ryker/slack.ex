@@ -56,6 +56,15 @@ defmodule Ryker.Slack do
   @spec id?(term()) :: boolean()
   defdelegate id?(value), to: ID, as: :valid?
 
+  @doc "Whether a message consists of a mention of this Slack user and optional punctuation."
+  @spec bare_mention?(term(), term()) :: boolean()
+  def bare_mention?(text, user) when is_binary(text) and is_binary(user) do
+    Regex.run(~r/\A\s*<@([^>|]+)(?:\|[^<>|]+)?>[\s!?.…]*\z/u, text, capture: :all_but_first) ==
+      [user]
+  end
+
+  def bare_mention?(_text, _user), do: false
+
   @doc "The workspace whose names Ryker knows, or nil when Slack is off."
   @spec workspace() :: String.t() | nil
   defdelegate workspace(), to: Names
