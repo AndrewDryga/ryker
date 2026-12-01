@@ -1020,6 +1020,7 @@ defmodule Ryker.Runtime.Assembly do
           port: bootstrap.github_listener.port,
           repository_access: repository_access(prepared),
           review_reply: review_reply(prepared),
+          outstanding_review: outstanding_review(prepared, settings.github.app_slug),
           request_feedback: github_request_feedback(prepared),
           secret: Secret.new(webhook_secret)
         },
@@ -1078,6 +1079,20 @@ defmodule Ryker.Runtime.Assembly do
 
     fn binding, input, outcome ->
       GitHub.RequestFeedback.deliver(binding, input, outcome, Map.fetch!(clients, binding.name))
+    end
+  end
+
+  defp outstanding_review(prepared, login) do
+    clients = Map.new(prepared, fn {name, item} -> {name, item.client} end)
+
+    fn binding, number, head ->
+      GitHub.ReviewFollowup.outstanding(
+        Map.fetch!(clients, binding.name),
+        binding,
+        login,
+        number,
+        head
+      )
     end
   end
 
@@ -1169,7 +1184,7 @@ defmodule Ryker.Runtime.Assembly do
       ci_rerun_client: github_client!(ci_rerun_http),
       ci_cancel_client: github_client!(ci_cancel_http),
       delivery_client: github_client!(delivery_http, binding.ryker_actor_id),
-      review_client: github_client!(review_http),
+      review_client: github_client!(review_http, binding.ryker_actor_id),
       resolution_client: github_client!(resolution_http),
       close_client: github_client!(close_http),
       publication_client: github_client!(publication_http),

@@ -1208,6 +1208,8 @@ defmodule Ryker.GitHub.ClientTest do
         response(200, %{"head" => %{"sha" => current}}),
         response(201, %{
           "html_url" => "https://github.com/octo/example/pull/42#pullrequestreview-77",
+          "state" => "CHANGES_REQUESTED",
+          "commit_id" => current,
           "id" => 77
         }),
         response(200, %{"head" => %{"sha" => current}})
@@ -1228,6 +1230,116 @@ defmodule Ryker.GitHub.ClientTest do
 
     assert Client.submit_review(github, "octo/example", 42, stale, "COMMENT", "Done.", []) ==
              {:error, {:github_action_unavailable, :stale_head}}
+  end
+
+  # A COMMENT on a repaired PR left the bot's old request blocking merge.
+  test "a reviewer can withdraw only its own older change request on the inspected head" do
+    head = String.duplicate("b", 40)
+    old = String.duplicate("a", 40)
+    url = "https://github.com/octo/example/pull/42#pullrequestreview-77"
+
+    review = %{
+      "id" => 77,
+      "state" => "CHANGES_REQUESTED",
+      "commit_id" => old,
+      "html_url" => url,
+      "user" => %{"id" => 30, "type" => "Bot"}
+    }
+
+    pull = %{"state" => "open", "head" => %{"sha" => head}}
+
+    submit = fn responses, expected ->
+      {:ok, requester} = FakeRequester.start(Enum.map(responses, &response(200, &1)))
+
+      result =
+        Client.submit_review(
+          client(requester),
+          "octo/example",
+          42,
+          expected,
+          {:withdraw, 77},
+          "Both findings verified.",
+          []
+        )
+
+      {result, FakeRequester.requests(requester)}
+    end
+
+    assert {{:ok, %{"status" => "dismissed", "dismissed_review_id" => 77}},
+            [_, _, {:put, path, body, _}]} =
+             submit.([review, pull, %{review | "state" => "DISMISSED"}], head)
+
+    assert path == "/repos/octo/example/pulls/42/reviews/77/dismissals"
+    assert body["message"] =~ head
+
+    for other <- [
+          put_in(review["user"]["id"], 31),
+          %{review | "state" => "APPROVED"},
+          %{review | "commit_id" => head}
+        ] do
+      assert {{:error, _}, [{:get, _, _, _}]} = submit.([other], head)
+    end
+
+    assert {{:error, _}, [{:get, _, _, _}, {:get, _, _, _}]} =
+             submit.([review, put_in(pull["head"]["sha"], old)], head)
+  end
+
+  test "verified fixes approve the exact head and fall back to an owned dismissal on GitHub refusal" do
+    head = String.duplicate("b", 40)
+    pull = %{"state" => "open", "head" => %{"sha" => head}}
+
+    prior = %{
+      "id" => 77,
+      "state" => "CHANGES_REQUESTED",
+      "commit_id" => String.duplicate("a", 40),
+      "user" => %{"id" => 30, "type" => "Bot"},
+      "html_url" => "https://github.com/octo/example/pull/42#pullrequestreview-77"
+    }
+
+    approved = %{
+      "id" => 81,
+      "state" => "APPROVED",
+      "commit_id" => head,
+      "html_url" => "https://github.com/octo/example/pull/42#pullrequestreview-81"
+    }
+
+    submit = fn replies ->
+      {:ok, requester} = FakeRequester.start([response(200, pull) | replies])
+
+      {Client.submit_review(
+         client(requester),
+         "octo/example",
+         42,
+         head,
+         {:approve_or_withdraw, 77},
+         "Both findings fixed.",
+         []
+       ), FakeRequester.requests(requester)}
+    end
+
+    assert {{:ok, %{"status" => "approve", "commit_id" => ^head}},
+            [_, {:post, _, %{"commit_id" => ^head, "event" => "APPROVE"}, _}]} =
+             submit.([response(200, approved)])
+
+    assert {{:ok, %{"status" => "dismissed", "dismissed_review_id" => 77}},
+            [_, _, _, _, {:put, _, _, _}]} =
+             submit.([
+               response(422, %{}),
+               response(200, prior),
+               response(200, pull),
+               response(200, %{prior | "state" => "DISMISSED"})
+             ])
+
+    assert {{:error, :review_dismissal_forbidden}, [_, _, _, _, {:put, _, _, _}]} =
+             submit.([
+               response(403, %{}),
+               response(200, prior),
+               response(200, pull),
+               response(403, %{})
+             ])
+
+    assert {{:error, {:github_protocol_error, :review_verdict}}, [_, _]} =
+             submit.([response(200, %{approved | "state" => "COMMENTED"})])
   end
 
   defp client(requester) do

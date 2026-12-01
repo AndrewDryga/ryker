@@ -60,6 +60,7 @@ defmodule Ryker.GitHub.Router do
       repository_access: repository_access,
       request_feedback: request_feedback,
       review_reply: review_reply,
+      outstanding_review: Keyword.get(options, :outstanding_review, fn _, _, _ -> {:ok, nil} end),
       secret: secret
     }
   end
@@ -465,8 +466,26 @@ defmodule Ryker.GitHub.Router do
   end
 
   defp record_engagement(conn, input, binding, options) do
-    with {:yes, reason} <-
-           Engagement.reason(input, binding, options.bot_login, options.review_reply),
+    case GitHub.ReviewFollowup.request(input, binding, options.outstanding_review) do
+      {:ok, review} ->
+        record_engaged(conn, review, binding, options, {:yes, :review_request})
+
+      :none ->
+        record_engaged(
+          conn,
+          input,
+          binding,
+          options,
+          Engagement.reason(input, binding, options.bot_login, options.review_reply)
+        )
+
+      {:error, reason} ->
+        route_record_error(conn, reason)
+    end
+  end
+
+  defp record_engaged(conn, input, binding, options, engagement) do
+    with {:yes, reason} <- engagement,
          :ok <- authorize_engagement(reason, input, binding, options) do
       case Ingress.Inbox.record(input,
              engagement_receipt: %{"reason" => Atom.to_string(reason)},

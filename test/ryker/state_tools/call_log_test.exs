@@ -227,15 +227,87 @@ defmodule Ryker.StateTools.CallLogTest do
     end
   end
 
-  defp bound_turn!(suffix) do
+  # Two "fixed" replies and a clean PR comment once left the bot's merge block standing.
+  test "a completed follow-up requires GitHub's decision for the reviewed head" do
+    head = String.duplicate("b", 40)
+
+    work =
+      bound_turn!("review-verdict", %{
+        destination: %{
+          transport: "github",
+          conversation_ref: "github:main:repository:12",
+          thread_ref: "github:main:pull:42"
+        },
+        payload: %{
+          "source" => %{"kind" => "github"},
+          "content" => %{
+            "prior_review_id" => 77,
+            "payload" => %{"pull_request" => %{"number" => 42, "head" => %{"sha" => head}}}
+          }
+        }
+      })
+
+    args = %{"number" => 42, "head_sha" => head}
+
+    record = fn arguments, receipt ->
+      CallLog.record(work, "submit_github_review", arguments, {:ok, receipt}, DateTime.utc_now())
+    end
+
+    verify = fn attempt ->
+      Repo.insert!(%Ryker.Work.CandidateResponse{
+        turn_id: work.turn.id,
+        candidate_attempt: attempt,
+        body: "{}",
+        byte_size: 2,
+        sha256: Ryker.CanonicalJSON.digest(%{}),
+        recorded_at: Repo.now!()
+      })
+
+      Ryker.GitHub.ReviewFollowup.before_complete(
+        put_in(work.turn.candidate_attempt, attempt),
+        :complete
+      )
+    end
+
+    record.(args, %{"commit_id" => head, "review_id" => 81, "status" => "comment"})
+    assert {:reject, [_]} = verify.(1)
+    wrong_head = String.duplicate("a", 40)
+
+    record.(%{args | "head_sha" => wrong_head}, %{
+      "commit_id" => wrong_head,
+      "review_id" => 82,
+      "status" => "approve"
+    })
+
+    record.(args, %{"verified_head" => head, "dismissed_review_id" => 76, "status" => "dismissed"})
+
+    assert {:reject, [_]} = verify.(2)
+
+    record.(args, %{"verified_head" => head, "dismissed_review_id" => 77, "status" => "dismissed"})
+
+    assert verify.(3) == :ok
+
+    assert {:reject, [_]} =
+             Ryker.GitHub.ReviewFollowup.before_complete(
+               put_in(work.turn.candidate_attempt, 1),
+               :complete
+             )
+  end
+
+  defp bound_turn!(suffix, overrides \\ %{}) do
     {:ok, started} =
       Episodes.apply(
-        EpisodeFixtures.admit_input(%{
-          episode_id: Ecto.UUID.generate(),
-          episode_key: "call-log:#{suffix}",
-          native_input_id: "call-log-input:#{suffix}",
-          turn_ref: "call-log-turn:#{suffix}"
-        })
+        EpisodeFixtures.admit_input(
+          Map.merge(
+            %{
+              episode_id: Ecto.UUID.generate(),
+              episode_key: "call-log:#{suffix}",
+              native_input_id: "call-log-input:#{suffix}",
+              turn_ref: "call-log-turn:#{suffix}"
+            },
+            overrides
+          )
+        )
       )
 
     {:ok, session} =

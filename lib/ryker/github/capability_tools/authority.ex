@@ -124,7 +124,8 @@ defmodule Ryker.GitHub.CapabilityTools.Authority do
   def ci_grant(configured, :cancel), do: grant(configured, "cancel_ci")
 
   @doc "The grants a review needs: an approval is a grant of its own."
-  @spec review_grant(map(), String.t()) :: :ok | {:error, :unauthorized}
+  @spec review_grant(map(), String.t() | {:accept_fixes, pos_integer()}) ::
+          :ok | {:error, :unauthorized}
   def review_grant(configured, "approve") do
     with :ok <- grant(configured, "review"), do: grant(configured, "approve")
   end

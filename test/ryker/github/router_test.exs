@@ -437,6 +437,71 @@ defmodule Ryker.GitHub.RouterTest do
     assert claim.publication.id == publication.id
   end
 
+  # Both inline findings were fixed and acknowledged, but the old PR review still blocked merge.
+  @tag isolation: "REPEATABLE READ"
+  test "a new head with an outstanding Ryker change request starts a PR-level verdict" do
+    head = String.duplicate("b", 40)
+
+    payload =
+      review_request_payload()
+      |> Map.delete("requested_reviewer")
+      |> Map.put("action", "synchronize")
+      |> put_in(["pull_request", "state"], "open")
+      |> put_in(["pull_request", "head"], %{"sha" => head})
+
+    options = [
+      delivery_ref: "review-updated-head",
+      event_name: "pull_request",
+      outstanding_review: fn _, 42, ^head -> {:ok, 77} end
+    ]
+
+    denied =
+      request(
+        Jason.encode!(payload),
+        Keyword.merge(options,
+          delivery_ref: "denied-head",
+          repository_access: fn _, _ -> {:error, :actor_not_authorized} end
+        )
+      )
+
+    assert Jason.decode!(denied.resp_body)["reason"] == "repository_write_access_required"
+    assert Repo.aggregate(Inbox.Entry, :count) == 0
+
+    response = request(Jason.encode!(payload), options)
+    assert response.status == 202
+    assert {:ok, entry} = Inbox.fetch(Jason.decode!(response.resp_body)["input_ref"])
+    assert entry.destination_thread_ref == "github:github-main:pull:42"
+    assert entry.content["request"] =~ "submit_github_review"
+    assert entry.content["request"] =~ head
+    assert entry.engagement_receipt == %{"reason" => "review_request"}
+    assert entry.event_kind == :event
+
+    assert request(Jason.encode!(payload), options).status == 202
+    assert Repo.aggregate(Inbox.Entry, :count) == 1
+
+    now = DateTime.add(entry.inserted_at, 10, :second)
+    assert {:ok, claim} = Inbox.claim_next("followup-router", now, 300)
+    api = Ryker.TestSupport.FakeCoopAPI
+    {:ok, fake} = api.start_link([])
+
+    assert {:ok, execution} =
+             Ryker.Admission.Executor.run(Inbox.ref(entry),
+               max_polls: 1,
+               poll_interval_ms: 0,
+               api: api,
+               client: fake,
+               lease_ref: claim.lease_ref,
+               now: fn -> now end,
+               renew_lease: fn -> :ok end,
+               policy: "admission-read-only",
+               policy_digest: String.duplicate("a", 64)
+             )
+
+    assert execution.decision.repository_source == %{"kind" => "commit", "sha" => head}
+    assert {:ok, work} = Custody.claim_next("review-followup", 60, :work)
+    assert {:reject, [_]} = Ryker.GitHub.ReviewFollowup.before_complete(work, :complete)
+  end
+
   # Native review requests carried no mention and were silently ignored. Treat the
   # selected bot as the target, while retaining the sender's repository authority.
   test "a review request addressed to Ryker starts once without a textual mention" do
@@ -448,7 +513,7 @@ defmodule Ryker.GitHub.RouterTest do
     assert Jason.decode!(duplicate.resp_body)["status"] == "duplicate"
     assert {:ok, entry} = Inbox.fetch(Jason.decode!(first.resp_body)["input_ref"])
     assert entry.destination_thread_ref == "github:github-main:pull:42"
-    assert entry.content["request"] == "Review this pull request and post your findings."
+    assert entry.content["request"] =~ "comment when the reviewed head is ready"
     assert entry.engagement_receipt == %{"reason" => "review_request"}
     assert Repo.aggregate(Ryker.Ingress.Inbox.Entry, :count) == 1
   end
@@ -864,8 +929,11 @@ defmodule Ryker.GitHub.RouterTest do
         }
       })
 
+    head = String.duplicate("b", 40)
+    payload = put_in(review_label_payload(), ["pull_request", "head"], %{"sha" => head})
+
     response =
-      request(Jason.encode!(review_label_payload()),
+      request(Jason.encode!(payload),
         delivery_ref: "shared-environment-review",
         event_name: "pull_request",
         bindings: %{"github-main" => binding}
@@ -892,6 +960,7 @@ defmodule Ryker.GitHub.RouterTest do
                policy_digest: String.duplicate("a", 64)
              )
 
+    assert execution.decision.repository_source == %{"kind" => "commit", "sha" => head}
     assert execution.decision.repository == "octo/example"
     assert api.state(fake).submit_count == 0
 
@@ -1720,7 +1789,7 @@ defmodule Ryker.GitHub.RouterTest do
 
     assert first.status == 202
     assert {:ok, entry} = Inbox.fetch(Jason.decode!(first.resp_body)["input_ref"])
-    assert entry.content["request"] == "Review this pull request and post your findings."
+    assert entry.content["request"] =~ "comment when the reviewed head is ready"
     assert entry.content["payload"]["pull_request"]["body"] == label["pull_request"]["body"]
     assert entry.engagement_receipt == %{"reason" => "review_request"}
     assert_received {:label_feedback, _, :review_requested}
@@ -1890,6 +1959,7 @@ defmodule Ryker.GitHub.RouterTest do
     router_options = [
       bindings: bindings,
       bot_login: "ryker-test",
+      outstanding_review: Keyword.get(options, :outstanding_review, fn _, _, _ -> {:ok, nil} end),
       repository_access: repository_access,
       request_feedback: Keyword.get(options, :request_feedback, fn _, _, _ -> :ok end),
       secret: @sealed

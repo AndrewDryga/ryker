@@ -139,12 +139,12 @@ defmodule Ryker.GitHub.CapabilityTools.Arguments do
 
   @spec review_document(term()) :: {:ok, map()} | {:error, :invalid_arguments}
   def review_document(%{} = arguments) do
-    with true <- Maps.exact_keys?(arguments, @review_fields, @optional_repository),
+    with true <- Maps.exact_keys?(arguments, @review_fields, ["review_id" | @optional_repository]),
          {:ok, repository} <- repository_argument(arguments["repository"]),
          body when is_binary(body) and byte_size(body) in 1..12_000 <- arguments["body"],
          comments when is_list(comments) and length(comments) <= 20 <- arguments["comments"],
          true <- Enum.all?(comments, &review_comment?/1),
-         event when event in ~w(comment request_changes approve) <- arguments["event"],
+         {:ok, event} <- review_event(arguments),
          sha when is_binary(sha) and byte_size(sha) == 40 <- arguments["head_sha"],
          true <- Regex.match?(~r/\A[a-f0-9]{40}\z/, sha),
          number when is_integer(number) and number > 0 <- arguments["number"] do
@@ -166,6 +166,15 @@ defmodule Ryker.GitHub.CapabilityTools.Arguments do
   end
 
   def review_document(_arguments), do: {:error, :invalid_arguments}
+
+  defp review_event(%{"event" => "accept_fixes", "review_id" => id, "comments" => []})
+       when is_integer(id) and id > 0, do: {:ok, {:accept_fixes, id}}
+
+  defp review_event(%{"event" => event} = args)
+       when event in ~w(comment request_changes approve) and not is_map_key(args, "review_id"),
+       do: {:ok, event}
+
+  defp review_event(_args), do: {:error, :invalid_arguments}
 
   @spec search_document(term()) :: {:ok, map()} | {:error, :invalid_arguments}
   def search_document(%{} = arguments) do

@@ -93,6 +93,40 @@ defmodule Ryker.GitHub.Client.PullRequests do
     end
   end
 
+  def submit_review(client, repository, number, head, {:approve_or_withdraw, id}, body, []) do
+    case submit_review(client, repository, number, head, "APPROVE", body, []) do
+      {:error, {:github_api_error, status, _}} when status in [403, 422] ->
+        submit_review(client, repository, number, head, {:withdraw, id}, body, [])
+
+      result ->
+        result
+    end
+  end
+
+  def submit_review(client, repository, number, head, {:withdraw, id}, body, []) do
+    with :ok <- Fields.target(repository, number),
+         :ok <- Fields.sha(head),
+         :ok <- Fields.text(body),
+         :ok <- Fields.positive_id(id),
+         :ok <- Fields.positive_id(client.ryker_actor_id),
+         path = "/repos/#{repository}/pulls/#{number}/reviews/#{id}",
+         {:ok, review} <- Transport.request(client, :get, path, nil),
+         {:ok, previous} <- own_change_request(review, client.ryker_actor_id, id, head),
+         {:ok, pull} <-
+           Transport.request(client, :get, "/repos/#{repository}/pulls/#{number}", nil),
+         :ok <- current_pull_head(pull, head),
+         true <- pull.body["state"] == "open" || {:error, :review_changed},
+         {:ok, url} <- dismiss_review(client, path, previous, id, head, body) do
+      {:ok,
+       %{
+         "status" => "dismissed",
+         "dismissed_review_id" => id,
+         "url" => url,
+         "verified_head" => head
+       }}
+    end
+  end
+
   def submit_review(client, repository, number, head_sha, event, body, comments) do
     with :ok <- Fields.target(repository, number),
          :ok <- Fields.sha(head_sha),
@@ -109,8 +143,19 @@ defmodule Ryker.GitHub.Client.PullRequests do
              "commit_id" => head_sha,
              "event" => event
            }) do
+      expected =
+        %{
+          "APPROVE" => "APPROVED",
+          "REQUEST_CHANGES" => "CHANGES_REQUESTED",
+          "COMMENT" => "COMMENTED"
+        }[event]
+
       case response do
-        %{body: %{"html_url" => url, "id" => id}, status: 200} when is_integer(id) ->
+        %{
+          status: status,
+          body: %{"html_url" => url, "id" => id, "state" => ^expected, "commit_id" => ^head_sha}
+        }
+        when status in [200, 201] and is_integer(id) and id > 0 ->
           {:ok,
            %{
              "commit_id" => head_sha,
@@ -119,14 +164,8 @@ defmodule Ryker.GitHub.Client.PullRequests do
              "url" => url
            }}
 
-        %{body: %{"html_url" => url, "id" => id}, status: 201} when is_integer(id) ->
-          {:ok,
-           %{
-             "commit_id" => head_sha,
-             "review_id" => id,
-             "status" => String.downcase(event),
-             "url" => url
-           }}
+        %{status: status} when status in [200, 201] ->
+          {:error, {:github_protocol_error, :review_verdict}}
 
         other ->
           Transport.error(other)
@@ -134,6 +173,59 @@ defmodule Ryker.GitHub.Client.PullRequests do
     else
       false -> {:error, {:invalid_github_api_request, :review_event}}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp own_change_request(
+         %{
+           status: 200,
+           body:
+             %{
+               "id" => id,
+               "state" => state,
+               "user" => %{"type" => "Bot", "id" => actor},
+               "commit_id" => old
+             } = review
+         },
+         actor,
+         id,
+         head
+       )
+       when state in ["CHANGES_REQUESTED", "DISMISSED"] do
+    if GitObject.id?(old) and old != head, do: {:ok, review}, else: {:error, :review_changed}
+  end
+
+  defp own_change_request(%{status: 200}, _, _, _), do: {:error, :review_changed}
+  defp own_change_request(response, _, _, _), do: Transport.error(response)
+
+  defp dismiss_review(_, _, %{"state" => "DISMISSED", "html_url" => url}, _, _, _), do: {:ok, url}
+
+  defp dismiss_review(client, path, _review, id, head, body) do
+    with {:ok, response} <-
+           Transport.request(client, :put, path <> "/dismissals", %{
+             "event" => "DISMISS",
+             "message" => "Reviewed `#{head}`. " <> body
+           }) do
+      dismissal_response(response, id)
+    end
+  end
+
+  defp dismissal_response(
+         %{status: 200, body: %{"id" => id, "state" => "DISMISSED", "html_url" => url}},
+         id
+       ),
+       do: {:ok, url}
+
+  defp dismissal_response(%{status: 200}, _),
+    do: {:error, {:github_protocol_error, :review_verdict}}
+
+  defp dismissal_response(response, _) do
+    case Transport.error(response) do
+      {:error, {:github_api_error, status, _}} when status in [403, 422] ->
+        {:error, :review_dismissal_forbidden}
+
+      error ->
+        error
     end
   end
 

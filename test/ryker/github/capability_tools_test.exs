@@ -1073,6 +1073,38 @@ defmodule Ryker.GitHub.CapabilityToolsTest do
     }
   end
 
+  # A clean follow-up used to produce a COMMENT while the original objection stayed active.
+  test "verified fixes prefer approval and withdraw only the named change request without approval authority" do
+    args = %{
+      "body" => "Both findings are fixed.",
+      "comments" => [],
+      "event" => "accept_fixes",
+      "head_sha" => String.duplicate("a", 40),
+      "number" => 42,
+      "review_id" => 77
+    }
+
+    options = context_options()
+    approved = update_in(options.clients["github-main"].grants, &MapSet.put(&1, "approve"))
+
+    for {configured, event} <- [
+          {approved, {:approve_or_withdraw, 77}},
+          {options, {:withdraw, 77}}
+        ] do
+      assert {:ok, _} =
+               CapabilityTools.call("submit_github_review", args, work_binding(), configured)
+
+      assert_received {:submit_review, "octo/example", 42, _, ^event, _, []}
+    end
+
+    assert CapabilityTools.call(
+             "submit_github_review",
+             Map.delete(args, "review_id"),
+             work_binding(),
+             approved
+           ) == {:error, "invalid_arguments"}
+  end
+
   defp context_options do
     CapabilityTools.options!(%{
       bindings: %{

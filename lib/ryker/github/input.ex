@@ -301,9 +301,21 @@ defmodule Ryker.GitHub.Input do
       "payload" => event.payload
     }
 
-    if review_requested?(event.event_name, event.payload, binding),
-      do: Map.put(content, "request", "Review this pull request and post your findings."),
-      else: content
+    if review_requested?(event.event_name, event.payload, binding) do
+      can_approve =
+        "approve" in binding.action_grants and
+          get_in(event.payload, ["pull_request", "user", "id"]) != binding.ryker_actor_id
+
+      clean = if can_approve, do: "approve", else: "comment"
+
+      request =
+        "Review this pull request and publish a native PR verdict with submit_github_review. Use request_changes for blockers and #{clean} when the reviewed head is ready."
+
+      content = Map.put(content, "request", request)
+      if can_approve, do: Map.put(content, "prior_review_id", nil), else: content
+    else
+      content
+    end
   end
 
   # GitHub submits a review around every line comment. One without words decides nothing and

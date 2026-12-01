@@ -12,6 +12,7 @@ defmodule Ryker.Work.Executor.Validation do
   alias Ryker.Artifacts
   alias Ryker.Coop
   alias Ryker.Delivery
+  alias Ryker.GitHub
   alias Ryker.Records
   alias Ryker.Repo
   alias Ryker.Work.{Custody, OperationKeys}
@@ -85,6 +86,7 @@ defmodule Ryker.Work.Executor.Validation do
     with {:ok, context} <- validation_context(claim, artifacts, workspace, settings),
          {:accept, %{final: final, result: result}} <-
            Validator.validate(message, context, Repo.now!()),
+         :ok <- GitHub.ReviewFollowup.before_complete(claim, final.state),
          selected = Enum.filter(artifacts, &(&1["id"] in final.artifact_refs)),
          {:ok, _metadata} <- Artifacts.Outputs.prepare_metadata(selected),
          :ok <- Delivery.Presentation.validate(claim.episode, claim.turn, final) do

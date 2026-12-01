@@ -134,7 +134,7 @@ defmodule Ryker.Admission.Executor do
          input_entry: %Ingress.Inbox.Entry{
            source_kind: "github",
            engagement_receipt: %{"reason" => "review_request"},
-           content: %{"event_name" => "pull_request"},
+           content: %{"event_name" => "pull_request"} = content,
            repository_ref: repository_ref
          },
          repository_choices: choices
@@ -149,7 +149,13 @@ defmodule Ryker.Admission.Executor do
       )
 
     # GitHub freezes the binding's Work placement before admission runs.
-    %{review | repository: if(choices != [], do: repository_ref)}
+    head = get_in(content, ["payload", "pull_request", "head", "sha"])
+
+    source =
+      if is_binary(repository_ref) and Ryker.GitObject.id?(head),
+        do: %{"kind" => "commit", "sha" => head}
+
+    %{review | repository: if(choices != [], do: repository_ref), repository_source: source}
   end
 
   defp review_request_decision(_context), do: nil

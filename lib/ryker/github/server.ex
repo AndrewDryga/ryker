@@ -16,6 +16,7 @@ defmodule Ryker.GitHub.Server do
     :port,
     :repository_access,
     :review_reply,
+    :outstanding_review,
     :request_feedback,
     :secret
   ]
@@ -44,6 +45,7 @@ defmodule Ryker.GitHub.Server do
       bot_login: options.bot_login,
       repository_access: options.repository_access,
       review_reply: options.review_reply,
+      outstanding_review: options.outstanding_review,
       request_feedback: options.request_feedback,
       secret: options.secret
     ]
@@ -106,6 +108,8 @@ defmodule Ryker.GitHub.Server do
       port: port,
       repository_access: repository_access,
       review_reply: review_reply,
+      outstanding_review:
+        Map.get(configuration, :outstanding_review, fn _, _, _ -> {:ok, nil} end),
       request_feedback:
         Map.get(configuration, :request_feedback, &unconfigured_request_feedback/3),
       secret: secret

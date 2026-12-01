@@ -36,6 +36,22 @@ defmodule Ryker.StateTools.CallRecord.Query do
     )
   end
 
+  def review_verdict(turn_id, attempt, target, prior_id) do
+    dismissed = Map.merge(target, %{"status" => "dismissed", "dismissed_review_id" => prior_id})
+
+    from([episode_work_state_tool_calls: c] in all(),
+      join: candidate in Work.CandidateResponse,
+      on: candidate.turn_id == c.turn_id and candidate.candidate_attempt == ^attempt,
+      where:
+        c.turn_id == ^turn_id and c.tool == "submit_github_review" and c.status == "completed" and
+          c.answered_at <= candidate.recorded_at,
+      where:
+        (fragment("? @> ?", c.github_review, type(^target, :map)) and
+           fragment("?->>'status'", c.github_review) in ["approve", "request_changes"]) or
+          fragment("? @> ?", c.github_review, type(^dismissed, :map))
+    )
+  end
+
   def observed_emisar_runs(queryable \\ all(), turn_id, attempt, connection_ref) do
     from([episode_work_state_tool_calls: c] in queryable,
       join: t in Work.Turn,

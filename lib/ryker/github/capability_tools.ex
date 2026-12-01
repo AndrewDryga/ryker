@@ -160,7 +160,7 @@ defmodule Ryker.GitHub.CapabilityTools do
         },
         %{
           "description" =>
-            "Submit one consolidated native GitHub review tied to an exact pull-request head SHA. Inline comments require path, line, side and actionable body. Approval is a separate repository grant.",
+            "Submit one consolidated native GitHub review tied to an exact pull-request head SHA. Inline comments require path, line, side and actionable body. Approval is a separate repository grant. When re-reviewing your earlier change request, use accept_fixes after verifying all findings and the current diff. Ryker approves where allowed, otherwise withdraws its earlier change request. Supply its review_id and a final verdict in body, with empty comments.",
           "inputSchema" => %{
             "additionalProperties" => false,
             "properties" => %{
@@ -180,7 +180,11 @@ defmodule Ryker.GitHub.CapabilityTools do
                 "maxItems" => 20,
                 "type" => "array"
               },
-              "event" => %{"enum" => ~w(comment request_changes approve), "type" => "string"},
+              "event" => %{
+                "enum" => ~w(comment request_changes approve accept_fixes),
+                "type" => "string"
+              },
+              "review_id" => %{"type" => "integer", "minimum" => 1},
               "head_sha" => %{"pattern" => "^[a-f0-9]{40}$", "type" => "string"},
               "number" => %{"minimum" => 1, "type" => "integer"},
               "repository" => repository_property()
@@ -425,7 +429,7 @@ defmodule Ryker.GitHub.CapabilityTools do
              configured.repository_full_name,
              arguments.number,
              arguments.head_sha,
-             review_event(arguments.event),
+             review_event(arguments.event, configured.grants),
              body,
              arguments.comments
            ) do
@@ -630,9 +634,13 @@ defmodule Ryker.GitHub.CapabilityTools do
     end
   end
 
-  defp review_event("comment"), do: "COMMENT"
-  defp review_event("request_changes"), do: "REQUEST_CHANGES"
-  defp review_event("approve"), do: "APPROVE"
+  defp review_event({:accept_fixes, id}, grants) do
+    if MapSet.member?(grants, "approve"), do: {:approve_or_withdraw, id}, else: {:withdraw, id}
+  end
+
+  defp review_event("comment", _grants), do: "COMMENT"
+  defp review_event("request_changes", _grants), do: "REQUEST_CHANGES"
+  defp review_event("approve", _grants), do: "APPROVE"
 
   defp action_attributes(input, source, emoji_name) do
     %{
@@ -799,6 +807,10 @@ defmodule Ryker.GitHub.CapabilityTools do
 
   defp error_code(:thread_resolution_forbidden) do
     "thread_resolution_forbidden: GitHub denied the App permission to resolve this thread. Leave it open and report the permission refusal."
+  end
+
+  defp error_code(:review_dismissal_forbidden) do
+    "GitHub refused to dismiss the earlier change request. Post the review result on the PR and ask a maintainer to clear that review."
   end
 
   defp error_code(:review_changed),

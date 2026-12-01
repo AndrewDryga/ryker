@@ -10,7 +10,6 @@ defmodule Ryker.StateTools.CallLog do
   The records go when their turn's bodies expire.
   """
   alias Ryker.Emisar
-  alias Ryker.GitHub
   alias Ryker.Repo
   alias Ryker.StateTools.CallRecord
   alias Ryker.Work
@@ -101,16 +100,25 @@ defmodule Ryker.StateTools.CallLog do
          },
          "submit_github_review",
          %{"number" => number, "head_sha" => head},
-         {:ok, %{"review_id" => id, "commit_id" => head}}
+         {:ok, result}
        ) do
-    if GitHub.id?(id) do
-      %{
-        "conversation_ref" => conversation,
-        "thread_ref" => thread,
-        "number" => number,
-        "head_sha" => head,
-        "review_id" => id
-      }
+    target = %{
+      "conversation_ref" => conversation,
+      "thread_ref" => thread,
+      "number" => number,
+      "head_sha" => head
+    }
+
+    case result do
+      %{"review_id" => id, "commit_id" => ^head} when is_integer(id) and id > 0 ->
+        Map.merge(target, Map.take(result, ~w(review_id status)))
+
+      %{"dismissed_review_id" => id, "verified_head" => ^head, "status" => "dismissed"}
+      when is_integer(id) and id > 0 ->
+        Map.merge(target, Map.take(result, ~w(dismissed_review_id status)))
+
+      _ ->
+        nil
     end
   end
 
@@ -121,6 +129,15 @@ defmodule Ryker.StateTools.CallLog do
     turn.id
     |> CallRecord.Query.submitted_github_review(turn.accepted_at, target)
     |> Repo.fetch()
+  end
+
+  @doc "Whether GitHub returned a decision for this review before the candidate was staged."
+  def review_verdict?(%{candidate_attempt: nil}, _target, _prior_id), do: false
+
+  def review_verdict?(turn, target, prior_id) do
+    turn.id
+    |> CallRecord.Query.review_verdict(turn.candidate_attempt, target, prior_id)
+    |> Repo.exists?()
   end
 
   @doc "Exact terminal runs returned to this turn before its frozen candidate."

@@ -101,7 +101,15 @@ defmodule Ryker.GitHub.Client do
   defdelegate close_own_pull_request(client, repository, number, actor_id), to: PullRequests
 
   @doc "Publishes one review tied to the exact pull-request head SHA."
-  @spec submit_review(t(), String.t(), pos_integer(), String.t(), String.t(), String.t(), [map()]) ::
+  @spec submit_review(
+          t(),
+          String.t(),
+          pos_integer(),
+          String.t(),
+          String.t() | {:withdraw | :approve_or_withdraw, pos_integer()},
+          String.t(),
+          [map()]
+        ) ::
           {:ok, map()} | {:error, term()}
   defdelegate submit_review(client, repository, number, head_sha, event, body, comments),
     to: PullRequests

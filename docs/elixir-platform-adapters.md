@@ -242,6 +242,13 @@ changes. Approving is each repository's own choice, off until someone allows it 
 page, because where branch protection counts the App's review an approval can stand in for a
 person's. No tool merges.
 
+When a repository writer pushes a new commit to an open PR where Ryker still requests changes,
+Ryker reviews that commit and the earlier findings. For verified fixes it submits a native approval
+when permitted. Otherwise it dismisses its own earlier change request with the verdict and the SHA
+it checked. Remaining blockers get a new changes-requested review. An inline reply or a PR comment
+alone cannot complete the follow-up. If GitHub denies dismissal, Ryker reports the remaining block
+and asks a maintainer for help.
+
 ## Trusted runtime configuration
 
 `Ryker.Runtime.Assembly` builds this configuration from the saved settings and the encrypted
