@@ -2,8 +2,9 @@
 
 ## 0.8.0
 
-- Ryker can join Slack group DM conversations proactively and keeps recent
-  messages and replies in context when someone follows up.
+- Ryker can participate proactively in Slack group DMs it belongs to and keeps
+  recent messages and replies in context when someone follows up. Existing
+  Slack apps need the `message.mpim` bot event enabled.
 - GitHub review labels and assignments start reviews in the bound repository
   when several repositories share a work environment.
 - The console shows GitHub usernames from webhook events in people, usage and
