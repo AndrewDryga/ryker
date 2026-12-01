@@ -41,7 +41,10 @@ nothing else; a shortcut invoked under its old callback, before the manifest is 
 acknowledged the same way.
 Reinstall when Slack reports that the updated manifest adds an OAuth scope. The Agent experience
 adds `assistant:write` and `im:history`, while per-user Home visibility adds `im:read` and
-`mpim:read`. Conversational channel setup uses
+`mpim:read`. For group DMs Ryker belongs to, add the `message.mpim` bot event under **Event
+Subscriptions**. It uses the existing `mpim:history` scope and lets Ryker consider human messages
+without an `@Ryker` mention. Explicit conversation settings and observe-only mode still apply.
+Conversational channel setup uses
 bounded `conversations.list` membership reconciliation and `usergroups:read` to validate and expand
 explicitly selected incident audiences. Lightweight acknowledgements use `reactions:write`;
 `reactions:read` plus the `reaction_added` and `reaction_removed` events let Ryker understand

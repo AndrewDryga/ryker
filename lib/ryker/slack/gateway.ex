@@ -654,6 +654,7 @@ defmodule Ryker.Slack.Gateway do
   # "not checked" rather than as a "no" nobody established.
   defp engagement_mode(%{input: input} = normalized, settings) do
     with {:ok, channel_settings} <- effective_channel_settings(input, settings) do
+      channel_settings = group_dm_participation(normalized, channel_settings)
       {engaged, checks} = engagement_checks(normalized, channel_settings, settings)
 
       cond do
@@ -668,6 +669,18 @@ defmodule Ryker.Slack.Gateway do
       end
     end
   end
+
+  # Slack names group DMs in the authenticated envelope. The message stays
+  # ambient, so the router can let people talk to each other without a reply.
+  # TaskAccess still reads the saved setting for proactive code fixes.
+  defp group_dm_participation(
+         %{input: %{actor: %{kind: :user}}, source_envelope: %{"channel_type" => "mpim"}},
+         %{proactive_setting: %{source: :installation, value: false}, shadow: false} = settings
+       ) do
+    %{settings | proactive: true, proactive_setting: %{source: :group_dm, value: true}}
+  end
+
+  defp group_dm_participation(_event, settings), do: settings
 
   defp engagement_checks(%{audience: audience} = normalized, channel_settings, settings) do
     cond do

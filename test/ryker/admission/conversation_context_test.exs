@@ -92,6 +92,71 @@ defmodule Ryker.Admission.ConversationContextTest do
     assert %{manifest: %{"root" => "unavailable"}} = read.(@workspace, [])
   end
 
+  # On Dec 1 the submission for a separate @mention contained six earlier
+  # thread messages and missed the immediately preceding unmentioned message.
+  test "a punctuation-only ping fills missing context from the same live thread" do
+    parent = "1789000000.000100"
+    previous = "1789000004.000100"
+    current_ref = "1789000005.000100"
+
+    record!("An earlier request", ts: parent)
+    record!("A deleted message", ts: "1789000001.000100", thread_ref: parent)
+
+    record!("",
+      ts: "1789000001.000100",
+      event_ts: "1789000002.000100",
+      kind: :delete,
+      revision: 2,
+      thread_ref: parent
+    )
+
+    current =
+      record!("<@UBOT>!!!",
+        ts: current_ref,
+        thread_ref: parent,
+        addressing: [slack_audience: :mention, slack_bot_user_ref: "UBOT"]
+      )
+
+    messages = [
+      %{"ts" => parent, "user" => "U1", "text" => "An earlier request"},
+      %{"ts" => "1789000001.000100", "thread_ts" => parent, "text" => "A deleted message"},
+      %{
+        "ts" => "1789000002.000100",
+        "thread_ts" => "1788999999.000100",
+        "text" => "Other thread"
+      },
+      %{
+        "ts" => "1789000003.000100",
+        "thread_ts" => parent,
+        "edited" => %{"ts" => "1789000006.000100"},
+        "text" => "Later edit"
+      },
+      %{
+        "ts" => previous,
+        "thread_ts" => parent,
+        "user" => "U1",
+        "text" => "Actually, keep it here"
+      },
+      %{"ts" => current_ref, "thread_ts" => parent, "text" => "Current ping"},
+      %{"ts" => "1789000006.000100", "thread_ts" => parent, "text" => "Later message"}
+    ]
+
+    reader = {:slack_request, @workspace, __MODULE__.FakeRootReader, {self(), messages}}
+
+    assert %{bundle: bundle, manifest: manifest} =
+             ConversationContext.capture(current, reader: reader)
+
+    assert Enum.map(bundle["messages"], & &1["content"]["text"]) == [
+             "An earlier request",
+             "Actually, keep it here"
+           ]
+
+    assert manifest["source_read"] == "provider_paged"
+
+    assert_received {:read_root, @channel, ^parent,
+                     %{"latest" => ^current_ref, "inclusive" => false}}
+  end
+
   test "a new follow-up reads the saved voice transcript when Slack has removed the file" do
     # The 2026-11-29 retention event recorded an unavailable file as a new
     # revision. A later request needs the words Ryker already transcribed.
@@ -461,7 +526,8 @@ defmodule Ryker.Admission.ConversationContextTest do
   # a provider read took only the message's text.
   test "a message read back from Slack reads as the words Ryker keeps for it" do
     kept = retained_message("terraform_run_planning")
-    current = record_retained!("and_now")
+    reply = retained_message("and_now")
+    current = record_content!(reply["content"], reply["actor"], reply["ts"], kept["ts"])
     reader = {Ryker.Admission.ConversationContextTest.FakeReader, [kept["envelope"]]}
 
     %{bundle: bundle, manifest: manifest} = ConversationContext.capture(current, reader: reader)

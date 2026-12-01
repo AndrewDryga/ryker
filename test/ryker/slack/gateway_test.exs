@@ -425,6 +425,32 @@ defmodule Ryker.Slack.GatewayTest do
              {:retry, :database_unavailable}
   end
 
+  # The Dec 1 group DM only retained addressed messages. A later ping arrived
+  # without the immediately preceding message that gave it meaning.
+  test "human group DM messages are proactively admitted with awareness of local opt-outs" do
+    envelope =
+      message_envelope("Ev-group-dm-ambient", "message")
+      |> put_in(["payload", "event", "channel_type"], "mpim")
+
+    opted_out =
+      Map.put(settings(), :effective_settings, fn _workspace, _conversation ->
+        %{
+          proactive: %{source: :channel, value: false},
+          shadow: %{source: :channel, value: false}
+        }
+      end)
+
+    assert Gateway.handle_envelope(envelope, opted_out) == {:ack, {:ignored, :not_engaged}}
+
+    assert {:ack, {:recorded, ref}} = Gateway.handle_envelope(envelope, settings())
+    assert {:ok, entry} = Inbox.fetch(ref)
+    assert entry.slack_audience == :ambient
+    assert entry.execution_mode == :live
+
+    assert entry.engagement_receipt["settings"]["proactive"] ==
+             %{"source" => "group_dm", "value" => true}
+  end
+
   test "source content cannot forge the retained audience or host-configured bot identity" do
     # This is a host-normalization fixture, not a claimed historical provider envelope.
     for {channel, type, expected} <- [

@@ -111,6 +111,19 @@ defmodule Ryker.Admission.ConversationContext.Query do
     )
   end
 
+  @doc "Provider items that already had a local revision at the capture cutoff."
+  def recorded_refs(entry, refs) do
+    from(other in Ingress.Inbox.Entry.Query.all(),
+      where:
+        other.destination_transport == ^entry.destination_transport and
+          other.destination_conversation_ref == ^entry.destination_conversation_ref and
+          other.execution_mode == ^entry.execution_mode and
+          other.source_item_ref in ^refs and other.occurred_at <= ^entry.occurred_at,
+      distinct: true,
+      select: other.source_item_ref
+    )
+  end
+
   @doc "The latest revision of thread root `root_ref`, including a deletion or pruned body."
   def retained_root(entry, root_ref) do
     from(other in Ingress.Inbox.Entry.Query.all(),

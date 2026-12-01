@@ -204,20 +204,20 @@ defmodule Ryker.Admission.ConversationContext do
     |> Enum.reverse()
   end
 
-  defp bare_dm_ping?(
-         %{
-           event_kind: :message,
-           actor_kind: :user,
-           slack_bot_user_ref: bot,
-           content: %{"text" => text}
-         } = entry
-       )
+  defp bare_dm_ping?(entry), do: bare_ping?(entry) and direct_conversation?(entry)
+
+  defp bare_ping?(%{
+         event_kind: :message,
+         actor_kind: :user,
+         slack_bot_user_ref: bot,
+         content: %{"text" => text}
+       })
        when is_binary(bot) and is_binary(text) do
-    direct_conversation?(entry) and
-      Regex.run(~r/\A\s*<@([^>|]+)(?:\|[^<>|]+)?>\s*\z/u, text, capture: :all_but_first) == [bot]
+    Regex.run(~r/\A\s*<@([^>|]+)(?:\|[^<>|]+)?>[\s!?.…]*\z/u, text, capture: :all_but_first) ==
+      [bot]
   end
 
-  defp bare_dm_ping?(_entry), do: false
+  defp bare_ping?(_entry), do: false
 
   defp direct_conversation?(%{source_envelope: %{"channel_type" => type}}),
     do: type in ["im", "mpim"]
@@ -321,6 +321,20 @@ defmodule Ryker.Admission.ConversationContext do
     end
   end
 
+  # A stand-alone ping can point to a preceding message Slack never delivered
+  # to Ryker, even when the thread root was already captured.
+  defp fill(
+         retained,
+         %{source_ref: workspace, execution_mode: :live, slack_audience: audience} = entry,
+         :thread_reply,
+         limit,
+         {:slack_request, workspace, module, client}
+       )
+       when audience in [:mention, :direct] and length(retained) < limit do
+    reader = if bare_ping?(entry), do: {module, client}
+    fill(retained, entry, :thread_reply, limit, reader)
+  end
+
   defp fill(retained, entry, kind, limit, {:slack_request, _workspace, _module, _client}),
     do: fill(retained, entry, kind, limit, nil)
 
@@ -330,9 +344,9 @@ defmodule Ryker.Admission.ConversationContext do
   defp fill(retained, _entry, _kind, _limit, nil), do: {retained, "retained_only"}
 
   defp fill(retained, entry, kind, limit, {module, client}) when length(retained) < limit do
-    case provider_messages(module, client, entry, kind, limit - length(retained)) do
+    case provider_messages(module, client, entry, kind) do
       {:ok, provider, complete?} ->
-        merged = merge_messages(retained, provider, limit)
+        merged = merge_messages(retained, uncaptured_messages(entry, provider), limit)
 
         {merged, if(complete?, do: "provider_paged", else: "provider_incomplete")}
 
@@ -350,14 +364,24 @@ defmodule Ryker.Admission.ConversationContext do
     |> Enum.take(-limit)
   end
 
-  defp provider_messages(module, client, entry, kind, needed) do
+  defp uncaptured_messages(_entry, []), do: []
+
+  defp uncaptured_messages(entry, messages) do
+    refs = Enum.map(messages, & &1["source_message_ref"])
+
+    recorded =
+      entry |> ConversationContext.Query.recorded_refs(refs) |> Repo.all() |> MapSet.new()
+
+    Enum.reject(messages, &MapSet.member?(recorded, &1["source_message_ref"]))
+  end
+
+  defp provider_messages(module, client, entry, kind) do
     with {:ok, channel_ref} <- channel_ref(entry) do
       read = %{
         channel_ref: channel_ref,
         client: client,
         entry: entry,
         module: module,
-        needed: needed,
         thread_ref: if(kind == :thread_reply, do: entry.destination_thread_ref)
       }
 
@@ -376,24 +400,14 @@ defmodule Ryker.Admission.ConversationContext do
       {:ok, %{"messages" => messages} = page} when is_list(messages) ->
         collected =
           (collected ++
-             Enum.flat_map(
-               messages,
-               &provider_document(&1, read.entry, kind_of(read.thread_ref), @message_bytes)
-             ))
+             Enum.flat_map(messages, &provider_predecessor(&1, read.entry, read.thread_ref)))
           |> Enum.uniq_by(& &1["source_message_ref"])
 
         next = page["cursor"]
 
-        cond do
-          length(collected) >= read.needed ->
-            {:ok, Enum.take(collected, -read.needed), true}
-
-          is_binary(next) and next != "" ->
-            read_pages(read, next, pages - 1, collected)
-
-          true ->
-            {:ok, collected, true}
-        end
+        if is_binary(next) and next != "",
+          do: read_pages(read, next, pages - 1, collected),
+          else: {:ok, collected, page["has_more"] != true and page["is_limited"] != true}
 
       {:ok, _invalid} ->
         {:error, :provider_shape}
@@ -402,6 +416,19 @@ defmodule Ryker.Admission.ConversationContext do
         {:error, reason}
     end
   end
+
+  defp provider_predecessor(%{"ts" => ts} = message, entry, thread_ref)
+       when is_binary(ts) do
+    if (is_nil(thread_ref) or ts == thread_ref or message["thread_ts"] == thread_ref) and
+         before_message?(ts, entry) and original_at_cutoff?(message, entry.occurred_at) do
+      bytes = if ts == thread_ref, do: @root_bytes, else: @message_bytes
+      provider_document(message, entry, kind_of(thread_ref), bytes)
+    else
+      []
+    end
+  end
+
+  defp provider_predecessor(_message, _entry, _thread_ref), do: []
 
   defp kind_of(nil), do: :channel_root
   defp kind_of(_thread_ref), do: :thread_reply

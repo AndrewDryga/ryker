@@ -9,6 +9,12 @@ defmodule Ryker.Slack.AppManifestTest do
     assert "bookmarks:read" in bot_scopes!()
   end
 
+  test "the shipped app receives messages without mentions in group DMs" do
+    {:ok, manifest} = @manifest_path |> File.read!() |> YamlElixir.read_from_string()
+    assert "message.mpim" in get_in(manifest, ["settings", "event_subscriptions", "bot_events"])
+    assert "mpim:history" in bot_scopes!()
+  end
+
   test "the shipped Slack app can observe passive emoji feedback on its replies" do
     {:ok, manifest} = @manifest_path |> File.read!() |> YamlElixir.read_from_string()
 
