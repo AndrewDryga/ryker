@@ -15,6 +15,7 @@ import tempfile
 import time
 import uuid
 
+import backing_volume
 import storage_maintenance
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -175,9 +176,17 @@ class Pool:
                                     "--label", "com.docker.compose.project=ryker-worker",
                                     "--label", "com.docker.compose.volume=" + name.removeprefix("ryker-worker_"), name])
 
+    def verify_volume_pin(self, endpoint):
+        pin = backing_volume.read_pin(self.install_env.parent)
+        if pin:
+            if endpoint != pin["endpoint"]:
+                raise RuntimeError("Docker endpoint differs from the backing volume selection")
+            backing_volume.checked_image(pin)
+
     def verify_engine(self):
         if self.state["configuration"] != configuration_digest():
             raise RuntimeError("worker configuration changed; qualify it before updating the pool")
+        self.verify_volume_pin(self.state["controller_endpoint"])
         self.controller()
         daemon = run(self.docker() + ["info", "--format", "{{.ID}}"] ).strip()
         if daemon != self.state["daemon"]:
@@ -246,6 +255,7 @@ class Pool:
             context = context or run(["docker", "context", "show"]).strip()
             endpoint = run(["docker", "context", "inspect", context,
                             "--format", "{{.Endpoints.docker.Host}}"] ).strip()
+        self.verify_volume_pin(endpoint)
         self.state = {"version": 3, "owner": uuid.uuid4().hex, "repository": str(ROOT),
                       "context": context, "worker": WORKER, "workspace": WORKSPACE,
                       "controller_context": context, "controller_endpoint": endpoint,
@@ -473,7 +483,7 @@ class Pool:
         report = storage_maintenance.maintain(
             self.env_file, apply=True, run=bounded, context=self.state["context"],
             host=self.state["controller_endpoint"] if self.state["context"] is None else None,
-            compose_file=FILES / "compose.yml")
+            compose_file=FILES / "compose.yml", install=self.install_env.parent)
         health_error = None
         if self.state["phase"] == "active" and not qualified(self.worker_status() or {}):
             health_error = "pool worker is not reporting fresh eligible capacity"

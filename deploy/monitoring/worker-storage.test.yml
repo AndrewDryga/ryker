@@ -1,0 +1,41 @@
+rule_files: [worker-storage.rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="ryker-worker-disk",instance="worker-a",storage_id="ssd-a"}'
+        values: '1x15'
+      - series: 'node_disk_written_bytes_total{job="ryker-worker-disk",instance="worker-a",storage_id="ssd-a"}'
+        values: '0+600x5 0+600x9'
+      - series: 'up{job="ryker-worker-disk",instance="worker-b",storage_id="ssd-b"}'
+        values: '1x15'
+      - series: 'up{job="ryker-worker-disk",instance="worker-c",storage_id="ssd-c"}'
+        values: '0x15'
+    promql_expr_test:
+      - expr: 'ryker:worker_disk_written_bytes:rate5m'
+        eval_time: 8m
+        exp_samples:
+          - labels: 'ryker:worker_disk_written_bytes:rate5m{job="ryker-worker-disk",instance="worker-a",storage_id="ssd-a"}'
+            value: 7.5
+      - expr: 'ryker:worker_disk_written_bytes:rate5m'
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ryker:worker_disk_written_bytes:rate5m{job="ryker-worker-disk",instance="worker-a",storage_id="ssd-a"}'
+            value: 10
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: RykerWorkerDiskCounterMissing
+        exp_alerts:
+          - exp_labels:
+              instance: worker-b
+              storage_id: ssd-b
+              job: ryker-worker-disk
+            exp_annotations:
+              summary: No physical drive write counter for ssd-b on worker-b
+          - exp_labels:
+              instance: worker-c
+              storage_id: ssd-c
+              job: ryker-worker-disk
+            exp_annotations:
+              summary: No physical drive write counter for ssd-c on worker-c

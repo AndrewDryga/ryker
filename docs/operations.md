@@ -736,6 +736,57 @@ the controller in **Settings → Models**. Workers receive a short-lived grant f
 job and use Ryker's proxy. The account's concurrency setting limits simultaneous provider
 requests across workers, and a provider rate-limit response can put the account into cooldown.
 
+### Keep the Mac Docker engine on a replaceable disk
+
+The bundled worker, the optional pool, PostgreSQL, Docker layers, and the nested
+builder use the selected engine's VM disk. Keep the checkout and installation
+state (`.ryker`) on the startup volume. Use an external APFS volume for the VM
+image. Moving it moves every Docker project sharing that engine. On an existing
+installation, quiesce work, verify an off-host backup, and use the engine's own
+migration procedure. Docker Desktop documents this under
+[Disk image location](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/macfaqs/).
+Confirm the same context and existing volumes serve the expected installation after
+the move. For a new engine, choose the location before installing Ryker.
+
+Pin the exact existing disk image reported by the provider. For Docker Desktop,
+replace the example path with the full path to the moved `Docker.raw` file and
+select the context Ryker uses:
+
+```bash
+python3 -B scripts/backing_volume.py pin '/Volumes/Worker/Docker/Docker.raw' --context desktop-linux
+DOCKER_CONTEXT=desktop-linux python3 -B scripts/backing_volume.py check
+```
+
+Disable the engine's **Start at login** option and any previous service that starts
+the same engine. Then install the guarded login item. The launch agent starts the
+supplied command now and at login, after checking the image path and the macOS
+volume UUID. A failed check retries after a minute. Use the same guard for manual
+starts. For example, for Docker Desktop:
+
+```bash
+python3 -B scripts/backing_volume.py install-login -- /usr/bin/open -a Docker
+python3 -B scripts/backing_volume.py run -- /usr/bin/open -a Docker
+```
+
+For a separately provisioned Colima profile, pin its actual VM **data** image
+and use its existing startup command in place of `open -a Docker`. Pass any
+profile-specific settings as arguments (for example via `/usr/bin/env`) since
+launchd does not load your login shell. Separately configured boot disks and caches
+should also reside on the chosen volume. Ryker records the provider placement you
+select. After changing engine storage settings, pin the new image and reinstall the
+guarded login item with the command for that engine.
+The guard protects starts made through this launch agent or `run`; opening the
+provider directly bypasses it.
+
+Reboot once with the SSD present and verify existing jobs, the worker identity,
+and the expected Ryker version. On a test installation, start again with the SSD
+absent and with a differently formatted volume mounted under the old name. In
+both cases `run` must refuse before the engine starts. Reattach the original drive
+and start through the guard. A replacement SSD requires an explicit restore and
+a new pin. `scripts/status.sh` reports the selected image and UUID, and storage
+maintenance checks free space on that image's volume before pruning or building.
+See [SSD write monitoring and worker-loss recovery](worker-storage-recovery.md).
+
 ### A worker pool on Docker
 
 `python3 -B scripts/worker_pool.py install` runs the pool as Compose project `ryker-worker`
@@ -1114,8 +1165,9 @@ launch agent that runs `caffeinate -i -s` from login on, so the Mac doesn't slee
 power, after a restart too, and a laptop rides out a power cut on its battery. A laptop still sleeps
 when its lid is closed without an external display.
 
-After a restart, Ryker comes back when its Docker engine starts. Enable your chosen engine
-at login on a Mac; Compose restarts Ryker’s containers. With FileVault on, a
+After a restart, Ryker comes back when its Docker engine starts. Use the guarded login item above
+for a pinned external disk, or enable your chosen engine at login for an ordinary Mac installation.
+Compose restarts Ryker’s containers. With FileVault on, a
 Mac waits at its unlock screen after a restart until someone types the password, and macOS doesn't
 log in by itself. Restart such a host with `sudo fdesetup authrestart`, which unlocks the disk once
 on the way back up. A crash, or a power cut longer than the battery lasts, still needs someone at

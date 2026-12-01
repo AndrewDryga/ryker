@@ -1,0 +1,44 @@
+# Example configuration for Prometheus on a different host. Choose one whole
+# physical disk per target and give each installed drive a stable storage_id.
+global:
+  scrape_interval: 1m
+  evaluation_interval: 1m
+
+rule_files: [worker-storage.rules.yml]
+
+scrape_configs:
+  - job_name: ryker-worker-disk
+    static_configs:
+      - targets: [worker.example.invalid:9100]
+        labels:
+          instance: worker-a
+          storage_id: ssd-a
+          os_device: nvme0n1
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: node_disk_written_bytes_total
+        action: keep
+      - source_labels: [device]
+        target_label: os_device
+        action: keepequal
+      - regex: __name__|job|instance|storage_id
+        action: labelkeep
+
+  # Optional. Remove this job if the host cannot read the physical drive's SMART log.
+  - job_name: ryker-worker-smart
+    scrape_interval: 5m
+    static_configs:
+      - targets: [worker.example.invalid:9633]
+        labels:
+          instance: worker-a
+          storage_id: ssd-a
+          os_device: nvme0
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: smartctl_device_(percentage_used|media_errors|bytes_written)
+        action: keep
+      - source_labels: [device]
+        target_label: os_device
+        action: keepequal
+      - regex: __name__|job|instance|storage_id
+        action: labelkeep

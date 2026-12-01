@@ -41,6 +41,29 @@ class ControllerSettingsTest(unittest.TestCase):
 
 
 class ExistingDiskTest(unittest.TestCase):
+    # An empty mount after disk loss must never become a new worker silently.
+    def test_missing_or_replaced_worker_volume_stops_before_initialization(self):
+        from uuid import uuid4
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "state"
+            state.mkdir()
+            key = root / "operator.pub"
+            key.write_text("ssh-ed25519 QUJD fixture\n")
+            expected = str(uuid4())
+            env = dict(WORKER_ID="worker-a", DATA_GIB="80", RYKER_WORKER_VOLUME_ID=expected,
+                       RYKER_WORKER_CONTROLLER="https://fleet.internal:4322")
+            with patch.dict("launch.os.environ", env), patch("launch.STATE", state), \
+                 patch("launch.Path", return_value=key), patch("launch.subprocess.run") as run:
+                for existing in (None, str(uuid4())):
+                    if existing:
+                        (state / ".ryker-volume-id").write_text(existing + "\n")
+                    with self.subTest(existing=existing), self.assertRaisesRegex(SystemExit, "volume"):
+                        launch.main()
+                    self.assertFalse((state / ".owner.lock").exists())
+                    self.assertFalse((state / "worker-id").exists())
+                    run.assert_not_called()
+
     # Previously a larger DATA_GIB left an already-enrolled worker at its old size.
     def test_existing_guest_expands_without_replacing_its_disk(self):
         with TemporaryDirectory() as directory:
@@ -51,7 +74,9 @@ class ExistingDiskTest(unittest.TestCase):
             (state / "initialized").touch()
             key = state / "operator.pub"
             key.write_text("ssh-ed25519 QUJD fixture\n")
-            env = dict(WORKER_ID="worker-a", DATA_GIB="300",
+            (state / ".ryker-volume-id").write_text("f118a0a5-c1e6-45b9-9644-c10963baace8\n")
+            env = dict(RYKER_WORKER_VOLUME_ID="f118a0a5-c1e6-45b9-9644-c10963baace8",
+                       WORKER_ID="worker-a", DATA_GIB="300",
                        RYKER_WORKER_CONTROLLER="https://fleet.internal:4322")
             with (
                 patch.dict("launch.os.environ", env),

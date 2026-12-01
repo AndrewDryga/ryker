@@ -8,6 +8,7 @@ Run from the existing watchdog, and before builds; never delete work or volumes.
 import argparse
 import fcntl
 import json
+import plistlib
 import os
 from pathlib import Path
 import re
@@ -17,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import backing_volume
 
 GIB = 1024 ** 3
 ROOT = Path(__file__).resolve().parent.parent
@@ -130,9 +133,9 @@ def inspect_host_builder(prefix, run):
     return size_bytes(total[1])
 
 
-def maintain(env_file, apply=False, run=command, measure_host=host_disk, *, context=None, host=None, compose_file=None):
-    before_host = measure_host(env_file.parent)
-    result = {"version": 1, "measured_at": int(time.time()), "host": before_host,
+def maintain(env_file, apply=False, run=command, measure_host=host_disk, *, context=None, host=None, compose_file=None, install=None):
+    install = install or env_file.parent
+    result = {"version": 1, "measured_at": int(time.time()),
               "builders": [], "errors": []}
     docker = os.environ.get("RYKER_STORAGE_DOCKER", "docker")
     outer = [docker]
@@ -159,6 +162,21 @@ def maintain(env_file, apply=False, run=command, measure_host=host_disk, *, cont
     except (RuntimeError, ValueError, subprocess.TimeoutExpired, OSError) as error:
         result["errors"].append(str(error) if isinstance(error, RuntimeError) else "Docker context measurement failed")
         return result
+    def host_measurement():
+        path = backing_volume.checked_image(pin) if pin else install
+        disk = measure_host(path)
+        if pin:
+            disk.update(image=pin["image"], volume_uuid=pin["volume_uuid"])
+        return disk
+
+    try:
+        pin = backing_volume.read_pin(install)
+        if pin and pin["endpoint"] != endpoint:
+            raise ValueError("Docker endpoint differs from the backing volume selection")
+        before_host = result["host"] = host_measurement()
+    except backing_volume.VOLUME_ERRORS as error:
+        result["errors"].append(f"backing volume unavailable: {error}")
+        return result
     container = None
     capacity = free = None
     builders = [("host", outer)]
@@ -184,7 +202,7 @@ def maintain(env_file, apply=False, run=command, measure_host=host_disk, *, cont
         try:
             inspect = inspect_host_builder if name == "host" else inspect_builder
             item["cache_bytes"] = inspect(prefix, run)
-            host_pressure = local_endpoint and measure_host(env_file.parent)["pressure"]
+            host_pressure = local_endpoint and host_measurement()["pressure"]
             if capacity is None:
                 # Outer cache recovery remains available if the nested daemon
                 # is down. Unknown VM headroom never passes a build preflight.
@@ -217,6 +235,8 @@ def maintain(env_file, apply=False, run=command, measure_host=host_disk, *, cont
                     # directly avoids leaving it behind a killed docker CLI.
                     prune_prefix = outer + ["exec", container, "timeout", "-s", "TERM", "-k", "2", "16", plugin]
                     prune_args = ["prune"]
+                if pin:
+                    backing_volume.checked_image(pin)
                 run(prune_prefix + prune_args + ["--builder", builder, "--force",
                               "--max-used-space", str(item["cache_budget_bytes"]),
                               "--min-free-space", str(item["target_free_bytes"]),
@@ -227,11 +247,14 @@ def maintain(env_file, apply=False, run=command, measure_host=host_disk, *, cont
                 item["free_after_bytes"] = free
                 item["free_delta_bytes"] = free - item["free_before_bytes"]
                 item["recovered"] = recovered(item["free_before_bytes"], free, item["target_free_bytes"])
-        except (RuntimeError, ValueError, KeyError, StopIteration, subprocess.TimeoutExpired, OSError) as error:
+        except (RuntimeError, ValueError, KeyError, StopIteration, subprocess.SubprocessError, plistlib.InvalidFileException, OSError) as error:
             item["error"] = str(error) if isinstance(error, RuntimeError) else "Docker cache measurement or cleanup failed"
             result["errors"].append(name + ": " + item["error"])
-    result["host"] = measure_host(env_file.parent)
-    result["host"]["free_delta_bytes"] = result["host"]["free_bytes"] - before_host["free_bytes"]
+    try:
+        result["host"] = host_measurement()
+        result["host"]["free_delta_bytes"] = result["host"]["free_bytes"] - before_host["free_bytes"]
+    except backing_volume.VOLUME_ERRORS as error:
+        result["errors"].append(f"backing volume unavailable: {error}")
     if "docker" in result:
         result["docker"]["free_bytes"] = free
     return result
@@ -266,14 +289,31 @@ def main():
     install = Path(os.environ.get("RYKER_INSTALL_STATE", ROOT / ".ryker"))
     env_file = args.env_file or install / "compose.env"
     state = env_file.parent / "storage"
+    try:
+        pin = backing_volume.read_pin(env_file.parent)
+        if pin:
+            backing_volume.checked_image(pin)
+    except backing_volume.VOLUME_ERRORS as error:
+        print(f"backing volume unavailable: {error}")
+        if args.prepare_build or args.status:
+            sys.exit(1)
+        return
     if args.status:
         try:
             report = json.loads((state / "status.json").read_text())
+            if pin and report.get("host", {}).get("volume_uuid") != pin["volume_uuid"]:
+                print(f'backing image {pin["image"]} (volume {pin["volume_uuid"]}) awaits measurement')
+                return
             age = int(time.time()) - report["measured_at"]
             freshness = "STALE " if age > 600 else ""
             print(f"{freshness}storage measured {age}s ago: " + (summary(report) or "headroom available"))
+            if pin:
+                print(f'backing image {pin["image"]} (volume {pin["volume_uuid"]}, '
+                      f'{report["host"]["free_bytes"] / GIB:.1f} GiB free)')
         except (OSError, ValueError, KeyError):
             print("storage has no maintenance measurement")
+            if pin:
+                print(f'backing image {pin["image"]} (volume {pin["volume_uuid"]})')
         return
     if not env_file.is_file():
         parser.error("no Compose installation")
@@ -296,7 +336,8 @@ def main():
         if args.maintain and not args.prepare_build:
             try:
                 previous = json.loads((state / "status.json").read_text())
-                if 0 <= time.time() - (previous.get("maintained_at") or 0) < 300:
+                same_volume = not pin or previous.get("host", {}).get("volume_uuid") == pin["volume_uuid"]
+                if same_volume and 0 <= time.time() - (previous.get("maintained_at") or 0) < 300:
                     print(summary(previous))
                     return
             except (OSError, ValueError, KeyError):

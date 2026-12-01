@@ -1,0 +1,13 @@
+groups:
+  - name: ryker-worker-storage
+    rules:
+      - record: ryker:worker_disk_written_bytes:rate5m
+        expr: rate(node_disk_written_bytes_total{job="ryker-worker-disk"}[5m])
+      - alert: RykerWorkerDiskCounterMissing
+        expr: |
+          max by (instance, job, storage_id) (up{job="ryker-worker-disk"})
+          unless on (instance, job, storage_id)
+          node_disk_written_bytes_total{job="ryker-worker-disk"}
+        for: 10m
+        annotations:
+          summary: No physical drive write counter for {{ $labels.storage_id }} on {{ $labels.instance }}

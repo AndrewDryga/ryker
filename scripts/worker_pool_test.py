@@ -24,6 +24,7 @@ def operator():
     subject = object.__new__(pool.Pool)
     subject.state = {"phase": "qualified", "context": "deployment-engine", "controller_context": "controller",
                      "controller_endpoint": "unix:///controller.sock"}
+    subject.install_env = Path('/tmp/pool-monitor-install/compose.env')
     subject.save = Mock()
     subject.verify = Mock()
     subject.verify_engine = Mock()

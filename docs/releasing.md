@@ -150,6 +150,28 @@ The worker image needs a Linux amd64 host with KVM. Give the container read/writ
 Ed25519 public key mounted at `/secrets/operator.pub`. The SSH port is bound to loopback at 2222
 inside the container. Keep a separate state directory for each worker.
 
+For workers on a dedicated disk, configure the host to mount that filesystem by UUID
+before the worker service (on systemd, use `RequiresMountsFor=` on the host unit).
+Give the container a bind mount with an existing source path; Docker
+`--mount type=bind,src=...,dst=/state` refuses a missing source. Give each worker
+directory a unique marker once, while the correct volume is mounted. For example,
+with `WORKER_STATE` set to that worker's directory:
+
+```bash
+findmnt --target "$WORKER_STATE" --output TARGET,SOURCE,UUID
+(set -C; uuidgen > "$WORKER_STATE/.ryker-volume-id")
+cat "$WORKER_STATE/.ryker-volume-id"
+```
+
+Store that UUID in the deployment as `RYKER_WORKER_VOLUME_ID`, independently of
+the disk, and ensure UID 1000 can read the marker. At every start the VM launcher
+checks the marker before writing a lock, identity, or guest image. A missing mount,
+empty directory, or another worker's disk leaves startup refused. Restore a lost
+guest and its marker from an authorized backup, or enroll a replacement as a
+new worker. The marker identifies the provisioned state directory; the host UUID
+mount selects its physical filesystem. The [storage recovery drill](worker-storage-recovery.md)
+covers loss of the worker between saved checkpoints.
+
 Set `WORKER_ID` to a stable lowercase DNS label, `DATA_GIB` to the virtual disk size in GiB,
 and `RYKER_WORKER_CONTROLLER` to the controller's HTTPS origin. To grow an existing guest, expand
 the backing filesystem first, increase `DATA_GIB`, then restart its worker. The launcher keeps

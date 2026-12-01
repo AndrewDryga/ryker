@@ -14,6 +14,121 @@ sys.modules[spec.name] = storage
 spec.loader.exec_module(storage)
 
 
+class BackingVolumeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name).resolve()
+        self.install = self.root / "install"
+        self.mount = self.root / "External SSD"
+        self.mount.mkdir()
+        self.image = self.mount / "Docker.raw"
+        self.image.write_text("test VM")
+        self.volume = "62423CD5-F651-499B-99A8-1140AC4C0E9C"
+        self.endpoint = "unix:///path/to/test-docker.sock"
+        self.bv = storage.backing_volume
+        self.identity = {"Internal": False, "MountPoint": str(self.mount), "VolumeUUID": self.volume}
+        self.enter = contextlib.ExitStack()
+        self.addCleanup(self.enter.close)
+        self.enter.enter_context(patch.object(pathlib.Path, "is_mount", lambda path: path == self.mount))
+        self.enter.enter_context(patch.object(self.bv.subprocess, "check_output", side_effect=self.command))
+        self.enter.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        self.bv.pin_image(self.install, self.image, "specific-engine")
+
+    def command(self, argv, **_):
+        if argv[:2] == ["/usr/sbin/diskutil", "info"]:
+            self.assertEqual(argv[-1], str(self.mount))
+            return self.bv.plistlib.dumps(self.identity)
+        if argv[:4] == ["docker", "context", "inspect", "specific-engine"]:
+            return storage.json.dumps(self.endpoint)
+        self.fail(f"unexpected host command {argv!r}")
+
+    def test_pinned_disk_guards_the_engine_command_on_every_start(self):
+        cmd = ["guard", "--install", str(self.install), "run", "--", sys.executable, "-V"]
+        with patch.object(sys, "argv", cmd), patch.object(self.bv.os, "chdir"), patch.object(self.bv.os, "execv") as launch:
+            self.bv.main()
+            launch.assert_called_once_with(sys.executable, [sys.executable, "-V"])
+            launch.reset_mock()
+            self.identity["VolumeUUID"] = "7C587DE2-2F55-49A0-8194-75BC5339B2BF"
+            with self.assertRaisesRegex(ValueError, "different backing volume"):
+                self.bv.main()
+            self.image.unlink()
+            with self.assertRaises(FileNotFoundError):
+                self.bv.main()
+            launch.assert_not_called()
+
+    def test_invalid_pin_fails_before_startup(self):
+        path = self.bv.record_file(self.install)
+        path.unlink()
+        storage.os.mkfifo(path)
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            self.bv.read_pin(self.install)
+        path.unlink()
+        path.symlink_to(self.image)
+        with self.assertRaises(OSError):
+            self.bv.read_pin(self.install)
+
+    def test_login_item_rechecks_the_pin_when_launchd_starts_the_engine(self):
+        with patch.object(pathlib.Path, "home", return_value=self.root), patch.object(self.bv.subprocess, "run"):
+            self.bv.login_agent(self.install, ["/usr/bin/open", "-a", "Docker"], self.bv.read_pin(self.install))
+        plist = next((self.root / "Library/LaunchAgents").glob("*.plist"))
+        args = self.bv.plistlib.loads(plist.read_bytes())["ProgramArguments"]
+        self.assertEqual(args[-5:], ["run", "--", "/usr/bin/open", "-a", "Docker"])
+        changed = dict(self.bv.read_pin(self.install), endpoint="unix:///another-engine.sock")
+        self.bv.record_file(self.install).write_text(storage.json.dumps(changed))
+        with patch.object(sys, "argv", args[1:]), patch.object(self.bv.os, "execv") as launch:
+            with self.assertRaisesRegex(ValueError, "login item"):
+                self.bv.main()
+            launch.assert_not_called()
+        with patch.object(pathlib.Path, "home", return_value=self.root), patch.object(self.bv.subprocess, "run"):
+            self.bv.login_agent(self.install, ["/usr/bin/true"], changed)
+        self.assertEqual(list(plist.parent.glob("*.plist")), [plist])
+
+    def test_missing_disk_refuses_compose_start_before_docker(self):
+        self.image.unlink()
+        binary = self.root / "docker"
+        called = self.root / "docker-was-invoked"
+        binary.write_text(f"#!/bin/sh\ntouch '{called}'\nexit 5\n")
+        binary.chmod(0o700)
+        (self.install / "compose.env").touch()
+        env = dict(storage.os.environ, RYKER_INSTALL_STATE=str(self.install),
+                   PATH=str(self.root) + ":" + storage.os.environ["PATH"])
+        result = storage.subprocess.run(
+            [self.bv.ROOT / "scripts/compose.sh", "start"], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("backing volume", result.stderr)
+        self.assertFalse(called.exists())
+
+    def test_both_builders_measure_the_image_filesystem(self):
+        fake = MaintenanceTest()
+        fake.setUp()
+        fake.endpoint = self.endpoint
+        paths = []
+        def measure(path):
+            paths.append(path)
+            return fake.measure_host(path)
+        result = storage.maintain(self.install / "compose.env", True, fake.run_docker, measure)
+        self.assertEqual(result["errors"], [])
+        self.assertTrue(paths)
+        self.assertEqual(set(paths), {self.image})
+        self.assertEqual(result["host"]["volume_uuid"], self.volume)
+        fake.endpoint = "unix:///wrong-engine.sock"
+        fake.commands.clear()
+        self.assertFalse(storage.build_ready(storage.maintain(
+            self.install / "compose.env", True, fake.run_docker, measure)))
+        self.assertFalse(any("--force" in command for command in fake.commands))
+
+    def test_cached_health_cannot_cover_a_replaced_disk(self):
+        (self.install / "compose.env").touch()
+        (self.install / "storage/status.json").write_text(storage.json.dumps({
+            "maintained_at": int(storage.time.time()), "errors": [], "host": {"volume_uuid": self.volume}}))
+        self.identity["VolumeUUID"] = "7C587DE2-2F55-49A0-8194-75BC5339B2BF"
+        with patch.object(sys, "argv", ["storage", "--env-file", str(self.install / "compose.env"), "--prepare-build"]), \
+             patch.object(storage, "maintain") as maintain, self.assertRaises(SystemExit):
+            storage.main()
+        maintain.assert_not_called()
+
+
 class StoragePolicyTest(unittest.TestCase):
     def test_healthy_volume_and_bounded_cache_do_not_prune(self):
         plan = storage.plan(100 * storage.GIB, 40 * storage.GIB, 2 * storage.GIB, False)
@@ -90,6 +205,22 @@ class MaintenanceTest(unittest.TestCase):
 
     def maintain(self):
         return storage.maintain(pathlib.Path("/tmp/install/compose.env"), True, self.run_docker, self.measure_host)
+
+    # A dead worker SSD left only host-side evidence. A cached healthy result or
+    # the checkout's internal disk cannot stand in for the VM's external volume.
+    def test_missing_pinned_disk_refuses_build_and_prune(self):
+        with tempfile.TemporaryDirectory() as folder:
+            install = pathlib.Path(folder)
+            (install / "storage").mkdir()
+            image = install / "missing" / "Docker.raw"
+            (install / "storage/backing-volume.json").write_text(storage.json.dumps({
+                "image": str(image), "volume_uuid": "62423CD5-F651-499B-99A8-1140AC4C0E9C",
+                "endpoint": self.endpoint}))
+            self.cache = "12GB"
+            report = storage.maintain(install / "compose.env", True, self.run_docker, self.measure_host)
+            self.assertFalse(storage.build_ready(report), "absent selected SSD admitted a build")
+            self.assertIn("backing", storage.summary(report))
+            self.assertFalse(any("--force" in c for c in self.commands))
 
     # `system df` sizes every volume: on a host holding 274 GB of them it took 9
     # of its 12 seconds idle, and a Docker busy with an upgrade timed it out and

@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from uuid import UUID
 
 ROOT = Path("/opt/worker")
 STATE = Path("/state")
@@ -46,6 +47,18 @@ def grow_disk(disk, target_gib):
 
 
 def main():
+    volume_id = os.environ.get("RYKER_WORKER_VOLUME_ID")
+    if volume_id is not None:
+        # This identity is provisioned on the host volume, outside the image.
+        # Missing mounts and replacement disks must stop before any file is created.
+        marker = STATE / ".ryker-volume-id"
+        try:
+            if marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 64:
+                raise ValueError("missing marker")
+            if UUID(marker.read_text().strip()) != UUID(volume_id):
+                raise ValueError("different volume")
+        except (ValueError, OSError) as error:
+            raise SystemExit("Required worker backing volume is missing or has another identity") from error
     worker = os.environ["WORKER_ID"]
     if worker != worker.lower() or not re.fullmatch(DNS_LABEL, worker):
         raise SystemExit("WORKER_ID must be a lowercase DNS label")

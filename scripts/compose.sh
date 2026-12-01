@@ -455,6 +455,14 @@ cd "$repository"
 command=${1:-}
 
 case "$command" in
+  install|start|restart|restore|upgrade|worker-upgrade)
+    if [ -e "$state_dir/storage/backing-volume.json" ] || [ -L "$state_dir/storage/backing-volume.json" ]; then
+      python3 "$repository/scripts/backing_volume.py" --install "$state_dir" check
+    fi
+    ;;
+esac
+
+case "$command" in
   install)
     [ "$#" -eq 1 ] || usage
     lock_lifecycle install

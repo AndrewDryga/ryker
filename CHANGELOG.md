@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Mac installations can pin their Docker VM disk to an external volume and check it at
+  engine startup. Linux worker VMs can require their provisioned storage before starting.
+  See the [disk monitoring and recovery guide](docs/worker-storage-recovery.md).
+
 ## 0.8.0
 
 - Ryker can participate proactively in Slack group DMs it belongs to and keeps
