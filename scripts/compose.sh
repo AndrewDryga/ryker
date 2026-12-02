@@ -344,16 +344,10 @@ generate_env() {
   chmod 0600 "$env_file"
 }
 
-# start_models [--build] starts the models beside Ryker, building those whose
-# image is missing, or every one with --build. One that does not start is said
-# and stops nothing (compose-lifecycle.sh).
+# The same model qualification runs on install, start, upgrade and source deploy.
 start_models() {
-  models=$(model_services compose)
-  [ -n "$models" ] || return 0
-  # shellcheck disable=SC2086 # one service name per word
-  if ! compose up --detach "$@" --wait $models; then
-    echo "Some models beside Ryker did not start, so Ryker works with less until they do. See: scripts/compose.sh logs" $models >&2
-  fi
+  "$repository/scripts/model-services.sh" "$env_file" ||
+    echo "Some models beside Ryker did not start. Inspect their logs with scripts/compose.sh logs." >&2
 }
 
 install_ryker() {
@@ -419,7 +413,7 @@ install_ryker() {
     exit 1
   }
 
-  start_models --build
+  start_models
   wait_ready || {
     echo "Ryker started, but the exact version did not become ready. Run: ./scripts/compose.sh status" >&2
     exit 1
@@ -714,7 +708,7 @@ RESTORE_FLEET_SQL
       exit 1
     }
     compose up --detach --wait ryker ryker-coop
-    start_models --build
+    start_models
     wait_ready
     remove_older_releases "$(compose_env_value RYKER_IMAGE "$env_file")" "$replaced"
     ;;

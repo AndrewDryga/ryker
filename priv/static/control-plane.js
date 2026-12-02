@@ -9,7 +9,6 @@ import {ConversationHistory} from "./history.mjs"
 import {FilterMenu} from "./filter-menu.mjs"
 import {ScheduleCountdown} from "./schedule-countdown.mjs"
 import {ElapsedTime} from "./elapsed-time.mjs"
-import {RepositoryPicker} from "./repository-picker.mjs"
 import {copyValueFromEvent} from "./copy-value.mjs"
 import {setupTooltips} from "./tooltips.mjs"
 import {setupPromptParts} from "./prompt-parts.mjs"
@@ -65,7 +64,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // joins and action acknowledgements without dropping historical evidence.
   timeout: 30_000,
   params: () => ({_csrf_token: csrfToken, asset_bundle: new URL(import.meta.url).pathname, draft: composerDraft(document)}),
-  hooks: {PreserveReadingState, InstructionDraft, SettingsDraft, PageHelp, AccountField, PrivateKeyFile, RepositoryPicker, ConversationHistory, FilterMenu, ElapsedTime, ScheduleCountdown}
+  hooks: {PreserveReadingState, InstructionDraft, SettingsDraft, PageHelp, AccountField, PrivateKeyFile, ConversationHistory, FilterMenu, ElapsedTime, ScheduleCountdown}
 })
 liveSocket.connect()
 // After connect, so LiveView sees a submit first and its own forms stay its own.

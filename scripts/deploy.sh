@@ -223,7 +223,7 @@ say "pinned RYKER_VERSION=$version and RYKER_IMAGE=$image in $env_file"
 
 # --- the models beside it ------------------------------------------------------
 models_note=
-if ! python3 "$worktree/scripts/model_services.py" --env-file "$env_file" --compose-file "$worktree/compose.yml"; then
+if ! "$worktree/scripts/model-services.sh" "$env_file" "$worktree/compose.yml"; then
   models_note="optional model updates or readiness were not fully verified; the controller release stays pinned (scripts/compose.sh logs)"
 fi
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Routing comparisons use an operator-supplied endpoint. Ryker retires the bundled Qwen service and keeps its comparison history.
+- Install, upgrade and deploy check model image inputs before building. Unchanged images can start without a download.
+- Repository search and selection use LiveView and retain choices across refreshes and reconnects.
+
 ## 0.10.0
 
 - Mention Ryker once in a Slack thread to bring it into the conversation. It can follow

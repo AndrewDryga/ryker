@@ -29,9 +29,13 @@ defmodule Ryker.ControlPlane.RepositoryImport do
 
   attr(:notice, :any, default: nil, doc: "{tone, message} from the last import, or nil")
 
+  attr(:selected, :any, default: MapSet.new())
+  attr(:search, :string, default: "")
+
   def repository_import(assigns) do
     assigns =
       assign(assigns,
+        query: normalized(assigns.search),
         loading: assigns.discovery in [:idle, :loading],
         addable: Enum.count(assigns.repositories, &(!&1.already_present))
       )
@@ -70,11 +74,12 @@ defmodule Ryker.ControlPlane.RepositoryImport do
         <%!-- Nothing starts ticked, and the add button counts the choice: 37
         ticked rows meant unticking 32 to choose 5 (Andrew, 2026-09-26). --%>
         <form
-          :if={@repositories != []}
+          :if={@repositories != [] or @loading}
+          hidden={@repositories == []}
           id="repository-picker"
           phx-submit="import-github-repositories"
-          phx-hook="RepositoryPicker"
-          data-checking-access={to_string(@loading)}
+          phx-change="change-repository-picker"
+          phx-auto-recover="recover-repository-picker"
         >
           <p :if={@loading} role="status">
             Checking current GitHub access. You can select repositories while it loads.
@@ -85,14 +90,25 @@ defmodule Ryker.ControlPlane.RepositoryImport do
                 id="repository-search"
                 type="search"
                 placeholder="Owner or repository name"
-                data-repository-search
+                name="repository_search"
+                value={@search}
               />
             </label>
             <div class="repository-select-all">
-              <button type="button" class="ui-button quiet" data-repository-select="all">
+              <button
+                type="button"
+                class="ui-button quiet"
+                phx-click="select-shown-repositories"
+                phx-value-selection="all"
+              >
                 Select all shown
               </button>
-              <button type="button" class="ui-button quiet" data-repository-select="none">
+              <button
+                type="button"
+                class="ui-button quiet"
+                phx-click="select-shown-repositories"
+                phx-value-selection="none"
+              >
                 Select none
               </button>
             </div>
@@ -101,7 +117,11 @@ defmodule Ryker.ControlPlane.RepositoryImport do
           (Andrew, 2026-11-20: "can we show here when last change was made to the repo?"):
           hundreds of repositories read as one list in no order. --%>
           <ul>
-            <li :for={repository <- @repositories} data-repository-name={repository.full_name}>
+            <li
+              :for={repository <- @repositories}
+              data-repository-name={repository.full_name}
+              hidden={!shown?(repository, @query)}
+            >
               <.dynamic_tag
                 tag_name={if repository.already_present, do: "div", else: "label"}
                 class="repository-choice"
@@ -109,8 +129,9 @@ defmodule Ryker.ControlPlane.RepositoryImport do
                 <input
                   :if={!repository.already_present}
                   type="checkbox"
-                  name="repository_ids[]"
+                  name={"repository_ids[#{repository.repository_id}]"}
                   value={repository.repository_id}
+                  checked={MapSet.member?(@selected, to_string(repository.repository_id))}
                 />
                 <span class="repository-choice-name">
                   <strong>{repository.full_name}</strong>
@@ -133,11 +154,10 @@ defmodule Ryker.ControlPlane.RepositoryImport do
               type="submit"
               name="import_mode"
               value="selected"
-              data-repository-add-selected
               phx-disable-with="Adding…"
-              disabled
+              disabled={@loading or MapSet.size(@selected) == 0}
             >
-              Add 0 selected
+              Add {MapSet.size(@selected)} selected
             </button>
             <button
               :if={@addable > 0}
@@ -155,4 +175,19 @@ defmodule Ryker.ControlPlane.RepositoryImport do
     </div>
     """
   end
+
+  @doc "IDs the operator can select from the current listing and search."
+  def available_ids(repositories, search) do
+    query = normalized(search)
+
+    for repository <- repositories,
+        !repository.already_present and shown?(repository, query),
+        into: MapSet.new(),
+        do: to_string(repository.repository_id)
+  end
+
+  defp normalized(search), do: search |> String.trim() |> String.downcase()
+
+  defp shown?(repository, query),
+    do: String.contains?(String.downcase(repository.full_name), query)
 end

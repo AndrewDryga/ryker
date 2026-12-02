@@ -1839,20 +1839,23 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     assert has_element?(
              view,
              "#{card} .settings-form-help",
-             "add COMPOSE_PROFILES=routing-model to .ryker/compose.env"
+             "your own OpenAI-compatible server"
            )
 
-    assert has_element?(view, "#{card} .settings-form-help", "http://routing-model:8080/v1")
+    assert has_element?(view, "#{card} .settings-form-help", "structured output")
 
     assert has_element?(view, "#{card} input[name=local_routing_mode][value=off][checked]")
     assert has_element?(view, "#{card} .settings-option", "Compare in the background")
 
     assert has_element?(
              view,
-             "#{card} input[name=local_routing_endpoint][placeholder='http://routing-model:8080/v1']"
+             "#{card} input[name=local_routing_endpoint][placeholder='http://host.docker.internal:11434/v1']"
            )
 
-    assert has_element?(view, "#{card} input[name=local_routing_model][placeholder='qwen2.5:3b']")
+    assert has_element?(
+             view,
+             "#{card} input[name=local_routing_model][placeholder='local-instruct']"
+           )
 
     view
     |> form("#settings-local_routing-form", %{"local_routing_mode" => "shadow"})
@@ -1861,20 +1864,20 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     assert has_element?(
              view,
              "#{card} .settings-error",
-             "Enter the local model's endpoint, such as http://routing-model:8080/v1."
+             "Enter the local model's endpoint, such as http://host.docker.internal:11434/v1."
            )
 
     assert has_element?(
              view,
              "#{card} .settings-error",
-             "Enter the model's name as the server lists it, such as qwen2.5:3b."
+             "Enter the model's name as the server lists it, such as local-instruct."
            )
 
     view
     |> form("#settings-local_routing-form", %{
       "local_routing_mode" => "shadow",
       "local_routing_endpoint" => "http://llm.example.com/v1",
-      "local_routing_model" => "qwen2.5:3b"
+      "local_routing_model" => "local-instruct"
     })
     |> render_submit()
 
@@ -1889,15 +1892,15 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     view
     |> form("#settings-local_routing-form", %{
       "local_routing_mode" => "shadow",
-      "local_routing_endpoint" => "http://routing-model:8080/v1",
-      "local_routing_model" => "qwen2.5:3b"
+      "local_routing_endpoint" => "http://host.docker.internal:11434/v1",
+      "local_routing_model" => "local-instruct"
     })
     |> render_submit()
 
     work = Settings.fetch!().work
     assert work.local_routing_mode == :shadow
-    assert work.local_routing_endpoint == "http://routing-model:8080/v1"
-    assert work.local_routing_model == "qwen2.5:3b"
+    assert work.local_routing_endpoint == "http://host.docker.internal:11434/v1"
+    assert work.local_routing_model == "local-instruct"
     refute has_element?(view, "#{card} .settings-error")
   end
 

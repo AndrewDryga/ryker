@@ -12,7 +12,7 @@ defmodule Mix.Tasks.Ryker.Eval do
         /absolute/shard-1.json /absolute/shard-2.json
       mix ryker.eval routing-replay --examples /absolute/routing-examples.jsonl \\
         --results /absolute/routing-replay.json [--limit N] \\
-        [--concurrency N | --local-endpoint http://127.0.0.1:8181/v1 --local-model qwen2.5:3b]
+        [--concurrency N | --local-endpoint http://127.0.0.1:8181/v1 --local-model local-instruct]
       mix ryker.eval improvement-replay --runs /absolute/analysis-runs.jsonl \\
         --results /absolute/improvement-replay.json [--concurrency N]
 

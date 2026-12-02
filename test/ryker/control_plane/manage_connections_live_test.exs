@@ -162,6 +162,104 @@ defmodule Ryker.ControlPlane.ManageConnectionsLiveTest do
     assert asked(github) == 2
   end
 
+  test "filtering and selecting visible rows preserves hidden selections across discovery", %{
+    github: github
+  } do
+    connect_github!()
+
+    answer!(github, [
+      repository("acme/api", 11),
+      repository("team/docs", 12),
+      repository("team/added", 13, true)
+    ])
+
+    {:ok, view, _html} = open("/repositories/new")
+    render_async(view)
+    picker = "#repository-picker"
+
+    view
+    |> form(picker, %{"repository_ids" => %{"11" => "11"}})
+    |> render_change(%{"_target" => ["repository_ids", "11"]})
+
+    view
+    |> form(picker, %{"repository_search" => "TEAM"})
+    |> render_change(%{"_target" => ["repository_search"]})
+
+    assert has_element?(view, "#{picker} li[hidden] input[value='11'][checked]")
+    view |> element("#{picker} button", "Select all shown") |> render_click()
+    assert has_element?(view, "#{picker} button[value=selected]", "Add 2 selected")
+    view |> element("#{picker} button", "Select none") |> render_click()
+    assert has_element?(view, "#{picker} button[value=selected]", "Add 1 selected")
+
+    answer!(github, [repository("acme/api", 11), repository("team/docs", 12, true)])
+    view |> element(".page-action button", "Refresh") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#{picker} input[type=search][value=TEAM]")
+    assert has_element?(view, "#{picker} li[hidden] input[value='11'][checked]")
+    refute has_element?(view, "#{picker} input[value='12']")
+    view |> element("#{picker} button", "Select all shown") |> render_click()
+    assert has_element?(view, "#{picker} button[value=selected]", "Add 1 selected")
+  end
+
+  test "a stale search or submit cannot undo Select none or add its old choices", %{
+    github: github
+  } do
+    connect_github!()
+    answer!(github, [repository("acme/api", 11)])
+    {:ok, view, _} = open("/repositories/new")
+    render_async(view)
+    view |> element("#repository-picker button", "Select all shown") |> render_click()
+    view |> element("#repository-picker button", "Select none") |> render_click()
+
+    stale = %{"repository_ids" => %{"11" => "11"}, "repository_search" => "acme"}
+
+    view
+    |> form("#repository-picker", stale)
+    |> render_change(%{"_target" => ["repository_search"]})
+
+    assert has_element?(
+             view,
+             "#repository-picker button[value=selected][disabled]",
+             "Add 0 selected"
+           )
+
+    view |> form("#repository-picker", stale) |> render_submit(%{"import_mode" => "selected"})
+    assert Settings.fetch!().repositories == []
+  end
+
+  test "reconnected form restores choices while GitHub rechecks access", %{github: github} do
+    connect_github!()
+    answer!(github, [repository("acme/api", 11), repository("team/docs", 12)])
+    {:ok, first, _} = open("/repositories/new")
+    render_async(first)
+    test_pid = self()
+    Agent.update(github, &%{&1 | answer: {:held, test_pid}})
+    {:ok, next, _} = open("/repositories/new")
+    assert_receive {:listing, listing}
+
+    render_change(next, "recover-repository-picker", %{
+      "repository_ids" => %{"11" => "11", "12" => "12"},
+      "repository_search" => "team"
+    })
+
+    assert has_element?(
+             next,
+             "#repository-picker button[value=selected][disabled]",
+             "Add 2 selected"
+           )
+
+    send(listing, {:answer, {:ok, [repository("team/docs", 12)]}})
+    render_async(next)
+
+    assert has_element?(
+             next,
+             "#repository-picker button[value=selected]:not([disabled])",
+             "Add 1 selected"
+           )
+
+    assert has_element?(next, "#repository-picker input[value='12'][checked]")
+  end
+
   test "automatic imports are a GitHub setting that a manual import leaves alone", %{
     github: github
   } do
@@ -193,8 +291,10 @@ defmodule Ryker.ControlPlane.ManageConnectionsLiveTest do
     refute has_element?(picker, "input[name=auto_add_repositories]")
 
     picker
-    |> form("#repository-picker", %{"repository_ids" => ["11"]})
-    |> render_submit(%{"import_mode" => "selected"})
+    |> form("#repository-picker", %{"repository_ids" => %{"11" => "11"}})
+    |> render_change(%{"_target" => ["repository_ids", "11"]})
+
+    picker |> form("#repository-picker") |> render_submit(%{"import_mode" => "selected"})
 
     assert_patch(picker, "/repositories")
     assert Settings.fetch!().github.auto_add_repositories
@@ -228,7 +328,7 @@ defmodule Ryker.ControlPlane.ManageConnectionsLiveTest do
     response = get(signed_in_conn() |> Map.put(:host, "localhost"), "/repositories/new")
     html = html_response(response, 200)
     assert html =~ ~s(data-repository-name="acme/api")
-    assert html =~ ~s(data-checking-access="true")
+    assert html =~ "Checking current GitHub access."
     assert asked(github) == 1
 
     {:ok, next, _} = live(response)
@@ -324,8 +424,10 @@ defmodule Ryker.ControlPlane.ManageConnectionsLiveTest do
            )
 
     view
-    |> form("#repository-picker", %{"repository_ids" => ["11"]})
-    |> render_submit(%{"import_mode" => "selected"})
+    |> form("#repository-picker", %{"repository_ids" => %{"11" => "11"}})
+    |> render_change(%{"_target" => ["repository_ids", "11"]})
+
+    view |> form("#repository-picker") |> render_submit(%{"import_mode" => "selected"})
 
     assert_patch(view, "/repositories")
 
@@ -366,8 +468,6 @@ defmodule Ryker.ControlPlane.ManageConnectionsLiveTest do
 
   # Andrew, 2026-09-26: 37 repositories started ticked, so choosing 5 meant
   # unticking 32, and "Add all 37" beside his 5 read as a wrong count.
-  # Selection itself is test/js/repository_picker_test.mjs; this pins what the
-  # server draws before the hook runs.
   test "the repository picker groups search with selection and puts submission after the list" do
     picker =
       render_component(&RepositoryImport.repository_import/1,
@@ -379,24 +479,24 @@ defmodule Ryker.ControlPlane.ManageConnectionsLiveTest do
         discovery: :complete
       )
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("form#repository-picker[phx-hook=RepositoryPicker]")
+      |> LazyHTML.query("form#repository-picker")
 
-    assert Enum.empty?(LazyHTML.query(picker, "input[name='repository_ids[]'][checked]"))
+    assert Enum.empty?(LazyHTML.query(picker, "input[type=checkbox][checked]"))
 
     toolbar = LazyHTML.query(picker, ".repository-import-toolbar")
     assert [_search] = LazyHTML.query(toolbar, "input[type=search]") |> Enum.to_list()
 
-    assert LazyHTML.query(toolbar, "button[data-repository-select=all]") |> LazyHTML.text() =~
+    assert LazyHTML.query(toolbar, "button[phx-value-selection=all]") |> LazyHTML.text() =~
              "Select all shown"
 
-    assert LazyHTML.query(toolbar, "button[data-repository-select=none]") |> LazyHTML.text() =~
+    assert LazyHTML.query(toolbar, "button[phx-value-selection=none]") |> LazyHTML.text() =~
              "Select none"
 
     # On the instance with 379 rows, reaching a footer by scrolling to the
     # last choice would be impractical. The footer follows the list and stays
     # in reach while scrolling through it.
     actions = LazyHTML.query(picker, "ul + .repository-import-actions")
-    add_selected = LazyHTML.query(actions, "button[data-repository-add-selected][disabled]")
+    add_selected = LazyHTML.query(actions, "button[value=selected][disabled]")
     assert LazyHTML.text(add_selected) =~ "Add 0 selected"
     assert LazyHTML.query(actions, "button[value=all]") |> LazyHTML.text() =~ "Add all 2"
     assert LazyHTML.query(actions, "a[href='/repositories']") |> LazyHTML.text() == "Cancel"

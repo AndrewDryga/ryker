@@ -1224,25 +1224,17 @@ agreed on, the latest disagreements, and the latest answers routing's checks ref
 as earlier work that was never offered; each opens its request. Comparisons are operational data and
 leave with their message's bodies.
 
-**Turn it on.** Compose runs Qwen2.5 3B Instruct beside Ryker once `.ryker/compose.env` turns its
-profile on. `start` builds its image the first time, which downloads 2.1 GB:
+**Turn on comparisons.** Run an OpenAI-compatible chat server that supports structured output
+and provides at least 16k tokens of context. In Settings › Models › Local routing model,
+choose Compare in the background and enter the endpoint and the model name the server lists.
+For a server on the Docker host, use an address such as `http://host.docker.internal:11434/v1`.
+The server receives the routing prompt, including the message and its conversation. Use HTTPS
+outside a private network.
 
-```bash
-COMPOSE_PROFILES=routing-model    # in .ryker/compose.env
-scripts/compose.sh start
-```
-
-Then in Settings › Models › Local routing model choose Compare in the background, set the endpoint
-to `http://routing-model:8080/v1` and the model to `qwen2.5:3b`. The server holds 16k tokens of
-context; a routing prompt runs to several thousand. It runs on the CPU at a lower priority than
-everything else in the project, and takes 4.4 GB of memory: in Docker on an M3 Pro it answered a
-routing prompt of 4,500 tokens in 68 s, so the longest prompts run past the 120 s limit, where a
-Mac's GPU took 3 to 6 s. Any other server that answers the OpenAI chat API with structured output
-works too, such as Ollama, vLLM or LM Studio; give it at least 16k tokens of context, or it cuts the
-prompt's start. From Ryker's container the machine it runs on is `host.docker.internal`, on Linux
-too. Every routing prompt, with the message and its conversation, goes to that endpoint, so plain
-http is accepted only for this machine, Compose's own `routing-model`, or a private network;
-anywhere else needs https.
+An upgrade stops the former bundled model and disables comparisons addressed to its private
+Compose hostname. Remove the obsolete `routing-model` value from `COMPOSE_PROFILES` in
+`.ryker/compose.env`. Choose your own endpoint to resume comparisons. The Models page keeps
+historical results.
 
 **Phase 2, the cascade, is not built.** The local model would answer first, and routing would fall
 back to the provider model when the local answer is invalid or unsure, or for work that needs the

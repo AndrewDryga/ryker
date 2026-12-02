@@ -56,7 +56,9 @@ git init -q --initial-branch=main "$repo"
 git -C "$repo" config user.email deploy-test@example.invalid
 git -C "$repo" config user.name "deploy test"
 cp "$root/scripts/deploy.sh" "$root/scripts/compose.sh" "$root/scripts/compose-lifecycle.sh" \
-  "$root/scripts/elixir-release-version.sh" "$root/scripts/elixir-live-acceptance.sh" "$root/scripts/model_services.py" "$repo/scripts/"
+  "$root/scripts/elixir-release-version.sh" "$root/scripts/elixir-live-acceptance.sh" "$root/scripts/model-services.sh" "$root/scripts/model-builds.exs" "$repo/scripts/"
+mkdir -p "$repo/deploy/compose"
+cp -R "$root/deploy/compose/models" "$repo/deploy/compose/"
 printf 'name: ryker\n' >"$repo/compose.yml"
 cat >"$repo/scripts/storage_maintenance.py" <<'PY'
 import os, pathlib, sys
@@ -77,18 +79,7 @@ old_version="0.1.0-g$(printf 'a%.0s' $(seq 1 40))"
 # files the cases rewrite, and every answer carries the version the fake
 # Docker "started".
 fake="$work/fake"
-mkdir -p "$fake" "$work/bin" "$fake/model-context"
-printf 'FROM example@sha256:abc\n' >"$fake/model-context/Dockerfile"
-python3 -B - "$fake" "$root" <<'PYMODELS'
-import importlib.util, json, pathlib, sys
-fake, root = map(pathlib.Path, sys.argv[1:])
-spec = importlib.util.spec_from_file_location("model_services", root / "scripts/model_services.py")
-models = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(models)
-service = {"image": "model:test", "build": {"context": str(fake / "model-context"), "dockerfile": "Dockerfile"}}
-(fake / "model.identity").write_text(models.fingerprint(service))
-(fake / "model.config").write_text(json.dumps({"services": {name: service for name in ["whisper", "whisper-detect", "embeddings"]}}))
-PYMODELS
+mkdir -p "$fake" "$work/bin"
 cat >"$work/server.py" <<'PY'
 import http.server, os, socket, sys
 
@@ -227,8 +218,15 @@ case " $* " in
     printf '%s\n' "$*" >>"$fake/live.calls"
     [[ -f $fake/live.fail ]] && { echo "fake: no reply in the test channel" >&2; exit 1; }
     ;;
-  *" config --format json "*) cat "$fake/model.config" ;;
-  *" image inspect model:test "*) cat "$fake/model.identity" ;;
+  *" config --format json "*) printf '{}\n' ;;
+  *" config --images "*) printf 'model:test\n' ;;
+  *" image inspect model:test "*) printf 'verified\n' ;;
+  *"Ryker.ModelBuilds.print_plan!"*)
+    cat >/dev/null
+    for model in whisper whisper-detect embeddings; do
+      printf 'reuse\t%s\t%064d\n' "$model" 0
+    done
+    ;;
   *" up --detach --no-build --no-deps --wait "*)
     [[ -f $fake/models.fail ]] && { echo "fake: whisper did not become healthy" >&2; exit 1; }
     ;;

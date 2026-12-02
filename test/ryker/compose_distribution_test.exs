@@ -425,7 +425,7 @@ defmodule Ryker.ComposeDistributionTest do
   test "the models run beside Ryker, reachable only from it, from files pinned by digest" do
     compose = YamlElixir.read_from_string!(read("compose.yml"))
     services = compose["services"]
-    models = ~w(whisper whisper-detect embeddings routing-model)
+    models = ~w(whisper whisper-detect embeddings)
 
     assert compose["networks"]["models"]["internal"] == true
 
@@ -447,7 +447,7 @@ defmodule Ryker.ComposeDistributionTest do
     end
 
     refute Enum.any?(Map.keys(services["ryker"]["depends_on"]), &(&1 in models))
-    assert services["routing-model"]["profiles"] == ["routing-model"]
+    refute Map.has_key?(services, "routing-model")
 
     assert services["whisper-detect"]["command"] == ["-dl"]
     assert services["whisper-detect"]["build"]["args"]["MODEL_URL"] =~ "/ggml-small.bin"
@@ -455,8 +455,6 @@ defmodule Ryker.ComposeDistributionTest do
 
     assert services["ryker"]["environment"]["RYKER_EMBEDDINGS_URL"] ==
              "${RYKER_EMBEDDINGS_URL:-http://embeddings:8080}"
-
-    assert Ryker.LocalRouting.Endpoint.check("http://routing-model:8080/v1") == :ok
 
     assert read("deploy/compose/models/whisper.Dockerfile") =~
              ~S[echo "$MODEL_SHA256  /opt/whisper/model.bin" | sha256sum -c -]
@@ -569,6 +567,11 @@ defmodule Ryker.ComposeDistributionTest do
     case "$*" in
       "volume inspect "*) exit 1 ;;
       *"config --services") printf 'database\\nryker\\nwhisper\\nwhisper-detect\\nembeddings\\n' ;;
+      *"config --images "*) printf 'model:test\\n' ;;
+      *"Ryker.ModelBuilds.print_plan!"*)
+        cat >/dev/null
+        for model in whisper whisper-detect embeddings; do printf 'reuse\\t%s\\t%064d\\n' "$model" 0; done ;;
+
     esac
     """)
 
@@ -611,12 +614,16 @@ defmodule Ryker.ComposeDistributionTest do
     assert built < worker
 
     # The models start last, built from this checkout; Ryker does not wait for them.
-    models = index!(calls, "up --detach --build --wait whisper whisper-detect embeddings")
-    assert models > worker
+    models =
+      for name <- ~w(whisper whisper-detect embeddings) do
+        index!(calls, "up --detach --no-build --no-deps --wait --wait-timeout 180 #{name}")
+      end
+
+    assert Enum.all?(models, &(&1 > worker))
 
     # Nobody uses the console without signing in (2026-10-13), so the install ends with a link
     # that signs its owner in and opens setup.
-    assert index!(calls, ~s|Ryker.Release.sign_in_link(return_to: "/setup")|) > models
+    assert index!(calls, ~s|Ryker.Release.sign_in_link(return_to: "/setup")|) > Enum.max(models)
     assert output =~ "Open this link to sign in and finish setting up Ryker"
 
     assert Enum.at(calls, built) =~

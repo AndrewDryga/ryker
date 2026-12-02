@@ -29,7 +29,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   alias Ryker.ControlPlane.{Navigation, PageCost}
   alias Ryker.ControlPlane.{OutboundLink, PageHelp, PageRead, Pages}
   alias Ryker.ControlPlane.{PathRef, Paths, RelearnForm, RelearnPanel, RepositoriesPage}
-  alias Ryker.ControlPlane.{RepositoryChoices, RequestFilters, Router}
+  alias Ryker.ControlPlane.{RepositoryChoices, RepositoryImport, RequestFilters, Router}
   alias Ryker.ControlPlane.{SettingsPage, SettingsView, UsageProjection, Viewer}
   alias Ryker.CoopFleet
   alias Ryker.Crypto
@@ -151,6 +151,8 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
        setup_progress: nil,
        setup_counted: false,
        github_repositories: [],
+       github_repository_search: "",
+       github_selected_repositories: MapSet.new(),
        github_repository_discovery: :idle,
        github_repository_scope: nil,
        github_repository_ticket: nil,
@@ -292,7 +294,12 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   defp reset_repository_discovery(socket, "/repositories/new", _previous) do
     socket
     |> cancel_async(:github_repositories)
-    |> assign(github_repositories: [], github_repository_discovery: :idle)
+    |> assign(
+      github_repositories: [],
+      github_repository_discovery: :idle,
+      github_repository_search: "",
+      github_selected_repositories: MapSet.new()
+    )
   end
 
   defp reset_repository_discovery(socket, _path, _previous), do: socket
@@ -571,7 +578,9 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     RepositoryChoices.finish(socket.assigns.github_repository_ticket, repositories)
 
     {:noreply,
-     assign(socket, github_repositories: repositories, github_repository_discovery: :complete)}
+     socket
+     |> assign(github_repository_discovery: :complete)
+     |> put_repository_choices(repositories)}
   end
 
   def handle_async(:github_repositories, {:ok, {:error, reason}}, socket) do
@@ -1031,8 +1040,72 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     end
   end
 
-  # Add repositories lists what the GitHub App reaches when it opens; this
-  # lists it again, keeping what was ticked (repository-picker.mjs).
+  def handle_event(
+        "change-repository-picker",
+        %{"_target" => ["repository_search"], "repository_search" => search},
+        socket
+      )
+      when is_binary(search), do: {:noreply, assign(socket, :github_repository_search, search)}
+
+  def handle_event(
+        "change-repository-picker",
+        %{"_target" => ["repository_ids", id]} = params,
+        socket
+      ) do
+    current = socket.assigns.github_selected_repositories
+    available = RepositoryImport.available_ids(socket.assigns.github_repositories, "")
+
+    selected =
+      if match?(%{^id => ^id}, params["repository_ids"]) and MapSet.member?(available, id),
+        do: MapSet.put(current, id),
+        else: MapSet.delete(current, id)
+
+    {:noreply, assign(socket, :github_selected_repositories, selected)}
+  end
+
+  # On reconnect the browser replays its form once. GitHub discovery can still
+  # be running; its current result qualifies the restored choices before import.
+  def handle_event("recover-repository-picker", %{"repository_search" => search} = params, socket)
+      when is_binary(search) do
+    choices = if is_map(params["repository_ids"]), do: params["repository_ids"], else: %{}
+
+    ids =
+      for {id, value} <- choices,
+          is_binary(id) and id == value,
+          into: MapSet.new(),
+          do: id
+
+    socket =
+      assign(socket,
+        github_repository_search: search,
+        github_selected_repositories: ids
+      )
+
+    {:noreply,
+     if(socket.assigns.github_repository_discovery == :complete,
+       do: put_repository_choices(socket, socket.assigns.github_repositories),
+       else: socket
+     )}
+  end
+
+  def handle_event("select-shown-repositories", %{"selection" => selection}, socket)
+      when selection in ["all", "none"] do
+    shown =
+      RepositoryImport.available_ids(
+        socket.assigns.github_repositories,
+        socket.assigns.github_repository_search
+      )
+
+    current = socket.assigns.github_selected_repositories
+
+    selected =
+      if selection == "all",
+        do: MapSet.union(current, shown),
+        else: MapSet.difference(current, shown)
+
+    {:noreply, assign(socket, :github_selected_repositories, selected)}
+  end
+
   def handle_event("refresh-github-repositories", _params, socket) do
     if socket.assigns.path != "/repositories/new" or
          !SettingsView.github_ready?(socket.assigns.settings) or
@@ -1935,6 +2008,13 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     {ticket, preview} = RepositoryChoices.begin(scope)
     discover = options.actions.github_repositories
 
+    socket =
+      if socket.assigns.github_repository_scope == scope do
+        socket
+      else
+        assign(socket, github_repository_search: "", github_selected_repositories: MapSet.new())
+      end
+
     socket
     |> assign(
       github_repository_discovery: :loading,
@@ -1945,8 +2025,14 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     |> start_async(:github_repositories, discover)
   end
 
+  defp put_repository_choices(socket, repositories) do
+    available = RepositoryImport.available_ids(repositories, "")
+    selected = MapSet.intersection(socket.assigns.github_selected_repositories, available)
+    assign(socket, github_repositories: repositories, github_selected_repositories: selected)
+  end
+
   defp import_repositories(socket, params) do
-    selected = params |> Map.get("repository_ids", []) |> List.wrap() |> MapSet.new()
+    selected = socket.assigns.github_selected_repositories
 
     repositories =
       if Map.get(params, "import_mode") == "all" do
@@ -1954,7 +2040,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
       else
         Enum.filter(
           socket.assigns.github_repositories,
-          &MapSet.member?(selected, to_string(&1.repository_id))
+          &(!&1.already_present and MapSet.member?(selected, to_string(&1.repository_id)))
         )
       end
 
@@ -1968,15 +2054,13 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
         tone = import_tone(result)
         message = import_message(result)
 
-        socket =
-          assign(socket,
-            github_repositories:
-              Enum.map(socket.assigns.github_repositories, fn repository ->
-                if MapSet.member?(handled, repository.full_name),
-                  do: %{repository | already_present: true},
-                  else: repository
-              end)
-          )
+        repositories =
+          Enum.map(socket.assigns.github_repositories, fn repository ->
+            present = repository.already_present or MapSet.member?(handled, repository.full_name)
+            %{repository | already_present: present}
+          end)
+
+        socket = put_repository_choices(socket, repositories)
 
         {:noreply,
          if(tone == :success) do
@@ -3249,8 +3333,10 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
               }
               label="Add repositories"
             >
-              <Ryker.ControlPlane.RepositoryImport.repository_import
+              <RepositoryImport.repository_import
                 repositories={@github_repositories}
+                selected={@github_selected_repositories}
+                search={@github_repository_search}
                 discovery={@github_repository_discovery}
                 notice={import_notice(@repository_notice)}
               />

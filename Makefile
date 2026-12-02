@@ -193,7 +193,8 @@ launch-agent-check:
 	scripts/launch-agent_test.sh
 
 model-services-check:
-	python3 -B scripts/model_services_test.py
+	elixir scripts/model-builds_test.exs
+	scripts/model-services_test.sh
 
 deploy-check:
 	scripts/deploy_test.sh

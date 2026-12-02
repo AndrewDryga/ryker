@@ -328,16 +328,6 @@ worse=$(run)
 check "a model container that stopped alarms, as worse rather than stopped" \
   "ALERT Ryker is working with less: a model stopped — container whisper is exited, so voice messages are read by Ryker's own small model; container embeddings is unhealthy, so routing finds earlier work by words alone" \
   "$worse"
-reset; ready
-cp "$install/compose.env" "$install/compose.env.routing"
-printf 'COMPOSE_PROFILES=routing-model\n' >>"$install/compose.env.routing"
-WATCHDOG_ENV_FILE="$install/compose.env.routing" run >/dev/null
-comparing=$(WATCHDOG_ENV_FILE="$install/compose.env.routing" run)
-check "the local routing model is watched once its profile is on" \
-  "container routing-model is missing, so the local routing model is not compared" "$comparing"
-offprofile=$(run)
-refute "the local routing model is not watched while its profile is off" "routing-model" "$offprofile"
-
 # ---------------------------------------------------------------------------
 # Work whose retries are spent waits for a person on the Failures page. That
 # is a durable state, so it alarms when it appears and when it grows, not on

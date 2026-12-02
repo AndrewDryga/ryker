@@ -750,10 +750,9 @@ defmodule Ryker.ControlPlane.SettingsSections do
         "A small model you run yourself, asked to route each message after the provider model " <>
           "has, to see how often the two agree. Routing doesn't use its answers.",
       help:
-        "To try one, add COMPOSE_PROFILES=routing-model to .ryker/compose.env and run " <>
-          "scripts/compose.sh start, then save http://routing-model:8080/v1 and qwen2.5:3b here. " <>
-          "Any server that answers the OpenAI chat API with structured output works too. Every " <>
-          "routing prompt, with the message and its conversation, is sent to this endpoint.",
+        "Enter the endpoint and model name from your own OpenAI-compatible server. It must " <>
+          "support structured output. Every routing prompt, with the message and its conversation, " <>
+          "is sent to this endpoint.",
       fields: [
         %{
           name: :local_routing_mode,
@@ -766,18 +765,19 @@ defmodule Ryker.ControlPlane.SettingsSections do
           name: :local_routing_endpoint,
           kind: :text,
           label: "Endpoint",
-          placeholder: "http://routing-model:8080/v1",
+          placeholder: "http://host.docker.internal:11434/v1",
           help:
             "The server's OpenAI-compatible address, ending in /v1. From Ryker's container, " <>
               "the machine it runs on is host.docker.internal.",
           errors: %{
-            required: "Enter the local model's endpoint, such as http://routing-model:8080/v1.",
+            required:
+              "Enter the local model's endpoint, such as http://host.docker.internal:11434/v1.",
             format:
               "Write the endpoint as one http:// or https:// address, such as " <>
-                "http://routing-model:8080/v1, without a user name or query.",
+                "http://host.docker.internal:11434/v1, without a user name or query.",
             insecure:
               "Use https for a server on another network. Plain http is only for this " <>
-                "machine (localhost, host.docker.internal, routing-model) or a private " <>
+                "machine (localhost, host.docker.internal) or a private " <>
                 "address such as 192.168.1.20."
           }
         },
@@ -785,13 +785,13 @@ defmodule Ryker.ControlPlane.SettingsSections do
           name: :local_routing_model,
           kind: :text,
           label: "Model",
-          placeholder: "qwen2.5:3b",
-          help: "The model's name as the server lists it, such as qwen2.5:3b.",
+          placeholder: "local-instruct",
+          help: "The model's name as the server lists it, such as local-instruct.",
           errors: %{
-            required: "Enter the model's name as the server lists it, such as qwen2.5:3b.",
+            required: "Enter the model's name as the server lists it, such as local-instruct.",
             format:
               "Write the model's name without spaces, as the server lists it, such as " <>
-                "qwen2.5:3b."
+                "local-instruct."
           }
         }
       ]

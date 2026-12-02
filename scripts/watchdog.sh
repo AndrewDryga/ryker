@@ -156,22 +156,17 @@ containers() {
 }
 
 # models prints what is wrong with the models Compose runs beside Ryker, one
-# reason per line with what Ryker does without it, or nothing. The local
-# routing model counts only while compose.env turns its profile on.
+# reason per line with what Ryker does without it, or nothing.
 models() {
-  local services=(whisper whisper-detect embeddings) reason
+  local reason
   ((container_status == 0)) || return 0
-  [[ ,$(compose_env_value COMPOSE_PROFILES "$env_file"), == *,routing-model,* ]] && services+=(routing-model)
-  container_problems "${services[@]}" | while IFS= read -r reason; do
+  container_problems whisper whisper-detect embeddings | while IFS= read -r reason; do
     case $reason in
       "container whisper "* | "container whisper-detect "*)
         echo "$reason, so voice messages are read by Ryker's own small model"
         ;;
       "container embeddings "*)
         echo "$reason, so routing finds earlier work by words alone"
-        ;;
-      *)
-        echo "$reason, so the local routing model is not compared"
         ;;
     esac
   done

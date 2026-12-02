@@ -206,6 +206,8 @@ services:
     build:
       context: .
       dockerfile: deploy/compose/models/whisper.Dockerfile
+      labels:
+        dev.emisar.ryker.model-build: ${RYKER_MODEL_BUILD_ID:-}
       args:
         MODEL_URL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin
         MODEL_SHA256: 1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69
@@ -228,6 +230,8 @@ services:
     build:
       context: .
       dockerfile: deploy/compose/models/whisper.Dockerfile
+      labels:
+        dev.emisar.ryker.model-build: ${RYKER_MODEL_BUILD_ID:-}
       args:
         MODEL_URL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin
         MODEL_SHA256: 1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b
@@ -254,45 +258,14 @@ services:
     build:
       context: .
       dockerfile: deploy/compose/models/llama.Dockerfile
+      labels:
+        dev.emisar.ryker.model-build: ${RYKER_MODEL_BUILD_ID:-}
       args:
         MODEL_URL: https://huggingface.co/ggml-org/bge-m3-Q8_0-GGUF/resolve/9eba04c5d75ba5a1595e45de734d36bef4e5cb98/bge-m3-q8_0.gguf
         MODEL_SHA256: aa473d51f451a22f0fcf39ba3330c14bed38a385712b1113440f69df4047a173
         MODEL_FILE: bge-m3-q8_0.gguf
     command: ["-m", "/models/bge-m3-q8_0.gguf", "--embeddings", "--pooling", "cls", "-c", "8192",
               "-b", "8192", "-ub", "8192", "--host", "0.0.0.0", "--port", "8080"]
-    user: "1000:1000"
-    restart: unless-stopped
-    networks:
-      - models
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:8080/health"]
-      interval: 5s
-      timeout: 3s
-      retries: 60
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
-
-  # The local routing comparison (Settings › Models › Local routing model): Qwen2.5 3B answers
-  # the routing question in the background, one request at a time with room for a whole routing
-  # prompt; routing always decides with the provider model. Off unless COMPOSE_PROFILES in
-  # .ryker/compose.env names routing-model. On the CPU a routing prompt keeps every core busy
-  # for about a minute, so it gets them only when nothing else in the project wants them.
-  routing-model:
-    profiles: ["routing-model"]
-    cpu_shares: 256
-    image: ryker-routing-model:local
-    build:
-      context: .
-      dockerfile: deploy/compose/models/llama.Dockerfile
-      args:
-        MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/7dabda4d13d513e3e842b20f0d435c732f172cbe/qwen2.5-3b-instruct-q4_k_m.gguf
-        MODEL_SHA256: 626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d
-        MODEL_FILE: qwen2.5-3b-instruct-q4_k_m.gguf
-    command: ["-m", "/models/qwen2.5-3b-instruct-q4_k_m.gguf", "--alias", "qwen2.5:3b", "-c", "16384",
-              "-np", "1", "--jinja", "--host", "0.0.0.0", "--port", "8080"]
     user: "1000:1000"
     restart: unless-stopped
     networks:
