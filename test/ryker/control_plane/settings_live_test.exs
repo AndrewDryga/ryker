@@ -1501,6 +1501,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
              [
                "Connection",
                "Who can manage Ryker",
+               "Allowed guests",
                "New channels",
                "Incident rooms",
                "Slack tokens",
