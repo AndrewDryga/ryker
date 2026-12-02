@@ -51,6 +51,13 @@ defmodule Ryker.ControlPlane.SignInTest do
       assert page.status == 303
       assert get_resp_header(page, "location") == ["/sign-in"]
 
+      image_path =
+        "/timeline/#{Ecto.UUID.generate()}/turns/#{Ecto.UUID.generate()}/artifacts/image"
+
+      image = build_conn() |> Map.put(:host, host) |> get(image_path)
+      assert image.status == 303
+      assert get_resp_header(image, "location") == ["/sign-in"]
+
       action = build_conn() |> Map.put(:host, host) |> post("/conversations/x/messages", %{})
       assert action.status == 403
     end

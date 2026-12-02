@@ -1,7 +1,7 @@
 defmodule Ryker.ControlPlane.EpisodeTrace.Attachments do
   @moduledoc "Selected files of retained, accepted and delivered replies, without loading their bytes."
   alias Ryker.Artifacts
-  alias Ryker.ControlPlane.Paths
+  alias Ryker.ControlPlane.{EpisodeTrace, Paths}
   alias Ryker.Episodes
   alias Ryker.InspectionRedactor
   alias Ryker.Reference
@@ -22,7 +22,6 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Attachments do
 
     refs = selected |> Map.values() |> List.flatten() |> Enum.uniq()
     listings = listings(Map.keys(selected), refs)
-    conversation_id = conversation_id(episode)
     secrets = InspectionRedactor.configured_secrets()
 
     Map.new(selected, fn {turn_id, refs} ->
@@ -30,7 +29,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Attachments do
         refs
         |> Enum.map(&Map.get(listings, {turn_id, &1}))
         |> Enum.reject(&is_nil/1)
-        |> Enum.map(&attachment(&1, conversation_id, secrets))
+        |> Enum.map(&attachment(&1, episode.id, secrets))
 
       {turn_id, attachments}
     end)
@@ -54,29 +53,19 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Attachments do
     |> Map.new(&{{&1.turn_id, &1.ref}, &1})
   end
 
-  # Reuse the existing exact Chat/turn endpoint. Other transports show metadata
-  # only; an episode read never creates a new media or worker-filesystem route.
-  defp conversation_id(%Episodes.Episode{
-         destination_transport: "control_plane",
-         destination_conversation_ref: "control-plane:lab:" <> id = ref,
-         destination_thread_ref: ref
-       }) do
-    case Ecto.UUID.cast(id) do
-      {:ok, id} -> id
-      :error -> nil
-    end
+  @doc "The image selected in this task's delivered reply, read when opened."
+  def fetch_artifact(episode_id, turn_id, ref) do
+    EpisodeTrace.Query.delivered_artifact(episode_id, turn_id, ref) |> Repo.fetch()
   end
 
-  defp conversation_id(_episode), do: nil
-
-  defp attachment(artifact, conversation_id, secrets) do
+  defp attachment(artifact, episode_id, secrets) do
     %{
       bytes: artifact.byte_size,
       media_type: artifact.media_type,
       name:
         InspectionRedactor.artifact(artifact.name, secrets: secrets, max_bytes: 255).text ||
           "Generated file",
-      path: conversation_id && Paths.artifact(conversation_id, artifact.turn_id, artifact.ref),
+      path: Paths.timeline_artifact(episode_id, artifact.turn_id, artifact.ref),
       ref: artifact.ref,
       status: "available"
     }

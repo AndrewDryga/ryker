@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- Task timelines show previews of delivered images. Open a preview or its filename to see the full-size image.
+
 ## 0.10.0
 
 - Mention Ryker once in a Slack thread to bring it into the conversation. It can follow

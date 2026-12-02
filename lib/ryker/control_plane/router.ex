@@ -213,8 +213,8 @@ defmodule Ryker.ControlPlane.Router do
          %Plug.Conn{
            method: "GET",
            path_info: [
-             "conversations",
-             conversation_id,
+             surface,
+             owner_id,
              "turns",
              turn_id,
              "artifacts",
@@ -222,12 +222,17 @@ defmodule Ryker.ControlPlane.Router do
            ]
          } = conn,
          options
-       ) do
-    with {:ok, conversation_id} <- PathRef.uuid(conversation_id),
+       )
+       when surface in ["conversations", "timeline"] do
+    fetch =
+      if surface == "timeline",
+        do: options.projection.request_artifact,
+        else: options.projection.lab_artifact
+
+    with {:ok, owner_id} <- PathRef.uuid(owner_id),
          {:ok, turn_id} <- PathRef.uuid(turn_id),
          {:ok, artifact_ref} <- PathRef.decode(artifact_ref),
-         {:ok, artifact} <-
-           options.projection.lab_artifact.(conversation_id, turn_id, artifact_ref) do
+         {:ok, artifact} <- fetch.(owner_id, turn_id, artifact_ref) do
       artifact(conn, artifact)
     else
       _not_found -> text(conn, 404, "Artifact not found")

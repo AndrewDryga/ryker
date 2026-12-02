@@ -127,6 +127,11 @@ defmodule Ryker.ControlPlane.Paths do
       )
   end
 
+  @doc "A delivered file on the timeline of the task that produced it."
+  @spec timeline_artifact(String.t(), String.t(), String.t()) :: String.t()
+  def timeline_artifact(episode_id, turn_id, ref),
+    do: request(episode_id) <> "/turns/" <> segment(turn_id) <> "/artifacts/" <> segment(ref)
+
   @doc "Where a Chat record card's action posts, or its read-only view opens."
   @spec conversation_record(String.t(), String.t(), String.t()) :: String.t()
   def conversation_record(conversation_id, record_ref, action) do

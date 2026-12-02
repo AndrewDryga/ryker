@@ -12,6 +12,7 @@ defmodule Ryker.ControlPlane.Projection do
   alias Ryker.ControlPlane.{Activity, BehaviorLibrary, CasesProjection, ChannelDetail}
   alias Ryker.ControlPlane.ChannelDirectory
   alias Ryker.ControlPlane.{ConversationMemory, ConversationProjection, EpisodeProjection}
+  alias Ryker.ControlPlane.EpisodeTrace.Attachments
   alias Ryker.ControlPlane.{FailureProjection, FeedbackProjection, FindingsProjection}
   alias Ryker.ControlPlane.{ImprovementProjection, IncidentProjection, InstructionSettings}
   alias Ryker.ControlPlane.{LearningActivity, LocalRoutingProjection, MemoryProjection}
@@ -36,6 +37,7 @@ defmodule Ryker.ControlPlane.Projection do
       channel: &ChannelDetail.fetch/3,
       channels: &ChannelDirectory.list/1,
       episode: &EpisodeProjection.fetch/2,
+      request_artifact: &Attachments.fetch_artifact/3,
       request_key: &EpisodeProjection.request_key/1,
       request_id: &EpisodeProjection.key_id/1,
       failure: &FailureProjection.fetch/2,

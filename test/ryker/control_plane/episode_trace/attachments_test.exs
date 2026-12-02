@@ -63,16 +63,21 @@ defmodule Ryker.ControlPlane.EpisodeTrace.AttachmentsTest do
     assert attachment.ref == ref
   end
 
-  test "only the canonical direct Chat destination supplies an existing download link" do
+  # A delivered pair of charts appeared as inert filenames on the task timeline.
+  test "delivered files open from their task timeline regardless of the reply destination" do
     {episode, turn, _fixture} = image_turn!()
 
     for destination <- [
           %{episode | destination_transport: "slack"},
+          %{episode | destination_transport: "github"},
           %{episode | destination_conversation_ref: "control-plane:lab:not-a-uuid"},
           %{episode | destination_thread_ref: "another-thread"}
         ] do
       assert [attachment] = Attachments.by_turn(destination, [turn]) |> Map.fetch!(turn.id)
-      assert attachment.path == nil
+
+      assert attachment.path ==
+               "/timeline/#{episode.id}/turns/#{turn.id}/artifacts/#{attachment.ref}"
+
       assert attachment.name == "blue-circle.png"
     end
   end
