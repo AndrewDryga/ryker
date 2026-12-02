@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 - Under **Integrations → Slack**, choose individual guests who can use Ryker as
   workspace members, including starting and collaborating on engineering tasks.
