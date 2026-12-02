@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-- Voice transcription runs entirely inside Docker Compose on macOS and Linux.
+- Mention Ryker once in a Slack thread to bring it into the conversation. It can follow
+  later replies in that thread without another mention.
+- Shared task results show charts at reading width, open the original images at full size,
+  and link to the task timeline at the attempt that produced them.
+- The controller renders charts without Python. Voice transcription runs entirely inside
+  Docker Compose on macOS and Linux.
+
+## 0.9.0
+
 - Under **Integrations → Slack**, choose individual guests who can use Ryker as
   workspace members, including starting and collaborating on engineering tasks.
 
