@@ -3286,25 +3286,79 @@ html[data-page-help=open] .ryker-app main > .page-help { display:block; }
 .github-plan-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .github-action-page .ui-button.secondary { background:var(--ryker-surface-raised); border:1px solid var(--ryker-stroke-strong); color:var(--ryker-text); }
 
-/* Retained task evidence shares the repository action page's native controls. */
-.browser-results { max-width: 64rem; }
-.browser-report { margin-block: 2rem; }
-.browser-case { border: 1px solid var(--ryker-stroke); border-radius: 0.75rem; padding: 1rem; margin-block: 1rem; }
-.browser-case-heading { display: flex; gap: 1rem; align-items: baseline; justify-content: space-between; }
-.browser-case-heading h3 { margin: 0; }
-.browser-result-status { font-size: 0.9rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
-.browser-result-status[data-status="passed"] { color: var(--ryker-accent); }
+/* Shared task results use a reading-width column so a plot's axes stay legible. */
+.shared-results {
+  max-width: 60rem;
+  margin-inline: auto;
+  padding: 0 clamp(16px, 5vw, 48px) 64px;
+  overflow-wrap: anywhere;
+}
+.shared-results-header {
+  position: static;
+  background: transparent;
+  backdrop-filter: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  padding: 20px 0;
+  border-bottom: 1px solid var(--ryker-stroke);
+}
+.shared-results-header img { display: block; width: 160px; height: auto; }
+.shared-results-header span { color: var(--ryker-text-secondary); font: 13px/1.5 var(--ryker-font-mono); }
+.shared-results main { padding: 0; }
+.shared-results main > h1 { margin: 28px 0 20px; font: 600 28px/1.2 var(--ryker-font-sans); }
+.result-gallery { display: grid; gap: 28px; }
+.result-figure {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--ryker-stroke-strong);
+  border-radius: 8px;
+  background: var(--ryker-surface);
+}
+.result-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  border-radius: 7px 7px 0 0;
+}
+.result-figure figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  padding: 0 16px;
+  border-top: 1px solid var(--ryker-stroke);
+  border-radius: 0 0 7px 7px;
+  background: var(--ryker-surface-raised);
+}
+.result-figure figcaption > span { padding-block: 12px; color: var(--ryker-text-secondary); font: 14px/1.4 var(--ryker-font-sans); }
+.result-figure a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--ryker-accent); font-size: 14px; }
+.result-figure a::after { content: ""; position: absolute; inset: 0; border-radius: 7px; }
+.result-figure:focus-within { outline: 2px solid var(--ryker-focus-ring); outline-offset: 3px; }
+.result-figure:hover { border-color: var(--ryker-accent); }
+.browser-report { margin-block: 24px; }
+.browser-report h2 { margin: 0; font-size: 20px; }
+.browser-report > p, .browser-case-heading + p { color: var(--ryker-text-secondary); font-size: 14px; }
+.browser-report summary { display: list-item; align-content: center; min-height: 44px; cursor: pointer; }
+.browser-case { padding-block: 16px; border-top: 1px solid var(--ryker-stroke); }
+.browser-case-heading { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; justify-content: space-between; }
+.browser-case-heading h3 { margin: 0; font-size: 16px; }
+.browser-result-status { font-size: 14px; font-weight: 600; }
+.browser-result-status[data-status="passed"] { color: var(--ryker-success); }
 .browser-result-status[data-status="failed"] { color: var(--ryker-error); }
-.browser-results dd { margin: 0.25rem 0 1rem; overflow-wrap: anywhere; }
+.browser-result-status[data-status="blocked"] { color: var(--ryker-warning); }
+.browser-result-status[data-status="untested"] { color: var(--ryker-text-secondary); }
+.browser-results dl { grid-template-columns: fit-content(40%) minmax(0, 1fr); }
+.browser-results dd { margin: 4px 0 12px; }
 .browser-results dt { font-weight: 600; }
-.browser-image-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
-.browser-image-grid figure { margin: 0; }
-.browser-image-grid img { display: block; width: 100%; border-radius: 0.5rem; }
-.browser-image-grid figcaption { padding-block: 0.5rem; overflow-wrap: anywhere; }
-
-.sign-in-card:has(.browser-results) { max-width: 960px; }
-.sign-in-shell:has(.browser-results) { padding-top: 48px; }
-.browser-case-heading { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .browser-results dl { display: block; }
+}
 
 .github-setup .github-step { border-top:1px solid var(--ryker-stroke); }
 .github-setup .github-step:first-of-type { margin-top:14px; }

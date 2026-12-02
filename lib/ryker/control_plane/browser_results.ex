@@ -1,8 +1,8 @@
 defmodule Ryker.ControlPlane.BrowserResults do
-  @moduledoc "A protected, durable view of browser observations and retained screenshots."
+  @moduledoc "Repository-protected charts, images and browser checks from a task."
   import Plug.Conn
   alias Ryker.Artifacts
-  alias Ryker.ControlPlane.{PathRef, PublicPage}
+  alias Ryker.ControlPlane.{PathRef, PublicPage, Units}
 
   def call(conn, action, token, options) do
     case Artifacts.shared_results(conn.path_params["turn"], token, options) do
@@ -12,7 +12,7 @@ defmodule Ryker.ControlPlane.BrowserResults do
   end
 
   defp respond(conn, :browser_results, result) do
-    PublicPage.page(conn, 200, "Task results", html(result))
+    PublicPage.page(conn, 200, result.title, html(result), repository: result.repository)
   end
 
   defp respond(conn, :result_image, result) do
@@ -26,9 +26,7 @@ defmodule Ryker.ControlPlane.BrowserResults do
 
   def html(result) do
     [
-      ~s(<div class="github-action-page browser-results"><p>),
-      PublicPage.escape(result.repository),
-      "</p>",
+      ~s(<div class="browser-results">),
       Enum.map(result.reports, &report(&1, result)),
       images(result),
       "</div>"
@@ -42,11 +40,10 @@ defmodule Ryker.ControlPlane.BrowserResults do
 
   defp images(result) do
     [
-      ~s(<section><h2>Images</h2><div class="browser-image-grid">),
+      ~s(<div class="result-gallery">),
       Enum.map(result.artifacts, &figure(&1, result.turn.id)),
       "</div>",
-      if(result.missing_images > 0, do: "<p>Some images are unavailable.</p>", else: ""),
-      "</section>"
+      if(result.missing_images > 0, do: "<p>Some images are unavailable.</p>", else: "")
     ]
   end
 
@@ -106,8 +103,7 @@ defmodule Ryker.ControlPlane.BrowserResults do
     ]
   end
 
-  defp screenshot_link(nil, _image, _turn),
-    do: "<p class=\"hint\">No screenshot recorded for this check.</p>"
+  defp screenshot_link(nil, _image, _turn), do: ""
 
   defp screenshot_link(_name, nil, _turn),
     do: "<p class=\"hint\">Screenshot not retained yet or expired.</p>"
@@ -118,20 +114,33 @@ defmodule Ryker.ControlPlane.BrowserResults do
   defp figure(artifact, turn) do
     path = image_path(turn, artifact.ref)
 
+    title = PublicPage.escape(image_title(artifact))
+
     [
-      "<figure><a href=\"",
+      ~s(<figure class="result-figure"><img loading="lazy" src="),
       path,
-      "\"><img loading=\"lazy\" src=\"",
+      ~s(" alt="),
+      title,
+      ~s("><figcaption><span>),
+      PublicPage.escape(image_caption(artifact)),
+      ~s(</span><a href="),
       path,
-      "\" alt=\"",
-      PublicPage.escape(artifact.name),
-      "\"></a><figcaption>",
-      PublicPage.escape(artifact.name),
-      " · ",
-      Integer.to_string(artifact.byte_size),
-      " bytes</figcaption></figure>"
+      ~s(" aria-label="Full size: ),
+      title,
+      ~s(">Full size<span aria-hidden="true"> ↗</span></a></figcaption></figure>)
     ]
   end
+
+  defp image_title(%{ref: "artifact:chart:" <> _, name: name}),
+    do: String.replace_suffix(name, ".png", "")
+
+  defp image_title(artifact), do: artifact.name
+
+  # Ryker's renderer already prints the chart title inside the PNG.
+  defp image_caption(%{ref: "artifact:chart:" <> _, byte_size: bytes}),
+    do: "PNG · " <> Units.bytes(bytes)
+
+  defp image_caption(artifact), do: artifact.name
 
   defp image_path(turn, ref),
     do: "/github/actions/results/#{turn}/images/#{URI.encode(ref, &URI.char_unreserved?/1)}"

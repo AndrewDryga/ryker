@@ -4,13 +4,18 @@ defmodule Ryker.ControlPlane.PublicPage do
   alias Phoenix.HTML.Safe
   alias Ryker.ControlPlane.Layouts
 
-  # `Layouts.sign_in/1` renders through HEEx, which escapes the title; bodies are this module's
+  # `Layouts.public_page/1` renders through HEEx, which escapes the title; bodies are this module's
   # markup, escaping every value.
   # sobelow_skip ["XSS.SendResp"]
-  def page(conn, status, title, body) do
+  def page(conn, status, title, body, options \\ []) do
     html =
-      %{__changed__: nil, title: title, body: IO.iodata_to_binary(body)}
-      |> Layouts.sign_in()
+      %{
+        __changed__: nil,
+        title: title,
+        body: IO.iodata_to_binary(body),
+        repository: options[:repository]
+      }
+      |> Layouts.public_page()
       |> Safe.to_iodata()
 
     conn

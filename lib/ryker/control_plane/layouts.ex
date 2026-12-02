@@ -58,10 +58,10 @@ defmodule Ryker.ControlPlane.Layouts do
     """
   end
 
-  # The shell a person sees before signing in: Ryker's mark and one card, without the sidebar,
-  # since nothing it leads to opens yet. `@body` is markup `SignIn` made, escaping every value.
+  # Repository results and sign-in pages share the public document head.
+  # Callers escape every value in the rendered body.
   # sobelow_skip ["XSS.Raw"]
-  def sign_in(assigns) do
+  def public_page(assigns) do
     assigns = assign(assigns, :stylesheets, stylesheets())
 
     ~H"""
@@ -75,7 +75,17 @@ defmodule Ryker.ControlPlane.Layouts do
           href={href}
         /><link rel="icon" type="image/svg+xml" href="/assets/brand/avatar.svg" />
       </head><body class="control-room">
-        <main class="sign-in-shell">
+        <div :if={@repository} class="shared-results">
+          <header class="shared-results-header">
+            <img src="/assets/brand/lockup-color.svg" alt="Ryker" width="160" />
+            <span>{@repository}</span>
+          </header>
+          <main>
+            <h1>{@title}</h1>
+            {Phoenix.HTML.raw(@body)}
+          </main>
+        </div>
+        <main :if={!@repository} class="sign-in-shell">
           <img class="sign-in-brand" src="/assets/brand/lockup-color.svg" alt="Ryker" />
           <section class="kit-card sign-in-card" aria-label={@title}>
             <h1>{@title}</h1>

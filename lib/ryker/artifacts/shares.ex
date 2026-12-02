@@ -40,11 +40,14 @@ defmodule Ryker.Artifacts.Shares do
         |> OutputArtifact.Query.ordered_by_name()
         |> Repo.all()
 
+      reports = BrowserTests.reports(turn_id)
+
       {:ok,
        %{
+         title: result_title(reports, refs) || "Task results",
          turn: turn,
          source: source,
-         reports: BrowserTests.reports(turn_id),
+         reports: reports,
          artifacts: artifacts,
          missing_images: length(refs) - length(artifacts),
          repository: access.repository.github_repository
@@ -162,15 +165,22 @@ defmodule Ryker.Artifacts.Shares do
           "."
       end)
 
-    label = link_label(reports, selected_refs(turn))
-    url = if label && is_integer((source || %{})["github_repository_id"]), do: url(turn.id)
-    link = if url, do: "[#{label}](#{url})"
+    title = result_title(reports, selected_refs(turn))
+    url = if title && is_integer((source || %{})["github_repository_id"]), do: url(turn.id)
+    link = if url, do: "[View #{String.downcase(title)}](#{url})"
 
     [summary, link] |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("\n\n")
   end
 
-  defp link_label([], []), do: nil
-  defp link_label([], _images), do: "View images"
-  defp link_label(_reports, []), do: "View browser checks"
-  defp link_label(_reports, _images), do: "View browser checks and images"
+  defp result_title([], []), do: nil
+  defp result_title(_reports, []), do: "Browser checks"
+
+  defp result_title(reports, refs) do
+    images =
+      if Enum.all?(refs, &String.starts_with?(&1, "artifact:chart:")),
+        do: "Charts",
+        else: "Images"
+
+    if reports == [], do: images, else: "Browser checks and " <> String.downcase(images)
+  end
 end

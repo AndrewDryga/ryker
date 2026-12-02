@@ -95,6 +95,20 @@ defmodule Ryker.BrowserTestsTest do
     url = "https://ryker.example.test/github/actions/results/#{binding.turn.id}"
     assert Artifacts.Shares.projections([binding.turn.id]) == %{}
 
+    # Two PNGs from the chart renderer previously looked like a browser test run.
+    chart_refs = Enum.map(~w(cpu latency), &("artifact:chart:" <> Ryker.CanonicalJSON.digest(&1)))
+    select!(binding, chart_refs)
+
+    assert Artifacts.Shares.projections([binding.turn.id])[binding.turn.id].suffix ==
+             "[View charts](#{url})"
+
+    page = Plug.Test.conn(:get, URI.parse(url).path)
+    page = %{page | path_params: %{"turn" => binding.turn.id}}
+    response = BrowserResults.call(page, :browser_results, "reader-token", requester: Reader)
+    assert response.status == 200
+    assert response.resp_body =~ "<h1>Charts</h1>"
+    refute response.resp_body =~ "Browser checks"
+
     select!(binding, ["selected"])
     projection = Artifacts.Shares.projections([binding.turn.id])[binding.turn.id]
     linked = Artifacts.Shares.append(String.duplicate("x", 20_000), projection.suffix)
@@ -103,6 +117,16 @@ defmodule Ryker.BrowserTestsTest do
     assert String.length(linked) < 24_096
     refute linked =~ "example-oauth-secret"
     assert {:ok, _report} = BrowserTests.record(document(), binding)
+
+    assert Artifacts.Shares.projections([binding.turn.id])[binding.turn.id].suffix =~
+             "[View browser checks and images](#{url})"
+
+    select!(binding, chart_refs)
+
+    assert Artifacts.Shares.projections([binding.turn.id])[binding.turn.id].suffix =~
+             "[View browser checks and charts](#{url})"
+
+    select!(binding, ["selected" | chart_refs])
 
     assert Artifacts.Shares.projections([binding.turn.id])[binding.turn.id].suffix =~
              "[View browser checks and images](#{url})"
@@ -166,7 +190,7 @@ defmodule Ryker.BrowserTestsTest do
     assert before.artifacts == []
     report_only = IO.iodata_to_binary(BrowserResults.html(before))
     assert report_only =~ "Mobile menu"
-    refute report_only =~ "browser-image-grid"
+    refute report_only =~ "result-gallery"
     select!(binding, [metadata["id"]])
 
     assert {:ok, result} =
@@ -219,6 +243,7 @@ defmodule Ryker.BrowserTestsTest do
     refute mismatch =~ ">Open menu.png</a>"
     image_only = IO.iodata_to_binary(BrowserResults.html(%{result | reports: []}))
     assert image_only =~ "menu.png"
+    assert image_only =~ ~s(aria-label="Full size: menu.png")
     refute image_only =~ "Checks below"
     refute image_only =~ "No structured browser report"
     refute html =~ "Ryker verifies"
