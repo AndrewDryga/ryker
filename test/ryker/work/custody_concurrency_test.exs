@@ -6,7 +6,10 @@ defmodule Ryker.Work.CustodyConcurrencyTest do
   alias Ryker.Episodes
   alias Ryker.Episodes.{Episode, Event}
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
+  alias Ryker.Fixtures.Knowledge, as: KnowledgeFixtures
   alias Ryker.Fixtures.WorkSessions
+  alias Ryker.Knowledge
+  alias Ryker.Learning
   alias Ryker.Records
   alias Ryker.Repo
   alias Ryker.Work.{Activity, ActivityEvent, Cancellation, Custody, OperationKeys, Session}
@@ -65,6 +68,72 @@ defmodule Ryker.Work.CustodyConcurrencyTest do
       after
         send(ingress.pid, :inspect_episode)
         stop_tasks([ingress, acceptance])
+      end
+    end)
+  end
+
+  # On November 29 and December 2 PostgreSQL aborted a reader when routing
+  # checked a topic before pinning the session and Work read it holding the session.
+  test "Work can validate a topic while routing waits to pin its session" do
+    Sandbox.unboxed_run(Repo, fn ->
+      command = create_episode!()
+      episode = Repo.get!(Episode, command.episode_id)
+      conversation = episode.destination_conversation_ref
+
+      clean_up_on_exit(fn ->
+        Repo.delete_all(
+          from(k in Knowledge.ConversationKnowledge, where: k.conversation_ref == ^conversation)
+        )
+
+        Repo.delete_all(
+          from(o in Learning.ConversationObservation, where: o.conversation_ref == ^conversation)
+        )
+      end)
+
+      {source, document} = KnowledgeFixtures.learn!(episode)
+
+      incoming = %{
+        source
+        | id: Repo.generate_id(),
+          occurred_at: DateTime.add(source.occurred_at, 1)
+      }
+
+      parent = self()
+
+      routing =
+        unboxed_task(fn ->
+          receive do: (:route -> :ok)
+
+          Repo.transaction(fn ->
+            :ok = Knowledge.still_current(incoming, nil, [document])
+            send(parent, {:pinning, backend_pid()})
+
+            Custody.pin_episode_in_transaction(
+              episode.id,
+              "work-read-only",
+              String.duplicate("a", 64)
+            )
+          end)
+        end)
+
+      try do
+        assert Repo.transaction(fn ->
+                 Repo.fetch!(
+                   episode.id
+                   |> Session.Query.latest_of_episode()
+                   |> Session.Query.lock_for_no_key_update()
+                 )
+
+                 send(routing.pid, :route)
+                 assert_receive {:pinning, router}, 5_000
+                 await_blocked_by(router, backend_pid())
+                 Knowledge.KnowledgeSnapshot.still_valid(episode, nil, [document])
+               end) == {:ok, :ok}
+
+        assert {:ok, {:ok, %Session{episode_id: id}}} = Task.await(routing)
+        assert id == episode.id
+      after
+        stop_tasks([routing])
       end
     end)
   end

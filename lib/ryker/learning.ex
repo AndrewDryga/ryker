@@ -1231,7 +1231,7 @@ defmodule Ryker.Learning do
          :ok <- authorize_profiles(prompt, entries),
          {:ok, scope} <- Observations.fetch_and_lock_scope(first, first.repository_ref),
          true <- LearningSources.valid?(run.source_dependencies, scope),
-         :ok <- Knowledge.still_current(first, first.repository_ref, run.knowledge) do
+         :ok <- Knowledge.still_current_for_update(first, first.repository_ref, run.knowledge) do
       {:ok, entries, thread}
     else
       {:error, :work_derived_context_busy} -> {:error, :learning_context_busy}

@@ -131,11 +131,30 @@ defmodule Ryker.Knowledge do
   what it saw while it stays valid instead (`KnowledgeSnapshot.still_valid/3`);
   both were called `reauthorize/3` (2026-10-04 review).
   """
-  def still_current(_destination, _repository_ref, []), do: :ok
+  def still_current(destination, repository_ref, frozen) do
+    still_current(
+      destination,
+      repository_ref,
+      frozen,
+      &ConversationKnowledge.Query.lock_for_share/1
+    )
+  end
 
-  def still_current(destination, repository_ref, frozen)
-      when is_list(frozen) and length(frozen) <= 32 do
-    case Repo.transaction(fn -> current_locked?(destination, repository_ref, frozen) end) do
+  @doc "Check all offered topics in ID order with write locks before learning may update one."
+  def still_current_for_update(destination, repository_ref, frozen) do
+    still_current(
+      destination,
+      repository_ref,
+      frozen,
+      &ConversationKnowledge.Query.lock_for_update/1
+    )
+  end
+
+  defp still_current(_destination, _repository_ref, [], _lock), do: :ok
+
+  defp still_current(destination, repository_ref, frozen, lock)
+       when is_list(frozen) and length(frozen) <= 32 do
+    case Repo.transaction(fn -> current_locked?(destination, repository_ref, frozen, lock) end) do
       {:ok, true} -> :ok
       _ -> @stale
     end
@@ -144,21 +163,18 @@ defmodule Ryker.Knowledge do
       if Repo.conflict?(error), do: @stale, else: reraise(error, __STACKTRACE__)
   end
 
-  def still_current(_, _, _), do: @stale
+  defp still_current(_, _, _, _), do: @stale
 
-  defp current_locked?(destination, repository_ref, frozen) do
+  defp current_locked?(destination, repository_ref, frozen, lock) do
     with {:ok, scope} <- Learning.Observations.fetch_and_lock_scope(destination, repository_ref),
          ids = Enum.map(frozen, &id(&1["source_ref"])),
          true <- Enum.all?(ids, &is_binary/1) do
-      # Learning may update a reauthorized target later in this transaction.
-      # Take the bounded set in one order; upgrading shared locks can deadlock
-      # with another transaction's selected topic.
       items =
         scope
         |> visible_query()
         |> ConversationKnowledge.Query.by_ids(ids)
         |> ConversationKnowledge.Query.ordered_by_id()
-        |> ConversationKnowledge.Query.lock_for_update()
+        |> lock.()
         |> Repo.all()
 
       current = documents(Learning.Observations.authorized_notes(items, scope), scope)
@@ -287,7 +303,7 @@ defmodule Ryker.Knowledge do
          :ok <- validate_anchors(entries, proposal, offered),
          {:ok, scope} <- Learning.Observations.fetch_and_lock_scope(entry, entry.repository_ref),
          {:ok, source} <- raw_sources(entries, dependencies, result_ref, scope, offered),
-         :ok <- still_current(entry, entry.repository_ref, offered) do
+         :ok <- still_current_for_update(entry, entry.repository_ref, offered) do
       {:ok, scope, source, proposal}
     else
       {:error, :knowledge_anchor_not_sourced} -> {:error, :knowledge_anchor_not_sourced}

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Routing a follow-up and processing its Work session can now read the same
+  conversation topic concurrently. Previously, PostgreSQL could abort one of them.
+
 ## 0.8.2
 
 - Ryker reads the recent Slack thread before answering a short follow-up. A ping
