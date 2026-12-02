@@ -21,7 +21,7 @@
 # commands is refused too; write such text with an editor.
 set -uo pipefail
 
-command=$(jq -r '.tool_input.command // empty' 2>/dev/null)
+command=$(python3 -I -c 'import json, sys; print(json.load(sys.stdin)["tool_input"]["command"])' 2>/dev/null)
 [[ -n $command ]] || exit 0
 
 refuse() {

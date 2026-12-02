@@ -39,13 +39,10 @@ problem() {
   problems=$((problems + 1))
 }
 
-# within SECONDS COMMAND...: macOS has no timeout(1); perl is always there.
-within() { /usr/bin/perl -e 'alarm shift @ARGV; exec @ARGV or exit 127' "$@"; }
-
 alive() { [[ -n $1 ]] && kill -0 "$1" 2>/dev/null; }
 
 test_db() {
-  within 15 "$docker_command" exec ryker-kernel-pg19-episode-db-1 psql -X -U postgres -d postgres -At "$@" 2>/dev/null
+  within_deadline 15 "$docker_command" exec ryker-kernel-pg19-episode-db-1 psql -X -U postgres -d postgres -At "$@" 2>/dev/null
 }
 
 echo "doctor: $repository"
@@ -68,7 +65,7 @@ for directory in deps .elixir; do
 done
 
 # A wedged OrbStack held every docker and psql call forever (2026-10-09).
-if within 10 "$docker_command" info >/dev/null 2>&1; then
+if within_deadline 10 "$docker_command" info >/dev/null 2>&1; then
   ok "Docker answers"
 else
   problem "Docker does not answer in 10 s: if OrbStack is wedged, quit it by its exact PID and open it again"
@@ -164,7 +161,7 @@ if [[ -f $env_file ]]; then
 
   # The worker moves to the image its recipe names only when someone runs worker-upgrade.
   pinned=$(worker_image "$repository")
-  worker=$(within 10 "$docker_command" compose --env-file "$env_file" ps --all \
+  worker=$(within_deadline 10 "$docker_command" compose --env-file "$env_file" ps --all \
     --format '{{.Service}} {{.Image}}' 2>/dev/null | awk '$1 == "ryker-coop" { print $2 }')
   if [[ -z $worker || $worker == "$pinned" ]]; then
     ok "the worker runs the image its recipe names${worker:+ ($worker)}"

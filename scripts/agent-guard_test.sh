@@ -13,7 +13,7 @@ failures=0
 
 decide() {
   local status=0
-  jq -n --arg command "$1" '{tool_name: "Bash", tool_input: {command: $command}}' |
+  python3 -I -c 'import json, sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}}))' "$1" |
     "$root/scripts/agent-guard.sh" >/dev/null 2>&1 || status=$?
   if [[ $status == 2 ]]; then echo refused; else echo allowed; fi
 }

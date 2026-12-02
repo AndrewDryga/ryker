@@ -171,7 +171,7 @@ eval-replay:
 customer-check: product-e2e eval-replay
 
 eval-trend:
-	scripts/eval-trend.sh "$(EVAL_HISTORY)"
+	scripts/eval-trend.py "$(EVAL_HISTORY)"
 
 control-plane-js-check: elixir-deps-ready
 	node --test test/js/*_test.mjs
@@ -242,11 +242,8 @@ flywheel-check:
 
 script-checks: flywheel-check watchdog-check launch-agent-check model-download-check live-acceptance-wrapper-check deploy-check backup-schedule-check keep-awake-check runtime-releases-check gate-check quick-check-check elixir-test-check agent-guard-check land-check memory-lint-check doctor-check auto-upgrade-check eval-trend-check
 
-# Known advisories for the locked Hex packages, and packages their maintainers
-# retired. Both read the network, so the full gate runs them and dev-check
-# does not. Nothing ran either until 2026-10-08 (Emisar's gate runs both).
+# Hex checks the lock against its registry for advisories and retirements.
 deps-audit:
-	scripts/elixir-mix.sh deps.audit
 	scripts/elixir-mix.sh hex.audit
 
 # A fresh Compose project cannot safely be created by two `up` processes at

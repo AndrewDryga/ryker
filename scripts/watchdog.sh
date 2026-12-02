@@ -113,12 +113,6 @@ readiness() {
   fi
 }
 
-# within_deadline SECONDS COMMAND... runs COMMAND, killed with SIGALRM (status
-# 142) once SECONDS pass. macOS has no timeout(1); perl is always there.
-within_deadline() {
-  /usr/bin/perl -e 'alarm shift @ARGV; exec @ARGV or exit 127' "$@"
-}
-
 # list_containers sets container_listing to the project's containers, one
 # "SERVICE<tab>STATE<tab>HEALTH" line each, and container_status to how the
 # Docker call ended: 142 when it did not answer in time.

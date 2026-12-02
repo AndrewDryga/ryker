@@ -5,6 +5,19 @@
 # time, how a release is pinned, and where and how the console is asked
 # whether it is ready.
 
+# Replace this process with the probe so its exit status reaches the caller.
+# An unanswered probe receives SIGALRM (status 142), including on macOS.
+within_deadline() {
+  python3 -I -c '
+import os, signal, sys
+signal.alarm(int(sys.argv[1]))
+try:
+    os.execvp(sys.argv[2], sys.argv[2:])
+except OSError:
+    sys.exit(127)
+' "$@"
+}
+
 # Two deploys, or a backup beside a restore, each stopped and started the one
 # ryker project under the other: a backup lost its quiet database and a probe
 # passed the wrong release (2026-10-04 review).

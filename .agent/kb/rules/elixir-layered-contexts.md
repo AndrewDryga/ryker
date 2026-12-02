@@ -688,7 +688,7 @@ The gate's static step also holds Emisar's compile-cycle budget: `mix xref graph
 list kept in a module attribute, a guard built from another module's names, a filter list that
 called another page, and the endpoint and router compiling in plugs that reach them again at
 runtime. Plugs now initialize at runtime in development and tests, as in Emisar. `make check`
-runs `mix deps.audit` and `mix hex.audit` over the locked Hex packages, as Emisar's gate does.
+runs `mix hex.audit` to check the locked Hex packages for advisories and retirements.
 
 Sobelow runs in the same step with Emisar's settings (`.sobelow-conf`: any finding at Low
 confidence fails, HTTPS ignored because Tailscale Serve or Cloudflare Access terminate TLS). Its

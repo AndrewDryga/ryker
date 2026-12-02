@@ -113,14 +113,16 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends python3-venv ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY priv/charts/requirements.txt /tmp/chart-requirements.txt
-RUN python3 -m venv /opt/ryker-charts \
- && /opt/ryker-charts/bin/pip install --no-cache-dir --disable-pip-version-check \
+# Only the renderer belongs in the runtime venv. Use a separate build-time pip.
+RUN python3 -m venv /tmp/chart-installer \
+ && python3 -m venv --without-pip /opt/ryker-charts \
+ && /tmp/chart-installer/bin/pip --python /opt/ryker-charts install --no-cache-dir --disable-pip-version-check \
       --only-binary=:all: --require-hashes -r /tmp/chart-requirements.txt
 
 FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS runtime
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git openssh-client openssl libstdc++6 libncurses6 python3 \
+ && apt-get install -y --no-install-recommends ca-certificates curl git openssl libstdc++6 libncurses6 python3 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 ryker \
  && useradd --uid 1000 --gid ryker --home-dir /var/lib/ryker --create-home --shell /usr/sbin/nologin ryker

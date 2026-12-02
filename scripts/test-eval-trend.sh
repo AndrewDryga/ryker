@@ -17,7 +17,7 @@
 set -euo pipefail
 
 repository=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-trend="$repository/scripts/eval-trend.sh"
+trend="$repository/scripts/eval-trend.py"
 work=$(mktemp -d "${TMPDIR:-/tmp}/ryker-eval-trend-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
@@ -85,7 +85,7 @@ printf 'not json at all' >"$work/history/broken-20260808T010000Z.json"
 printf '{"total":30,"same":28,"changed":2,"not_answered":0,"skipped":[],"fields":{},"examples":[]}\n' \
   >"$work/history/routing-replay-20260802T000000Z.json"
 
-# 2026-10-04 review: a world report jq cannot read through (a result that is not an object)
+# 2026-10-04 review: a malformed world report (a result that is not an object)
 # lost its row with a line on stderr, and when it sorted last the whole table never printed.
 printf '{"summary":{"candidate":{"passed":1,"total":1}},"results":[1]}\n' \
   >"$work/history/world-smoke-20260809T000000Z.json"
@@ -100,7 +100,7 @@ grep -Eq '\+10\.0 +\+13\.3' <<<"$report" || fail 'the change between two runs is
 # read as a collapse in quality.
 grep -Eq '9/9 +100\.0% +judge +n/a' <<<"$report" || fail 'an unjudged run did not report n/a'
 grep -Fq 'UNREADABLE' <<<"$report" || fail 'a corrupt result was skipped silently'
-grep -Eq '20260809T000000Z +UNREADABLE' <<<"$report" || fail 'a world report jq cannot read was skipped silently'
+grep -Eq '20260809T000000Z +UNREADABLE' <<<"$report" || fail 'a malformed world report was skipped silently'
 # Labels carry suffixes; grouping must not fold world-smoke into world.
 grep -Eq '^world$' <<<"$report" || fail 'runs are not grouped by label'
 grep -Eq '^world-smoke$' <<<"$report" || fail 'the smoke label was folded into world'
