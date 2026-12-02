@@ -49,10 +49,6 @@ case "\$*" in
 esac
 FAKE
 chmod 0755 "$work/bin/docker"
-# The watchdog's launch agent is there.
-printf '#!/bin/sh\nexit 0\n' >"$work/bin/launchctl"
-chmod 0755 "$work/bin/launchctl"
-
 doctor() {
   (cd "$repo" && PATH="$work/bin:$PATH" RYKER_GATE_LOCK="$work/gate.lock" scripts/doctor.sh "$@" 2>&1
     echo "exit=$?")

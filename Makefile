@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := dev-check
 
-.PHONY: flywheel-check quick retention-simulation product-e2e live-acceptance live-acceptance-wrapper-check eval-world-smoke eval-world eval-routing-replay eval-improvement-replay eval-replay eval-trend customer-check elixir-test elixir-static elixir-partitions slow-tests serial-times static-check coverage elixir-release elixir-release-check release-dist control-plane-js-check shellcheck script-checks watchdog-check launch-agent-check model-services-check deploy-check backup-schedule-check keep-awake-check runtime-releases-check gate-check quick-check-check elixir-test-check agent-guard-check land-check memory-lint-check doctor-check auto-upgrade-check eval-trend-check deps-audit test-db-ready dev-check check release-check clean
+.PHONY: flywheel-check quick retention-simulation product-e2e live-acceptance live-acceptance-wrapper-check eval-world-smoke eval-world eval-routing-replay eval-improvement-replay eval-replay eval-trend customer-check elixir-test elixir-static elixir-partitions slow-tests serial-times static-check coverage elixir-release elixir-release-check release-dist control-plane-js-check shellcheck script-checks watchdog-check worker-pool-check model-services-check deploy-check backup-schedule-check runtime-releases-check gate-check quick-check-check elixir-test-check agent-guard-check land-check memory-lint-check doctor-check auto-upgrade-check eval-trend-check deps-audit test-db-ready dev-check check release-check clean
 
 LIVE_CHANNEL ?=
 DEV_CHECK_JOBS ?= 4
@@ -185,12 +185,10 @@ shellcheck:
 # control plane and a fake Docker, and watches it complain.
 watchdog-check:
 	scripts/watchdog_test.sh
-	python3 -B scripts/storage_maintenance_test.py
-	python3 -B scripts/storage_pressure_acceptance_test.py
-	python3 -B scripts/worker_pool_test.py
 
-launch-agent-check:
-	scripts/launch-agent_test.sh
+worker-pool-check:
+	elixir scripts/worker-pool_test.exs
+	scripts/worker-pool_test.sh
 
 model-services-check:
 	elixir scripts/model-builds_test.exs
@@ -201,10 +199,6 @@ deploy-check:
 
 backup-schedule-check:
 	scripts/scheduled-backup_test.sh
-	scripts/install-backup-schedule_test.sh
-
-keep-awake-check:
-	scripts/install-keep-awake_test.sh
 
 runtime-releases-check:
 	scripts/runtime-releases_test.sh
@@ -240,7 +234,7 @@ eval-trend-check:
 flywheel-check:
 	scripts/flywheel_test.sh
 
-script-checks: flywheel-check watchdog-check launch-agent-check model-services-check live-acceptance-wrapper-check deploy-check backup-schedule-check keep-awake-check runtime-releases-check gate-check quick-check-check elixir-test-check agent-guard-check land-check memory-lint-check doctor-check auto-upgrade-check eval-trend-check
+script-checks: flywheel-check watchdog-check worker-pool-check model-services-check live-acceptance-wrapper-check deploy-check backup-schedule-check runtime-releases-check gate-check quick-check-check elixir-test-check agent-guard-check land-check memory-lint-check doctor-check auto-upgrade-check eval-trend-check
 
 # Hex checks the lock against its registry for advisories and retirements.
 deps-audit:

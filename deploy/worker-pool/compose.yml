@@ -40,7 +40,7 @@ services:
       retries: 60
     logging: *logging
   ryker-coop:
-    image: ${RYKER_POOL_IMAGE:?worker-pool.py installs the pinned image}
+    image: ${RYKER_POOL_IMAGE:?run scripts/worker-pool.sh install}
     restart: unless-stopped
     depends_on:
       ryker-coop-docker: {condition: service_healthy}

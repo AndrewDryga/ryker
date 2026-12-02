@@ -111,13 +111,12 @@ fi
 FAKE
 chmod 0755 "$source/scripts/deploy.sh"
 chmod 0755 "$source/scripts/compose.sh"
-cat >"$source/scripts/worker_pool.py" <<'PY'
-import os, pathlib, sys
-root = pathlib.Path(os.environ["UPGRADE_TEST_STATE"])
-with (root / "calls").open("a") as stream:
-    stream.write("worker_pool.py " + " ".join(sys.argv[1:]) + "\n")
-sys.exit(1 if (root / "pool-upgrade.fail").exists() else 0)
-PY
+cat >"$source/scripts/worker-pool.sh" <<'SH'
+#!/bin/sh
+echo "worker-pool.sh $*" >>"$UPGRADE_TEST_STATE/calls"
+test ! -f "$UPGRADE_TEST_STATE/pool-upgrade.fail"
+SH
+chmod 0755 "$source/scripts/worker-pool.sh"
 printf 'ARG COOP_REVISION=%s\n' aaaa >"$source/deploy/compose/coop/Dockerfile"
 s add -A && s commit -q -m first
 s remote add origin "$work/origin.git"
@@ -239,11 +238,11 @@ printf '{}\n' >"$work/state/worker-pool/state.json"
 touch "$work/pool-upgrade.fail"
 push "pool update"
 upgrade
-check "an installed separate pool is upgraded after the retained worker" "worker_pool.py upgrade" "$(cat "$work/calls")"
+check "an installed separate pool is upgraded after the retained worker" "worker-pool.sh upgrade" "$(cat "$work/calls")"
 check "a failed pool upgrade keeps the retry marker" "yes" "$([[ -f $work/upgrades/worker-behind ]] && echo yes || echo no)"
 rm "$work/pool-upgrade.fail"
 retry_seconds=0 upgrade
-check "the separate pool is retried without another controller deploy" "worker_pool.py upgrade" "$(cat "$work/calls")"
+check "the separate pool is retried without another controller deploy" "worker-pool.sh upgrade" "$(cat "$work/calls")"
 refute "retrying the pool does not take another controller backup" "compose.sh backup" "$(cat "$work/calls")"
 rm "$work/state/worker-pool/state.json"
 rmdir "$work/state/worker-pool"

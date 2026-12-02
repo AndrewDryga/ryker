@@ -80,16 +80,13 @@ same limit as the account page. Lowering a limit lets already admitted requests 
 permit history ages out with operational data retention; active and uncertain holds never age out.
 
 Optional models reuse an image whose build-input label matches its pinned recipe and
-model arguments. A missing, unqualified or changed image requires a fresh storage check
-before its build; low or unknown headroom leaves that optional model untouched. Runtime
-settings alone do not rebuild its weights. Model startup failures are reported separately
-from the already verified controller release. The first deployment using these labels
-qualifies existing unlabelled images with a guarded build.
+model arguments. Compose builds missing or changed images and starts them after the controller is
+ready. A build failure reports the affected service. Docker manages build storage on its selected engine.
 
 ## Install
 
-Requirements are Docker, Docker Compose v2, OpenSSL, curl and tar. From a checkout of this
-repository run:
+The installer uses a POSIX shell, Bash, Docker with Compose v2, OpenSSL, curl and tar.
+From a checkout, run the installer.
 
 ```bash
 ./install.sh
@@ -737,65 +734,15 @@ the controller in **Settings → Models**. Workers receive a short-lived grant f
 job and use Ryker's proxy. The account's concurrency setting limits simultaneous provider
 requests across workers, and a provider rate-limit response can put the account into cooldown.
 
-### Keep the Mac Docker engine on a replaceable disk
-
-The bundled worker, the optional pool, PostgreSQL, Docker layers, and the nested
-builder use the selected engine's VM disk. Keep the checkout and installation
-state (`.ryker`) on the startup volume. Use an external APFS volume for the VM
-image. Moving it moves every Docker project sharing that engine. On an existing
-installation, quiesce work, verify an off-host backup, and use the engine's own
-migration procedure. Docker Desktop documents this under
-[Disk image location](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/macfaqs/).
-Confirm the same context and existing volumes serve the expected installation after
-the move. For a new engine, choose the location before installing Ryker.
-
-Pin the exact existing disk image reported by the provider. For Docker Desktop,
-replace the example path with the full path to the moved `Docker.raw` file and
-select the context Ryker uses:
-
-```bash
-python3 -B scripts/backing_volume.py pin '/Volumes/Worker/Docker/Docker.raw' --context desktop-linux
-DOCKER_CONTEXT=desktop-linux python3 -B scripts/backing_volume.py check
-```
-
-Disable the engine's **Start at login** option and any previous service that starts
-the same engine. Then install the guarded login item. The launch agent starts the
-supplied command now and at login, after checking the image path and the macOS
-volume UUID. A failed check retries after a minute. Use the same guard for manual
-starts. For example, for Docker Desktop:
-
-```bash
-python3 -B scripts/backing_volume.py install-login -- /usr/bin/open -a Docker
-python3 -B scripts/backing_volume.py run -- /usr/bin/open -a Docker
-```
-
-For a separately provisioned Colima profile, pin its actual VM **data** image
-and use its existing startup command in place of `open -a Docker`. Pass any
-profile-specific settings as arguments (for example via `/usr/bin/env`) since
-launchd does not load your login shell. Separately configured boot disks and caches
-should also reside on the chosen volume. Ryker records the provider placement you
-select. After changing engine storage settings, pin the new image and reinstall the
-guarded login item with the command for that engine.
-The guard protects starts made through this launch agent or `run`; opening the
-provider directly bypasses it.
-
-Reboot once with the SSD present and verify existing jobs, the worker identity,
-and the expected Ryker version. On a test installation, start again with the SSD
-absent and with a differently formatted volume mounted under the old name. In
-both cases `run` must refuse before the engine starts. Reattach the original drive
-and start through the guard. A replacement SSD requires an explicit restore and
-a new pin. `scripts/status.sh` reports the selected image and UUID, and storage
-maintenance checks free space on that image's volume before pruning or building.
-See [SSD write monitoring and worker-loss recovery](worker-storage-recovery.md).
-
 ### A worker pool on Docker
 
-`python3 -B scripts/worker_pool.py install` runs the pool as Compose project `ryker-worker`
+`scripts/worker-pool.sh install` runs the pool as Compose project `ryker-worker`
 on the installation's existing Docker engine, beside the controller and retained worker.
 It uses the operator's `DOCKER_CONTEXT`, `DOCKER_HOST`, or current Docker context, then records
 that endpoint and daemon identity so later desktop or shell changes cannot redirect the pool.
-It uses ordinary named volumes and Docker's shared image cache. It creates no Linux machine,
-installs no additional system Docker engine, and sets no custom disk, CPU or RAM quotas.
+The host's `flock` or `lockf` serializes changes to the private pool state. The controller image's
+Elixir runtime handles enrollment and upgrade decisions. The pool uses named volumes and shares
+the engine's image cache. The operator controls the engine's disk, CPU and RAM limits.
 The existing job-runtime sidecar runs as a container in the pool's Compose project.
 
 The pool owns `ryker-worker_state`, `ryker-worker_config`, `ryker-worker_docker` and
@@ -808,16 +755,15 @@ Moving an existing pool requires a quiescent custody transfer.
 Installation enrolls a new `ryker-pool` identity with admission held before its first heartbeat.
 It copies only the public CA, prepares the box and qualifies filtered networking while the old
 worker continues. Configure each account listed by status in **Settings → Models**, inspect
-`python3 -B scripts/worker_pool.py status`, then run `python3 -B scripts/worker_pool.py activate`.
+`scripts/worker-pool.sh status`, then run `scripts/worker-pool.sh activate`.
 Activation releases only its exact bootstrap hold, then stops new admission on `ryker-compose`.
 Existing sessions remain on the retained worker; retirement requires an empty custody inventory.
 
-The watchdog maintains both workers' unused build caches and recovers expired certificates.
-Invalid identities are preserved and reported. Start the selected Docker engine at login; the containers' restart
-policies bring the pool back with its engine. An explicit start is
-`python3 -B scripts/worker_pool.py start`.
+The optional watchdog checks pool enrollment and capacity. Invalid identities are preserved and reported.
+Docker's restart policies bring the pool back when the selected engine starts. An explicit start is
+`scripts/worker-pool.sh start`.
 
-`python3 -B scripts/worker_pool.py upgrade` prepares the pinned worker image, waits for controller
+`scripts/worker-pool.sh upgrade` prepares the pinned worker image, waits for controller
 and native quiescence under its own exact drain, then replaces only the pool worker. The pool
 keeps its current and previous images. The retained worker’s image cleanup also protects the pool’s
 current, previous and pending image pins. Commands explicitly select the saved Docker endpoint,
@@ -828,12 +774,8 @@ refused while a separate pool exists because those archives do not contain its c
 both workers' volumes, the controller environment and the private worker-pool state. There is no
 automatic bulk session migration or full pool restore, and no command here deletes retained work.
 
-An install on another machine can upgrade itself instead, with nobody on its host:
-`scripts/install-auto-upgrade.sh` installs a launch agent there that runs `scripts/auto-upgrade.sh`
-every five minutes, and `RYKER_UPGRADE_REF` in its `compose.env` names the branch of `origin` it
-follows. With `RYKER_UPGRADE_REF=main`, as the tenant install has, every push to main reaches it
-within minutes; a branch of its own, pushed on purpose (`git push origin main:tenant/NAME`), makes
-each upgrade a choice.
+An operator can schedule `scripts/auto-upgrade.sh` on any deployment host. Set
+`RYKER_UPGRADE_REF` in its `compose.env` to the branch of `origin` the installation follows.
 
 It moves only forward: a branch that does not build on the commit that runs is refused. It deploys the committed controller image, then upgrades workers when the commit pins another Coop. Automatic upgrades
 take no database snapshot or sign-in copy and never restore data automatically. If deployment
@@ -934,17 +876,11 @@ Only one completed archive stays, shared by every producer. Older manual, schedu
 archives are removed only after the replacement is complete. A failed capture or atomic rename
 preserves the previous valid archive. Copy it to another disk before replacing it if needed.
 
-Daily backups are opt-in; deployments do not install or enable them. To explicitly enable one:
+To schedule backups, run `scripts/scheduled-backup.sh` from your scheduler with the checkout's
+Docker context and CLI on its PATH. It captures controller custody and replaces the rolling archive.
+It retries a busy lifecycle lock five times, one minute apart. Other failures propagate to the scheduler.
+`scripts/status.sh` reports the newest archive.
 
-```bash
-scripts/install-backup-schedule.sh 03:30
-```
-
-The backup, watchdog and upgrade installers pin the selected Docker context in their launch
-agents. The daily job captures only controller custody, leaving the worker and its daemon running,
-and replaces the same single rolling archive. A busy lifecycle lock retries up to five times,
-one minute apart; other failures stop immediately. Its log is
-`~/.local/state/ryker-backup/backup.log`. `scripts/status.sh` reports the current archive.
 A controller snapshot includes saved encrypted checkpoints, not every current worker file.
 A full `scripts/compose.sh backup` pauses all writers while capturing worker files and can exceed
 100 GB; take it explicitly in a maintenance window.
@@ -1108,39 +1044,15 @@ inspect the failed request and its exact custody phase before retrying a visible
 leases, operation keys, receipts or episode rows by hand; the typed retry and reconcile controls
 preserve the fences that make recovery safe.
 
-Build cache maintenance runs through the watchdog every five minutes and before controller or
-worker builds. `python3 scripts/storage_maintenance.py --maintain` requests the same policy;
-it reuses the last maintenance result for up to five minutes. The `--status` command shows its age.
-It measures physical host and Docker filesystem headroom separately and bounds unused build
-cache in both the host and worker Docker builders. Each builder's cache budget is five percent
-of the Docker filesystem, capped at 8 GiB. When the physical host is low, all unused build cache
-becomes eligible until headroom returns, even if the VM's filesystem has room. Cleanup starts before workspace admission's emergency
-reserve is exhausted. Docker retains cache held by active builds; this maintenance removes no
-containers, images, volumes, databases or working copies. It requires Docker's bounded Buildx
-prune options and refuses unsupported builders instead of broadening deletion.
-
-The private `.ryker/storage/status.json` records each daemon's result and the measured change in
-free space. A successful prune is not proof of recovery: the watchdog continues to report
-insufficient headroom, failed measurements and failed cleanup. `scripts/status.sh` shows the last
-measurement and marks it stale after ten minutes. New builds require up to 12 GiB free on both
-filesystems; early warnings target more headroom. Existing requests remain in durable capacity
-waits. Cache cleanup cannot recover space held by active or retained work, or unrelated host data;
-those require capacity or workload changes. The maintenance policy does not restart either daemon.
-
 Learning keeps its logical attempt and start budget while a native session create is refused for
 storage. Only an exact failed-create receipt with no session or submission permits a fresh physical
 create key. The original receipts remain, and the first model submission starts its own execution
 clock. Cleanup reads creation evidence in bounded cursor batches; many proven refusals are not
 conflicting evidence, and any unresolved or crossed ownership still protects the copy.
 
-On a Mac, `scripts/install-watchdog.sh` installs `scripts/watchdog.sh` as a launch agent. Once a
-minute it checks `/readyz` and the pinned version, the project's containers, the models beside
-Ryker, and blocked work in `/metrics`. A failed check becomes a macOS notification and a line in its log; a model that stopped is
-reported as Ryker working with less. If the watchdog has gone, run the installer again; it reports
-success only once the agent is registered.
-
-The same watchdog can watch installs on other machines, where its notification would reach
-nobody. Name their published origins in `RYKER_WATCH_REMOTE` in `compose.env`, separated by
+Run `scripts/watchdog.sh` from your monitoring system to check readiness, the pinned version,
+the Compose services and blocked work. It records alarms in its log and writes them to stderr.
+Set `RYKER_WATCH_REMOTE` in `compose.env` to check additional origins, separated by
 spaces, such as `RYKER_WATCH_REMOTE=https://ryker.example.com`. Only `/readyz` is public at such an
 address, so the watchdog asks that, keeps strikes and repeats for each install on its own, and
 says when one is ready again. It also reads the version that answer names: once a day while an
@@ -1150,28 +1062,20 @@ is older than a day (`WATCHDOG_REMOTE_LAG_HOURS`), it says how many commits behi
 `scripts/doctor.sh` checks this checkout and host for the faults that each once cost an afternoon:
 Docker not answering, the test PostgreSQL not as `compose.test.yml` says, test databases and gate
 locks that stopped runs left, a stopped run's work in the shared test database, `deps` or `.elixir`
-turned into links, worktrees that no longer exist, a disk under 50 GB free, a missing watchdog, and
+turned into links, worktrees that no longer exist, and
 a worker behind the Coop the Dockerfile pins. `--fix` repairs what is safe without a person; it never
 restarts Docker, the install or a worker, nor touches the live database.
 
 `scripts/status.sh` answers what runs where in one screen, read-only: `main` and whether it is
 pushed, CI's run on it, this checkout's install (the version it serves against `main`, the version
-`compose.env` pins, the bundled worker, the Docker disk, the newest backup and whether daily backups
-are scheduled, and the watchdog's last check), and the readiness and version of every install
-`RYKER_WATCH_REMOTE` names.
+`compose.env` pins, the bundled worker and newest backup), and the readiness and version of
+each origin in `RYKER_WATCH_REMOTE`.
 
-A Mac that sleeps pauses Ryker until someone wakes it. `scripts/install-keep-awake.sh` installs a
-launch agent that runs `caffeinate -i -s` from login on, so the Mac doesn't sleep when idle or on
-power, after a restart too, and a laptop rides out a power cut on its battery. A laptop still sleeps
-when its lid is closed without an external display.
-
-After a restart, Ryker comes back when its Docker engine starts. Use the guarded login item above
-for a pinned external disk, or enable your chosen engine at login for an ordinary Mac installation.
-Compose restarts Ryker’s containers. With FileVault on, a
-Mac waits at its unlock screen after a restart until someone types the password, and macOS doesn't
-log in by itself. Restart such a host with `sudo fdesetup authrestart`, which unlocks the disk once
-on the way back up. A crash, or a power cut longer than the battery lasts, still needs someone at
-the Mac.
+Docker's restart policies bring Ryker back when the host's Docker engine starts. The operator owns
+engine startup, disk placement, monitoring and scheduling. On hosts upgraded from older macOS
+installs, transfer any schedules you use to your scheduler and verify a backup and engine restart
+before unloading their old Ryker LaunchAgents. An old external-disk login job invokes a retired
+script. Configure the engine's startup against the correct disk before retiring that job.
 
 ## Using a Coop preset for Models
 

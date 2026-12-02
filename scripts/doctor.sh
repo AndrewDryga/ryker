@@ -17,7 +17,6 @@ state_dir=${RYKER_INSTALL_STATE:-$repository/.ryker}
 env_file=$state_dir/compose.env
 docker_command=${DOCTOR_DOCKER:-docker}
 gate_lock=${RYKER_GATE_LOCK:-/tmp/ryker-gate.lock}
-export PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"
 # shellcheck source=scripts/compose-lifecycle.sh
 . "$repository/scripts/compose-lifecycle.sh"
 
@@ -68,7 +67,7 @@ done
 if within_deadline 10 "$docker_command" info >/dev/null 2>&1; then
   ok "Docker answers"
 else
-  problem "Docker does not answer in 10 s: if OrbStack is wedged, quit it by its exact PID and open it again"
+  problem "Docker does not answer in 10 s: check the selected Docker engine"
   echo "doctor: $problems problems"
   exit 1
 fi
@@ -139,26 +138,7 @@ else
   problem "a gate that is gone left its lock at $gate_lock (--fix removes it)"
 fi
 
-# Evals stopped and gates failed at 90% of the disk (2026-09 and 10-12).
-free_gb=$(df -g / 2>/dev/null | awk 'NR == 2 { print $4 }')
-if [[ -z $free_gb ]] || ((free_gb >= 50)); then
-  ok "the disk has ${free_gb:-enough} GB free"
-else
-  problem "the disk has $free_gb GB free; gates and evals need about 50 (docker builder prune, then old images)"
-fi
-
 if [[ -f $env_file ]]; then
-  # The watchdog was lost after the move to Compose for days (2026-09-26).
-  if command -v launchctl >/dev/null 2>&1 && ! launchctl list ai.emisar.ryker.watchdog >/dev/null 2>&1; then
-    if ((fix == 1)) && scripts/install-watchdog.sh >/dev/null 2>&1; then
-      fixed "installed the watchdog"
-    else
-      problem "the watchdog is not installed (--fix installs it: scripts/install-watchdog.sh)"
-    fi
-  else
-    ok "the watchdog is installed"
-  fi
-
   # The worker moves to the image its recipe names only when someone runs worker-upgrade.
   pinned=$(worker_image "$repository")
   worker=$(within_deadline 10 "$docker_command" compose --env-file "$env_file" ps --all \

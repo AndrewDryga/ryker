@@ -7,25 +7,20 @@ defmodule Ryker.ReleaseTest do
 
   @root Path.expand("../..", __DIR__)
 
-  test "worker refresh can release its drain through a nested release expression" do
-    # The first successful pool sign-in restarted its worker, then left the
-    # upgrade drain set because the host emitted invalid `case case ... end do`.
-    script = """
-    import sys
-    sys.path.insert(0, 'scripts')
-    import worker_pool
-    pool = object.__new__(worker_pool.Pool)
-    pool.controller = lambda: []
-    def capture(argv):
-        print(argv[-1])
-        return '{}'
-    worker_pool.run = capture
-    pool.release('case {:ok, %{}} do {:ok, _} -> {:ok, %{}}; error -> error end')
-    """
+  test "resuming a worker acknowledges success even when its receipt contains a worker schema" do
+    # Encoding the worker after the database released its drain made a successful swap fail.
+    actor = "operator:worker-upgrade:pool:fixture"
+    at = "2026-11-03T10:00:00Z"
+    shell = ~S(. scripts/compose-lifecycle.sh; pool_release_expression resume-upgrade "$1" "$2")
+    assert {expression, 0} = System.cmd("sh", ["-c", shell, "test", actor, at], cd: @root)
+    [call] = Regex.run(~r/Ryker\.Release\.resume_worker_upgrade\([^)]*\)/, expression)
+    assert call =~ inspect(actor)
+    assert call =~ inspect(at)
 
-    assert {expression, 0} = System.cmd("python3", ["-B", "-c", script], cd: @root)
+    {result, _} =
+      Code.eval_string(String.replace(expression, call, "{:ok, %Ryker.CoopFleet.Worker{}}"))
 
-    assert ExUnit.CaptureIO.capture_io(fn -> Code.eval_string(expression) end) == "{}\n"
+    assert result == :ok
   end
 
   test "production defaults to operational logging instead of debug SQL output" do

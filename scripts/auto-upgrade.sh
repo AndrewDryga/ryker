@@ -4,11 +4,7 @@
 # a shell on its host. RYKER_UPGRADE_REF in compose.env names the branch, main
 # on the tenant install, and a push to it is the upgrade.
 #
-# On 2026-10-14 each upgrade of the tenant install went through Tailscale SSH:
-# a profile switch on this Mac, a check approval only Andrew could give, step
-# scripts outside the repository, and an exit status of 0 even when the remote
-# command failed. A launch agent runs this every five minutes instead
-# (scripts/install-auto-upgrade.sh).
+# Run this command from the installation operator's scheduler.
 #
 # It only moves forward: a branch that does not build on what runs is refused.
 # It deploys with scripts/deploy.sh, then moves the worker when the commit
@@ -34,8 +30,6 @@ upgrade_state=${RYKER_UPGRADE_STATE:-$HOME/.local/state/ryker-upgrade}
 retry_seconds=${RYKER_UPGRADE_RETRY_SECONDS:-1800}
 # shellcheck source=scripts/compose-lifecycle.sh
 . "$repository/scripts/compose-lifecycle.sh"
-# launchd starts it with a bare PATH; the tenant host's Docker is Homebrew's.
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 ref=$(compose_env_value RYKER_UPGRADE_REF "$env_file")
 [[ -n $ref ]] || exit 0
@@ -58,7 +52,7 @@ worker_behind=$upgrade_state/worker-behind
 upgrade_workers() {
   scripts/compose.sh worker-upgrade </dev/null || return 1
   if [[ -f $state_dir/worker-pool/state.json ]]; then
-    python3 -B scripts/worker_pool.py upgrade --state-dir "$state_dir" </dev/null || return 1
+    scripts/worker-pool.sh upgrade --state-dir "$state_dir" </dev/null || return 1
   fi
 }
 

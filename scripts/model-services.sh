@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keep Docker and the disk preflight on the host. Only the model recipes and
+# Run Docker on the host. Only the model recipes and
 # image labels cross stdin to the private Elixir process in the release image.
 set -euo pipefail
 umask 077
@@ -104,7 +104,6 @@ start_model() {
   local action=$1 name=$2 image=$3 expected=$4
   case $action in
     build)
-      within_deadline 60 python3 "$root/scripts/storage_maintenance.py" --prepare-build --env-file "$env_file" || return 1
       RYKER_MODEL_BUILD_ID="$expected" within_deadline 1800 "${compose[@]}" build "$name" >/dev/null 2>&1 || return 1
       [[ $(image_label "$image") == "$expected" ]] || return 1
       echo "Built $name for its current model inputs."
@@ -118,7 +117,7 @@ start_model() {
 index=0
 while IFS=$'\t' read -r action name expected; do
   if ! start_model "$action" "$name" "${images[$index]}" "$expected"; then
-    echo "$name could not be qualified or started. Inspect its logs and storage before retrying." >&2
+    echo "$name could not be qualified or started. Inspect its logs before retrying." >&2
     status=1
   fi
   index=$((index + 1))

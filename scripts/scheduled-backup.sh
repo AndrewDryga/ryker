@@ -3,9 +3,6 @@
 # the same .ryker/backups/ryker-latest.tar.gz; a failed snapshot preserves its predecessor.
 set -euo pipefail
 
-# launchd starts agents with a PATH that has no Docker on it.
-export PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"
-
 here=$(cd "$(dirname "$0")" && pwd)
 compose=${RYKER_COMPOSE_SH:-$here/compose.sh}
 echo "backup: started $(date -u +%Y-%m-%dT%H:%M:%SZ)"

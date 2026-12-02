@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Two cold model downloads once coincided with host failures. Exercise the host
-# boundary with a fake Docker engine, the real planner and a measured storage guard.
+# Exercise image qualification and model startup with the real planner and a fake engine.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -10,14 +9,9 @@ mkdir -p "$work/scripts" "$work/deploy/compose/models" "$work/bin"
 cp "$root/scripts/"{model-services.sh,compose-lifecycle.sh,model-builds.exs} "$work/scripts/"
 touch "$work/compose.yml" "$work/env"
 printf 'FROM example@sha256:abc\n' >"$work/deploy/compose/models/test.Dockerfile"
-cat >"$work/scripts/storage_maintenance.py" <<'PY'
-from pathlib import Path
-import os
-root = Path(os.environ["FIXTURE"])
-with (root / "calls").open("a") as log:
-    log.write("guard\n")
-raise SystemExit((root / "low").exists())
-PY
+# A working Compose host can build and reuse models without a Python interpreter.
+printf '#!/bin/sh\nexit 127\n' >"$work/bin/python3"
+chmod +x "$work/bin/python3"
 cat >"$work/bin/docker" <<'SH'
 #!/usr/bin/env bash
 set -eu
@@ -58,23 +52,19 @@ run() {
   "$work/scripts/model-services.sh" "$work/env" "$work/compose.yml"
 }
 run
-[[ $(cat "$work/calls") == $'guard\nbuild\nup' ]]
+[[ $(cat "$work/calls") == $'build\nup' ]]
 run
 [[ $(cat "$work/calls") == up ]]
 # A normal start inherits the same Compose file selection as the controller.
 : >"$work/calls"
 CHECK_OVERRIDE=1 COMPOSE_FILE="$work/compose.yml" "$work/scripts/model-services.sh" "$work/env"
 [[ $(cat "$work/calls") == up ]]
-for failure in low broken wrong; do
+for failure in broken wrong; do
   : >"$work/label"
   touch "$work/$failure"
   if run >"$work/result" 2>&1; then exit 1; fi
   if grep -q fixture-sensitive-value "$work/result"; then exit 1; fi
-  if [[ $failure == low ]]; then
-    [[ $(cat "$work/calls") == guard ]]
-  else
-    [[ $(cat "$work/calls") == $'guard\nbuild' ]]
-  fi
+  [[ $(cat "$work/calls") == build ]]
   rm "$work/$failure"
 done
 touch "$work/invalid"
@@ -84,4 +74,4 @@ rm "$work/invalid"
 touch "$work/old"
 run
 [[ $(head -2 "$work/calls") == $'stop\nrm' ]]
-echo "Model storage, label verification and startup checks passed."
+echo "Model build, label verification and startup checks passed."

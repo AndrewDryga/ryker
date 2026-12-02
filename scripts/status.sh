@@ -1,8 +1,7 @@
 #!/bin/bash
 # What is running where, in one screen: main and CI on it, this checkout's
 # install (the version it serves against main and the one compose.env pins,
-# readiness, the bundled worker, the Docker disk, the newest backup and the
-# watchdog), and every install RYKER_WATCH_REMOTE names, as far as its public
+# readiness, the bundled worker and the newest backup), and every install RYKER_WATCH_REMOTE names, as far as its public
 # readiness says. On 2026-10-14 those answers took a dozen commands across
 # two machines after every deploy, and "is blitz on the new release?" was
 # answered from memory more than once.
@@ -18,7 +17,6 @@ state_dir=${RYKER_INSTALL_STATE:-$repository/.ryker}
 env_file=$state_dir/compose.env
 # shellcheck source=scripts/compose-lifecycle.sh
 . "$repository/scripts/compose-lifecycle.sh"
-export PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"
 
 main=$(git rev-parse main 2>/dev/null)
 
@@ -116,12 +114,9 @@ if [[ -f $env_file ]]; then
 
   worker=$(docker compose --env-file "$env_file" --file "$repository/compose.yml" ps --all \
     --format '{{.Service}} {{.Image}} {{.State}} {{.Health}}' 2>/dev/null | awk '$1 == "ryker-coop" { print $2, $3, $4 }')
-  disk=$(docker compose --env-file "$env_file" --file "$repository/compose.yml" exec -T ryker-coop \
-    df -h /var/lib/coop 2>/dev/null | awk 'NR == 2 { print $5 " of " $2 " used" }')
-  printf '%-8s worker %s, Docker disk %s\n' "" "${worker:-not found}" "${disk:-unknown}"
-  printf '%-8s %s\n' "" "$(python3 "$repository/scripts/storage_maintenance.py" --status --env-file "$env_file")"
+  printf '%-8s worker %s\n' "" "${worker:-not found}"
   if [[ -f $state_dir/worker-pool/state.json ]]; then
-    python3 -B "$repository/scripts/worker_pool.py" status --state-dir "$state_dir"
+    "$repository/scripts/worker-pool.sh" status --state-dir "$state_dir"
   fi
 
   # shellcheck disable=SC2012 # backups are named by their time, nothing else
@@ -131,23 +126,8 @@ if [[ -f $env_file ]]; then
   else
     backup="NO BACKUP in $state_dir/backups"
   fi
-  if command -v launchctl >/dev/null 2>&1 && ! launchctl list ai.emisar.ryker.backup >/dev/null 2>&1; then
-    backup="$backup; no daily backup scheduled (scripts/install-backup-schedule.sh)"
-  fi
   printf '%-8s %s\n' "" "$backup"
 
-  heartbeat=$HOME/.local/state/ryker-watchdog/heartbeat
-  if [[ -f $heartbeat ]]; then
-    beat=$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$(cat "$heartbeat")" +%s 2>/dev/null ||
-      date -u -d "$(cat "$heartbeat")" +%s 2>/dev/null)
-    watchdog="watchdog checked $(ago "${beat:-0}")"
-    if [[ -n $beat ]] && (($(date +%s) - beat > 300)); then
-      watchdog="WATCHDOG SILENT: last check $(ago "$beat") (scripts/install-watchdog.sh)"
-    fi
-  else
-    watchdog="NO WATCHDOG has run here (scripts/install-watchdog.sh)"
-  fi
-  printf '%-8s %s\n' "" "$watchdog"
 else
   printf '%-8s %s\n' local "no install in $state_dir"
 fi

@@ -30,15 +30,8 @@ cleanup() {
 trap cleanup EXIT
 
 export WATCHDOG_STATE="$work/state"
-export WATCHDOG_NO_NOTIFY=1
 export WATCHDOG_STRIKES=2
 export WATCHDOG_RENOTIFY_MINUTES=30
-export WATCHDOG_STORAGE_SCRIPT="$work/storage.py"
-cat >"$WATCHDOG_STORAGE_SCRIPT" <<'PY'
-import os
-print(os.environ.get("WATCHDOG_TEST_STORAGE", ""))
-PY
-
 failures=0
 check() {
   local what="$1" expected="$2" actual="$3"
@@ -61,6 +54,25 @@ refute() {
     printf 'ok   %s\n' "$what"
   fi
 }
+
+# Docker plugins inherit pipes, and a blocked child can survive its CLI process.
+# The same helper must also carry model-build input and ordinary Docker exit codes.
+# shellcheck source=scripts/compose-lifecycle.sh
+. "$root/scripts/compose-lifecycle.sh"
+deadline_output=$(printf 'streamed input' | within_deadline 5 cat)
+check "a bounded command receives its stdin" "streamed input" "$deadline_output"
+deadline_status=0
+within_deadline 5 sh -c 'exit 23' || deadline_status=$?
+check "a bounded command preserves its exit status" "code=23" "code=$deadline_status"
+started=$SECONDS
+deadline_output=$(within_deadline 5 sh -c 'sleep 30 & printf completed')
+check "a finished command releases inherited output pipes" "completed promptly" \
+  "$deadline_output $( ((SECONDS - started < 5)) && echo promptly || echo late)"
+started=$SECONDS
+deadline_status=0
+within_deadline 1 sh -c 'trap "" ALRM; exec sleep 30' || deadline_status=$?
+check "a child that ignores its deadline is stopped" "bounded" \
+  "$( ((deadline_status != 0 && SECONDS - started < 8)) && echo bounded || echo stranded)"
 
 # A stand-in control plane: /readyz and /metrics answer from files the cases
 # rewrite, and every answer carries the version another file names.
@@ -185,23 +197,14 @@ check "a healthy deployment exits cleanly" "exit=0" "$out"
 check "the heartbeat records that the check ran" "T" "$(cat "$WATCHDOG_STATE/heartbeat" 2>/dev/null)"
 refute "volume-init exiting is by design" "volume-init" "$out"
 
-# Disk pressure must be visible before storage admission closes and Slack goes quiet.
-reset; ready
-out="$(WATCHDOG_TEST_STORAGE='host disk has 2 GiB free' run)$(WATCHDOG_TEST_STORAGE='host disk has 2 GiB free' run)"
-check "storage pressure alarms while the controller still reports ready" \
-  "host disk has 2 GiB free" "$out"
-out=$(run)
-check "reclaimed headroom clears the pressure alarm" "ALERT Ryker checks recovered" "$out"
-
 mkdir -p "$install/worker-pool"
 printf '{}\n' >"$install/worker-pool/state.json"
-export WATCHDOG_POOL_SCRIPT="$work/pool.py"
-cat >"$WATCHDOG_POOL_SCRIPT" <<'PY'
-import os, sys
-if os.environ.get("WATCHDOG_TEST_POOL_FAILURE"):
-    print("worker identity is invalid")
-    sys.exit(1)
-PY
+export WATCHDOG_POOL_SCRIPT="$work/pool.sh"
+cat >"$WATCHDOG_POOL_SCRIPT" <<'SH'
+#!/bin/sh
+if [ -n "${WATCHDOG_TEST_POOL_FAILURE:-}" ]; then echo "worker identity is invalid"; exit 1; fi
+SH
+chmod +x "$WATCHDOG_POOL_SCRIPT"
 reset; ready
 out="$(WATCHDOG_TEST_POOL_FAILURE=1 run)$(WATCHDOG_TEST_POOL_FAILURE=1 run)"
 check "a separate pool recovery failure alarms even while the old worker is ready" \
@@ -302,9 +305,8 @@ nodocker=$(run)
 check "a Docker that cannot list the project alarms" \
   "ALERT Ryker is not working — docker compose cannot list the project's containers" "$nodocker"
 
-# 2026-10-04 review: a Docker that hangs, as a wedged OrbStack does, held the check for
-# good, and launchd starts no new one while the last still runs. No alarm came in exactly
-# the case that had already happened here. Every Docker call has a deadline.
+# A wedged Docker engine once held the watchdog indefinitely. Each probe must finish
+# in time to report the failure and allow the next scheduled check to run.
 reset; ready; touch "$fake/docker.hung"
 export WATCHDOG_DOCKER_TIMEOUT=1
 started=$SECONDS

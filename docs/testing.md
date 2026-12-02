@@ -9,8 +9,8 @@ No one command proves all four.
 | --- | --- |
 | Controller image | Elixir/OTP runs the application. Bandit and Phoenix (LiveView and HTML) serve the console. Ecto SQL and Postgrex use PostgreSQL. Finch and Mint WebSocket handle outbound requests and sockets. Jason encodes JSON, YAML Elixir reads project and skill files, and Tz supplies IANA time zones. |
 | Controller executables | Git fetches managed sources over HTTPS, including submodules declared with SSH URLs. The image omits the OpenSSH client. FFmpeg prepares voice for the Compose detector and transcriber. The controller's bundled whisper.cpp CLI provides the fallback. The pinned native `vl-convert` executable renders charts offline with bundled fonts. The controller runs on Debian 13 (Trixie). |
-| Install and recovery host | Shell runs the Docker Compose lifecycle. Python's standard library handles storage, worker pools and probe timeouts, including when the controller is down. The watchdog and doctor share the timeout code. |
-| Model builds | The controller image supplies standalone Elixir for image reuse and build decisions. The host runs Docker Compose and the Python storage preflight. |
+| Install and recovery host | POSIX shell and Bash run the Docker Compose lifecycle. Bash bounds Docker commands even when the engine is unresponsive. The optional pool uses the system file-lock utility and the controller image’s Elixir runtime. |
+| Model builds | The controller image supplies standalone Elixir for image reuse and build decisions. The host runs Docker Compose. |
 | Browser and public site | The console and public pages use HTML, CSS and JavaScript. Phoenix supplies its browser client through the Hex dependencies. Node builds the public site and runs the JavaScript tests using its standard library. The optional visual checks use Playwright. |
 | Development and CI | JSV checks JSON schemas and LazyHTML inspects rendered pages. Credo and Sobelow run static checks. Hex itself audits the lock. The evaluation trend reader uses Elixir and Jason. The agent hook uses host Python. Release CI and the status script use the GitHub CLI’s built-in JSON filter. |
 
@@ -171,23 +171,6 @@ the slow capacity tests (`make slow-tests`; every partition leaves them out, so 
 that deal the files hold on CI too), the host replay, and the retention simulation, each restoring the compiled dependencies and build
 the newest push to `main` saved. `test/ryker/ci_workflow_test.exs` fails when a part of `make check`
 has no job.
-
-## Docker cache pressure acceptance
-
-The deterministic storage and acceptance-wrapper tests run in `make watchdog-check`.
-To exercise repeated real builds, choose a locally installed Docker-in-Docker image:
-
-```bash
-python3 -B scripts/storage_pressure_acceptance.py --image docker:29.10.0-dind-alpine3.24
-```
-
-The command inherits Docker's selected context or `DOCKER_HOST`. It resolves the local image
-before starting and never pulls one; a missing image fails before creating a container. It starts
-one privileged disposable daemon with no network, host mounts or persistent volumes, using
-768 MiB of temporary Docker storage and a 1 GiB memory limit. Sixteen builds exercise the cache
-budget, then the command removes its daemon and prints the measurements. Failures also attempt
-that cleanup. It needs no running Ryker installation and does not operate on its containers.
-This proves cache convergence, not retained-session recovery or model behavior.
 
 ## Model evaluation
 

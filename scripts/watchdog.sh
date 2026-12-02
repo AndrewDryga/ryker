@@ -54,10 +54,7 @@ repository=$(cd "$(dirname "$0")/.." && pwd)
 env_file="${WATCHDOG_ENV_FILE:-${RYKER_INSTALL_STATE:-$repository/.ryker}/compose.env}"
 state_dir="${WATCHDOG_STATE:-$HOME/.local/state/ryker-watchdog}"
 docker_command="${WATCHDOG_DOCKER:-docker}"
-# A Docker that hangs, as a wedged OrbStack does, held this check for good, and
-# launchd starts no new one while the last still runs: no alarm came in exactly
-# the case that had already happened here (2026-10-04 review). Every Docker
-# call gets this many seconds.
+# A hung Docker daemon must not prevent the monitor from reporting it.
 docker_timeout="${WATCHDOG_DOCKER_TIMEOUT:-30}"
 log="$state_dir/watchdog.log"
 # Three consecutive bad checks before saying anything, so a deploy — which
@@ -66,9 +63,6 @@ strikes_required="${WATCHDOG_STRIKES:-3}"
 # While a deployment stays broken, repeat every half hour rather than every
 # minute. An alarm nobody can silence is an alarm everybody learns to ignore.
 renotify_minutes="${WATCHDOG_RENOTIFY_MINUTES:-30}"
-# launchd starts agents with a PATH that has no Docker on it; the bundled
-# worker's own launch agent once lost Docker exactly that way for four days.
-export PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"
 mkdir -p "$state_dir"
 
 # A heartbeat, because this script is silent when everything is well and also
@@ -80,15 +74,14 @@ note() {
   printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" >>"$log"
 }
 
+sha1_hex() {
+  if command -v sha1sum >/dev/null 2>&1; then sha1sum; else shasum; fi | cut -d' ' -f1
+}
+
 alarm() {
   local title="$1" message="$2"
   note "ALERT $title — $message"
-  [[ -n ${WATCHDOG_NO_NOTIFY:-} ]] && return
-  # Escaped for AppleScript's string literal, which is the one place a reason
-  # containing a quote would otherwise become a syntax error.
-  local safe_title=${title//\"/\\\"} safe_message=${message//\"/\\\"}
-  /usr/bin/osascript -e "display notification \"$safe_message\" with title \"$safe_title\"" \
-    >/dev/null 2>&1 || true
+  printf '%s — %s\n' "$title" "$message" >&2
 }
 
 # readiness BASE sets readiness_state to "ready", "unreachable" or the host's
@@ -242,19 +235,8 @@ if [[ -n $model_problems ]]; then
   fi
 fi
 
-storage_problems=$(python3 "${WATCHDOG_STORAGE_SCRIPT:-$repository/scripts/storage_maintenance.py}" \
-  --maintain --env-file "$env_file" 2>/dev/null) || storage_problems="storage maintenance failed"
-if [[ -n $storage_problems ]]; then
-  if [[ $state == "ready" ]]; then
-    state=$storage_problems
-    title="Ryker storage needs attention"
-  else
-    state="$state; $storage_problems"
-  fi
-fi
-
 if [[ -f $(dirname "$env_file")/worker-pool/state.json ]]; then
-  pool_problems=$(python3 -B "${WATCHDOG_POOL_SCRIPT:-$repository/scripts/worker_pool.py}" \
+  pool_problems=$("${WATCHDOG_POOL_SCRIPT:-$repository/scripts/worker-pool.sh}" \
     maintain --state-dir "$(dirname "$env_file")" 2>&1) || pool_problems="worker pool maintenance failed: $pool_problems"
   if [[ -n $pool_problems ]]; then
     if [[ $state == "ready" ]]; then
@@ -269,7 +251,7 @@ fi
 strikes=$(cat "$strike_file" 2>/dev/null || echo 0)
 if [[ $state == "ready" ]]; then
   if [[ -f $alerted_file ]]; then
-    alarm "Ryker checks recovered" "Readiness, model and storage checks are clear. Running $pinned."
+    alarm "Ryker checks recovered" "Readiness and model checks are clear. Running $pinned."
     note "recovered after $strikes strikes"
   fi
   rm -f "$strike_file" "$alerted_file"
@@ -303,10 +285,10 @@ fi
 # The tenant install runs on a machine where a notification reaches nobody, and nothing watched
 # it until 2026-10-14. RYKER_WATCH_REMOTE in compose.env names their origins, separated by
 # spaces. Only readiness is public there: metrics need a person signed in. Each keeps its own
-# strikes and repeats, apart from this Mac's install.
+# strikes and repeats, independently of the local install.
 remote_check() {
   local origin="$1" state="$2" key strikes_path alerted_path strikes now last
-  key=$(printf '%s' "$origin" | /usr/bin/shasum | cut -c1-12)
+  key=$(printf '%s' "$origin" | sha1_hex | cut -c1-12)
   strikes_path="$state_dir/remote-$key.strikes"
   alerted_path="$state_dir/remote-$key.alerted"
   strikes=$(cat "$strikes_path" 2>/dev/null || echo 0)
@@ -338,7 +320,7 @@ lag_hours="${WATCHDOG_REMOTE_LAG_HOURS:-24}"
 main_repository="${WATCHDOG_MAIN_REPOSITORY:-$repository}"
 remote_lag_check() {
   local origin="$1" version="$2" key lagged_path commit main oldest behind now last
-  key=$(printf '%s' "$origin" | /usr/bin/shasum | cut -c1-12)
+  key=$(printf '%s' "$origin" | sha1_hex | cut -c1-12)
   lagged_path="$state_dir/remote-$key.lagged"
   # deploy.sh's versions end in -g<sha>, a source install's in .g<sha>.
   commit=$(printf '%s' "$version" | sed -n 's/.*[.-]g\([0-9a-f]\{7,40\}\)$/\1/p')

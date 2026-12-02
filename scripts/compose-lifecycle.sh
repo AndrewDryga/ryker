@@ -5,17 +5,66 @@
 # time, how a release is pinned, and where and how the console is asked
 # whether it is ready.
 
-# Replace this process with the probe so its exit status reaches the caller.
-# An unanswered probe receives SIGALRM (status 142), including on macOS.
-within_deadline() {
-  python3 -I -c '
-import os, signal, sys
-signal.alarm(int(sys.argv[1]))
-try:
-    os.execvp(sys.argv[2], sys.argv[2:])
-except OSError:
-    sys.exit(127)
-' "$@"
+# Its Bash callers probe a daemon that can itself be hung. Give the command and
+# timer separate process groups so neither a Docker plugin nor a sleeping timer
+# outlives the probe. Preserve stdin for streamed builds and the exit code.
+within_deadline() (
+  duration=$1
+  shift
+  set -m
+  (set +m; "$@") <&0 &
+  command_pid=$!
+  (
+    set +m
+    sleep "$duration"
+    kill -ALRM -- "-$command_pid" 2>/dev/null || exit 0
+    sleep 1
+    kill -KILL -- "-$command_pid" 2>/dev/null
+  ) </dev/null >/dev/null 2>&1 &
+  timer_pid=$!
+  trap 'kill -KILL -- "-$command_pid" "-$timer_pid" 2>/dev/null || :; exit 1' HUP INT TERM
+  status=0
+  wait "$command_pid" 2>/dev/null || status=$?
+  kill -KILL -- "-$timer_pid" "-$command_pid" 2>/dev/null || :
+  wait "$timer_pid" 2>/dev/null || :
+  exit "$status"
+)
+
+# Only these operations may cross from a pool decision into the live controller.
+# An acknowledgement can contain an Ecto struct; only data-returning calls encode it.
+pool_release_expression() {
+  operation=$1
+  actor=${2:-}
+  instant=${3:-}
+  case $operation in
+    accounts) call='Ryker.Release.model_account_statuses("ryker-compose", log: false)' ;;
+    issue-held|issue-active)
+      hold=true; [ "$operation" = issue-held ] || hold=false
+      call="Ryker.Release.issue_worker_token(\"ryker-pool\", \"ryker-compose\", \"operator:worker-pool\", stop_admission: $hold, log: false)" ;;
+    stop-retained) call='Ryker.Release.worker_lifecycle(:stop_admission, "ryker-compose", "operator:worker-pool", log: false)' ;;
+    drain|resume-upgrade|resume-admission)
+      if [ "$operation" = resume-admission ]; then
+        [ "$actor" = operator:worker-pool ] || return 1
+      else
+        case $actor in operator:worker-upgrade:pool:?*) ;; *) return 1 ;; esac
+        case $actor in *[!A-Za-z0-9._:-]*) return 1 ;; esac
+      fi
+      if [ "$operation" = drain ]; then
+        call="Ryker.Release.worker_lifecycle(:drain, \"ryker-pool\", \"$actor\", log: false)"
+      else
+        case $instant in ''|*[!0-9T:.+Z-]*) return 1 ;; esac
+        method=Ryker.Release.resume_worker_upgrade
+        [ "$operation" != resume-admission ] || method=Ryker.Release.resume_worker_admission
+        call="$method(\"ryker-pool\", \"$actor\", \"$instant\", log: false)"
+      fi ;;
+    *) return 1 ;;
+  esac
+  case $operation in
+    accounts|drain) success='{:ok, value} -> IO.puts(Jason.encode!(value))' ;;
+    issue-*) success='{:ok, value} -> IO.puts(DateTime.to_iso8601(value.expires_at)); IO.write(value.token)' ;;
+    *) success='{:ok, _} -> :ok' ;;
+  esac
+  printf 'case %s do %s; _ -> System.halt(1) end\n' "$call" "$success"
 }
 
 # Two deploys, or a backup beside a restore, each stopped and started the one
@@ -104,19 +153,6 @@ pin_release() {
 compose_env_value() {
   sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}$1=//p" "$2" 2>/dev/null | tail -n 1 |
     sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
-}
-
-# A launch agent does not inherit the installing shell's Docker context. Pin
-# that context so a later desktop switch cannot move backups to another daemon.
-launch_agent_docker_environment() {
-  if [ -n "${DOCKER_HOST:-}" ] && [ -z "${DOCKER_CONTEXT:-}" ]; then
-    echo "Select DOCKER_CONTEXT before installing a Docker launch agent; DOCKER_HOST alone is not a named installation." >&2
-    return 1
-  fi
-  agent_context=$(docker context show) || return 1
-  [ -n "$agent_context" ] || return 1
-  agent_context=$(printf '%s' "$agent_context" | sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-  printf '<key>EnvironmentVariables</key><dict><key>DOCKER_CONTEXT</key><string>%s</string></dict>\n' "$agent_context"
 }
 
 # Where the host reaches the console: the address it is published on

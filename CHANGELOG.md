@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compose deployment and worker-pool management run without host Python. Docker handles build storage, and operators choose how to schedule backups, upgrades and monitoring.
+
 - Routing comparisons use an operator-supplied endpoint. Ryker retires the bundled Qwen service and keeps its comparison history.
 - Install, upgrade and deploy check model image inputs before building. Unchanged images can start without a download.
 - Repository search and selection use LiveView and retain choices across refreshes and reconnects.

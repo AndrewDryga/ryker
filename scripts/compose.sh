@@ -217,16 +217,7 @@ remove_older_worker_images() {
   pool_images=
   if [ -f "$state_dir/worker-pool/state.json" ]; then
     # Unknown custody preserves every tag; a healthy pool protects its pins.
-    pool_images=$(python3 -B - "$state_dir/worker-pool/state.json" 2>/dev/null <<'PYTHON'
-import json, re, sys
-from pathlib import Path
-state = json.loads(Path(sys.argv[1]).read_text())
-assert state["version"] == 3
-images = [state[key] for key in ("image", "previous_image", "upgrade_image") if key in state]
-assert images and all(isinstance(image, str) and re.fullmatch(r"ryker-coop:[0-9a-f]{8}-[0-9a-f]{8}", image) for image in images)
-print("\n".join(images))
-PYTHON
-    ) || return 0
+    pool_images=$("$repository/scripts/worker-pool.sh" --image-pins --state-dir "$state_dir" 2>/dev/null) || return 0
   fi
   docker image ls --format '{{.Repository}}:{{.Tag}}' ryker-coop 2>/dev/null |
     while IFS= read -r tag; do
@@ -449,14 +440,6 @@ cd "$repository"
 command=${1:-}
 
 case "$command" in
-  install|start|restart|restore|upgrade|worker-upgrade)
-    if [ -e "$state_dir/storage/backing-volume.json" ] || [ -L "$state_dir/storage/backing-volume.json" ]; then
-      python3 "$repository/scripts/backing_volume.py" --install "$state_dir" check
-    fi
-    ;;
-esac
-
-case "$command" in
   install)
     [ "$#" -eq 1 ] || usage
     lock_lifecycle install
@@ -676,7 +659,6 @@ RESTORE_FLEET_SQL
     require_published_head
     lock_lifecycle upgrade
     require_database_major
-    python3 "$repository/scripts/storage_maintenance.py" --prepare-build --env-file "$env_file"
     replaced=$(running_image)
     release=$(head_release)
     pin_release "$release" "ryker:$release"
@@ -733,7 +715,6 @@ RESTORE_FLEET_SQL
       exit 0
     fi
     # Prewarm builds in the nested daemon even when the outer image is cached.
-    python3 "$repository/scripts/storage_maintenance.py" --prepare-build --env-file "$env_file"
     if ! docker image inspect "$image" >/dev/null 2>&1; then
       docker build --file "$repository/deploy/compose/coop/Dockerfile" --tag "$image" "$repository"
     fi
