@@ -2441,7 +2441,7 @@ defmodule Ryker.ControlPlane.LiveTest do
       assigns: %{
         __changed__: %{},
         settings: {:error, :settings_unavailable},
-        slack_people: :loading
+        slack_people: {:loading, :operators, 1}
       }
     }
 
@@ -2457,7 +2457,15 @@ defmodule Ryker.ControlPlane.LiveTest do
         %{},
         %{
           socket
-          | assigns: %{socket.assigns | slack_people: %{chosen: MapSet.new(), members: members}}
+          | assigns: %{
+              socket.assigns
+              | slack_people: %{
+                  role: :operators,
+                  revision: 1,
+                  chosen: MapSet.new(),
+                  members: members
+                }
+            }
         }
       )
 

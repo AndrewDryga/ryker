@@ -30,7 +30,7 @@ user ID, not malicious-process isolation.
   loopback (`RYKER_CONTROL_BIND`). Webhook bodies are bounded before parsing.
 - Webhooks require constant-time bearer verification or timestamped HMAC verification. HMAC
   signatures bind the stable event ID used for deduplication.
-- Slack input is persisted before acknowledgement and accepted only from configured full members.
+- Ryker checks Slack users before persisting their input. It accepts active full members and individually approved guests of the configured workspace.
 - Alerts, Slack text, links, logs, and repository content are framed as untrusted data.
 - Coop mutations use stable idempotency keys and compare-and-swap revisions.
 - Slack output strips control codes, neutralizes mentions, redacts known token forms and configured

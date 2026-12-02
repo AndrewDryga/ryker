@@ -20,6 +20,7 @@ defmodule Ryker.Settings.Slack do
       default: :mentions
     )
 
+    field(:allowed_guests, {:array, :string}, default: [])
     field(:operators, {:array, :string}, default: [])
     # Whether the workspace's admins and owners can manage Ryker beside the
     # people in `operators`. Slack says who they are when it matters.

@@ -21,7 +21,7 @@ defmodule Ryker.Slack.CommandHandler do
         {:ok, response(operator_required(command, options.operators))}
 
       {:ok, false} ->
-        {:ok, response("Commands require an active full workspace member.")}
+        {:ok, response("Commands require an active workspace member or an approved guest.")}
 
       {:error, reason} ->
         {:error, reason}

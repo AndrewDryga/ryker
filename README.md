@@ -130,15 +130,15 @@ act; that is an instruction, not a check. A pending decision appears in the same
 **Emisar review** card with a **Review in Emisar** link. Ryker watches that exact run in the
 background, updates the card as it progresses, and continues the same conversation when it
 finishes, verifying the effect with read-only evidence where it can. Waiting consumes no model turn
-and survives a Ryker restart. When an active full
-workspace member explicitly asks Ryker to change repository files, Ryker starts the task without
-another confirmation. A suggestion that nobody requested still offers **Start task**. Starting
+and survives a Ryker restart. When a workspace member or approved guest explicitly asks Ryker to
+change repository files, Ryker starts the task without another confirmation. A suggestion that
+nobody requested still offers **Start task**. Starting
 keeps the task in that Slack thread and creates an isolated
 writable Coop fork, where Ryker can inspect, edit, test, and commit under the configured
 repository policy. Later replies in the same thread continue the same session without an
 `@mention`; unrelated channel messages remain in read-only triage. It does not create an incident,
 and it does not merge, deploy or sign; any change to running systems still goes through Emisar. Any
-active full workspace member can collaborate in the task thread and inspect or review its changes.
+workspace member or approved guest can collaborate in the task thread and inspect or review its changes.
 Publishing needs **Let Ryker open pull requests**; then the task opens its own draft PR
 once its review is clean, or a configured operator presses **Create draft PR**.
 
@@ -375,11 +375,11 @@ New incident channels use the validated channel prefix set under Integrations �
 beginning with `sre-`. Changing the setting does
 not rename existing Slack channels.
 
-Only operators who are full members of the configured workspace can steer an incident agent,
+Only operators with access to Ryker in the configured Slack workspace can steer an incident agent,
 approve an incident offer, save durable behavior, or schedule work in Slack. Operators are the
 people chosen under Integrations › Slack and, unless that page turns it off, the workspace's admins
 and owners. Any
-active full workspace member can start and collaborate on an engineering task in the channel's
+workspace member or approved guest can start and collaborate on an engineering task in the channel's
 environment. Only a configured operator can press **Create draft PR**, stop or close the task, or
 discard retained work; the confirmed task's own draft grant can publish without a click. Changes to
 running systems are Emisar's decision, not a Ryker permission. Watched-channel messages can produce only a
@@ -388,7 +388,8 @@ incident controls or invent a repository, environment or policy. A member's engi
 stays inside the channel's environment: the task changes one of its read/write repositories,
 chosen for that task, and reads the others. Which environment a channel works in is an
 operator-owned channel setting. Infrastructure access remains constrained by the environment's Emisar account and the
-frozen job's access settings. Slack guests and external Slack Connect identities are denied. See
+frozen job's access settings. To give a guest ordinary member access, select them under **Integrations → Slack → Allowed guests**.
+The list starts empty and applies only to active guests of the connected workspace. See
 [`docs/slack-ux.md`](docs/slack-ux.md) for the complete interaction contract.
 
 ## Operations

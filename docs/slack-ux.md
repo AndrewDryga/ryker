@@ -56,7 +56,7 @@ conversation, and follows the writer's current location: a channel message gets 
 response and a thread reply gets a reply in that thread. Mentions and replies to the pinned card are explicitly direct; for ambient room conversation, the
 agent may stay silent when a human teammate would have nothing useful to add. Thread-scoped
 engineering tasks are the deliberate exception: their authorization and working copy remain bound
-to the source thread. Active full members may collaborate in a contributor task; operator-capability
+to the source thread. Members and approved guests may collaborate in a contributor task; operator-capability
 tasks remain operator-only. Each accepted teammate or operator message is one ordered Coop request. Ryker
 allocates session capacity automatically; tool calls and investigation steps inside the request
 are not counted separately.
@@ -123,7 +123,7 @@ The **Investigate message** shortcut runs the same ordered read-only triage agai
 selected message and replies in its thread. Direct messages and shortcuts do not create incidents
 merely because they identify a problem; they can offer the same explicit incident button.
 
-An explicit repository-change request from an active full workspace member starts work without
+An explicit repository-change request from a workspace member or approved guest starts work without
 a second confirmation. In a live channel with **Be proactive** enabled, an investigation that
 establishes an incident's root cause can also start a focused code fix and regression checks
 without a confirmation click. The existing proactive mode is the opt-in; there is no separate
@@ -135,8 +135,8 @@ channel's current proactive permission and uses that channel's current writable 
 An explicit mentions-only or observation setting on the room opts out. The room's conversational
 behavior alone grants no code writes.
 Suggestions without an applicable grant still offer **Start task**. Starting
-posts a durable task card in the same Slack thread and creates an isolated Coop working copy. Active full
-members may collaborate there, edit, validate, and commit repository files under the contributor
+posts a durable task card in the same Slack thread and creates an isolated Coop working copy. Members and
+approved guests may collaborate there, edit, validate, and commit repository files under the contributor
 job settings, then inspect and review the changes. Ryker supplies the contributor's execution
 authority and withholds the project environment and MCP servers from background
 learning, so a member's task gets the tools configured for work in its environment, including the
@@ -156,7 +156,7 @@ In any channel where Ryker is a member:
 @Ryker investigate production checkout errors
 ```
 
-The user must be a full workspace member. Ryker performs bounded read-only triage and follows
+The user must be a workspace member or an approved guest. Ryker performs bounded read-only triage and follows
 the user's current channel or thread location; no proactive channel configuration is required, and
 the mention alone does not create an incident. Asking in words,
 `@Ryker open an incident for production checkout errors`, gets Ryker's incident offer: the model
@@ -270,9 +270,9 @@ copying today's default. A per-channel `on` needs the channel's saved configurat
 once Ryker has joined and stays after it leaves; every `/ryker` command requires a configured
 operator.
 
-Ryker durably reads ordinary messages from active full workspace members and messages posted by
+Ryker durably reads ordinary messages from active full members, individually approved guests, and messages posted by
 external Slack apps in each watched channel. It ignores its own messages, unsupported message
-subtypes, foreign-workspace events, guests, and external Slack Connect users. Inputs are processed
+subtypes, foreign-workspace events, unapproved guests, and external Slack Connect users. Inputs are processed
 in Slack timestamp order within a channel, while separate channels can progress independently.
 There is no settling delay: each input is decided as soon as it is its turn. A delayed Slack event older than an already completed channel decision is retained and
 audited but cannot produce an out-of-order reply.
@@ -364,7 +364,7 @@ scope, expiry and source filter when applicable. Independently, a proactive chan
 an evidence-backed incident fix as described above. Rules are read-only unless the operator explicitly
 grants task starts for the named repository and instructions. That grant permits one code task per
 matching event; pull requests follow the repository setting, and merge and deployment need their
-own authorization. Confirmation requires a configured full workspace operator in Slack (on
+own authorization. Confirmation requires a configured Ryker operator in Slack (on
 GitHub, `/ryker confirm` from anyone with current Maintain or Admin access to the repository;
 no saved GitHub actor list is required). That operator may make an explicit behavior setup request in
 any channel where Ryker is invited, even if ordinary mentions and proactive triage are disabled
@@ -433,7 +433,7 @@ validated decision:
   serializes the two on the offer record, so concurrent opposite clicks start exactly one path and
   the other reports the control as no longer current. The confirmed offer says which path it took,
   and **Open incident room** appears only as a link once the room's channel exists;
-- start a task when an active full member explicitly requests a repository change, and offer
+- start a task when a member or approved guest explicitly requests a repository change, and offer
   `Start task` for suggestions without that instruction; the shared channel remains read-only;
 - open a dedicated incident room automatically for a credible unresolved monitoring-app alert, when
   the channel's alert setting is **Always open a room**. A human's explicit request to open, create,
@@ -442,7 +442,7 @@ validated decision:
 
 An ordinary human health question is never sufficient host authorization for automatic incident
 creation, even if the model identifies an unhealthy component. The offer button explains that no
-incident exists yet and requires a configured full-member operator. The original Slack input stores
+incident exists yet and requires a configured operator with workspace access. The original Slack input stores
 the offered title and repository durably, so a restart does not change what the button approves. Repeated clicks are idempotent.
 
 There are no attention scores or thresholds. The admission decision is one of ignore, react,
@@ -467,7 +467,7 @@ does not start an agent turn or produce a reply by itself. Removed reactions are
 historical context and are not treated as current agreement. No emoji reaction can authorize an
 incident, approval, repository change, deployment, or infrastructure mutation.
 
-Engineering-task offers use active full workspace membership rather than incident-operator
+Engineering-task offers accept a workspace member or approved guest without incident-operator
 authorization. They retain the same source-message binding, restart durability, and idempotency
 rules. Their source threads use task-specific cards and lifecycle copy rather than presenting
 repository work as an alert incident. Dedicated Slack rooms remain reserved for incident
@@ -855,31 +855,32 @@ approval, durable behavior and schedules require both:
   admin or owner of the workspace. Ryker asks Slack when it matters and keeps the answer for a
   minute; a lookup that fails refuses. One check, `Ryker.Slack.Operators.operator?/2`, decides it
   for every surface below and for the saved settings themselves;
-- Slack reports a current full member of the configured workspace (`workspace_ref`).
+- Slack identifies the person as active in the configured workspace. Full members qualify automatically.
+  Single- and multi-channel guests qualify only when chosen under **Integrations → Slack → Allowed guests**.
+  The grant uses the Slack workspace and user IDs. A workspace change clears the guest list.
 
 Changes to running systems are not on this list: Ryker does not decide them, and Emisar's policy
 does (see Controls).
 
-Bots, app users, deleted users, guests, restricted users, strangers, and external Slack Connect
+Bots, app users, deleted users, unapproved guests, strangers, and external Slack Connect
 members cannot steer an incident session. Foreign-source channel events are dropped before
 persistence. External apps are accepted only as untrusted classification evidence in explicitly
 watched channels; they cannot invoke incident controls, select the environment, repository or policy, or join
 the resulting incident conversation. Coop and Emisar policy remains authoritative for any access
 available to the triage session.
-Only configured full-member operators can approve a watched-channel incident offer.
+Only configured operators with workspace access can approve a watched-channel incident offer.
 Denied actions are audited and receive a short explanation in the incident thread when possible.
 The room-wide listening behavior does not weaken this boundary: only configured, authenticated
 operators become Coop conversation turns.
 
-The same operator and active full-member checks protect every `/ryker` command. Slash command
+The same operator and workspace access checks protect every `/ryker` command. Slash command
 text is parsed by the host as an exact command; it is never sent to the model.
 
-Engineering tasks deliberately use a different boundary. Any active full member of the configured
-workspace may confirm a task offer for one of its conversation's environment's repositories,
+Engineering tasks deliberately use a different boundary. A workspace member or approved guest may confirm a task offer for one of its conversation's environment's repositories,
 collaborate in its source thread, and
 use its non-destructive task controls. A configured operator must press the publication controls,
 stop, close, or discard work (a confirmed task's draft grant can publish without a click; see
-Controls). Guests, bots, restricted users, strangers, and external Slack Connect members remain
+Controls). Unapproved guests, bots, strangers, and external Slack Connect members remain
 denied. Task authority never grants incident control, durable behavior changes, scheduling, merge,
 deployment, or signing authority; a change to running systems remains Emisar's decision.
 

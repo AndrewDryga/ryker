@@ -48,7 +48,8 @@ defmodule Ryker.ControlPlane.SettingsView do
           github_connection: :ready | :missing | :invalid,
           environment_channels: %{(String.t() | nil) => non_neg_integer()},
           slack_channels: [%{workspace_ref: String.t(), channel_ref: String.t()}],
-          slack_managers: [%{name: String.t(), href: String.t() | nil}]
+          slack_managers: [%{name: String.t(), href: String.t() | nil}],
+          slack_guests: [%{name: String.t(), href: String.t() | nil}]
         }
 
   @typedoc """
@@ -166,6 +167,11 @@ defmodule Ryker.ControlPlane.SettingsView do
       # reaches the open page on its next refresh.
       slack_managers:
         Enum.map(snapshot.slack.operators, &Slack.Names.person(snapshot.slack.workspace_ref, &1)),
+      slack_guests:
+        Enum.map(
+          snapshot.slack.allowed_guests,
+          &Slack.Names.person(snapshot.slack.workspace_ref, &1)
+        ),
       github_callback_url: Config.fetch_env!(:github_public_url),
       github_action_callback_url: Ryker.GitHubActions.callback_url(),
       github_sign_in_configured: Ryker.GitHubActions.sign_in_configured?(snapshot.github),

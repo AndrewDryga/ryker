@@ -28,7 +28,7 @@ defmodule Ryker.Slack.TaskAccess do
     }
   end
 
-  @doc "Authorize a current full workspace member's repository request."
+  @doc "Authorize a workspace member or approved guest to request repository work."
   def authorize(
         %Ingress.Inbox.Entry{source_kind: "slack", actor_kind: :user} = entry,
         repository,

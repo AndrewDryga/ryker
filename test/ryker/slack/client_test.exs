@@ -688,6 +688,24 @@ defmodule Ryker.Slack.ClientTest do
            ]
   end
 
+  test "a Slack channel restriction on one guest lets the other incident invitations proceed" do
+    for reason <- ["ura_max_channels", "user_is_restricted"] do
+      refusal = {:ok, %{body: %{"error" => reason, "ok" => false}, headers: [], status: 200}}
+      {:ok, requester} = FakeRequester.start([refusal, slack(%{})])
+
+      assert ExUnit.CaptureLog.capture_log(fn ->
+               assert Client.invite_users(client(requester), "CINCIDENT", ["UGUEST", "UMEMBER"]) ==
+                        :ok
+             end) =~ reason
+
+      assert [
+               {:post, "/conversations.invite", %{"users" => "UGUEST"}, []},
+               {:post, "/conversations.invite", %{"users" => "UMEMBER"}, []}
+             ] =
+               FakeRequester.requests(requester)
+    end
+  end
+
   test "incident-room health distinguishes active archived and unavailable channels" do
     {:ok, requester} =
       FakeRequester.start([
@@ -1137,7 +1155,7 @@ defmodule Ryker.Slack.ClientTest do
              {:ok, "1.2"}
   end
 
-  test "only an active full human in the bound workspace may confirm a control" do
+  test "only active full members of the bound workspace are admitted by default" do
     {:ok, requester} =
       FakeRequester.start([
         slack(%{
@@ -1179,6 +1197,33 @@ defmodule Ryker.Slack.ClientTest do
              "/users.info?user=U789",
              "/users.info?user=U000"
            ]
+  end
+
+  test "only the chosen guest of this workspace gains ordinary membership" do
+    guest = %{
+      "id" => "U456",
+      "team_id" => "T123",
+      "deleted" => false,
+      "is_bot" => false,
+      "is_restricted" => true,
+      "is_ultra_restricted" => false
+    }
+
+    for {profile, expected} <- [
+          {guest, true},
+          {%{guest | "is_ultra_restricted" => true}, true},
+          {%{guest | "id" => "U789"}, false},
+          {%{guest | "team_id" => "T999"}, false},
+          {%{guest | "deleted" => true}, false},
+          {%{guest | "is_bot" => true}, false},
+          {Map.put(guest, "is_app_user", true), false},
+          {Map.put(guest, "is_stranger", true), false}
+        ] do
+      {:ok, requester} = FakeRequester.start([slack(%{"user" => profile})])
+      client = %{client(requester) | allowed_guests: MapSet.new([{"T123", "U456"}])}
+
+      assert Client.user_allowed(client, profile["id"], profile["team_id"]) == {:ok, expected}
+    end
   end
 
   test "resolves a configured Slack user group to bounded current member ids" do

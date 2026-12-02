@@ -85,7 +85,7 @@
 <p>Connected services receive the requests made to them. Slack carries conversations, GitHub carries code and review activity, and Emisar executes and records infrastructure actions. The console serves its own fonts and scripts and includes no third-party analytics.</p>
 <h2 id="access">Who can request and manage work</h2>
 <table><thead><tr><th>Interface</th><th>Access</th></tr></thead><tbody>
-<tr><td>Slack</td><td>Active full members can ask questions and confirm code tasks. Configured operators manage settings, incidents, saved automation, publication, and task controls. Guests, Slack Connect users, bots, and deactivated accounts cannot authorize work.</td></tr>
+<tr><td>Slack</td><td>Active full members and individually approved guests can ask questions and start or confirm code tasks. Configured operators manage settings, incidents, saved automation, publication, and task controls. Guest access requires a grant for that person in the connected workspace. Slack Connect users, bots, and deactivated accounts cannot authorize work.</td></tr>
 <tr><td>GitHub</td><td>A person needs write or admin repository access to request work through GitHub.</td></tr>
 <tr><td>Console</td><td>Everyone signed in can see and change the whole installation. Invite only people who should have that access.</td></tr>
 <tr><td>Emisar</td><td>Its policy determines who can approve an infrastructure action. Slack operator status does not grant that permission.</td></tr>

@@ -104,7 +104,7 @@ defmodule Ryker.IntegrationSetup do
   end
 
   @doc """
-  The people of the workspace, by name, for choosing who can manage Ryker.
+  The people of the workspace, by name, for choosing operators and allowed guests.
 
   Their names go to the name cache as well: every page that shows one of them
   afterwards reads the name at once instead of asking Slack for each (on
@@ -116,7 +116,7 @@ defmodule Ryker.IntegrationSetup do
          {:ok, http} <- slack_http(token, options),
          {:ok, members} <-
            slack_member_pages(http, options, nil, [], {@slack_member_pages, @slack_rate_waits}) do
-      people = Enum.filter(members, &human_slack_member?/1)
+      people = Enum.filter(members, &Slack.MemberDirectory.active_human?/1)
 
       :ok =
         people
@@ -1390,16 +1390,15 @@ defmodule Ryker.IntegrationSetup do
 
   defp retry_after(_response), do: 1
 
-  defp human_slack_member?(%{"id" => "USLACKBOT"}), do: false
-  defp human_slack_member?(%{"is_app_user" => true}), do: false
+  defp slack_member(member) do
+    guest_workspace = if Slack.MemberDirectory.guest?(member), do: member["team_id"]
 
-  defp human_slack_member?(%{"deleted" => false, "id" => id, "is_bot" => false})
-       when is_binary(id),
-       do: true
-
-  defp human_slack_member?(_member), do: false
-
-  defp slack_member(member), do: %{id: member["id"], name: member_name(member) || "Slack user"}
+    %{
+      id: member["id"],
+      name: member_name(member) || "Slack user",
+      guest_workspace: guest_workspace
+    }
+  end
 
   defp known_name(%{"id" => id, "team_id" => workspace} = member) when is_binary(workspace) do
     case member_name(member) do

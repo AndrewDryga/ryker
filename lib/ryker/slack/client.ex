@@ -29,13 +29,14 @@ defmodule Ryker.Slack.Client do
   @fields @required_fields ++ [:upload_http, :uploader]
 
   @enforce_keys @required_fields
-  defstruct @required_fields ++ [upload_http: nil, uploader: nil]
+  defstruct @required_fields ++ [upload_http: nil, uploader: nil, allowed_guests: MapSet.new()]
 
   @type t :: %__MODULE__{
           http: term(),
           requester: module(),
           upload_http: term() | nil,
-          uploader: module() | nil
+          uploader: module() | nil,
+          allowed_guests: MapSet.t({String.t(), String.t()})
         }
 
   @spec new(keyword() | map()) :: {:ok, t()} | {:error, term()}

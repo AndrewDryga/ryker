@@ -6,7 +6,7 @@ defmodule Ryker.Settings.Slack.Changeset do
   alias Ryker.Settings.Validation
   alias Ryker.Slack
 
-  @fields ~w(enabled workspace_ref workspace_url workspace_name bot_ref bot_user_ref bot_name channel_prefix incident_private default_participation operators workspace_admins_manage)a
+  @fields ~w(enabled workspace_ref workspace_url workspace_name bot_ref bot_user_ref bot_name channel_prefix incident_private default_participation allowed_guests operators workspace_admins_manage)a
 
   @impl true
   def fields, do: @fields
@@ -15,7 +15,9 @@ defmodule Ryker.Settings.Slack.Changeset do
   def update(%Settings.Slack{} = slack, attributes, _snapshot) do
     slack
     |> cast(attributes, @fields)
+    |> bind_guests_to_workspace()
     |> validate_required([
+      :allowed_guests,
       :enabled,
       :channel_prefix,
       :incident_private,
@@ -36,7 +38,22 @@ defmodule Ryker.Settings.Slack.Changeset do
     |> validate_format(:channel_prefix, ~r/\A[a-z0-9_-]{1,20}\z/)
     |> Validation.validate_slack_ids(:operators)
     |> validate_length(:operators, max: 256)
+    |> Validation.validate_slack_ids(:allowed_guests)
+    |> validate_length(:allowed_guests, max: 256)
     |> validate_enabled()
+  end
+
+  defp bind_guests_to_workspace(changeset) do
+    cond do
+      changed?(changeset, :workspace_ref) and not is_nil(changeset.data.workspace_ref) ->
+        put_change(changeset, :allowed_guests, [])
+
+      get_field(changeset, :allowed_guests) not in [nil, []] ->
+        validate_required(changeset, :workspace_ref)
+
+      true ->
+        changeset
+    end
   end
 
   defp validate_enabled(changeset) do

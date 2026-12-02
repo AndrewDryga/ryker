@@ -994,7 +994,7 @@ defmodule Ryker.Slack.ChannelSetup do
        ),
        do: {:error, :not_setup}
 
-  # Settings and collections are read-only answers any full member may ask
+  # Settings and collections are read-only answers any authorized member may ask
   # for; they are recognized deterministically when Ryker is addressed.
   defp read_request(:mention, %{content: %{"text" => text}}, options) when is_binary(text) do
     request =

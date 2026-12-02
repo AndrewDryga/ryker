@@ -76,7 +76,7 @@ defmodule Ryker.ControlPlane.SettingsPage do
 
   attr(:slack_people, :any,
     default: nil,
-    doc: "Choose people: nil, :loading while Slack answers, or members, search and choice"
+    doc: "The Slack people picker and the role it is editing"
   )
 
   attr(:form, :any,
@@ -878,7 +878,11 @@ defmodule Ryker.ControlPlane.SettingsPage do
         connected: slack.status in [:on, :broken],
         line: slack,
         admins: view.snapshot.slack.workspace_admins_manage,
-        managers: view.slack_managers
+        managers: view.slack_managers,
+        guests: view.slack_guests,
+        choosing_people: not is_nil(assigns.slack_people),
+        guest_people: picker_for(assigns.slack_people, :allowed_guests),
+        slack_people: picker_for(assigns.slack_people, :operators)
       )
 
     ~H"""
@@ -936,7 +940,7 @@ defmodule Ryker.ControlPlane.SettingsPage do
           class={["ui-button", if(@connected, do: "secondary", else: "primary")]}
           phx-click="load-slack-members"
           phx-disable-with="Loading people…"
-          disabled={@slack_people == :loading}
+          disabled={@choosing_people}
         >{if @slack_people == :loading, do: "Loading people…", else: "Choose people"}</button>
       </:actions>
       <%!-- The switch saves as it changes, so it comes first; the people chosen by
@@ -973,6 +977,29 @@ defmodule Ryker.ControlPlane.SettingsPage do
         text="Choose at least one person who can change Ryker's settings from Slack."
       />
       <.people_picker :if={is_map(@slack_people)} people={@slack_people} />
+    </Kit.section_card>
+
+    <Kit.section_card
+      :if={@verified}
+      class="settings-section"
+      title="Allowed guests"
+      lede="Choose which Slack guests can use Ryker as workspace members, including starting and collaborating on engineering tasks."
+    >
+      <:actions :if={!is_map(@guest_people)}>
+        <button
+          type="button"
+          class="ui-button secondary"
+          phx-click="load-slack-guests"
+          phx-disable-with="Loading guests…"
+          disabled={@choosing_people}
+        >{if @guest_people == :loading, do: "Loading guests…", else: "Choose guests"}</button>
+      </:actions>
+      <Kit.facts
+        :if={is_nil(@guest_people)}
+        id="slack-allowed-guests"
+        facts={[{"Guests with access", if(@guests == [], do: "None", else: people(@guests))}]}
+      />
+      <.people_picker :if={is_map(@guest_people)} people={@guest_people} />
     </Kit.section_card>
 
     <.live_component
@@ -1106,6 +1133,10 @@ defmodule Ryker.ControlPlane.SettingsPage do
     """
   end
 
+  defp picker_for({:loading, role, _revision}, role), do: :loading
+  defp picker_for(%{role: role} = people, role), do: people
+  defp picker_for(_people, _role), do: nil
+
   # Everyone Slack lists, searched and shown a page at a time: a workspace can hold hundreds or
   # thousands (Andrew, 2026-10-01). The page's rows say who was shown, so a person chosen and then
   # searched past stays chosen.
@@ -1149,19 +1180,33 @@ defmodule Ryker.ControlPlane.SettingsPage do
         />
       </label>
       <p class="settings-help" id="slack-people-chosen">{chosen_line(@chosen_names)}</p>
-      <div class="settings-people-list" role="group" aria-label="People who can manage Ryker">
+      <div
+        class="settings-people-list"
+        role="group"
+        aria-label={
+          if @people.role == :allowed_guests,
+            do: "Allowed guests",
+            else: "People who can manage Ryker"
+        }
+      >
         <label :for={member <- @rows} class="settings-option">
           <input type="hidden" name="shown[]" value={member.id} />
           <input
             type="checkbox"
-            name="operators[]"
+            name={"#{@people.role}[]"}
             value={member.id}
             checked={MapSet.member?(@people.chosen, member.id)}
           />
           <span><strong>{member.name}</strong></span>
         </label>
       </div>
-      <p :if={@matching == 0} class="settings-help">Nobody's name matches "{@people.query}".</p>
+      <p :if={@matching == 0} class="settings-help">
+        <%= if @people.role == :allowed_guests and @total == 0 do %>
+          Slack lists no guests for this workspace.
+        <% else %>
+          Nobody's name matches "{@people.query}".
+        <% end %>
+      </p>
       <button
         :if={@rest > 0}
         type="button"
