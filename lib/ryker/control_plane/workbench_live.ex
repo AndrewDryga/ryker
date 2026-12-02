@@ -27,7 +27,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   alias Ryker.ControlPlane.EpisodeTrace.ToolActivity
   alias Ryker.ControlPlane.{LabControls, LabPage, LearnedPage, LearningActivity}
   alias Ryker.ControlPlane.{Navigation, PageCost}
-  alias Ryker.ControlPlane.{PageHelp, PageRead, Pages}
+  alias Ryker.ControlPlane.{OutboundLink, PageHelp, PageRead, Pages}
   alias Ryker.ControlPlane.{PathRef, Paths, RelearnForm, RelearnPanel, RepositoriesPage}
   alias Ryker.ControlPlane.{RepositoryChoices, RequestFilters, Router}
   alias Ryker.ControlPlane.{SettingsPage, SettingsView, UsageProjection, Viewer}
@@ -104,6 +104,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
      socket
      |> assign(
        viewer: viewer,
+       link_origin: nil,
        # The token this browser's sign-in holds, which Sign out ends.
        session_token: Map.get(session, Viewer.session_key()),
        access: nil,
@@ -201,10 +202,14 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   @impl true
   def handle_params(params, uri, socket) do
     location = URI.parse(uri)
+    # On the first render a tunnel supplies an HTTP backend URI. Connected
+    # LiveView navigation already supplies the URL the browser opened.
+    published = if !connected?(socket), do: Endpoint.config(:control_plane)[:public_url]
 
     {:noreply,
      socket
      |> assign(
+       link_origin: OutboundLink.browser_origin(location, published),
        path: location.path,
        location:
          if(location.query, do: location.path <> "?" <> location.query, else: location.path),
@@ -1630,6 +1635,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   # the bodies they opened on it, which a page reads only once opened.
   defp page_options(socket) do
     Endpoint.config(:control_plane)
+    |> Map.put(:link_origin, socket.assigns.link_origin)
     |> Map.put(:viewer, socket.assigns.viewer)
     |> Map.put(:disclosed, socket.assigns.disclosed)
     |> Map.put(:relearn_error, socket.assigns.relearn_error)
@@ -3019,6 +3025,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
           />
           <EpisodePage.render
             :if={@native == :episode}
+            link_origin={@link_origin}
             snapshot={@episode}
             params={@params}
             timeline={@timeline}
@@ -3094,7 +3101,11 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
             />
             {Phoenix.HTML.raw(@body)}
           </div>
-          <EpisodePage.message_page :if={@native == :request} view={@requests} />
+          <EpisodePage.message_page
+            :if={@native == :request}
+            view={@requests}
+            link_origin={@link_origin}
+          />
           <section :if={@native == :not_found} class="document-unavailable">
             <h1>This record is unavailable</h1><p>
               It does not exist or is no longer available. Check the link, or start again from Activity.

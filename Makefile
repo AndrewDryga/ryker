@@ -171,7 +171,7 @@ eval-replay:
 customer-check: product-e2e eval-replay
 
 eval-trend:
-	scripts/eval-trend.py "$(EVAL_HISTORY)"
+	MIX_ENV=test scripts/elixir-mix.sh ryker.eval trend "$(EVAL_HISTORY)"
 
 control-plane-js-check: elixir-deps-ready
 	node --test test/js/*_test.mjs
@@ -260,10 +260,12 @@ test-db-ready:
 # gate's own self-test is among them: the gate passing a failure it misread
 # is the one defect no later gate would catch.
 .PHONY: chart-check
-chart-check:
-	python3 -m venv _build/charts
-	_build/charts/bin/python3 -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r priv/charts/requirements.txt
-	PYTHONDONTWRITEBYTECODE=1 _build/charts/bin/python3 -m unittest discover -s test/charts -p '*_test.py'
+chart_renderer = _build/charts/$(shell uname -s)-$(shell uname -m)/vl-convert
+chart-check: $(chart_renderer) | elixir-deps-ready
+	RYKER_CHART_RENDERER="$(CURDIR)/$(chart_renderer)" MIX_ENV=test scripts/elixir-mix.sh test --no-start test/charts/native_chart_test.exs
+
+$(chart_renderer): scripts/install-chart-renderer.sh
+	scripts/install-chart-renderer.sh "$@" --host
 
 static-check:
 	+$(MAKE) --no-print-directory -j$(DEV_CHECK_JOBS) elixir-static control-plane-js-check shellcheck chart-check gate-check

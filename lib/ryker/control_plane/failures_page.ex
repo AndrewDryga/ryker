@@ -22,7 +22,8 @@ defmodule Ryker.ControlPlane.FailuresPage do
   """
   use Phoenix.Component
   alias Phoenix.HTML.Safe
-  alias Ryker.ControlPlane.{Components, FailureExplanation, FailureProjection, Kit, ShortTime}
+  alias Ryker.ControlPlane.{Components, FailureExplanation, FailureProjection, Kit, OutboundLink}
+  alias Ryker.ControlPlane.ShortTime
   alias Ryker.ControlPlane.SlackMarkdown
   alias Ryker.UTCDateTime
   alias Ryker.Wording
@@ -333,7 +334,7 @@ defmodule Ryker.ControlPlane.FailuresPage do
       :if={@option[:href]}
       class={["ui-button", if(@option[:recommended], do: "primary", else: "secondary")]}
       href={@option.href}
-      {external(@option.href)}
+      {OutboundLink.attributes(@option.href)}
     >{@option[:link] || @option.label}</a>
     """
   end
@@ -368,16 +369,12 @@ defmodule Ryker.ControlPlane.FailuresPage do
     end
   end
 
-  # Slack's own links open the Slack app, outside the workspace.
-  defp external("https://" <> _), do: [target: "_blank", rel: "noopener noreferrer"]
-  defp external(_path), do: []
-
   defp stopped(%{updated_at: at}, now) when not is_nil(at),
     do: ShortTime.time(%{__changed__: nil, at: at, now: now, prefix: "stopped "})
 
   defp stopped(_row, _now), do: nil
 
-  defp anchor(assigns), do: ~H|<a href={@href}>{@text}</a>|
+  defp anchor(assigns), do: ~H|<a href={@href} {OutboundLink.attributes(@href)}>{@text}</a>|
 
   # "1 affects people · 2 housekeeping · 1 should work if retried · 10 h since
   # the oldest stopped": who is affected first, then what a person can do now.

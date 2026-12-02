@@ -17,7 +17,7 @@
 set -euo pipefail
 
 repository=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-trend="$repository/scripts/eval-trend.py"
+trend() { MIX_ENV="test" "$repository/scripts/elixir-mix.sh" ryker.eval trend "$@"; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/ryker-eval-trend-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
@@ -26,15 +26,15 @@ fail() {
   exit 1
 }
 
-"$trend" --help >/dev/null || fail 'the help text does not render'
+trend --help >/dev/null || fail 'the help text does not render'
 
 # A directory that does not exist and one that is empty are different states and
 # neither is a pass. Both must be loud.
-if "$trend" "$work/absent" >/dev/null 2>&1; then
+if trend "$work/absent" >/dev/null 2>&1; then
   fail 'a missing history directory reported success'
 fi
 mkdir -p "$work/history"
-if "$trend" "$work/history" >/dev/null 2>&1; then
+if trend "$work/history" >/dev/null 2>&1; then
   fail 'an empty history directory reported success'
 fi
 
@@ -90,8 +90,15 @@ printf '{"total":30,"same":28,"changed":2,"not_answered":0,"skipped":[],"fields"
 printf '{"summary":{"candidate":{"passed":1,"total":1}},"results":[1]}\n' \
   >"$work/history/world-smoke-20260809T000000Z.json"
 
-report=$("$trend" "$work/history") || fail 'a malformed world report sorted last stopped the table'
+printf '%s\n' '{"summary":{"candidate":{}},"results":[{"lane":"candidate","quality":{"decision":"bad"}}]}' >"$work/history/impaired-a.json"
+printf '%s\n' '{"summary":{"candidate":{},"paired":{"regressions":{"bad":1}}}}' >"$work/history/impaired-b.json"
+world 1 16 1 16 none >"$work/history/impaired-c.json"
 
+report=$(trend "$work/history") || fail 'a malformed world report sorted last stopped the table'
+
+grep -Eq 'a +UNREADABLE' <<<"$report" || fail 'a broken judge decision became an ordinary run'
+grep -Eq 'b +UNREADABLE' <<<"$report" || fail 'malformed paired counts stopped the report'
+grep -Eq '1/16 +6\.2% +judge +6\.2%' <<<"$report" || fail 'ties must round to the even tenth'
 grep -Eq '27/30 +90\.0% +judge +83\.3%' <<<"$report" || fail 'the first run is not summarized from summary.candidate and the judge decisions'
 grep -Eq '30/30 +100\.0% +judge +96\.7% +regressions 0' <<<"$report" || fail 'the paired run does not report its regressions'
 # The whole point is the delta: 90.0% to 100.0% and 83.3% to 96.7%.

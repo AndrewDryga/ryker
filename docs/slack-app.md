@@ -113,9 +113,9 @@ presentation artifacts; charts do not become evidence unless their underlying ob
 separately sourced. A reply may combine local charts and worker images, up to five attachments
 and 8 MiB total. Repeating the same chart request in one turn reuses its existing reference.
 
-The Docker image includes the checksum-pinned `vl-convert-python` renderer. For development,
-`make chart-check` installs it under `_build/charts` and runs its offline rendering checks;
-set `RYKER_CHART_PYTHON` to that directory's absolute `bin/python3` path when running Ryker
+The Docker image includes the checksum-pinned native `vl-convert` renderer. For development,
+`make chart-check` installs it under `_build/charts/<OS>-<architecture>` and runs its offline rendering checks;
+set `RYKER_CHART_RENDERER` to that directory's absolute `vl-convert` path when running Ryker
 outside Docker. Each chart accepts at most 500 observations, six series and 24 categories per
 axis, and rendering stops after 15 seconds. The controller renders one chart at a time;
 parallel calls receive a retryable busy result. It accepts values and labels, never raw Vega

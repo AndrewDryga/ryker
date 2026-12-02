@@ -34,7 +34,7 @@ defmodule Ryker.ControlPlane.Kit do
   use Phoenix.Component
   alias Phoenix.HTML.Safe
   alias Phoenix.LiveView.JS
-  alias Ryker.ControlPlane.{Components, ShortTime}
+  alias Ryker.ControlPlane.{Components, OutboundLink, ShortTime}
   alias Ryker.Crypto
   alias Ryker.UTCDateTime
 
@@ -60,6 +60,8 @@ defmodule Ryker.ControlPlane.Kit do
     default: nil,
     doc: "Where the name leads, when the item has its own page; a console page opens in place"
   )
+
+  attr(:link_origin, :any, default: nil)
 
   attr(:link_row, :boolean,
     default: false,
@@ -138,6 +140,7 @@ defmodule Ryker.ControlPlane.Kit do
         :if={@icon && @href}
         navigate={in_console(@href)}
         href={@href}
+        {OutboundLink.attributes(@href, @link_origin)}
         class="entity-icon"
         data-tone={@icon_tone}
         tabindex="-1"
@@ -150,9 +153,12 @@ defmodule Ryker.ControlPlane.Kit do
       </span>
       <div class="entity-body">
         <h3 class="entity-name">
-          <.link :if={@href} navigate={in_console(@href)} href={@href}>{@name}</.link><span :if={
-            !@href
-          }>{@name}</span>
+          <.link
+            :if={@href}
+            navigate={in_console(@href)}
+            href={@href}
+            {OutboundLink.attributes(@href, @link_origin)}
+          >{@name}</.link><span :if={!@href}>{@name}</span>
           <span :if={@tag} class="entity-tag">{@tag}</span>
           <.state
             :if={@name_state}

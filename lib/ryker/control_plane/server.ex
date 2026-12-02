@@ -51,6 +51,7 @@ defmodule Ryker.ControlPlane.Server do
         access: options.access,
         local_host: local_host,
         cloudflare_access: options.cloudflare_access,
+        public_url: options.public_url,
         public_host: public_host(options.public_url),
         public_https: public_https?(options.public_url),
         actions: Actions.live(),

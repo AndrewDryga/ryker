@@ -1035,11 +1035,11 @@ defmodule Ryker.ControlPlane.SettingsPage do
               class="ui-button primary slack-guide-create"
               href={@create_url}
               target="_blank"
-              rel="noopener"
+              rel="noopener noreferrer"
             >Create the app in Slack</a>
             <Components.disclosure id="slack-app-manifest" label="Or paste the manifest yourself">
               <p class="settings-help">
-                In <a href="https://api.slack.com/apps" target="_blank" rel="noopener">your Slack apps</a>,
+                In <a href="https://api.slack.com/apps" target="_blank" rel="noopener noreferrer">your Slack apps</a>,
                 choose <strong>Create New App</strong>, create it from a manifest, pick the workspace and
                 paste this as YAML.
               </p>

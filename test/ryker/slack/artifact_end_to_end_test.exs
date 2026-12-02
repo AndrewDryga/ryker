@@ -25,13 +25,11 @@ defmodule Ryker.Slack.ArtifactEndToEndTest do
   } do
     on_exit(fn -> File.rm_rf!(directory) end)
     claim = claim_episode!()
-    renderer = Path.join(directory, "renderer.py")
+    renderer = Path.join(directory, "renderer")
     image = Application.app_dir(:ryker, "priv/static/brand/avatar.png")
 
-    File.write!(
-      renderer,
-      "import sys\nsys.stdin.readline()\nsys.stdout.buffer.write(open(#{Jason.encode!(image)},'rb').read())\n"
-    )
+    File.write!(renderer, "#!/bin/sh\ncat \"#{image}\"\n")
+    File.chmod!(renderer, 0o755)
 
     binding = %{
       episode: claim.episode,
@@ -49,10 +47,7 @@ defmodule Ryker.Slack.ArtifactEndToEndTest do
     }
 
     assert {:ok, %{"artifact_ref" => ref}} =
-             StateTools.ChartTools.render_chart(arguments, binding,
-               python: System.find_executable("python3"),
-               renderer: renderer
-             )
+             StateTools.ChartTools.render_chart(arguments, binding, renderer: renderer)
 
     # The worker has no output manifest and cannot serve this reference.
     {:ok, work_api} = FakeWorkCoopAPI.start_link([artifact_reply(ref)])

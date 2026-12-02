@@ -2,7 +2,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
   @moduledoc "One chronological case file: conversation, model requests, host decisions and delivery."
   use Phoenix.Component
   import Ryker.ControlPlane.Components
-  alias Ryker.ControlPlane.{EpisodeRequest, EpisodeTrace, FeedbackPage, Kit, Paths}
+  alias Ryker.ControlPlane.{EpisodeRequest, EpisodeTrace, FeedbackPage, Kit, OutboundLink, Paths}
   alias Ryker.ControlPlane.{RequestContextHTML, ShortTime, ThreadContext, ToolCard, Units}
   alias Ryker.ControlPlane.SlackMarkdown
   alias Ryker.Episodes
@@ -10,6 +10,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
   alias Ryker.Wording
 
   def render(assigns) do
+    assigns = assign_new(assigns, :link_origin, fn -> nil end)
     assigns = assign_new(assigns, :timeline, fn -> %{items: [], truncated: false} end)
     assigns = assign(assigns, :startup, assigns.snapshot.trace[:startup])
 
@@ -69,7 +70,11 @@ defmodule Ryker.ControlPlane.EpisodePage do
             target="_blank"
             rel="noopener noreferrer"
           >{@task.repository} →</a>
-          <a :for={item <- if(@task, do: @related.items, else: [])} href={item.href}>
+          <a
+            :for={item <- if(@task, do: @related.items, else: [])}
+            href={item.href}
+            {OutboundLink.attributes(item.href, @link_origin)}
+          >
             {task_relation(item)} →
           </a>
           <a
@@ -101,7 +106,10 @@ defmodule Ryker.ControlPlane.EpisodePage do
         <p class="task-start-facts">No files changed. No checks ran. No task reply was sent.</p>
         <p>{@snapshot.trace.stopped.action}</p>
         <nav class="task-start-actions" aria-label="Task resolution">
-          <a href={@snapshot.trace.stopped.href} class="ui-button primary">View required setup</a>
+          <a
+            href={@snapshot.trace.stopped.href}
+            class="ui-button primary"
+          >View required setup</a>
           <.action_button
             :for={action <- @snapshot.trace.actions}
             path={action.href}
@@ -115,7 +123,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
         <ol>
           <li :for={event <- @startup.events}>
             <time>{timestamp(event.at)}</time>
-            <a :if={event.href} href={event.href}>{event.label} →</a>
+            <a :if={event.href} href={event.href} {OutboundLink.attributes(event.href, @link_origin)}>{event.label} →</a>
             <span :if={!event.href}>{event.label}</span>
           </li>
         </ol>
@@ -191,7 +199,9 @@ defmodule Ryker.ControlPlane.EpisodePage do
         <h2>Related requests</h2>
         <ul>
           <li :for={item <- @related.items}>
-            <a href={item.href}>{item.relation} · {item.title} · {timestamp(item.at)} →</a>
+            <a href={item.href} {OutboundLink.attributes(item.href, @link_origin)}>{item.relation} · {item.title} · {timestamp(
+              item.at
+            )} →</a>
             <.status state={to_string(item.state)} />
           </li>
         </ul>
@@ -254,12 +264,13 @@ defmodule Ryker.ControlPlane.EpisodePage do
           <li :for={item <- @snapshot.trace.follow_through}>
             <div><strong>{item.title}</strong><span>{item.state}</span></div>
             <p :if={item.error}>Error: {item.error}</p>
-            <a :if={item.href} href={item.href}>{item.link_label} →</a>
+            <a :if={item.href} href={item.href} {OutboundLink.attributes(item.href, @link_origin)}>{item.link_label} →</a>
           </li>
         </ul>
       </section>
       <Ryker.ControlPlane.WorkerEvidenceCard.render :if={!@task} episode_id={@snapshot.episode[:id]} />
       <.execution_timeline
+        link_origin={@link_origin}
         snapshot={@snapshot}
         timeline={@timeline}
         groups={@timeline_groups}
@@ -332,9 +343,11 @@ defmodule Ryker.ControlPlane.EpisodePage do
   logic". The thread sat between the answer and a "Routing details" section
   that held the routing cards away from the decision they led to.
   """
+  attr(:link_origin, :any, default: nil)
   attr(:view, :map, required: true, doc: "`Ryker.ControlPlane.ModelRequests.project_input/2`")
 
   def message_page(assigns) do
+    assigns = assign_new(assigns, :link_origin, fn -> nil end)
     view = assigns.view
     {intake, routing} = message_entries(view)
 
@@ -441,7 +454,11 @@ defmodule Ryker.ControlPlane.EpisodePage do
       </section>
       <section class="case-timeline" id="execution-timeline" aria-label="Message timeline">
         <h2 class="sr-only">Message timeline</h2>
-        <.timeline_bands groups={@groups} started_at={@view.heading.received_at} />
+        <.timeline_bands
+          link_origin={@link_origin}
+          groups={@groups}
+          started_at={@view.heading.received_at}
+        />
       </section>
     </div>
     """
@@ -657,7 +674,11 @@ defmodule Ryker.ControlPlane.EpisodePage do
           Long artifacts are labeled when truncated.
         </span>
       </p>
-      <.timeline_bands groups={@groups} started_at={@snapshot.trace.received_at} />
+      <.timeline_bands
+        link_origin={@link_origin}
+        groups={@groups}
+        started_at={@snapshot.trace.received_at}
+      />
       <.rate :if={@snapshot.trace.rating.awaiting} rating={@snapshot.trace.rating} />
       <div id="latest-outcome" class="case-outcome">
         <div
@@ -679,6 +700,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
   end
 
   attr(:groups, :list, required: true)
+  attr(:link_origin, :any, default: nil)
   attr(:started_at, :any, required: true, doc: "The first message's time, where spans count from")
 
   # Both request and message pages use the same chronological chapters.
@@ -741,7 +763,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
           />
         </div>
         <div class="phase-entries">
-          <.entry :for={entry <- card_runs(phase.steps)} entry={entry} />
+          <.entry :for={entry <- card_runs(phase.steps)} link_origin={@link_origin} entry={entry} />
         </div>
       </section>
     </section>
@@ -1188,10 +1210,12 @@ defmodule Ryker.ControlPlane.EpisodePage do
         />
         <.input_queue
           :if={@entry.kind == :event && @entry.step.stage == "Queue"}
+          link_origin={@link_origin}
           step={@entry.step}
         />
         <.search_card
           :if={@entry.kind == :event && @entry.step.stage == "Search"}
+          link_origin={@link_origin}
           step={@entry.step}
         />
         <.work_setup
@@ -1204,9 +1228,14 @@ defmodule Ryker.ControlPlane.EpisodePage do
         />
         <.worker_activity
           :if={@entry.kind == :event && activity_stage?(@entry.step.stage)}
+          link_origin={@link_origin}
           step={@entry.step}
         />
-        <.event_wait :if={@entry.kind == :event && @entry.step[:wait]} step={@entry.step} />
+        <.event_wait
+          :if={@entry.kind == :event && @entry.step[:wait]}
+          link_origin={@link_origin}
+          step={@entry.step}
+        />
         <.finding :if={@entry.kind == :event && @entry.step[:finding]} step={@entry.step} />
         <.delivery_message :if={@entry.kind == :event && @entry.step[:message]} step={@entry.step} />
         <.event
@@ -1214,9 +1243,14 @@ defmodule Ryker.ControlPlane.EpisodePage do
             @entry.kind == :event && !card_stage?(@entry.step.stage) && !@entry.step[:wait] &&
               !@entry.step[:finding] && !@entry.step[:message]
           }
+          link_origin={@link_origin}
           step={@entry.step}
         />
-        <EpisodeRequest.render :if={@entry.kind == :request} request={@entry} />
+        <EpisodeRequest.render
+          :if={@entry.kind == :request}
+          link_origin={@link_origin}
+          request={@entry}
+        />
         <.feedback :if={@entry.kind == :feedback} feedback={@entry.feedback} />
       </div>
     </article>
@@ -1776,7 +1810,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
               >{queue_delta(event.at, Enum.at(@step.queue.events, index - 1).at)}</span>
             </div>
             <p>{event.reason}</p>
-            <a :if={event.href} href={event.href}>{event.link_label} →</a>
+            <a :if={event.href} href={event.href} {OutboundLink.attributes(event.href, @link_origin)}>{event.link_label} →</a>
           </div>
         </li>
       </ol>
@@ -1873,9 +1907,11 @@ defmodule Ryker.ControlPlane.EpisodePage do
               </p>
               <article :for={result <- method.results} class="search-match">
                 <header class="search-match-heading">
-                  <a :if={result.href} href={result.href}>{result.title} →</a><strong :if={
-                    !result.href
-                  }>{result.title}</strong><span>{if result.offered,
+                  <a
+                    :if={result.href}
+                    href={result.href}
+                    {OutboundLink.attributes(result.href, @link_origin)}
+                  >{result.title} →</a><strong :if={!result.href}>{result.title}</strong><span>{if result.offered,
                     do: "Offered to routing",
                     else: "Not offered"}</span>
                 </header>
@@ -2348,7 +2384,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
         label={if @step.stage == "Tool call", do: "Call metadata", else: "Details"}
         class="case-event-details"
       >
-        <.event_details step={@step} />
+        <.event_details link_origin={@link_origin} step={@step} />
       </.disclosure>
     </div>
     """
@@ -2434,7 +2470,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
         />
       </:evidence>
       <:details :if={@step.details != [] || @step.href}>
-        <.event_details step={@step} />
+        <.event_details link_origin={@link_origin} step={@step} />
       </:details>
     </.activity_note>
     """
@@ -2461,7 +2497,11 @@ defmodule Ryker.ControlPlane.EpisodePage do
         <div :for={condition <- @step.wait.conditions}>
           <dt>{condition.label}</dt>
           <dd>
-            <a :if={condition.href} href={condition.href}>{condition.value}</a><div
+            <a
+              :if={condition.href}
+              href={condition.href}
+              {OutboundLink.attributes(condition.href, @link_origin)}
+            >{condition.value}</a><div
               :if={!condition.href && condition.markdown?}
               class="markdown-preview"
             >
@@ -2480,7 +2520,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
         label="Technical details"
         class="case-event-details"
       >
-        <.event_details step={@step} />
+        <.event_details link_origin={@link_origin} step={@step} />
         <.json_disclosure id={"wait-record-#{@step.id}"} label="Wait record" text={@step.wait.record} />
       </.disclosure>
     </div>
@@ -2518,9 +2558,12 @@ defmodule Ryker.ControlPlane.EpisodePage do
 
   defp event_details(assigns) do
     ~H"""
-    <a :if={@step.href} href={@step.href}>{if @step.stage == "Publication update",
-      do: "Open in GitHub",
-      else: "Inspect related record"} →</a>
+    <a :if={@step.href} href={@step.href} {OutboundLink.attributes(@step.href, @link_origin)}>{if @step.stage ==
+                                                                                                    "Publication update",
+                                                                                                  do:
+                                                                                                    "Open in GitHub",
+                                                                                                  else:
+                                                                                                    "Inspect related record"} →</a>
     <.fact_list :if={@step.details != []} facts={@step.details} />
     """
   end

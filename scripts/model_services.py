@@ -30,7 +30,8 @@ def fingerprint(service):
     context = Path(build.pop("context"))
     dockerfile = context / build.pop("dockerfile", "Dockerfile")
     recipe = dockerfile.read_bytes()
-    # The pinned recipes copy their build stage or download a checksum-pinned URL.
+    local_inputs = {}
+    # Hash the shared Whisper source pin along with the recipe.
     # Refuse local inputs until their bytes are included in the identity.
     for line in recipe.decode().splitlines():
         if not re.match(r"\s*(COPY|ADD)\s", line, re.I):
@@ -40,6 +41,9 @@ def fingerprint(service):
         fields = shlex.split(Template(line).safe_substitute(build.get("args", {})))
         options = [field for field in fields[1:] if field.startswith("--")]
         sources = [field for field in fields[1:] if not field.startswith("--")][:-1]
+        if fields == ["COPY", "deploy/compose/models/whisper-source.sh", "/tmp/whisper-source.sh"]:
+            local_inputs[sources[0]] = hashlib.sha256((context / sources[0]).read_bytes()).hexdigest()
+            continue
         remote = (fields[0].upper() == "ADD" and sources
                   and all(source.startswith("https://") for source in sources)
                   and any(re.fullmatch(r"--checksum=sha256:[0-9a-f]{64}", option) for option in options))
@@ -49,6 +53,8 @@ def fingerprint(service):
     material = {"build": build, "dockerfile": recipe.hex(),
                 "dockerignore": ignored.read_bytes().hex() if ignored.exists() else "",
                 "platform": service.get("platform")}
+    if local_inputs:
+        material["local_inputs"] = local_inputs
     return hashlib.sha256(json.dumps(material, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 

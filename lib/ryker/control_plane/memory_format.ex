@@ -10,7 +10,7 @@ defmodule Ryker.ControlPlane.MemoryFormat do
   """
   use Phoenix.Component
   alias Phoenix.HTML.Safe
-  alias Ryker.ControlPlane.{Kit, ShortTime, SlackMarkdown}
+  alias Ryker.ControlPlane.{Kit, OutboundLink, ShortTime, SlackMarkdown}
   alias Ryker.Text
   alias Ryker.UTCDateTime
   alias Ryker.Wording
@@ -220,7 +220,7 @@ defmodule Ryker.ControlPlane.MemoryFormat do
       </span>
       <div class="entity-body">
         <h3 class="entity-name">
-          <a :if={@href} href={@href}>{@name}</a><span :if={!@href}>{@name}</span>
+          <a :if={@href} href={@href} {OutboundLink.attributes(@href)}>{@name}</a><span :if={!@href}>{@name}</span>
         </h3>
         {render_slot(@inner_block)}
         <.facts :if={@meta != []} facts={@meta} />

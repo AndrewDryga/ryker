@@ -239,7 +239,7 @@ defmodule Ryker.ControlPlane.IssuePlans do
 
   defp direct_build_action(%{"url" => url}, _progress),
     do: [
-      "<a class=\"ui-button secondary\" href=\"",
+      "<a class=\"ui-button secondary\" target=\"_blank\" rel=\"noopener noreferrer\" href=\"",
       PublicPage.escape(url),
       "\">View pull request for this build</a> "
     ]
@@ -256,7 +256,7 @@ defmodule Ryker.ControlPlane.IssuePlans do
 
   defp implementation_action(plan, %{"url" => url}) do
     [
-      "<a class=\"ui-button secondary\" href=\"",
+      "<a class=\"ui-button secondary\" target=\"_blank\" rel=\"noopener noreferrer\" href=\"",
       PublicPage.escape(url),
       "\">View pull request for version ",
       to_string(plan.revision),

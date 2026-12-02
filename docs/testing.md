@@ -8,10 +8,10 @@ No one command proves all four.
 | Environment | What Ryker uses there |
 | --- | --- |
 | Controller image | Elixir/OTP runs the application. Bandit and Phoenix (LiveView and HTML) serve the console. Ecto SQL and Postgrex use PostgreSQL. Finch and Mint WebSocket handle outbound requests and sockets. Jason encodes JSON, YAML Elixir reads project and skill files, and Tz supplies IANA time zones. |
-| Controller executables | Git fetches managed sources over HTTPS, including submodules declared with SSH URLs. The image omits the OpenSSH client. FFmpeg and whisper.cpp handle voice. Python runs one pinned chart library, `vl-convert-python`, with bundled fonts and external data loading disabled. Only the build stage installs pip and setuptools. |
+| Controller executables | Git fetches managed sources over HTTPS, including submodules declared with SSH URLs. The image omits the OpenSSH client. FFmpeg and whisper.cpp handle voice. The pinned native `vl-convert` executable renders charts offline with bundled fonts. The controller runs on Debian 13 (Trixie). |
 | Install and recovery host | Shell runs the Docker Compose lifecycle. Python's standard library handles storage, worker pools, model services and probe timeouts, including when the controller is down. The watchdog and doctor share the timeout code. |
 | Browser and public site | The console and public pages use HTML, CSS and JavaScript. Phoenix supplies its browser client through the Hex dependencies. Node builds the public site and runs the JavaScript tests using its standard library. The optional visual checks use Playwright. |
-| Development and CI | JSV checks JSON schemas and LazyHTML inspects rendered pages. Credo and Sobelow run static checks. Hex itself audits the lock. The evaluation trend reader and the agent hook read JSON with the host Python, so contributor checks need neither a separate Hex audit package nor standalone `jq`. |
+| Development and CI | JSV checks JSON schemas and LazyHTML inspects rendered pages. Credo and Sobelow run static checks. Hex itself audits the lock. The evaluation trend reader uses Elixir and Jason. The agent hook uses host Python. Release CI and the status script use the GitHub CLI’s built-in JSON filter. |
 
 ## Focused development tests
 
@@ -34,7 +34,9 @@ databases it retained for inspection.
 The same commands work inside a Coop box. A box has no Docker, so Coop starts `compose.test.yml`
 as the box's sidecar and `.agent/project.yaml` names it in `PGHOST`. The box compiles into
 `_build/box`, because the checkout's `_build` belongs to the macOS host and compiled NIFs are per
-platform. `coop fork merge` runs `make dev-check` in the box before it lands a fork. Coop hides any
+platform. The chart gate also caches its executable per OS and architecture. On amd64 Bookworm
+it runs that executable with a private, checksum-pinned glibc loader under `_build/charts`.
+`coop fork merge` runs `make dev-check` in the box before it lands a fork. Coop hides any
 path named like a secret (`credentials`, `secrets`, `*.pem`, …) from a box, so no source path may
 use such a name; `test/ryker/coop_box_visibility_test.exs` fails on one.
 

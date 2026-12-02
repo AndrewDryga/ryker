@@ -11,7 +11,6 @@ import {ScheduleCountdown} from "./schedule-countdown.mjs"
 import {ElapsedTime} from "./elapsed-time.mjs"
 import {RepositoryPicker} from "./repository-picker.mjs"
 import {copyValueFromEvent} from "./copy-value.mjs"
-import {markOutboundFromEvent} from "./outbound-links.mjs"
 import {setupTooltips} from "./tooltips.mjs"
 import {setupPromptParts} from "./prompt-parts.mjs"
 import {composerDraft} from "./conversation.mjs"
@@ -26,7 +25,6 @@ import {createPendingForms} from "./pending.mjs"
 // so their dropdowns are handled at the document, not inside the hook.
 document.addEventListener("change", applyFilterChange)
 document.addEventListener("click", copyValueFromEvent)
-document.addEventListener("click", event => markOutboundFromEvent(event))
 setupTooltips()
 setupPromptParts()
 setupPageHelp(document, window.matchMedia(wideQuery), () => window.localStorage)

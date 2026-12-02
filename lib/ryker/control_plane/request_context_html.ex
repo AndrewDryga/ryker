@@ -2703,7 +2703,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
            Slack.SourceRef.parse(ref, workspace),
          url when is_binary(url) <- Slack.archive_url(workspace, channel, message) do
       [
-        "<a href=\"",
+        "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"",
         escape(url),
         "\">",
         escape(label),
@@ -3183,7 +3183,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
            Slack.SourceRef.parse(ref, workspace),
          url when is_binary(url) <- Slack.archive_url(workspace, channel, message) do
       [
-        "<li><a href=\"",
+        "<li><a target=\"_blank\" rel=\"noopener noreferrer\" href=\"",
         escape(url),
         "\">",
         escape(topic_source_time(message)),

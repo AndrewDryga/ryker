@@ -6,7 +6,7 @@ defmodule Ryker.ControlPlane.SubscriptionsPageTest do
   """
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest
-  alias Ryker.ControlPlane.{Navigation, PageHelp, Pages, SubscriptionsPage}
+  alias Ryker.ControlPlane.{Navigation, OutboundLink, PageHelp, Pages, SubscriptionsPage}
   alias Ryker.Fixtures.ControlPlaneOptions
 
   @now ~U[2026-09-10 10:00:00Z]
@@ -171,6 +171,22 @@ defmodule Ryker.ControlPlane.SubscriptionsPageTest do
     end
   end
 
+  test "a recorded target on this console opens in place at the published origin", %{item: item} do
+    origin =
+      OutboundLink.browser_origin(
+        URI.parse("http://console.example:4321/follow-ups"),
+        "https://console.example:8443"
+      )
+
+    for url <- ["https://console.example:8443/result", "//console.example:8443/result", "/result"] do
+      rendered = row(%{item | target_url: url}, @now, origin)
+      target = LazyHTML.query(rendered, "a[aria-label^='Open target']")
+      assert LazyHTML.attribute(target, "href") == [url]
+      assert LazyHTML.attribute(target, "target") == []
+      assert LazyHTML.attribute(target, "rel") == ["noreferrer"]
+    end
+  end
+
   test "long source text is escaped and a safe target gets its own link", %{item: item} do
     title = "<script>alert(1)</script> " <> String.duplicate("long request ", 30)
     item = %{item | title: title, episode_title: title, target_url: "https://example.test/run"}
@@ -180,7 +196,8 @@ defmodule Ryker.ControlPlane.SubscriptionsPageTest do
     assert LazyHTML.query(document, ".entity-text") |> LazyHTML.text() =~ title
 
     target = LazyHTML.query(document, ".entity-meta a[href='https://example.test/run']")
-    assert LazyHTML.attribute(target, "rel") == ["noreferrer"]
+    assert LazyHTML.attribute(target, "rel") == ["noopener noreferrer"]
+    assert LazyHTML.attribute(target, "target") == ["_blank"]
     assert LazyHTML.text(target) =~ "Open target"
     assert LazyHTML.attribute(target, "aria-label") == ["Open target for #{title}"]
   end
@@ -270,9 +287,9 @@ defmodule Ryker.ControlPlane.SubscriptionsPageTest do
     assert LazyHTML.query(sidebar, "a[href='/follow-ups']") |> LazyHTML.text() == "Follow-ups"
   end
 
-  defp row(item, now \\ @now) do
+  defp row(item, now \\ @now, origin \\ nil) do
     [item]
-    |> SubscriptionsPage.list(%{"q" => "", "view" => "current"}, now)
+    |> SubscriptionsPage.list(%{"q" => "", "view" => "current"}, now, origin)
     |> IO.iodata_to_binary()
     |> LazyHTML.from_fragment()
     |> LazyHTML.query(".entity-list .entity-row")

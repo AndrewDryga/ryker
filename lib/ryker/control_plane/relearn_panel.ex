@@ -16,7 +16,7 @@ defmodule Ryker.ControlPlane.RelearnPanel do
 
   alias Ryker.CanonicalJSON
   alias Ryker.ControlPlane.{ConversationMemory, CSRF, Kit, LearningActivity, Paths, SlackMarkdown}
-  alias Ryker.ControlPlane.{GitHubNames, SourceText}
+  alias Ryker.ControlPlane.{GitHubNames, OutboundLink, SourceText}
   alias Ryker.GitHub
   alias Ryker.InspectionRedactor
   alias Ryker.Slack
@@ -130,7 +130,7 @@ defmodule Ryker.ControlPlane.RelearnPanel do
                   :if={source.url}
                   class="relearn-original"
                   href={source.url}
-                  rel="noopener noreferrer"
+                  {OutboundLink.attributes(source.url, nil, rel: "noopener noreferrer")}
                 >Open original message →</a>
                 <p :if={source.truncated} class="relearn-hint">
                   This message exceeds the inspection display limit.

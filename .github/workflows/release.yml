@@ -33,15 +33,19 @@ jobs:
         run: |
           set -eu
           while :; do
-            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push" \
-              --jq '[.workflow_runs[] | {status, conclusion}]')
-            echo "$runs" | jq -e 'any(.status != "completed")' >/dev/null || break
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push" \
+              --jq '.workflow_runs |
+                if any(.status != "completed") then "waiting"
+                elif any(.conclusion == "success") then "success"
+                elif any(.conclusion == "failure") then "failure"
+                else "unverified" end')
+            [ "$result" = waiting ] || break
             sleep 30
           done
-          if echo "$runs" | jq -e 'any(.conclusion == "success")' >/dev/null; then
+          if [ "$result" = success ]; then
             echo "CI passed on $SHA"
             echo passed=true >>"$GITHUB_OUTPUT"
-          elif echo "$runs" | jq -e 'any(.conclusion == "failure")' >/dev/null; then
+          elif [ "$result" = failure ]; then
             echo "CI failed on $SHA; fix main and tag a commit CI passed" >&2
             exit 1
           else
@@ -138,6 +142,16 @@ jobs:
           controller="$RYKER_IMAGE_REPOSITORY:$RYKER_VERSION"
           worker="$RYKER_IMAGE_REPOSITORY-worker-vm:$RYKER_VERSION"
           test "$(docker run --rm --network none --entrypoint /opt/ryker/bin/ryker "$controller" version)" = "ryker $RYKER_VERSION"
+          docker run --rm --network none --entrypoint /opt/ryker/bin/ryker \
+            -e RYKER_CONTROL_BIND=127.0.0.1 -e RYKER_CONTROL_PEER=127.0.0.1 \
+            -e DATABASE_URL=postgres://localhost/chart_check -e RYKER_CREDENTIAL_KEY="$(openssl rand -base64 32)" \
+            "$controller" eval '
+              nil = System.find_executable("python3")
+              nil = System.find_executable("python")
+              {:ok, <<137, "PNG", _::binary>>} = Ryker.Charts.render(%{"type" => "bar",
+                "title" => "Release check", "x_label" => "Category", "y_label" => "Count",
+                "data" => [%{"x" => "A", "y" => 1}]})
+            '
           docker run --rm --network none --entrypoint isoinfo "$worker" -i /opt/worker/tools.iso -R -f > worker-files.txt
           for tool in /coop /connect.sh /egress.sh /engine/dockerd; do
             grep -Fx "$tool" worker-files.txt

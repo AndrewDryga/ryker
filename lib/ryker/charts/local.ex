@@ -1,6 +1,7 @@
 defmodule Ryker.Charts.Local do
   @moduledoc "Runs the pinned renderer with bounded input, output and execution time."
   alias Ryker.Artifacts
+  alias Ryker.Charts.Title
   alias Ryker.ChildEnvironment
   alias Ryker.ChildProcess
 
@@ -8,38 +9,47 @@ defmodule Ryker.Charts.Local do
 
   @spec render(map(), keyword()) :: {:ok, binary()} | {:error, term()}
   def render(spec, options) do
-    python =
+    renderer =
       Keyword.get(
         options,
-        :python,
-        System.get_env("RYKER_CHART_PYTHON", "/opt/ryker-charts/bin/python3")
+        :renderer,
+        System.get_env("RYKER_CHART_RENDERER", "/usr/local/bin/vl-convert")
       )
 
-    renderer =
-      Keyword.get(options, :renderer, Application.app_dir(:ryker, "priv/charts/render.py"))
+    case spec do
+      %{"data" => %{"values" => _} = data} when map_size(data) == 1 ->
+        cond do
+          contains_url?(spec) ->
+            {:error, :chart_render_failed}
 
-    input = Jason.encode!(spec)
+          byte_size(Jason.encode!(spec)) > 256 * 1_024 ->
+            {:error, {:invalid_chart, "/data", "encoded chart exceeds 256 KiB"}}
 
-    cond do
-      byte_size(input) > 256 * 1_024 ->
-        {:error, {:invalid_chart, "/data", "encoded chart exceeds 256 KiB"}}
+          true ->
+            input = spec |> update_in(["title", "text"], &Title.lines/1) |> Jason.encode!()
+            render_one(renderer, input, Keyword.get(options, :timeout_ms, 15_000))
+        end
 
-      not File.regular?(python) ->
-        {:error, :chart_renderer_unavailable}
-
-      true ->
-        render_one(python, renderer, input, Keyword.get(options, :timeout_ms, 15_000))
+      _invalid ->
+        {:error, :chart_render_failed}
     end
   end
 
+  # Vega can load a file URL without going through its HTTP allowlist.
+  # The five Ryker chart types use inline observations exclusively.
+  defp contains_url?(%{"url" => _url}), do: true
+  defp contains_url?(%{} = map), do: Enum.any?(map, fn {_key, value} -> contains_url?(value) end)
+  defp contains_url?(list) when is_list(list), do: Enum.any?(list, &contains_url?/1)
+  defp contains_url?(_scalar), do: false
+
   # Native runtimes consume memory before producing bytes. One process per
   # controller bounds that cost even when a model issues parallel tool calls.
-  defp render_one(python, renderer, input, timeout) do
+  defp render_one(renderer, input, timeout) do
     lock = {__MODULE__, self()}
 
     if :global.set_lock(lock, [node()], 0) do
       try do
-        run(python, renderer, input, timeout)
+        run(renderer, input, timeout)
       after
         :global.del_lock(lock, [node()])
       end
@@ -48,14 +58,54 @@ defmodule Ryker.Charts.Local do
     end
   end
 
-  defp run(python, renderer, input, timeout) do
+  # The CLI reads to EOF. A here-document supplies one bounded JSON line
+  # as a complete file descriptor. exec keeps the timeout attached to the CLI.
+  # Data stays out of argv, named files and diagnostic logs.
+  @launch """
+  IFS= read -r spec || exit 1
+  exec "$@" 2>/dev/null <<SPEC
+  $spec
+  SPEC
+  """
+
+  defp run(renderer, input, timeout) do
+    if File.regular?(renderer) do
+      launch(renderer, input, timeout)
+    else
+      {:error, :chart_renderer_unavailable}
+    end
+  end
+
+  defp launch(renderer, input, timeout) do
+    # vl-convert compares the normalized absolute URL against each prefix.
+    # An absolute URL starts with its scheme, so "/" admits no external URL.
+    args = [
+      "-c",
+      @launch,
+      "chart",
+      renderer,
+      "vl2png",
+      "-i",
+      "/dev/stdin",
+      "-o",
+      "/dev/stdout",
+      "-v",
+      "6.4",
+      "--scale",
+      "2",
+      "--allowed-base-url",
+      "/",
+      "--font-dir",
+      Application.app_dir(:ryker, "priv/charts/fonts")
+    ]
+
     port =
-      Port.open({:spawn_executable, python}, [
+      Port.open({:spawn_executable, "/bin/sh"}, [
         :binary,
         :exit_status,
         :hide,
-        args: [renderer],
-        env: ChildEnvironment.port()
+        args: args,
+        env: ChildEnvironment.port([{"HOME", "/nonexistent"}])
       ])
 
     {:os_pid, os_pid} = Port.info(port, :os_pid)

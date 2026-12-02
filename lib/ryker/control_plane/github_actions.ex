@@ -117,7 +117,7 @@ defmodule Ryker.ControlPlane.GitHubActions do
            ) do
       PublicPage.page(conn, 202, "Review fixes queued", [
         "<p>Your selection is saved. Ryker will post progress and the result in the pull request.</p>",
-        "<p><a href=\"",
+        "<p><a target=\"_blank\" rel=\"noopener noreferrer\" href=\"",
         PublicPage.escape(receipt.url),
         "\">View progress on GitHub</a></p>"
       ])
@@ -224,7 +224,7 @@ defmodule Ryker.ControlPlane.GitHubActions do
           PublicPage.escape(to_string(finding["line"])),
           "</span></label><p class=\"github-finding-body\">",
           PublicPage.escape(finding["body"]),
-          "</p><a href=\"",
+          "</p><a target=\"_blank\" rel=\"noopener noreferrer\" href=\"",
           PublicPage.escape(finding["url"]),
           "\">View finding on GitHub</a></div>"
         ]
@@ -235,7 +235,7 @@ defmodule Ryker.ControlPlane.GitHubActions do
       if(error, do: 409, else: 200),
       "Choose fixes for PR ##{review.number}",
       [
-        "<div class=\"github-action\"><p><a href=\"",
+        "<div class=\"github-action\"><p><a target=\"_blank\" rel=\"noopener noreferrer\" href=\"",
         PublicPage.escape(review.pull["url"]),
         "\">Open pull request #",
         Integer.to_string(review.number),

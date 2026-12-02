@@ -181,6 +181,33 @@ defmodule Ryker.ControlPlane.KnowledgeRebuildTest do
            }
   end
 
+  test "the original source opens Slack in a new tab and a Chat conversation in place" do
+    start_supervised!(
+      {Ryker.Slack.Names,
+       workspace: "T0TENANT001",
+       workspace_url: "https://example-team.slack.com",
+       fetch: fn _ref -> {:error, :unavailable} end}
+    )
+
+    preview = preview()
+    id = Ecto.UUID.generate()
+
+    for {transport, ref, target} <- [
+          {"control_plane", "control-plane:lab:" <> id, []},
+          {"slack", "slack:T0TENANT001:C0TENANTOPS", ["_blank"]}
+        ] do
+      document =
+        preview
+        |> Map.merge(%{transport: transport, conversation_ref: ref})
+        |> render()
+        |> LazyHTML.from_fragment()
+
+      anchor = LazyHTML.query(document, "a.relearn-original")
+      assert length(Enum.to_list(anchor)) == 1
+      assert LazyHTML.attribute(anchor, "target") == target
+    end
+  end
+
   test "source inspection escapes markup and redacts secrets before making excerpts" do
     # Structural hostile wrapper around a retained original tests the browser
     # boundary, not a claim that this payload came from the provider.

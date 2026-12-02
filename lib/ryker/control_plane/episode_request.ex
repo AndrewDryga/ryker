@@ -5,6 +5,7 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
   alias Ryker.ControlPlane.CallRun
   alias Ryker.ControlPlane.Components
   alias Ryker.ControlPlane.FindingCard
+  alias Ryker.ControlPlane.OutboundLink
   alias Ryker.ControlPlane.Paths
   alias Ryker.ControlPlane.RequestContextHTML
   alias Ryker.ControlPlane.SentPrompts
@@ -25,6 +26,7 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
   # writes.
   # sobelow_skip ["XSS.Raw"]
   def render(assigns) do
+    assigns = assign_new(assigns, :link_origin, fn -> nil end)
     request = assigns.request
     archived = latest_archived_response(request.sections)
     {unused_history, decision} = Enum.split_with(decision_facts(request), & &1[:unused])
@@ -110,7 +112,7 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
       <p :if={@result? && @explanation && !@choice} class="request-rationale">
         <small :if={@reason_from_model?}>Model's reason</small>{@explanation}
       </p>
-      <.decision_list :if={@decision != []} facts={@decision} />
+      <.decision_list :if={@decision != []} link_origin={@link_origin} facts={@decision} />
       <.review_items
         :if={@result? && @request.source_kind == :completion_review}
         review={@request[:background] || %{}}
@@ -186,7 +188,11 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
           <p>These records were created during the work and selected to support this response.</p>
           <ul>
             <li :for={ref <- response_records(@response)}>
-              <a :if={@record_links[ref]} href={@record_links[ref].href}>{@record_links[ref].title}</a>
+              <a
+                :if={@record_links[ref]}
+                href={@record_links[ref].href}
+                {OutboundLink.attributes(@record_links[ref].href, @link_origin)}
+              >{@record_links[ref].title}</a>
               <code :if={!@record_links[ref]}>{ref}</code>
             </li>
           </ul>
@@ -197,7 +203,7 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
         id={"#{@request.id}-unused-history"}
         class="request-unused-history"
       >
-        <.decision_list facts={@unused_history} />
+        <.decision_list link_origin={@link_origin} facts={@unused_history} />
       </div>
       <Components.disclosure
         :if={@unused_history != [] && !@one_unused_outcome?}
@@ -205,7 +211,7 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
         label="Details"
         class="request-unused-history"
       >
-        <.decision_list facts={@unused_history} />
+        <.decision_list link_origin={@link_origin} facts={@unused_history} />
       </Components.disclosure>
       <div
         :if={@result? && !@archived_response && @result_evidence != []}
@@ -226,7 +232,11 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
         class="request-identity"
       >
         <Components.fact_list facts={@request.identity.facts} />
-        <a :if={@request.identity[:link]} href={@request.identity.link.href}>
+        <a
+          :if={@request.identity[:link]}
+          href={@request.identity.link.href}
+          {OutboundLink.attributes(@request.identity.link.href, @link_origin)}
+        >
           {@request.identity.link.label} →
         </a>
         <Components.disclosure
@@ -292,14 +302,18 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
       <div :for={fact <- @facts}>
         <dt>{fact.label}</dt>
         <dd>
-          <a :if={fact[:href]} href={fact.href}>{fact.value}</a>
+          <a :if={fact[:href]} href={fact.href} {OutboundLink.attributes(fact.href, @link_origin)}>{fact.value}</a>
           <Components.identifier :if={fact[:identifier]} value={fact.value} label={fact.label} />
           <span :if={fact[:value] && !fact[:href] && !fact[:identifier]}>{fact.value}</span>
           <span :if={fact[:note]} class="request-decision-note"> · {fact.note}</span>
           <ul :if={fact[:outcomes] not in [nil, []]} class="routing-candidate-outcomes">
             <li :for={outcome <- fact.outcomes} data-selected={to_string(outcome.selected)}>
               <span class="considered-verdict">{outcome.status}</span>
-              <a href={outcome.href} title="Where the briefing offered it">
+              <a
+                href={outcome.href}
+                {OutboundLink.attributes(outcome.href, @link_origin)}
+                title="Where the briefing offered it"
+              >
                 {outcome.title} <span aria-hidden="true">↑</span>
               </a>
             </li>

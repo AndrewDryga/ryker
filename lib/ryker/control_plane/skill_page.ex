@@ -240,7 +240,12 @@ defmodule Ryker.ControlPlane.SkillPage do
           <div class="skill-document-head">
             <div>
               <h2>Procedure</h2><small>{origin(@skill)}
-              <a :if={@skill["source"]} href={@skill["source"]}>Original revision ↗</a></small>
+              <a
+                :if={@skill["source"]}
+                href={@skill["source"]}
+                target="_blank"
+                rel="noopener noreferrer"
+              >Original revision ↗</a></small>
             </div>
             <button
               :if={is_nil(@draft)}

@@ -59,7 +59,10 @@ defmodule Ryker.ControlPlane.Pages do
          {:ok, snapshot} <- options.projection.incident.(incident_ref) do
       page =
         snapshot.room.title
-        |> ok(IncidentRoomsPage.summary(snapshot.room), IncidentRoomsPage.detail(snapshot))
+        |> ok(
+          IncidentRoomsPage.summary(snapshot.room),
+          IncidentRoomsPage.detail(snapshot, nil, options[:link_origin])
+        )
         |> Map.put(:back, {"All incident rooms", "/incident-rooms"})
 
       case IncidentRoomsPage.actions(snapshot.room) do
@@ -113,7 +116,12 @@ defmodule Ryker.ControlPlane.Pages do
   def page(["follow-ups"], params, options) do
     params = Search.current_or_past(params)
     items = options.projection.subscriptions.(params)
-    ok("Follow-ups", SubscriptionsPage.description(), SubscriptionsPage.list(items, params))
+
+    ok(
+      "Follow-ups",
+      SubscriptionsPage.description(),
+      SubscriptionsPage.list(items, params, DateTime.utc_now(), options[:link_origin])
+    )
   end
 
   def page(["channels"], params, options) do

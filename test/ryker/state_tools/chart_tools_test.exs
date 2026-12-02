@@ -22,7 +22,7 @@ defmodule Ryker.StateTools.ChartToolsTest do
     arguments = arguments()
 
     assert {:ok, result} = ChartTools.render_chart(arguments, binding, options)
-    assert {:ok, ^result} = ChartTools.render_chart(arguments, binding, python: "missing")
+    assert {:ok, ^result} = ChartTools.render_chart(arguments, binding, renderer: "missing")
     assert result["artifact_ref"] =~ "artifact:chart:"
 
     assert {:ok, [artifact]} =
@@ -97,7 +97,9 @@ defmodule Ryker.StateTools.ChartToolsTest do
   test "failed rendering never creates an artifact", %{tmp_dir: directory} do
     binding = binding!()
 
-    assert ChartTools.render_chart(arguments(), binding, python: Path.join(directory, "missing")) ==
+    assert ChartTools.render_chart(arguments(), binding,
+             renderer: Path.join(directory, "missing")
+           ) ==
              {:error, :chart_renderer_unavailable}
 
     assert Artifacts.Outputs.chart_metadata(binding.turn.id) == []
@@ -186,13 +188,13 @@ defmodule Ryker.StateTools.ChartToolsTest do
 
     assert {:ok, %{"artifact_ref" => first}} =
              ChartTools.render_chart(Map.put(arguments(), "title", "Chart 1"), binding,
-               python: "missing"
+               renderer: "missing"
              )
 
     assert first == hd(refs)
 
     assert ChartTools.render_chart(Map.put(arguments(), "title", "Chart 6"), binding,
-             python: "missing"
+             renderer: "missing"
            ) == {:error, :chart_limit_reached}
 
     assert length(Artifacts.Outputs.chart_metadata(binding.turn.id)) == 5
@@ -236,18 +238,14 @@ defmodule Ryker.StateTools.ChartToolsTest do
     }
 
   defp renderer!(directory, options \\ []) do
-    path = Path.join(directory, "renderer.py")
+    path = Path.join(directory, "renderer")
     # The delivery test double passes a real, already bundled image through;
-    # test/charts/render_test.py exercises the actual native chart renderer.
+    # test/charts/native_chart_test.exs exercises the actual native chart renderer.
     image = Application.app_dir(:ryker, "priv/static/brand/avatar.png")
-    suffix = if Keyword.get(options, :identical_image, false), do: "", else: "+request"
-
-    File.write!(
-      path,
-      "import sys\nrequest=sys.stdin.buffer.readline()\nsys.stdout.buffer.write(open(#{Jason.encode!(image)},'rb').read()#{suffix})\n"
-    )
-
-    [python: System.find_executable("python3"), renderer: path]
+    suffix = if Keyword.get(options, :identical_image, false), do: "", else: "cat"
+    File.write!(path, "#!/bin/sh\ncat \"#{image}\"\n#{suffix}\n")
+    File.chmod!(path, 0o755)
+    [renderer: path]
   end
 
   defp binding! do

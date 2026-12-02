@@ -10,7 +10,7 @@ defmodule Ryker.ControlPlane.SubscriptionsPage do
   """
   use Phoenix.Component
   alias Phoenix.HTML.Safe
-  alias Ryker.ControlPlane.{Components, Kit, Paths}
+  alias Ryker.ControlPlane.{Components, Kit, OutboundLink, Paths}
   alias Ryker.ControlPlane.SubscriptionPresentation, as: Presentation
   alias Ryker.Records
   alias Ryker.UTCDateTime
@@ -36,11 +36,12 @@ defmodule Ryker.ControlPlane.SubscriptionsPage do
     do: "Work Ryker paused and will pick up again at a set time or when something happens."
 
   @doc "The Follow-ups list: the toolbar, the rows, and how follow-ups come to exist."
-  @spec list([map()], map(), DateTime.t()) :: iodata()
-  def list(items, params, now \\ DateTime.utc_now()) do
+  @spec list([map()], map(), DateTime.t(), tuple() | nil) :: iodata()
+  def list(items, params, now \\ DateTime.utc_now(), link_origin \\ nil) do
     %{
       __changed__: nil,
       items: items,
+      link_origin: link_origin,
       query: params["q"] || "",
       view: params["view"] || "current",
       now: now
@@ -84,7 +85,7 @@ defmodule Ryker.ControlPlane.SubscriptionsPage do
           link_row
           state={Presentation.status(item)}
           text={if item.episode_title, do: item.title}
-          meta={facts(item, @now)}
+          meta={facts(item, @now, @link_origin)}
         />
       </Kit.entity_list>
       <p :if={@full} class="follow-up-note">Showing the first 100 follow-ups.</p>
@@ -126,9 +127,9 @@ defmodule Ryker.ControlPlane.SubscriptionsPage do
     """
   end
 
-  defp facts(item, now) do
+  defp facts(item, now, link_origin) do
     Enum.map(Presentation.timing(item, now), &moment/1) ++
-      [place(item[:place]), repository(item[:repository]), target(item)]
+      [place(item[:place]), repository(item[:repository]), target(item, link_origin)]
   end
 
   defp place(nil), do: nil
@@ -138,15 +139,19 @@ defmodule Ryker.ControlPlane.SubscriptionsPage do
   defp repository(nil), do: nil
   defp repository(name), do: Kit.labelled("repository ", name)
 
-  defp target(%{target_url: url} = item) when is_binary(url) do
-    assigns = %{url: url, title: item.title}
+  defp target(%{target_url: url} = item, link_origin) when is_binary(url) do
+    assigns = %{url: url, title: item.title, link_origin: link_origin}
 
     ~H"""
-    <a href={@url} rel="noreferrer" aria-label={"Open target for " <> @title}>Open target ↗</a>
+    <a
+      href={@url}
+      {OutboundLink.attributes(@url, @link_origin, rel: "noreferrer")}
+      aria-label={"Open target for " <> @title}
+    >Open target ↗</a>
     """
   end
 
-  defp target(_item), do: nil
+  defp target(_item, _origin), do: nil
 
   defp moment({text, nil}), do: text
 

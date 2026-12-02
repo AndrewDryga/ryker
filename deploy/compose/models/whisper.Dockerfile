@@ -10,16 +10,14 @@
 # these servers, and Ryker's own model, built for any CPU, reads voice messages there.
 FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS build
 
-ARG WHISPER_CPP_VERSION=v1.9.5
-ARG WHISPER_CPP_COMMIT=d1be6fde11ac6e0407606b4e42fe72d34add8037
 ARG TARGETARCH
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 
-RUN git clone --depth 1 --branch "$WHISPER_CPP_VERSION" https://github.com/ggml-org/whisper.cpp /src \
- && test "$(git -C /src rev-parse HEAD)" = "$WHISPER_CPP_COMMIT" \
+COPY deploy/compose/models/whisper-source.sh /tmp/whisper-source.sh
+RUN sh /tmp/whisper-source.sh \
  && case "$TARGETARCH" in \
       arm64) cpu="-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16" ;; \
       amd64) cpu="-DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON" ;; \

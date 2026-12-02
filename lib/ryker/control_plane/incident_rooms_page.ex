@@ -235,8 +235,12 @@ defmodule Ryker.ControlPlane.IncidentRoomsPage do
   information here, like channel link for example. details on bottom are
   useless. "Now" is in middle of other elements not placed logically".
   """
-  @spec detail(map(), DateTime.t() | nil) :: iodata()
-  def detail(%{room: room, lifecycle: lifecycle, records: records} = snapshot, now \\ nil) do
+  @spec detail(map(), DateTime.t() | nil, tuple() | nil) :: iodata()
+  def detail(
+        %{room: room, lifecycle: lifecycle, records: records} = snapshot,
+        now \\ nil,
+        link_origin \\ nil
+      ) do
     now = now || DateTime.utc_now()
     records = Enum.filter(records, &is_binary(&1.label))
     progress = records |> Enum.filter(&(&1.kind == "progress")) |> List.last()
@@ -248,6 +252,7 @@ defmodule Ryker.ControlPlane.IncidentRoomsPage do
       room: room,
       latest: latest(room, progress),
       publication: snapshot[:publication],
+      link_origin: link_origin,
       timeline: timeline(room, alert, conversation, records, lifecycle),
       numbers: numbers(room, records, conversation, snapshot[:accounting], now),
       people: people(room, conversation),
@@ -355,6 +360,7 @@ defmodule Ryker.ControlPlane.IncidentRoomsPage do
             icon={:code}
             name={change_name(@publication)}
             href={change_url(@publication)}
+            link_origin={@link_origin}
             state={change_state(@publication.status)}
             meta={[@publication.repository, @publication.branch_ref]}
             at={ShortTime.text(@publication.updated_at, @now)}

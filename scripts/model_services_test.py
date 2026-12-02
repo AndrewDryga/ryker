@@ -25,6 +25,15 @@ class ModelLifecycleTest(unittest.TestCase):
         self.build_fails = False
         self.wrong_image = False
 
+    def test_whisper_source_pin_participates_in_model_image_identity(self):
+        pin = self.root / "deploy/compose/models/whisper-source.sh"
+        pin.parent.mkdir(parents=True)
+        (self.root / "Dockerfile").write_text("COPY deploy/compose/models/whisper-source.sh /tmp/whisper-source.sh\n")
+        pin.write_text("first")
+        first = models.fingerprint(self.service)
+        pin.write_text("second")
+        self.assertNotEqual(first, models.fingerprint(self.service))
+
     def run_command(self, argv):
         self.commands.append(argv)
         if argv[-2:] == ["config", "--services"]:

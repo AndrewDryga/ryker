@@ -3,6 +3,7 @@ defmodule Mix.Tasks.Ryker.Eval do
   @moduledoc """
   Exports or executes the versioned model-world scenarios.
 
+      mix ryker.eval trend [history-directory]
       mix ryker.eval world-pack
       mix ryker.eval reactions --results /absolute/reactions.json
       mix ryker.eval world --results /absolute/shard-2.json --shard 2/4
@@ -64,6 +65,21 @@ defmodule Mix.Tasks.Ryker.Eval do
   @replay_concurrency 4
 
   @impl Mix.Task
+  def run(["trend", flag]) when flag in ["-h", "--help"],
+    do: IO.puts("usage: mix ryker.eval trend [history-directory]")
+
+  def run(["trend", directory]), do: Ryker.Evals.Trend.print(directory)
+
+  def run(["trend"]) do
+    directory =
+      case System.get_env("EVAL_HISTORY") do
+        value when value in [nil, ""] -> Path.expand("~/.local/state/ryker/eval-history")
+        value -> value
+      end
+
+    run(["trend", directory])
+  end
+
   def run(["world-pack"]) do
     WorldCase.all()
     |> case do
@@ -166,7 +182,7 @@ defmodule Mix.Tasks.Ryker.Eval do
 
   def run(_arguments) do
     Mix.raise(
-      "usage: mix ryker.eval world-pack" <>
+      "usage: mix ryker.eval trend [history-directory] | world-pack" <>
         " | world --results /absolute/shard.json --shard I/N" <>
         " | world-shards --shards N" <>
         " | world-merge --results /absolute/world-results.json /absolute/shard.json..." <>

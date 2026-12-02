@@ -57,26 +57,35 @@ defmodule Ryker.ChartsTest do
     assert spec["encoding"]["x"]["scale"] == %{"type" => "utc"}
   end
 
+  test "chart titles preserve spacing and wrap at 48 characters" do
+    prefix = String.duplicate("a", 40)
+    almost_full = String.duplicate("x", 47)
+    assert Charts.Title.lines(almost_full <> " \u00a0") == [almost_full]
+    assert Charts.Title.lines("Two  spaces\tand a tab") == ["Two  spaces     and a tab"]
+    assert Charts.Title.lines(prefix <> " quick-change") == [prefix <> " quick-", "change"]
+    assert Charts.Title.lines(prefix <> "--threshold") == [prefix <> "--", "threshold"]
+    assert Charts.Title.lines(String.duplicate("é", 49)) == [String.duplicate("é", 48), "é"]
+  end
+
   @tag :tmp_dir
   test "concurrent requests start only one renderer and release capacity after it exits", %{
     tmp_dir: directory
   } do
-    script = Path.join(directory, "renderer.py")
+    script = Path.join(directory, "renderer")
     started = Path.join(directory, "started")
     finish = Path.join(directory, "finish")
     image = Application.app_dir(:ryker, "priv/static/brand/avatar.png")
 
     File.write!(script, """
-    import pathlib, sys, time
-    sys.stdin.readline()
-    pathlib.Path(#{Jason.encode!(started)}).touch()
-    while not pathlib.Path(#{Jason.encode!(finish)}).exists():
-        time.sleep(0.01)
-    sys.stdout.buffer.write(pathlib.Path(#{Jason.encode!(image)}).read_bytes())
+    #!/bin/sh
+    touch "#{started}"
+    while [ ! -f "#{finish}" ]; do sleep 0.01; done
+    cat "#{image}"
     """)
 
+    File.chmod!(script, 0o755)
     arguments = arguments("bar", [%{"x" => "A", "y" => 1}])
-    options = [python: System.find_executable("python3"), renderer: script]
+    options = [renderer: script]
     rendering = Task.async(fn -> Charts.render(arguments, options) end)
     on_exit(fn -> File.write!(finish, "") end)
     assert eventually(fn -> File.exists?(started) end)
@@ -92,21 +101,20 @@ defmodule Ryker.ChartsTest do
 
   @tag :tmp_dir
   test "renderer failure and timeout never become deliverable bytes", %{tmp_dir: directory} do
-    script = Path.join(directory, "renderer.py")
-    python = System.find_executable("python3")
+    script = Path.join(directory, "renderer")
     arguments = arguments("bar", [%{"x" => "A", "y" => 2}])
 
-    File.write!(script, "import sys\nsys.stdin.readline()\nprint('not a PNG')\n")
+    File.write!(script, "#!/bin/sh\necho invalid\n")
+    File.chmod!(script, 0o755)
 
-    assert Charts.render(arguments, python: python, renderer: script) ==
-             {:error, :chart_render_failed}
+    assert Charts.render(arguments, renderer: script) == {:error, :chart_render_failed}
 
-    File.write!(script, "import sys,time\nsys.stdin.readline()\ntime.sleep(60)\n")
+    File.write!(script, "#!/bin/sh\nexec sleep 60\n")
 
-    assert Charts.render(arguments, python: python, renderer: script, timeout_ms: 100) ==
+    assert Charts.render(arguments, renderer: script, timeout_ms: 100) ==
              {:error, :chart_render_timeout}
 
-    assert Charts.render(arguments, python: Path.join(directory, "missing")) ==
+    assert Charts.render(arguments, renderer: Path.join(directory, "missing")) ==
              {:error, :chart_renderer_unavailable}
   end
 

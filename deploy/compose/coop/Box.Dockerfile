@@ -24,8 +24,8 @@ RUN rm -f /etc/apt/apt.conf.d/docker-clean \
 # Dockerfile. It carries tools that repository checks commonly need. On
 # 2026-09-28 emisar's review gate failed eight browser tests with "no
 # Chrome/Chromium found".
-# The chart gate failed here without Debian's separate venv package. Prove
-# the runtime environment works when building the box, before a review needs it.
+# Projects can create Python environments in the box. Check Debian's separate
+# venv package during the build so a review can use it without installing tools.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get update \

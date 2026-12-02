@@ -4,6 +4,9 @@ ARG ELIXIR_IMAGE=hexpm/elixir:1.19.7-erlang-28.5.0.8-debian-bookworm-20261104-sl
 
 FROM ${ELIXIR_IMAGE} AS build
 
+# Emulated amd64 builders can opt into OTP's single-mapped JIT.
+ARG ERL_FLAGS
+
 ENV MIX_ENV=prod
 
 RUN apt-get update \
@@ -86,8 +89,6 @@ RUN curl -fsSL --retry 3 -o /ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$
 # GGML_NATIVE=OFF keeps whisper-cli portable to any CPU of the image's architecture.
 FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS whisper
 
-ARG WHISPER_CPP_VERSION=v1.9.5
-ARG WHISPER_CPP_COMMIT=d1be6fde11ac6e0407606b4e42fe72d34add8037
 ARG WHISPER_MODEL_URL=https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
 ARG WHISPER_MODEL_SHA256=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
 
@@ -95,8 +96,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 
-RUN git clone --depth 1 --branch "$WHISPER_CPP_VERSION" https://github.com/ggml-org/whisper.cpp /src \
- && test "$(git -C /src rev-parse HEAD)" = "$WHISPER_CPP_COMMIT" \
+COPY deploy/compose/models/whisper-source.sh /tmp/whisper-source.sh
+RUN sh /tmp/whisper-source.sh \
  && cmake -S /src -B /src/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
       -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
  && cmake --build /src/build --config Release --target whisper-cli -j "$(nproc)" \
@@ -105,24 +106,20 @@ RUN git clone --depth 1 --branch "$WHISPER_CPP_VERSION" https://github.com/ggml-
 RUN curl -fsSL --retry 3 -o /opt/whisper/ggml-base.bin "$WHISPER_MODEL_URL" \
  && echo "$WHISPER_MODEL_SHA256  /opt/whisper/ggml-base.bin" | sha256sum -c -
 
-# Native Vega-Lite rendering, with version- and checksum-pinned wheels for both
-# supported Linux architectures. No browser, Node service or external chart API.
+# Unpack the checksum-pinned native chart renderer in the build stage.
 FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS charts
-
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3-venv ca-certificates \
+ && apt-get install -y --no-install-recommends curl ca-certificates unzip \
  && rm -rf /var/lib/apt/lists/*
-COPY priv/charts/requirements.txt /tmp/chart-requirements.txt
-# Only the renderer belongs in the runtime venv. Use a separate build-time pip.
-RUN python3 -m venv /tmp/chart-installer \
- && python3 -m venv --without-pip /opt/ryker-charts \
- && /tmp/chart-installer/bin/pip --python /opt/ryker-charts install --no-cache-dir --disable-pip-version-check \
-      --only-binary=:all: --require-hashes -r /tmp/chart-requirements.txt
+COPY scripts/install-chart-renderer.sh /tmp/install-chart-renderer.sh
+RUN sh /tmp/install-chart-renderer.sh /opt/vl-convert
 
-FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS runtime
+# The amd64 chart executable needs glibc 2.39. Bookworm-built release binaries
+# also run on Trixie; the worker toolchain retains its Bookworm build base.
+FROM debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git openssl libstdc++6 libncurses6 python3 \
+ && apt-get install -y --no-install-recommends ca-certificates curl git openssl libstdc++6 libncurses6 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 ryker \
  && useradd --uid 1000 --gid ryker --home-dir /var/lib/ryker --create-home --shell /usr/sbin/nologin ryker
@@ -134,7 +131,7 @@ WORKDIR /opt/ryker
 COPY --from=build /build/_build/prod/rel/ryker ./
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=whisper /opt/whisper /opt/whisper
-COPY --from=charts /opt/ryker-charts /opt/ryker-charts
+COPY --from=charts /opt/vl-convert /usr/local/bin/vl-convert
 COPY deploy/compose/entrypoint.sh /usr/local/bin/ryker-entrypoint
 COPY deploy/compose/gateway-pki.sh /usr/local/bin/ryker-gateway-pki
 

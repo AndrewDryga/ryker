@@ -162,7 +162,7 @@ defmodule Ryker.ControlPlane.SkillImport do
             {@preview["description"]}
           </p>
           <p :if={@preview["source"]}>
-            <a href={@preview["source"]}>Source at the reviewed commit</a>
+            <a href={@preview["source"]} target="_blank" rel="noopener noreferrer">Source at the reviewed commit</a>
           </p>
           <p class="skill-hint">Installs the reviewed Markdown only. New skills start disabled.</p>
           <Ryker.ControlPlane.SkillPage.procedure document={@preview["document"]} />

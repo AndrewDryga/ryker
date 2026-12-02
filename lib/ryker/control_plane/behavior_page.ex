@@ -13,7 +13,7 @@ defmodule Ryker.ControlPlane.BehaviorPage do
   """
   use Phoenix.Component
   alias Ryker.{Behaviors, ConversationRef, Instructions, Text, UTCDateTime}
-  alias Ryker.ControlPlane.{Components, Kit, Paths, ShortTime}
+  alias Ryker.ControlPlane.{Components, Kit, OutboundLink, Paths, ShortTime}
   alias Ryker.Episodes
   alias Ryker.Slack
   alias Ryker.Wording
@@ -320,7 +320,11 @@ defmodule Ryker.ControlPlane.BehaviorPage do
     <details :if={@manageable || @source} class="behavior-menu" id={@id <> "-menu"}>
       <summary phx-no-format><span class="behavior-menu-glyph" aria-hidden="true">⋯</span><span class="sr-only">More actions for {@name}</span></summary>
       <div class="behavior-menu-items">
-        <a :if={@source} href={@source} rel="noopener noreferrer">Open original conversation</a>
+        <a
+          :if={@source}
+          href={@source}
+          {OutboundLink.attributes(@source, nil, rel: "noopener noreferrer")}
+        >Open original conversation</a>
         <Components.action_button
           :if={@manageable}
           path={action(@item, "deleted")}

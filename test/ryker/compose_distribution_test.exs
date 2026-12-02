@@ -226,7 +226,7 @@ defmodule Ryker.ComposeDistributionTest do
     assert dockerfile =~ "RYKER_ELIXIR_VERSION=${RYKER_VERSION}"
     # The image carries the release, not an install kit beside it.
     refute dockerfile =~ "COPY Dockerfile compose.yml install.sh ./"
-    assert dockerfile =~ ~r/^FROM debian:bookworm-\d{8}-slim@sha256:[0-9a-f]{64} AS runtime$/m
+    assert dockerfile =~ ~r/^FROM debian:trixie-\d{8}-slim@sha256:[0-9a-f]{64} AS runtime$/m
     assert dockerfile =~ "LANG=C.UTF-8"
     refute dockerfile =~ ~r/^FROM node:/m
     refute dockerfile =~ ~r/apt-get install[^\n]*(nodejs|npm)/
@@ -279,7 +279,10 @@ defmodule Ryker.ComposeDistributionTest do
 
     assert dockerfile =~ "COPY --from=whisper /opt/whisper /opt/whisper"
     assert dockerfile =~ "COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg"
-    assert dockerfile =~ ~S[test "$(git -C /src rev-parse HEAD)" = "$WHISPER_CPP_COMMIT"]
+    assert dockerfile =~ "RUN sh /tmp/whisper-source.sh"
+
+    assert read("deploy/compose/models/whisper-source.sh") =~
+             ~S[test "$(git -C /src rev-parse HEAD)" = "$commit"]
 
     assert dockerfile =~
              ~S[echo "$WHISPER_MODEL_SHA256  /opt/whisper/ggml-base.bin" | sha256sum -c -]
@@ -461,7 +464,7 @@ defmodule Ryker.ComposeDistributionTest do
              ~S[echo "$MODEL_SHA256  /opt/whisper/model.bin" | sha256sum -c -]
 
     assert read("deploy/compose/models/whisper.Dockerfile") =~
-             ~S[test "$(git -C /src rev-parse HEAD)" = "$WHISPER_CPP_COMMIT"]
+             "RUN sh /tmp/whisper-source.sh"
 
     assert read("deploy/compose/models/llama.Dockerfile") =~
              "ADD --chmod=0644 --checksum=sha256:${MODEL_SHA256} ${MODEL_URL}"
@@ -492,7 +495,7 @@ defmodule Ryker.ComposeDistributionTest do
       Regex.scan(~r/^FROM debian:(\S+)@sha256:[0-9a-f]{64}/m, dockerfile, capture: :all_but_first)
 
     assert debian != []
-    assert Enum.uniq(debian) == [["bookworm-#{snapshot}-slim"]]
+    assert Enum.uniq(debian) == [["bookworm-#{snapshot}-slim"], ["trixie-#{snapshot}-slim"]]
   end
 
   # An upgrade fetches only the images an install lacks and builds on the base images it has:

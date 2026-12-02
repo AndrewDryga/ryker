@@ -92,30 +92,19 @@ printf '%-8s %s  %s (%s)\n' main "${main:0:9}" "$(git log -1 --format=%s "$main"
 
 # CI on main: the run for main's commit, else the newest finished one.
 if command -v gh >/dev/null 2>&1; then
-  runs=$(gh run list --workflow ci.yml --branch main --limit 10 \
-    --json headSha,status,conclusion,updatedAt,databaseId 2>/dev/null)
-  if [[ -n $runs ]]; then
-    printf '%s' "$runs" | python3 -c '
-import json, sys
-main = sys.argv[1]
-runs = json.load(sys.stdin)
-mine = [r for r in runs if r["headSha"] == main]
-done = [r for r in runs if r["status"] == "completed" and r["conclusion"] != "cancelled"]
-if mine and mine[0]["status"] != "completed":
-    line = "running on " + main[:9]
-    if done:
-        line += ", the last finished run (" + done[0]["headSha"][:9] + "): " + done[0]["conclusion"]
-elif mine:
-    line = mine[0]["conclusion"] + " on " + main[:9]
-elif done:
-    line = "no run on " + main[:9] + "; the last finished (" + done[0]["headSha"][:9] + "): " + done[0]["conclusion"]
-else:
-    line = "no finished run"
-print("%-8s %s" % ("CI", line))
-' "$main"
-  else
-    printf '%-8s %s\n' CI "unknown: gh run list gave nothing"
-  fi
+  # shellcheck disable=SC2016 # The quoted variables belong to the jq expression.
+  summary=$(gh run list --workflow ci.yml --branch main --limit 10 \
+    --json headSha,status,conclusion --jq '
+      "'"$main"'" as $main |
+      map(select(.headSha == $main))[0] as $mine |
+      map(select(.status == "completed" and .conclusion != "cancelled"))[0] as $done |
+      if $mine and $mine.status != "completed" then
+        "running on " + $main[:9] +
+          (if $done then ", the last finished run (" + $done.headSha[:9] + "): " + $done.conclusion else "" end)
+      elif $mine then $mine.conclusion + " on " + $main[:9]
+      elif $done then "no run on " + $main[:9] + "; the last finished (" + $done.headSha[:9] + "): " + $done.conclusion
+      else "no finished run" end' 2>/dev/null)
+  printf '%-8s %s\n' CI "${summary:-unknown: gh run list gave nothing}"
 fi
 
 if [[ -f $env_file ]]; then
