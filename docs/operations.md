@@ -265,8 +265,8 @@ the task. The page also shows Ryker's pinned starting commit. These are task-rep
 verified screenshot bytes alone do not attest that the behavior passed. Each screenshot's digest
 is frozen with its observation, so a file changed later cannot replace that observation's image.
 
-Slack and Chat show retained images. GitHub replies link to **View retained results and
-screenshots**, using the App OAuth setup above. Anyone viewing the page or an image must have
+Slack and Chat show retained images. GitHub replies link to the images, browser checks, or both,
+using the App OAuth setup above. Anyone viewing the page or an image must have
 current Read access to that exact repository; this does not grant permission to start work.
 The worker can stop before a reviewer opens the link. Up to five PNG/JPEG/WebP/GIF images,
 8 MiB combined, are retained per turn. Images expire when the turn's operational data is

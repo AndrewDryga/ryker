@@ -91,13 +91,27 @@ defmodule Ryker.BrowserTestsTest do
     Ryker.Config.put_override(:control_public_url, "https://ryker.example.test")
     assert Artifacts.Outputs.delivery_supported?(github_episode)
 
+    # An image-only reply used to promise test results and lead with a missing-report notice.
+    url = "https://ryker.example.test/github/actions/results/#{binding.turn.id}"
+    assert Artifacts.Shares.projections([binding.turn.id]) == %{}
+
     select!(binding, ["selected"])
     projection = Artifacts.Shares.projections([binding.turn.id])[binding.turn.id]
     linked = Artifacts.Shares.append(String.duplicate("x", 20_000), projection.suffix)
 
-    assert linked =~ "https://ryker.example.test/github/actions/results/#{binding.turn.id}"
+    assert projection.suffix == "[View images](#{url})"
     assert String.length(linked) < 24_096
     refute linked =~ "example-oauth-secret"
+    assert {:ok, _report} = BrowserTests.record(document(), binding)
+
+    assert Artifacts.Shares.projections([binding.turn.id])[binding.turn.id].suffix =~
+             "[View browser checks and images](#{url})"
+
+    select!(binding, [])
+
+    assert Artifacts.Shares.projections([binding.turn.id])[binding.turn.id].suffix =~
+             "[View browser checks](#{url})"
+
     Ryker.Config.put_override(:control_public_url, nil)
     refute Artifacts.Outputs.delivery_supported?(github_episode)
   end
@@ -150,6 +164,9 @@ defmodule Ryker.BrowserTestsTest do
              Artifacts.shared_results(binding.turn.id, "reader-token", requester: Reader)
 
     assert before.artifacts == []
+    report_only = IO.iodata_to_binary(BrowserResults.html(before))
+    assert report_only =~ "Mobile menu"
+    refute report_only =~ "browser-image-grid"
     select!(binding, [metadata["id"]])
 
     assert {:ok, result} =
@@ -200,14 +217,18 @@ defmodule Ryker.BrowserTestsTest do
     mismatch = BrowserResults.html(%{result | artifacts: [changed]}) |> IO.iodata_to_binary()
     assert mismatch =~ "Screenshot not retained yet or expired"
     refute mismatch =~ ">Open menu.png</a>"
-    assert html =~ "task. Ryker verifies"
+    image_only = IO.iodata_to_binary(BrowserResults.html(%{result | reports: []}))
+    assert image_only =~ "menu.png"
+    refute image_only =~ "Checks below"
+    refute image_only =~ "No structured browser report"
+    refute html =~ "Ryker verifies"
     Repo.delete_all(Artifacts.OutputArtifact.Query.by_turn_id(binding.turn.id))
 
     assert {:ok, expired} =
              Artifacts.shared_results(binding.turn.id, "reader-token", requester: Reader)
 
     assert expired.missing_images == 1
-    assert IO.iodata_to_binary(BrowserResults.html(expired)) =~ "expired or are unavailable"
+    assert IO.iodata_to_binary(BrowserResults.html(expired)) =~ "Some images are unavailable."
     assert hd(expired.reports).document == document()
   end
 

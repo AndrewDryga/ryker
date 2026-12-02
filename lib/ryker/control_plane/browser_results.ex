@@ -12,7 +12,7 @@ defmodule Ryker.ControlPlane.BrowserResults do
   end
 
   defp respond(conn, :browser_results, result) do
-    PublicPage.page(conn, 200, "Browser results", html(result))
+    PublicPage.page(conn, 200, "Task results", html(result))
   end
 
   defp respond(conn, :result_image, result) do
@@ -26,23 +26,27 @@ defmodule Ryker.ControlPlane.BrowserResults do
 
   def html(result) do
     [
-      "<div class=\"github-action-page browser-results\"><p class=\"eyebrow\">Retained task evidence</p><p>",
+      ~s(<div class="github-action-page browser-results"><p>),
       PublicPage.escape(result.repository),
-      "</p><p>Checks below are reported by the task. Ryker verifies and retains image bytes; a screenshot alone does not prove a check passed.</p>",
+      "</p>",
       Enum.map(result.reports, &report(&1, result)),
-      if(result.reports == [],
-        do: "<p>No structured browser report was recorded for this turn.</p>",
-        else: ""
-      ),
-      "<section><h2>Retained images</h2><div class=\"browser-image-grid\">",
+      images(result),
+      "</div>"
+    ]
+  end
+
+  defp images(%{reports: [], artifacts: [], missing_images: 0}),
+    do: "<p>No results available.</p>"
+
+  defp images(%{artifacts: [], missing_images: 0}), do: ""
+
+  defp images(result) do
+    [
+      ~s(<section><h2>Images</h2><div class="browser-image-grid">),
       Enum.map(result.artifacts, &figure(&1, result.turn.id)),
       "</div>",
-      empty_images(result.artifacts),
-      if(result.missing_images > 0,
-        do: "<p>Some selected images have expired or are unavailable.</p>",
-        else: ""
-      ),
-      "</section><p class=\"hint\">Access is checked against current repository permissions on every view. Images remain available until this turn’s operational data is pruned under the installation’s retention settings. These links do not point to the worker.</p></div>"
+      if(result.missing_images > 0, do: "<p>Some images are unavailable.</p>", else: ""),
+      "</section>"
     ]
   end
 
@@ -146,12 +150,6 @@ defmodule Ryker.ControlPlane.BrowserResults do
     |> send_resp(200, artifact.data)
     |> halt()
   end
-
-  defp empty_images([]) do
-    "<p>No selected images are available. They may still be pending, may not have been selected, or may have expired.</p>"
-  end
-
-  defp empty_images(_images), do: ""
 
   defp unavailable(conn) do
     PublicPage.page(

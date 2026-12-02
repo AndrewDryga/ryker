@@ -162,14 +162,15 @@ defmodule Ryker.Artifacts.Shares do
           "."
       end)
 
-    link =
-      if is_integer((source || %{})["github_repository_id"]) and
-           (reports != [] or selected_refs(turn) != []),
-         do: url(turn.id)
-
-    link =
-      if link, do: "[View retained results and screenshots](#{link}) · GitHub sign-in required."
+    label = link_label(reports, selected_refs(turn))
+    url = if label && is_integer((source || %{})["github_repository_id"]), do: url(turn.id)
+    link = if url, do: "[#{label}](#{url})"
 
     [summary, link] |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("\n\n")
   end
+
+  defp link_label([], []), do: nil
+  defp link_label([], _images), do: "View images"
+  defp link_label(_reports, []), do: "View browser checks"
+  defp link_label(_reports, _images), do: "View browser checks and images"
 end

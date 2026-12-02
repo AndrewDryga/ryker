@@ -198,7 +198,7 @@ defmodule Ryker.ControlPlane.GitHubActions do
   end
 
   defp sign_in_description(%{path_info: ["github", "actions", "results" | _rest]}) do
-    "<p>Sign in to view retained results. Your account needs read access to this repository.</p>"
+    "<p>Use a GitHub account with read access to this repository to view the task results.</p>"
   end
 
   defp sign_in_description(_conn) do
