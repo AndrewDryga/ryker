@@ -2095,25 +2095,18 @@ defmodule Ryker.ControlPlane.EpisodePage do
 
   defp message_attachment(assigns) do
     ~H"""
-    <a :if={@attachment.path} class="attachment-download" href={@attachment.path}>
+    <a class="attachment-download" href={@attachment.path}>
       <img
         :if={@attachment.media_type in ~w(image/png image/jpeg image/webp image/gif)}
         src={@attachment.path}
-        alt={"Generated attachment: " <> @attachment.name}
+        alt=""
         loading="lazy"
       />
-      <.attachment_chip attachment={@attachment} />
+      <span class="attachment-chip">
+        <strong>{@attachment.name}</strong>
+        <span>{@attachment.media_type} · {@attachment.bytes} bytes</span>
+      </span>
     </a>
-    <.attachment_chip :if={!@attachment.path} attachment={@attachment} />
-    """
-  end
-
-  defp attachment_chip(assigns) do
-    ~H"""
-    <span class="attachment-chip">
-      <strong>{@attachment.name}</strong>
-      <span>{@attachment.media_type} · {@attachment.bytes} bytes</span>
-    </span>
     """
   end
 

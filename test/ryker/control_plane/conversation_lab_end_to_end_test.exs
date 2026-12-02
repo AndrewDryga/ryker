@@ -467,6 +467,9 @@ defmodule Ryker.ControlPlane.ConversationLabEndToEndTest do
     assert {:ok, {:executed, %{status: :accepted, turn: turn}}} =
              Ryker.Work.Dispatcher.run_once(work_options(work, "episode-image"))
 
+    path = "/timeline/#{turn.episode_id}/turns/#{turn.id}/artifacts/#{metadata["id"]}"
+    assert timeline_image(path).status == 404
+
     key = EpisodeProjection.key(turn.episode_id)
     {:ok, before_delivery} = EpisodeProjection.fetch(key)
     refute Enum.any?(before_delivery.trace.case_file.conversation, &(&1.actor == "Ryker"))
@@ -479,13 +482,19 @@ defmodule Ryker.ControlPlane.ConversationLabEndToEndTest do
     assert [%{attachments: [attachment]}] =
              Enum.filter(detail.trace.case_file.conversation, &(&1.actor == "Ryker"))
 
-    path =
-      "/conversations/#{@conversation_id}/turns/#{turn.id}/artifacts/#{metadata["id"]}"
-
     assert attachment.name == metadata["name"]
     assert attachment.media_type == "image/png"
     assert attachment.bytes == byte_size(data)
     assert attachment.path == path
+    response = timeline_image(path)
+    assert response.status == 200
+    assert response.resp_body == data
+    assert Plug.Conn.get_resp_header(response, "content-type") == ["image/png"]
+
+    assert timeline_image(String.replace(path, turn.episode_id, Ecto.UUID.generate())).status ==
+             404
+
+    assert timeline_image(String.replace(path, turn.id, Ecto.UUID.generate())).status == 404
     assert length(reads) == 1
     refute Enum.any?(reads, &String.contains?(&1, ~s("data")))
 
@@ -547,6 +556,7 @@ defmodule Ryker.ControlPlane.ConversationLabEndToEndTest do
       set: [operational_pruned_at: DateTime.utc_now()]
     )
 
+    assert timeline_image(path).status == 404
     {:ok, pruned} = EpisodeProjection.fetch(key)
     refute Enum.any?(pruned.trace.case_file.conversation, &(&1.actor == "Ryker"))
 
@@ -611,6 +621,10 @@ defmodule Ryker.ControlPlane.ConversationLabEndToEndTest do
 
     assert {:ok, {:delivered, :message, _delivery_ref}} =
              Ryker.Delivery.Dispatcher.run_once(delivery_options("artifact"))
+
+    assert timeline_image(
+             "/timeline/#{turn.episode_id}/turns/#{turn.id}/artifacts/#{unselected["id"]}"
+           ).status == 404
 
     # Every refresh of a Chat read the bytes of every file its turns made, up
     # to 8 MiB a turn, to show their names and sizes (2026-10-04 review). The
@@ -1319,6 +1333,12 @@ defmodule Ryker.ControlPlane.ConversationLabEndToEndTest do
     assert "Picked up again after waiting" in headings
 
     assert Enum.filter(headings, &(&1 =~ ~r/\b(turns?|owners?|episodes?|leases?)\b/i)) == []
+  end
+
+  defp timeline_image(path) do
+    Plug.Test.conn(:get, path)
+    |> Map.put(:host, "127.0.0.1")
+    |> Ryker.ControlPlane.Router.call(%{projection: Projection.callbacks()})
   end
 
   # One step of every kind the timeline draws that the conversation above did

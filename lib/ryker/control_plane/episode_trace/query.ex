@@ -6,11 +6,31 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Query do
   request belongs to, and the requests linked to it.
   """
   use Ryker, :query
+  alias Ryker.Artifacts
   alias Ryker.ControlPlane.CurrentInput
   alias Ryker.Episodes
   alias Ryker.Ingress
   alias Ryker.Records
   alias Ryker.Slack
+  alias Ryker.Work
+
+  @doc "One retained output selected by the delivered turn in this episode."
+  def delivered_artifact(episode_id, turn_id, ref) do
+    from(a in Artifacts.OutputArtifact,
+      join: t in Work.Turn,
+      on: t.id == a.turn_id,
+      where: t.episode_id == ^episode_id and t.id == ^turn_id and a.ref == ^ref,
+      where:
+        not is_nil(t.accepted_at) and not is_nil(t.delivered_at) and
+          is_nil(t.operational_pruned_at),
+      where:
+        fragment(
+          "(?::jsonb #> '{outcome,artifact_refs}') @> jsonb_build_array(?)",
+          t.delivery_document,
+          a.ref
+        )
+    )
+  end
 
   @doc "The messages of `episode_id`, each once, as they read now (`CurrentInput.Query.by_episode_id/1`)."
   def messages(episode_id),
