@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.3
 
 - Routing a follow-up and processing its Work session can now read the same
   conversation topic concurrently. Previously, PostgreSQL could abort one of them.
