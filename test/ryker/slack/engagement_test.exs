@@ -33,13 +33,13 @@ defmodule Ryker.Slack.EngagementTest do
              })
 
     assert normalized.audience == :ambient
-    assert Engagement.continuation?(normalized)
+    assert Engagement.thread_reason(normalized, "U-BOT") == :episode
   end
 
   # "@Ryker hi" gets "Hi! What can I help with?" from routing, with no work
   # started. The person answers in the thread without mentioning Ryker again;
   # engagement that only knew episodes dropped that answer as ambient chatter.
-  test "a thread Ryker answered with a quick reply stays engaged" do
+  test "a thread with a queued quick reply stays engaged" do
     workspace = "TQUICKENGAGE"
     now = ~U[2026-08-28 12:00:00.000000Z]
 
@@ -91,31 +91,26 @@ defmodule Ryker.Slack.EngagementTest do
              })
 
     assert normalized.audience == :ambient
-    assert Engagement.continuation?(normalized)
+    assert Engagement.thread_reason(normalized, "U-BOT") == :quick_reply
   end
 
   test "non-Slack and unrelated Slack inputs do not acquire thread engagement" do
-    refute Engagement.continuation?(%{})
+    refute Engagement.thread_reason(%{}, "U-BOT")
 
-    refute Engagement.continuation?(%{
-             input: %{
-               destination: %{
-                 conversation_ref: "github:owner/repository",
-                 thread_ref: "issue:42",
-                 transport: "github"
-               }
-             }
-           })
-
-    refute Engagement.continuation?(%{
-             input: %{
-               destination: %{
-                 conversation_ref: "slack:T26585AFC9D10:C456",
-                 thread_ref: "1787832000.999999",
-                 transport: "slack"
-               }
-             }
-           })
+    for destination <- [
+          %{
+            conversation_ref: "github:owner/repository",
+            thread_ref: "issue:42",
+            transport: "github"
+          },
+          %{
+            conversation_ref: "slack:T26585AFC9D10:C456",
+            thread_ref: "1787832000.999999",
+            transport: "slack"
+          }
+        ] do
+      refute Engagement.thread_reason(%{input: %{destination: destination}}, "U-BOT")
+    end
   end
 
   defp thread_reply_envelope(workspace \\ "T26585AFC9D10") do

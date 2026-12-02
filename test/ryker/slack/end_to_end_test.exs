@@ -164,6 +164,10 @@ defmodule Ryker.Slack.EndToEndTest do
     assert followup_entry.destination_conversation_ref == "slack:TSLACKENDTOEND:C456"
     assert followup_entry.destination_thread_ref == "1787832001.000200"
     assert followup_entry.work_policy == "conversation-read-only"
+    assert followup_entry.slack_audience == :ambient
+
+    assert List.last(followup_entry.engagement_receipt["checks"]) ==
+             %{"check" => "thread_engagement", "outcome" => "prior_mention"}
 
     candidate_ref =
       "candidate:" <>
@@ -343,7 +347,7 @@ defmodule Ryker.Slack.EndToEndTest do
   defp gateway_settings do
     %{
       client: :directory,
-      continuation: &Engagement.continuation?/1,
+      thread_reason: &Engagement.thread_reason/2,
       directory: Directory,
       identity: %{bot_ref: "B-BOT", bot_user_ref: "UBOT", workspace_ref: "TSLACKENDTOEND"},
       inbox: Inbox,

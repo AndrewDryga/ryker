@@ -597,7 +597,7 @@ defmodule Ryker.Slack.QuestionEndToEndTest do
   defp gateway_settings do
     %{
       client: :directory,
-      continuation: &Engagement.continuation?/1,
+      thread_reason: &Engagement.thread_reason/2,
       directory: Directory,
       identity: %{bot_ref: "B-BOT", bot_user_ref: "UBOT", workspace_ref: "TQUESTIONENDTOEND"},
       inbox: Inbox,

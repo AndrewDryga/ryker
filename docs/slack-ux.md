@@ -171,12 +171,13 @@ room run there too. At most 25 rooms can be open in a workspace. When that limit
 is created: the person who pressed the button gets only the generic private notice that the
 control is no longer current, and an automatic room is not opened (the worker logs it).
 
-After Ryker answers, that channel location remains an active conversation for 30 minutes. Nearby
-human follow-ups are admitted without another mention, including a reply that starts a thread from
-Ryker's top-level answer. The window counts from when the answered work completed, which is when
-its reply was delivered; silence does not extend it, and work still running or waiting is always
-continued. Membership, chronological context, and per-conversation serialization still apply, so
-nearby human conversation can be understood without forcing Ryker to interrupt it.
+Mention Ryker in a thread or in its opening message and other workspace members can follow up
+there without tagging it again, even before Ryker answers. Ryker considers those replies and
+joins in when it can help. Other threads follow the channel's usual participation settings.
+Observe only keeps Ryker quiet.
+
+Thread participation lasts while Ryker retains the mention or its own work in that thread.
+The separate 30-minute window determines whether a follow-up can reopen completed work.
 
 ## Watched channels
 
@@ -487,9 +488,8 @@ changes an existing job's limits; exhaustion creates a replacement session, not 
 
 An explicit mention goes through the same admission as any other input. Incident wording is not
 matched as a phrase: the model decides to offer an incident room, and an operator's press creates
-it. Slack also emits the same mentioned message through
-the ordinary channel-message subscription; Ryker acknowledges that duplicate and admits only
-the `app_mention` event.
+it. When Slack delivers the same mention through `app_mention` and the channel-message
+subscription, either copy can arrive first. Ryker records one mention.
 
 ## Slash command
 

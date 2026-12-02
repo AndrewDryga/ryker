@@ -3,7 +3,7 @@ defmodule Ryker.Slack.GatewayTest do
   alias Ryker.Artifacts
   alias Ryker.Fixtures.SlackVoice
   alias Ryker.Ingress.Inbox
-  alias Ryker.Slack.Gateway
+  alias Ryker.Slack.{Engagement, Gateway}
   alias Ryker.TestTranscriber
   alias Ryker.Transcription.Worker, as: TranscriptionWorker
 
@@ -423,6 +423,107 @@ defmodule Ryker.Slack.GatewayTest do
 
     assert Gateway.handle_envelope(message_envelope("Ev-setting-retry", "message"), unavailable) ==
              {:retry, :database_unavailable}
+  end
+
+  # A second person could answer before routing finished the mention. With no
+  # episode or quick reply yet, the gateway dropped their message on the floor.
+  test "a mention in a thread admits another member's untagged reply before Ryker answers" do
+    settings = %{settings() | client: %{allowed: MapSet.new(["U123", "U456"])}}
+
+    thread = "1787832000.000100"
+
+    mention =
+      message_envelope("Ev-thread-mention", "app_mention")
+      |> at("1787832001.000200", "<@UBOT> investigate")
+      |> put_in(["payload", "event", "thread_ts"], thread)
+
+    reply =
+      message_envelope("Ev-thread-answer", "message")
+      |> at("1787832002.000300", "here is the requested value")
+      |> put_in(["payload", "event", "thread_ts"], thread)
+      |> put_in(["payload", "event", "user"], "U456")
+
+    assert {:ack, {:recorded, _mention_ref}} = Gateway.handle_envelope(mention, settings)
+    assert {:ack, {:recorded, ref}} = Gateway.handle_envelope(reply, settings)
+    assert {:ok, entry} = Inbox.fetch(ref)
+    assert entry.slack_audience == :ambient
+    assert entry.destination_thread_ref == thread
+    assert entry.execution_mode == :live
+    assert entry.engagement_receipt["settings"]["proactive"]["value"] == false
+    assert entry.engagement_receipt["reason"] =~ "mentioned earlier in this thread"
+    assert Gateway.handle_envelope(reply, settings) == {:ack, {:duplicate, ref}}
+
+    earlier = at(reply, "1787832000.000500", "Did you check the worker pool too?")
+    assert Gateway.handle_envelope(earlier, settings) == {:ack, {:ignored, :not_engaged}}
+
+    guest = put_in(reply, ["payload", "event", "user"], "UGUEST")
+    assert Gateway.handle_envelope(guest, settings) == {:ack, {:ignored, :actor_not_authorized}}
+  end
+
+  test "a top-level mention engages its own replies in a mentions-only channel" do
+    settings = settings()
+    root = "1787832000.000100"
+    mention = message_envelope("Ev-root-mention", "message") |> at(root, "<@UBOT> investigate")
+
+    reply =
+      message_envelope("Ev-root-answer", "message")
+      |> at("1788004800.000300", "Did you check the worker pool too?")
+
+    assert {:ack, {:recorded, _mention_ref}} = Gateway.handle_envelope(mention, settings)
+    assert Gateway.handle_envelope(reply, settings) == {:ack, {:ignored, :not_engaged}}
+
+    for {channel, parent} <- [{"C456", "1787831999.000100"}, {"COTHER", root}] do
+      elsewhere =
+        reply
+        |> put_in(["payload", "event", "channel"], channel)
+        |> put_in(["payload", "event", "thread_ts"], parent)
+
+      assert Gateway.handle_envelope(elsewhere, settings) == {:ack, {:ignored, :not_engaged}}
+    end
+
+    in_thread = put_in(reply, ["payload", "event", "thread_ts"], root)
+    other_bot = put_in(settings.identity.bot_user_ref, "UOTHERBOT")
+    assert Gateway.handle_envelope(in_thread, other_bot) == {:ack, {:ignored, :not_engaged}}
+
+    other_team = put_in(in_thread, ["payload", "team_id"], "TOTHER")
+    other_install = put_in(settings.identity.workspace_ref, "TOTHER")
+    assert Gateway.handle_envelope(other_team, other_install) == {:ack, {:ignored, :not_engaged}}
+    assert {:ack, {:recorded, _ref}} = Gateway.handle_envelope(in_thread, settings)
+  end
+
+  test "a live member mention invites follow-ups and the channel can still observe quietly" do
+    live = settings()
+    shadow = %{live | effective_settings: &participation(&1, &2, :shadow)}
+    thread = "1787832000.000100"
+    mention = message_envelope("Ev-observed-mention", "app_mention") |> at(thread, "<@UBOT>")
+
+    followup =
+      message_envelope("Ev-observed-answer", "message")
+      |> at("1787832005.000500", "Did you check the worker pool too?")
+      |> put_in(["payload", "event", "thread_ts"], thread)
+
+    assert {:ack, {:recorded, _ref}} = Gateway.handle_envelope(mention, shadow)
+    assert Gateway.handle_envelope(followup, live) == {:ack, {:ignored, :not_engaged}}
+
+    bot_mention =
+      message_envelope("Ev-bot-mention", "message")
+      |> at("1787832001.000200", "<@UBOT>")
+      |> put_in(["payload", "event", "thread_ts"], thread)
+      |> put_in(["payload", "event", "bot_id"], "B123")
+
+    assert {:ack, {:recorded, _ref}} = Gateway.handle_envelope(bot_mention, live)
+    assert Gateway.handle_envelope(followup, live) == {:ack, {:ignored, :not_engaged}}
+
+    live_mention =
+      message_envelope("Ev-live-member-mention", "app_mention")
+      |> at("1787832002.000300", "<@UBOT>")
+      |> put_in(["payload", "event", "thread_ts"], thread)
+
+    assert {:ack, {:recorded, _ref}} = Gateway.handle_envelope(live_mention, live)
+    assert {:ack, {:recorded, ref}} = Gateway.handle_envelope(followup, shadow)
+    assert {:ok, entry} = Inbox.fetch(ref)
+    assert entry.execution_mode == :shadow
+    assert entry.engagement_receipt["reason"] =~ "mentioned earlier in this thread"
   end
 
   # The Dec 1 group DM only retained addressed messages. A later ping arrived
@@ -1026,7 +1127,7 @@ defmodule Ryker.Slack.GatewayTest do
     watched = %{settings() | effective_settings: &participation(&1, &2, :proactive)}
     assert {:ack, {:recorded, _ref}} = Gateway.handle_envelope(app_event, watched)
 
-    continuation = Map.put(settings(), :continuation, fn _normalized -> true end)
+    continuation = %{settings() | thread_reason: fn _event, _bot -> :episode end}
 
     bot_event =
       message_envelope("Ev-bot", "message")
@@ -1132,7 +1233,7 @@ defmodule Ryker.Slack.GatewayTest do
 
     assert Enum.map(entry.engagement_receipt["checks"], &{&1["check"], &1["outcome"]}) == [
              {"direct_or_mention", "no"},
-             {"existing_episode_thread", "no"},
+             {"thread_engagement", "none"},
              {"standing_rule", "matched"}
            ]
 
@@ -1164,6 +1265,7 @@ defmodule Ryker.Slack.GatewayTest do
       directory: Directory,
       identity: %{bot_ref: "B-BOT", bot_user_ref: "UBOT", workspace_ref: "T74CADB5B58F9"},
       inbox: Inbox,
+      thread_reason: &Engagement.thread_reason/2,
       # The note a refused press posts to the person who pressed, told to this test.
       interaction_feedback: fn interaction, text ->
         send(self(), {:told_presser, interaction.actor_ref, text})

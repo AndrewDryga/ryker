@@ -69,6 +69,10 @@ defmodule Ryker.ControlPlane.EngagementCardTest do
       {:direct, direct_receipt(), "Ryker processed this direct message."},
       {:ambient, receipt([{"direct_or_mention", "no"}, {"existing_episode_thread", "yes"}]),
        "Ryker processed this message because it continued earlier work."},
+      {:ambient, receipt([{"direct_or_mention", "no"}, {"thread_engagement", "prior_mention"}]),
+       "Ryker followed this reply because someone mentioned it earlier in the thread."},
+      {:ambient, receipt([{"direct_or_mention", "no"}, {"thread_engagement", "quick_reply"}]),
+       "Ryker followed this reply because it had already prepared an answer in the thread."},
       {:ambient,
        receipt(
          [
@@ -135,28 +139,36 @@ defmodule Ryker.ControlPlane.EngagementCardTest do
     refute text =~ "Decision details"
   end
 
-  test "shadow evaluation is a no-reply explanation qualified by the retained mention" do
-    receipt =
-      direct_receipt()
-      |> Map.put("result", "evaluate_only")
-      |> Map.put("execution_mode", "shadow")
-      |> put_in(["settings", "shadow"], %{"value" => true, "source" => "channel"})
+  test "shadow evaluation distinguishes a current mention from an invitation earlier in the thread" do
+    paths = [
+      {:mention, direct_receipt(), "Ryker was mentioned"},
+      {:ambient, receipt([{"direct_or_mention", "no"}, {"thread_engagement", "prior_mention"}]),
+       "someone had mentioned Ryker earlier in the thread"}
+    ]
 
-    {_entry, episode} =
-      admitted!(
-        engagement_receipt: receipt,
-        execution_mode: :shadow,
-        slack_audience: :mention,
-        slack_bot_user_ref: "URYKER"
-      )
+    for {audience, path, reason} <- paths do
+      receipt =
+        path
+        |> Map.put("result", "evaluate_only")
+        |> Map.put("execution_mode", "shadow")
+        |> put_in(["settings", "shadow"], %{"value" => true, "source" => "channel"})
 
-    card = participation(episode)
+      {_entry, episode} =
+        admitted!(
+          engagement_receipt: receipt,
+          execution_mode: :shadow,
+          slack_audience: audience,
+          slack_bot_user_ref: "URYKER"
+        )
 
-    assert summary(card) ==
-             "Ryker evaluated this message without replying because Shadow evaluation was on and it qualified because Ryker was mentioned."
+      card = participation(episode)
 
-    refute LazyHTML.text(card) =~ "Evaluate only"
-    refute LazyHTML.text(card) =~ "Not picked up"
+      assert summary(card) ==
+               "Ryker evaluated this message without replying because Shadow evaluation was on and it qualified because #{reason}."
+
+      refute LazyHTML.text(card) =~ "Evaluate only"
+      refute LazyHTML.text(card) =~ "Not picked up"
+    end
   end
 
   test "explicit Lab and shortcut submissions say channel settings did not apply" do

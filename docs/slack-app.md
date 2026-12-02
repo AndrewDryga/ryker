@@ -170,8 +170,9 @@ can create an incident room directly where the channel's alert setting says so; 
 incident request gets the offer. The installation participation default
 decides channels that never chose for themselves; `/ryker proactive` saves an explicit choice
 for one channel, or moves the installation default when it is given `global`. Current-state questions can use policy-authorized read-only
-Emisar investigation before that decision. Slack sends mentioned messages through both event
-subscriptions, so Ryker admits only `app_mention` for messages containing its bot mention.
+Emisar investigation before that decision. Slack can send both `app_mention` and a channel
+message for one mention. Ryker records the first copy once. That mention lets other members
+follow up in its thread even when the channel uses mentions only.
 
 Operators can ask Ryker to remember only typed behavior. A supported preference changes
 investigation depth, response detail or where Ryker replies; a supported standing rule is a

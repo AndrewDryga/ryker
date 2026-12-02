@@ -106,7 +106,7 @@ defmodule Ryker.Slack.RuntimeTest do
 
     assert is_function(options.handler_settings.interaction_audit, 2)
     assert is_function(options.handler_settings.reaction_feedback, 1)
-    assert is_function(options.handler_settings.continuation, 1)
+    assert options.handler_settings.thread_reason == (&Ryker.Slack.Engagement.thread_reason/2)
     assert is_function(options.handler_settings.standing_matcher, 1)
     assert is_function(options.handler_settings.work_profile, 2)
     assert is_function(options.handler_settings.interaction_options.confirm_behavior, 1)

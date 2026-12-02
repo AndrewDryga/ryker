@@ -558,6 +558,20 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
   def by_thread_ref(queryable, thread_ref),
     do: where(queryable, [ingress_inbox_entries: e], e.destination_thread_ref == ^thread_ref)
 
+  @doc "Live member mentions of this Slack bot in the exact thread before the incoming event."
+  def earlier_slack_mentions(input, bot_user_ref) do
+    all()
+    |> by_conversation(input.destination.conversation_ref)
+    |> by_thread_ref(input.destination.thread_ref)
+    |> where(
+      [ingress_inbox_entries: e],
+      e.source_kind == "slack" and e.source_ref == ^input.source.ref and
+        e.destination_transport == "slack" and e.actor_kind == :user and
+        e.execution_mode == :live and e.slack_audience == :mention and
+        e.slack_bot_user_ref == ^bot_user_ref and e.occurred_at < ^input.occurred_at
+    )
+  end
+
   @doc "Messages waiting for routing whose routing lease is held at `now`."
   def leased_at(now) do
     where(

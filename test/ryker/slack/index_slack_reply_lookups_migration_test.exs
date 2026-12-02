@@ -25,7 +25,7 @@ defmodule Ryker.Slack.IndexSlackReplyLookupsMigrationTest do
     # The lookup `Ryker.Slack.InteractionRepaint` repaints a reply by.
     delivered = Turn.Query.delivered_slack_message("T1", "C1", "1787832001.000200", nil)
 
-    # The routing half of `Ryker.Slack.Engagement.continuation?/1`.
+    # The quick-reply lookup in `Ryker.Slack.Engagement.thread_reason/2`.
     continuation =
       RoutingResponse.Query.messages_in_thread("slack", "slack:T1:C1", "1787832000.000100")
 

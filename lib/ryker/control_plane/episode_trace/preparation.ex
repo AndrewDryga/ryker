@@ -543,6 +543,19 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
        do: :existing_episode
 
   defp engagement_check_cause(
+         %{"check" => "thread_engagement", "outcome" => outcome},
+         _input,
+         _rules
+       ) do
+    case outcome do
+      "prior_mention" -> :prior_mention
+      "episode" -> :existing_episode
+      "quick_reply" -> :quick_reply
+      _other -> nil
+    end
+  end
+
+  defp engagement_check_cause(
          %{"check" => "standing_rule", "outcome" => "matched"},
          _input,
          rules
@@ -585,6 +598,12 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
   defp live_reason(:existing_episode),
     do: "Ryker processed this message because it continued earlier work."
 
+  defp live_reason(:prior_mention),
+    do: "Ryker followed this reply because someone mentioned it earlier in the thread."
+
+  defp live_reason(:quick_reply),
+    do: "Ryker followed this reply because it had already prepared an answer in the thread."
+
   defp live_reason({:rule, title}) do
     "Ryker processed this message because the standing rule \"#{Text.shorten(title, 160)}\" matched."
   end
@@ -599,33 +618,25 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
   defp live_reason(_cause), do: "Ryker processed this message."
 
   defp shadow_reason(cause) do
-    qualifier =
+    reason =
       case cause do
-        :direct ->
-          " and it qualified because it was a direct message"
-
-        :mention ->
-          " and it qualified because Ryker was mentioned"
-
-        :direct_or_mention ->
-          " and it qualified because Ryker was addressed directly"
-
-        :existing_episode ->
-          " and it qualified because it continued earlier work"
-
         {:rule, title} ->
-          " and it qualified because the standing rule \"#{Text.shorten(title, 160)}\" matched"
+          "the standing rule \"#{Text.shorten(title, 160)}\" matched"
 
-        :rule ->
-          " and it qualified because a standing rule matched"
-
-        :proactive ->
-          " and it qualified because proactive replies were on"
-
-        _cause ->
-          ""
+        _other ->
+          %{
+            direct: "it was a direct message",
+            mention: "Ryker was mentioned",
+            direct_or_mention: "Ryker was addressed directly",
+            existing_episode: "it continued earlier work",
+            prior_mention: "someone had mentioned Ryker earlier in the thread",
+            quick_reply: "Ryker had already prepared an answer in the thread",
+            rule: "a standing rule matched",
+            proactive: "proactive replies were on"
+          }[cause]
       end
 
+    qualifier = if reason, do: " and it qualified because #{reason}", else: ""
     "Ryker evaluated this message without replying because Shadow evaluation was on#{qualifier}."
   end
 

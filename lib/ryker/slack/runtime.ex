@@ -398,7 +398,7 @@ defmodule Ryker.Slack.Runtime do
         settings_view: settings_view(catalog, default_participation),
         sign_in_link: &console_link(bot_client, &1, &2)
       },
-      continuation: &Engagement.continuation?/1,
+      thread_reason: &Engagement.thread_reason/2,
       conversation_actor_allowed: &incident_actor_allowed/1,
       directory: Client,
       effective_settings: effective_settings(default_participation),

@@ -113,9 +113,9 @@ Ryker investigates and replies in that thread without creating an incident. Aski
 incident for elevated checkout latency`, or a problem that needs coordination, gets an incident
 offer: **Create incident room** (only a configured operator can press it) creates the room, and
 **Investigate** keeps the work in the thread without one. In an incident channel, configured operators
-can talk to Ryker anywhere without repeating an `@mention`. Outside incident rooms, a delivered
-triage answer opens a bounded 30-minute conversation window for nearby follow-ups in the same
-channel or thread location. It reads top-level messages and threads, replies in the originating
+can talk to Ryker anywhere without repeating an `@mention`. In a mentions-only channel, tag
+Ryker once in a thread or its opening message. Anyone Ryker serves there can follow up in that
+thread, even before it answers. It reads top-level messages and threads, replies in the originating
 conversation when addressed or when it has something useful to add, and may stay silent for ambient
 chatter. The pinned card updates in place with alert evidence,
 investigation state, and only currently valid controls. Incident channels are private by default,

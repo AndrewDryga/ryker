@@ -694,17 +694,17 @@ defmodule Ryker.Slack.Gateway do
     checks = [{"direct_or_mention", "no"}]
 
     cond do
-      continuation?(normalized, settings) ->
-        {true, checks ++ [{"existing_episode_thread", "yes"}]}
+      reason = thread_reason(normalized, settings) ->
+        {true, checks ++ [{"thread_engagement", Atom.to_string(reason)}]}
 
       standing_match?(normalized.input, settings) ->
-        {true, checks ++ [{"existing_episode_thread", "no"}, {"standing_rule", "matched"}]}
+        {true, checks ++ [{"thread_engagement", "none"}, {"standing_rule", "matched"}]}
 
       true ->
         {channel_settings.proactive or channel_settings.shadow,
          checks ++
            [
-             {"existing_episode_thread", "no"},
+             {"thread_engagement", "none"},
              {"standing_rule", "not_matched"},
              {"proactive_participation", on_off(channel_settings.proactive)},
              {"shadow_evaluation", on_off(channel_settings.shadow)}
@@ -739,7 +739,9 @@ defmodule Ryker.Slack.Gateway do
   defp engagement_reason(checks, _mode) do
     case List.last(checks) do
       {"direct_or_mention", "yes"} -> "Ryker was mentioned in or sent this message."
-      {"existing_episode_thread", "yes"} -> "The message is in a thread with existing work."
+      {"thread_engagement", "prior_mention"} -> "Ryker was mentioned earlier in this thread."
+      {"thread_engagement", "episode"} -> "The message is in a thread with existing work."
+      {"thread_engagement", "quick_reply"} -> "Ryker already prepared a reply in this thread."
       {"standing_rule", "matched"} -> "A standing rule matched this message."
       {"shadow_evaluation", _} -> "Ambient participation is enabled for this channel."
       _other -> "The engagement gate admitted this message."
@@ -785,10 +787,13 @@ defmodule Ryker.Slack.Gateway do
 
   defp setting_source(%{value: value}), do: %{value: value, source: :not_recorded}
 
-  defp continuation?(normalized, settings) do
-    case Map.get(settings, :continuation) do
-      callback when is_function(callback, 1) -> callback.(normalized)
-      _none -> false
+  defp thread_reason(normalized, settings) do
+    case Map.get(settings, :thread_reason) do
+      callback when is_function(callback, 2) ->
+        callback.(normalized, settings.identity.bot_user_ref)
+
+      _none ->
+        nil
     end
   end
 
