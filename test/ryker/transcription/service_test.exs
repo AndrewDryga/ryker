@@ -12,8 +12,8 @@ defmodule Ryker.Transcription.ServiceTest do
   alias Ryker.Transcription.{Parts, Service}
 
   @fixture "testdata/transcription/voice-2026-09-28-language-probabilities.json"
-  @url "http://whisper.test:8178"
-  @detect_url "http://whisper.test:8179"
+  @url "http://whisper:8080"
+  @detect_url "http://whisper-detect:8080"
 
   defmodule Fallback do
     def transcribe(data, options) do
@@ -85,8 +85,8 @@ defmodule Ryker.Transcription.ServiceTest do
     assert_received {:fallback, "m4a bytes", _timeout_ms}
   end
 
-  # A Homebrew upgrade can change what whisper-server answers. Its voice
-  # messages are still read, by Ryker's own model, and the log says why.
+  # A server upgrade can change the response shape. The bundled model still
+  # reads the recording and the log reports what the server returned.
   test "a service that answers what Ryker cannot read leaves the recording to Ryker's own model",
        %{dir: dir} do
     request = fn _url, _fields, _audio, _timeout_ms -> {:ok, %{"unexpected" => true}} end
@@ -227,15 +227,23 @@ defmodule Ryker.Transcription.ServiceTest do
     end
   end
 
-  test "without whisper servers, Ryker's own model reads the recording in its time", %{dir: dir} do
-    options =
-      dir |> options(fn _url, _fields, _audio, _timeout -> flunk("no server") end, six_parts())
+  # An installation still sent recordings to two Mac launch agents while its
+  # healthy Compose services sat idle. Exercise the product's endpoint selection.
+  test "recordings go to the private Compose detector and transcription server",
+       %{dir: dir, fixture: fixture} do
+    serve = request(server([fixture["whole"]]))
 
-    assert Service.transcribe("m4a bytes", Keyword.merge(options, url: nil, detect_url: nil)) ==
-             {:ok, "words from Ryker's own model"}
+    request = fn url, fields, audio, timeout ->
+      send(self(), {:voice_request, url})
+      serve.(url, fields, audio, timeout)
+    end
 
-    assert_received {:fallback, "m4a bytes", timeout_ms}
-    assert timeout_ms > 0 and timeout_ms <= Ryker.Transcription.recording_seconds() * 1_000
+    assert Service.transcribe("m4a bytes", options(dir, request, speech(2.5))) ==
+             {:ok, "run 1 (uk)"}
+
+    assert_received {:voice_request, "http://whisper-detect:8080/inference"}
+    assert_received {:voice_request, "http://whisper:8080/inference"}
+    refute_received {:fallback, _, _}
   end
 
   test "the request is one multipart form with the fields and the recording" do
@@ -290,14 +298,12 @@ defmodule Ryker.Transcription.ServiceTest do
 
   defp options(dir, request, samples) do
     [
-      detect_url: @detect_url,
       fallback: Fallback,
       ffmpeg: converter(dir, samples),
       languages: ["uk", "en", "es"],
       request: request,
       test: self(),
-      tmp_dir: Path.join(dir, "work"),
-      url: @url
+      tmp_dir: Path.join(dir, "work")
     ]
   end
 

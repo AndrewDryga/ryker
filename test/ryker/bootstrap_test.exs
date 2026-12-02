@@ -212,8 +212,6 @@ defmodule Ryker.BootstrapTest do
   test "an optional service set to a value that cannot work refuses the boot" do
     invalid = [
       {"RYKER_EMBEDDINGS_URL", "host.docker.internal:8180/private-secret"},
-      {"RYKER_WHISPER_URL", "ftp://example.com/private-secret"},
-      {"RYKER_WHISPER_DETECT_URL", "http:///private-secret"},
       {"RYKER_BUNDLED_COOP_WORKER_ID", "a worker private-secret"},
       {"RYKER_BUNDLED_COOP_WORKSPACE", "a/b private-secret"},
       {"RYKER_BUNDLED_COOP_SHARED", "relative/private-secret"},
@@ -228,7 +226,6 @@ defmodule Ryker.BootstrapTest do
 
     valid = %{
       "RYKER_EMBEDDINGS_URL" => "http://host.docker.internal:8180",
-      "RYKER_WHISPER_URL" => "",
       "RYKER_BUNDLED_COOP_WORKER_ID" => "ryker-compose",
       "RYKER_BUNDLED_COOP_SHARED" => "/var/lib/ryker-coop",
       "RYKER_VOICE_LANGUAGES" => "uk, en"

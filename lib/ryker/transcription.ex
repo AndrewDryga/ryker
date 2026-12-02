@@ -7,11 +7,9 @@ defmodule Ryker.Transcription do
   recording is bounded the same way wherever it came from: at most
   `maximum_bytes/0` and `maximum_seconds/0` long, read in
   `recording_seconds/0` whichever model reads it. `Ryker.Transcription.Service`
-  sends it to whisper servers outside the container when they are configured
-  (Compose's own on the CPU, or large-v3 on a Mac's GPU,
-  `scripts/voice-service.sh`), and `Ryker.Transcription.Local` runs Ryker's
-  own small model inside the container otherwise, or in the time left when
-  those servers fail. Tests use a stand-in that runs no model.
+  sends it to the two private Compose Whisper services. If they fail,
+  `Ryker.Transcription.Local` runs the controller image's portable base
+  model in the time left. Tests use a stand-in.
 
   A recording's file descriptor carries the outcome beside the stored file:
   `"transcript"` with the words, or `"transcript_unavailable"` saying plainly
@@ -43,12 +41,11 @@ defmodule Ryker.Transcription do
   @callback transcribe(data :: binary(), options :: keyword()) :: result()
 
   @doc """
-  The transcriber Slack and Chat use: whisper servers when they are
-  configured, else Ryker's own model, or the stand-in the test configuration
-  names, so no test runs a model.
+  Slack and Chat use the two Compose services in the controller container.
+  The release can use its bundled model directly. Tests supply a stand-in.
   """
   @spec transcriber() :: module()
-  def transcriber, do: Config.get_env(:transcriber, Ryker.Transcription.Service)
+  def transcriber, do: Config.get_env(:transcriber, Ryker.Transcription.Local)
 
   @doc "The largest recording Ryker transcribes, in bytes."
   @spec maximum_bytes() :: pos_integer()

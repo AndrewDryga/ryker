@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Voice transcription runs entirely inside Docker Compose on macOS and Linux.
 - Under **Integrations → Slack**, choose individual guests who can use Ryker as
   workspace members, including starting and collaborating on engineering tasks.
 

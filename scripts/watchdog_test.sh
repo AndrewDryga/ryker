@@ -316,24 +316,6 @@ check "a Docker that does not answer does not hold the check" "fast" \
   "$( ((SECONDS - started < 20)) && echo fast || echo "took $((SECONDS - started))s")"
 
 # ---------------------------------------------------------------------------
-# 2026-09-30: voice moved to whisper on this Mac. When it stops, Ryker falls
-# back to its small model, which wrote Andrew's Ukrainian as Russian, and
-# nothing but this says so. compose.env names the servers the way Ryker's
-# container reaches them, through host.docker.internal.
-reset; ready
-cp "$install/compose.env" "$install/compose.env.voice"
-printf 'RYKER_WHISPER_URL=http://host.docker.internal:%s\nRYKER_WHISPER_DETECT_URL=http://host.docker.internal:%s\n' \
-  "$port" "$port" >>"$install/compose.env.voice"
-answering=$(WATCHDOG_ENV_FILE="$install/compose.env.voice" run)
-refute "whisper servers that answer raise nothing" "strike" "$answering"
-printf 'RYKER_WHISPER_DETECT_URL=http://host.docker.internal:%s\n' "$((port + 1))" >>"$install/compose.env.voice"
-WATCHDOG_ENV_FILE="$install/compose.env.voice" run >/dev/null
-silent=$(WATCHDOG_ENV_FILE="$install/compose.env.voice" run)
-check "a whisper server that stopped answering alarms, as worse rather than stopped" \
-  "ALERT Ryker is working with less: a model stopped — whisper at http://127.0.0.1:$((port + 1)) is not answering" \
-  "$silent"
-refute "the whisper server that answers is not named" "127.0.0.1:$port is not answering" "$silent"
-
 # 2026-10-13: the models run in Compose beside Ryker, where the host cannot
 # reach them by name. Their containers say whether they run; one that stopped
 # makes Ryker worse, not stopped, and the alarm says what Ryker does without it.
@@ -355,10 +337,6 @@ check "the local routing model is watched once its profile is on" \
   "container routing-model is missing, so the local routing model is not compared" "$comparing"
 offprofile=$(run)
 refute "the local routing model is not watched while its profile is off" "routing-model" "$offprofile"
-cp "$install/compose.env" "$install/compose.env.service"
-printf 'RYKER_WHISPER_URL=http://whisper:8080\n' >>"$install/compose.env.service"
-named=$(WATCHDOG_ENV_FILE="$install/compose.env.service" run)
-refute "a whisper address only Compose can resolve is not probed from the host" "strike" "$named"
 
 # ---------------------------------------------------------------------------
 # Work whose retries are spent waits for a person on the Failures page. That

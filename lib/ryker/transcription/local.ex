@@ -7,9 +7,7 @@ defmodule Ryker.Transcription.Local do
   (`Ryker.Transcription.Parts`), and whisper.cpp's CLI transcribes the parts
   in one run with a multilingual model, each in the language it hears there,
   so a message that switches language is read in each of them. The image
-  carries both (see the Dockerfile's `whisper` stage); `RYKER_WHISPER_CLI`
-  and `RYKER_WHISPER_MODEL` point elsewhere, for example at a larger model
-  mounted into the container.
+  carries the portable CLI and its multilingual base model in /opt/whisper.
 
   Each call is bounded: the bytes before anything runs, the length ffmpeg
   measures after converting at most one second past the limit, and one
@@ -50,7 +48,7 @@ defmodule Ryker.Transcription.Local do
   The recording as 16 kHz mono WAV, cut at its pauses, handed to `function` as
   the whole file's path and its parts' paths, in a working directory removed
   afterwards. `Ryker.Transcription.Service` prepares recordings this way for
-  whisper servers outside the container. What `function` returns is returned;
+  the two Compose speech services. What `function` returns is returned;
   a recording that cannot be prepared returns why.
   """
   @spec with_parts(binary(), keyword(), (String.t(), [String.t()] -> result)) ::
@@ -289,17 +287,11 @@ defmodule Ryker.Transcription.Local do
       ffmpeg: Keyword.get_lazy(options, :ffmpeg, fn -> System.find_executable("ffmpeg") end),
       maximum_bytes: Keyword.get(options, :maximum_bytes, Transcription.maximum_bytes()),
       maximum_seconds: Keyword.get(options, :maximum_seconds, Transcription.maximum_seconds()),
-      model:
-        Keyword.get_lazy(options, :model, fn ->
-          System.get_env("RYKER_WHISPER_MODEL", @default_model)
-        end),
+      model: Keyword.get(options, :model, @default_model),
       threads: Keyword.get(options, :threads, min(System.schedulers_online(), 8)),
       timeout_ms: Keyword.get(options, :timeout_ms, @timeout_ms),
       tmp_dir: Keyword.get_lazy(options, :tmp_dir, &System.tmp_dir!/0),
-      whisper:
-        Keyword.get_lazy(options, :whisper, fn ->
-          System.get_env("RYKER_WHISPER_CLI", @default_whisper)
-        end)
+      whisper: Keyword.get(options, :whisper, @default_whisper)
     }
   end
 end

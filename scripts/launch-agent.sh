@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Loads or unloads one of Ryker's launch agents on this Mac: the helper
-# servers (voice, search by meaning, the local routing model), the
-# watchdog, the daily backup and keeping the Mac awake.
+# Loads or unloads Ryker's macOS launch agents for the watchdog, scheduled
+# backups, automatic upgrades and keeping the Mac awake.
 #
 # `launchctl bootout` returns while the agent's process is still exiting, and
 # bootstrapping a label that is still registered fails with "5: Input/output
@@ -29,7 +28,7 @@ registered() {
 unload() {
   local label=$1
   launchctl bootout "$domain/$label" 2>/dev/null || true
-  # A model server takes a few seconds to let go of the GPU.
+  # bootout can return before the old process exits.
   for _ in $(seq 1 150); do
     registered "$label" || return 0
     sleep 0.2

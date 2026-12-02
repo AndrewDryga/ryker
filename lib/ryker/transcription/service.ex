@@ -1,26 +1,22 @@
 defmodule Ryker.Transcription.Service do
   @moduledoc """
-  Transcribes a recording on whisper.cpp servers beside Ryker's container:
-  Compose's `whisper` and `whisper-detect` on the CPU, or whisper large-v3 on
-  a Mac's GPU (`scripts/voice-service.sh`).
+  Transcribes a recording using the two CPU whisper.cpp services on Compose's
+  private models network.
 
   Andrew's voice message of 2026-09-28 switched from Ukrainian to English to
   Spanish and back; Ryker's own small model wrote it as Russian and
-  Portuguese, and he asked for voice to work reliably. On the Mac, large-v3
-  wrote every part in the language he spoke, in about 20 seconds for 33
-  seconds of speech, once each part's language was chosen among the languages
-  people speak here (`Ryker.Transcription.Languages`).
+  Portuguese. Choosing each part's language among those the team speaks
+  helped preserve the language switches (`Ryker.Transcription.Languages`).
 
-  Two servers, because whisper.cpp's server either writes words or, started
-  with `-dl`, only detects the language, fast: `RYKER_WHISPER_DETECT_URL`
-  gives whisper's language probabilities for the whole recording and for each
-  part, and `RYKER_WHISPER_URL` writes the words. The recording is converted
+  The `whisper-detect` service starts with `-dl` and returns language
+  probabilities for the whole recording and for each part. The `whisper`
+  service writes the words with large-v3-turbo. The recording is converted
   and cut at its pauses in the container, as Ryker's own model does
   (`Ryker.Transcription.Local.with_parts/3`), and audio goes to the servers as
   16 kHz WAV. Every request is bounded in time and in the size of its answer.
 
-  Reading each part in its own language costs a detection per part: about
-  1.4 s on the Mac's GPU, 3 s with the small model on the CPU. Only a team
+  Reading each part in its own language costs about 3 s per detection with
+  the small model on an M3 Pro CPU. Only a team
   that names several languages in `RYKER_VOICE_LANGUAGES` has use for it;
   anywhere else the recording is read in the language of the whole.
 
@@ -46,13 +42,14 @@ defmodule Ryker.Transcription.Service do
   alias Ryker.Transcription.{Languages, Local, Parts}
   require Logger
 
-  # One request answers in 1.4 to 5.4 s on an M3 Pro's GPU, and in 3 s
-  # (detecting) or 15 s (writing) on its CPU in Compose; one still going after
-  # half a minute is stuck, and Ryker's own model gets the time left.
+  # On an M3 Pro CPU, detection takes about 3 s and transcription about 15 s.
+  # Bound each request so the controller's model has time to read the recording.
   @request_timeout_ms 30_000
   @maximum_response_bytes 1_024 * 1_024
   # whisper's window: 30 s of 16 kHz mono 16-bit samples.
   @window_bytes 30 * 16_000 * 2
+  @detector "http://whisper-detect:8080/inference"
+  @transcriber "http://whisper:8080/inference"
 
   @impl true
   def transcribe(data, options \\ [])
@@ -62,17 +59,13 @@ defmodule Ryker.Transcription.Service do
     deadline = settings.monotonic_ms.() + settings.timeout_ms
     servers_deadline = deadline - div(settings.timeout_ms, 4)
 
-    if url?(settings.url) and url?(settings.detect_url) do
-      case Local.with_parts(data, options, &read(&1, &2, settings, servers_deadline)) do
-        {:error, {:service, reason}} ->
-          Logger.warning("whisper service #{reason}; Ryker's own model reads the recording")
-          fallback(data, options, settings, deadline)
+    case Local.with_parts(data, options, &read(&1, &2, settings, servers_deadline)) do
+      {:error, {:service, reason}} ->
+        Logger.warning("whisper service #{reason}; Ryker's own model reads the recording")
+        fallback(data, options, settings, deadline)
 
-        result ->
-          result
-      end
-    else
-      fallback(data, options, settings, deadline)
+      result ->
+        result
     end
   end
 
@@ -171,7 +164,7 @@ defmodule Ryker.Transcription.Service do
   end
 
   defp detect(settings, audio, deadline) do
-    case post(settings, settings.detect_url, audio, "auto", deadline) do
+    case post(settings, @detector, audio, "auto", deadline) do
       {:ok, %{"language_probabilities" => probabilities}} when is_map(probabilities) ->
         {:ok, probabilities}
 
@@ -184,18 +177,18 @@ defmodule Ryker.Transcription.Service do
   end
 
   defp write(settings, {language, pcm}, deadline) do
-    case post(settings, settings.url, Parts.wav(pcm), language || "auto", deadline) do
+    case post(settings, @transcriber, Parts.wav(pcm), language || "auto", deadline) do
       {:ok, %{"text" => text}} when is_binary(text) -> {:ok, text}
       {:ok, _answer} -> {:error, {:service, "answered without words"}}
       {:error, reason} -> {:error, reason}
     end
   end
 
-  defp post(settings, base, audio, language, deadline) do
+  defp post(settings, url, audio, language, deadline) do
     case deadline - settings.monotonic_ms.() do
       remaining when remaining > 0 ->
         fields = [{"language", language}, {"response_format", "verbose_json"}]
-        settings.request.(inference(base), fields, audio, min(remaining, @request_timeout_ms))
+        settings.request.(url, fields, audio, min(remaining, @request_timeout_ms))
 
       _spent ->
         {:error, {:service, "ran out of time"}}
@@ -292,27 +285,8 @@ defmodule Ryker.Transcription.Service do
     end
   end
 
-  defp inference(base), do: String.trim_trailing(base, "/") <> "/inference"
-
-  defp url?(value) when is_binary(value) do
-    case URI.parse(value) do
-      %URI{scheme: scheme, host: host}
-      when scheme in ["http", "https"] and is_binary(host) and host != "" ->
-        true
-
-      _other ->
-        false
-    end
-  end
-
-  defp url?(_value), do: false
-
   defp settings(options) do
     %{
-      detect_url:
-        Keyword.get_lazy(options, :detect_url, fn ->
-          System.get_env("RYKER_WHISPER_DETECT_URL")
-        end),
       fallback: Keyword.get(options, :fallback, Local),
       languages: Keyword.get_lazy(options, :languages, fn -> Languages.configured() end),
       monotonic_ms:
@@ -321,8 +295,7 @@ defmodule Ryker.Transcription.Service do
       timeout_ms:
         Keyword.get_lazy(options, :timeout_ms, fn ->
           Transcription.recording_seconds() * 1_000
-        end),
-      url: Keyword.get_lazy(options, :url, fn -> System.get_env("RYKER_WHISPER_URL") end)
+        end)
     }
   end
 end

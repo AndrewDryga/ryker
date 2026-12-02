@@ -89,11 +89,6 @@ services:
       RYKER_BUNDLED_COOP_WORKSPACE: ryker-compose
       RYKER_BUNDLED_COOP_SHARED: /var/lib/ryker-coop
       LOG_LEVEL: ${RYKER_LOG_LEVEL:-info}
-      # Voice messages on the whisper services below. A Mac can name its GPU instead, much
-      # faster (scripts/voice-service.sh); while they cannot answer, Ryker's own small model
-      # reads the recording.
-      RYKER_WHISPER_URL: ${RYKER_WHISPER_URL:-http://whisper:8080}
-      RYKER_WHISPER_DETECT_URL: ${RYKER_WHISPER_DETECT_URL:-http://whisper-detect:8080}
       RYKER_VOICE_LANGUAGES: ${RYKER_VOICE_LANGUAGES:-}
       # Routing's search for earlier work by meaning, on the embeddings service below; while it
       # cannot answer, routing searches by words and identifiers alone.
@@ -102,8 +97,7 @@ services:
     volumes:
       - ryker-state:/var/lib/ryker
       - ryker-coop-config:/var/lib/ryker-coop
-    # A Mac's GPU whisper runs on the host (scripts/voice-service.sh). Docker Desktop and
-    # OrbStack name the host already; Docker on Linux needs this.
+    # Local routing comparisons can use a model endpoint on the host, including on Linux.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

@@ -643,8 +643,7 @@ defmodule Ryker.Runtime.Assembly do
 
   defp local_routing(_settings), do: nil
 
-  # A host setting, like the whisper servers: where the embedding server runs
-  # is the machine's, not the installation's saved settings.
+  # The host configures the embedding server's address.
   defp embeddings(nil), do: nil
 
   defp embeddings(_admission) do

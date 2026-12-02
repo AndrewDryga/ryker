@@ -10,4 +10,8 @@ if config_env() == :prod do
   config :ryker, :webhook_public_url, bootstrap.webhook_public_url
   config :ryker, :control_public_url, bootstrap.control_public_url
   config :logger, level: bootstrap.log_level
+
+  if System.get_env("RYKER_CONTAINER") == "true" do
+    config :ryker, :transcriber, Ryker.Transcription.Service
+  end
 end

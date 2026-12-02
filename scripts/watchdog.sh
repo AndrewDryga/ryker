@@ -37,8 +37,6 @@
 #             are spent is blocked and waits on the Failures page; a crash-
 #             looping turn ends there too, which is what readiness alone would
 #             miss between its retries.
-#   helpers   Do the whisper servers on this Mac's GPU that compose.env names
-#             instead (scripts/voice-service.sh) answer?
 #
 # It does not read the database or integration credentials: an unreachable
 # control plane is itself the alarm. It speaks through a macOS notification
@@ -179,21 +177,6 @@ models() {
   done
 }
 
-# helpers prints what is wrong with the whisper servers on this Mac that
-# compose.env names instead of Compose's own, one reason per line, or nothing.
-# Ryker's container reaches them through host.docker.internal, which is this
-# host.
-helpers() {
-  local name url
-  for name in RYKER_WHISPER_URL RYKER_WHISPER_DETECT_URL; do
-    url=$(compose_env_value "$name" "$env_file")
-    [[ $url == *host.docker.internal* ]] || continue
-    url=${url/host.docker.internal/127.0.0.1}
-    /usr/bin/curl -s -o /dev/null --max-time 5 "$url/" 2>/dev/null && continue
-    echo "whisper at $url is not answering, so voice messages are read by Ryker's own small model (scripts/voice-service.sh status)"
-  done
-}
-
 # blocked_count BASE prints how many requests wait for an operator — every
 # `ryker_*_total{status="blocked"}` gauge summed — or nothing when /metrics
 # cannot be read. Retention's own blocked gauge is left out on purpose: a
@@ -254,16 +237,13 @@ if [[ -n $problems ]]; then
 fi
 # A model that stopped makes Ryker worse, not stopped, and says so.
 title="Ryker is not working"
-helper_problems=$({
-  models
-  helpers
-} | paste -sd ';' - | sed 's/;/; /g')
-if [[ -n $helper_problems ]]; then
+model_problems=$(models | paste -sd ';' - | sed 's/;/; /g')
+if [[ -n $model_problems ]]; then
   if [[ $state == "ready" ]]; then
-    state=$helper_problems
+    state=$model_problems
     title="Ryker is working with less: a model stopped"
   else
-    state="$state; $helper_problems"
+    state="$state; $model_problems"
   fi
 fi
 

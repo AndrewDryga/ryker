@@ -1134,8 +1134,7 @@ conflicting evidence, and any unresolved or crossed ownership still protects the
 
 On a Mac, `scripts/install-watchdog.sh` installs `scripts/watchdog.sh` as a launch agent. Once a
 minute it checks `/readyz` and the pinned version, the project's containers, the models beside
-Ryker, blocked work in `/metrics` and the whisper servers on the Mac's GPU when `compose.env` names
-them. A failed check becomes a macOS notification and a line in its log; a model that stopped is
+Ryker, and blocked work in `/metrics`. A failed check becomes a macOS notification and a line in its log; a model that stopped is
 reported as Ryker working with less. If the watchdog has gone, run the installer again; it reports
 success only once the agent is registered.
 
@@ -1280,27 +1279,13 @@ With several named, Ryker hears each part of a recording on its own and reads it
 language, chosen among them, preferring the language of the whole recording: whisper is sure of a
 whole recording and unsure of a few seconds of it, and read short Ukrainian parts as Portuguese,
 Croatian or Russian until the choice was narrowed. Neighbouring parts in one language are written
-together. Each part costs 3 s on the CPU, and the small model heard a Spanish sentence as English,
-so mixing languages is best served by a GPU.
+together. Each language detection takes about 3 s on an M3 Pro CPU. In one mixed-language
+recording the small model identified a Spanish sentence as English.
 
-**A Mac's GPU.** On a Mac, run whisper's large-v3 on the GPU instead:
-
-```bash
-scripts/voice-service.sh install    # whisper.cpp from Homebrew, the 3.1 GB model, two launchd services
-```
-
-Then set these in `.ryker/compose.env` and run `scripts/compose.sh start`, which recreates the
-Ryker container with them:
-
-```bash
-RYKER_WHISPER_URL=http://host.docker.internal:8178
-RYKER_WHISPER_DETECT_URL=http://host.docker.internal:8179
-```
-
-On an M3 Pro the GPU wrote a 33-second message in Ukrainian, English and Spanish in 21 seconds,
-every part in the language spoken. Both servers listen only on 127.0.0.1;
-`scripts/voice-service.sh status` says whether they answer, and `uninstall` stops them. The
-Compose services keep running, unused.
+On a Mac that previously ran Ryker's voice services through launchd, verify a Compose
+transcript after upgrading. Then unload `ai.emisar.ryker.whisper` and
+`ai.emisar.ryker.whisper-detect` from the user's launchd domain and remove their two
+plist files from `~/Library/LaunchAgents` so they stay stopped at the next login.
 
 ## Search by meaning
 

@@ -449,13 +449,11 @@ defmodule Ryker.ComposeDistributionTest do
     refute Enum.any?(Map.keys(services["ryker"]["depends_on"]), &(&1 in models))
     assert services["routing-model"]["profiles"] == ["routing-model"]
 
-    environment = services["ryker"]["environment"]
-    assert environment["RYKER_WHISPER_URL"] == "${RYKER_WHISPER_URL:-http://whisper:8080}"
+    assert services["whisper-detect"]["command"] == ["-dl"]
+    assert services["whisper-detect"]["build"]["args"]["MODEL_URL"] =~ "/ggml-small.bin"
+    assert services["whisper"]["build"]["args"]["MODEL_URL"] =~ "/ggml-large-v3-turbo.bin"
 
-    assert environment["RYKER_WHISPER_DETECT_URL"] ==
-             "${RYKER_WHISPER_DETECT_URL:-http://whisper-detect:8080}"
-
-    assert environment["RYKER_EMBEDDINGS_URL"] ==
+    assert services["ryker"]["environment"]["RYKER_EMBEDDINGS_URL"] ==
              "${RYKER_EMBEDDINGS_URL:-http://embeddings:8080}"
 
     assert Ryker.LocalRouting.Endpoint.check("http://routing-model:8080/v1") == :ok

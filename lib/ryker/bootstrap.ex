@@ -295,9 +295,7 @@ defmodule Ryker.Bootstrap do
   # refuses the boot here, instead of turning its service off without a word.
   # Compose passes an unset one as empty.
   defp optional_services!(env) do
-    for name <- ~w(RYKER_EMBEDDINGS_URL RYKER_WHISPER_URL RYKER_WHISPER_DETECT_URL),
-        value = optional(env, name),
-        do: service_url!(value, name)
+    if url = optional(env, "RYKER_EMBEDDINGS_URL"), do: service_url!(url, "RYKER_EMBEDDINGS_URL")
 
     for name <- ~w(RYKER_BUNDLED_COOP_WORKER_ID RYKER_BUNDLED_COOP_WORKSPACE),
         value = optional(env, name),
