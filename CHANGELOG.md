@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.10.0
 
 - Mention Ryker once in a Slack thread to bring it into the conversation. It can follow
