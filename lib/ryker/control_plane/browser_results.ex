@@ -2,7 +2,7 @@ defmodule Ryker.ControlPlane.BrowserResults do
   @moduledoc "Repository-protected charts, images and browser checks from a task."
   import Plug.Conn
   alias Ryker.Artifacts
-  alias Ryker.ControlPlane.{PathRef, PublicPage, Units}
+  alias Ryker.ControlPlane.{PathRef, Paths, PublicPage, Units}
 
   def call(conn, action, token, options) do
     case Artifacts.shared_results(conn.path_params["turn"], token, options) do
@@ -12,7 +12,10 @@ defmodule Ryker.ControlPlane.BrowserResults do
   end
 
   defp respond(conn, :browser_results, result) do
-    PublicPage.page(conn, 200, result.title, html(result), repository: result.repository)
+    PublicPage.page(conn, 200, result.title, html(result),
+      repository: result.repository,
+      timeline_href: Paths.request_attempt(result.turn.episode_id, result.turn.id)
+    )
   end
 
   defp respond(conn, :result_image, result) do

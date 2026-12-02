@@ -3308,7 +3308,16 @@ html[data-page-help=open] .ryker-app main > .page-help { display:block; }
 .shared-results-header img { display: block; width: 160px; height: auto; }
 .shared-results-header span { color: var(--ryker-text-secondary); font: 13px/1.5 var(--ryker-font-mono); }
 .shared-results main { padding: 0; }
-.shared-results main > h1 { margin: 28px 0 20px; font: 600 28px/1.2 var(--ryker-font-sans); }
+.shared-results-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin: 24px 0 16px;
+}
+.shared-results-heading h1 { margin: 0; font: 600 28px/1.2 var(--ryker-font-sans); }
+.shared-results-heading a { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; }
 .result-gallery { display: grid; gap: 28px; }
 .result-figure {
   position: relative;

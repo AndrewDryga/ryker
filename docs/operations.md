@@ -266,8 +266,9 @@ verified screenshot bytes alone do not attest that the behavior passed. Each scr
 is frozen with its observation, so a file changed later cannot replace that observation's image.
 
 Slack and Chat show the images inline. GitHub replies link to the task’s charts, images or browser
-checks using the App OAuth setup above. Charts open at reading width and link to the original PNG. Anyone viewing the page or an image must have
-current Read access to that exact repository; this does not grant permission to start work.
+checks using the App OAuth setup above. Charts open at reading width and link to the original PNG.
+Viewing the results or an image requires current Read access to that repository.
+**Task timeline** opens the attempt that produced the results and requires Ryker console access.
 The worker can stop before a reviewer opens the link. Up to five PNG/JPEG/WebP/GIF images,
 8 MiB combined, are retained per turn. Images expire when the turn's operational data is
 pruned under Settings → Retention; the page states when an image is unavailable. No public

@@ -81,7 +81,10 @@ defmodule Ryker.ControlPlane.Layouts do
             <span>{@repository}</span>
           </header>
           <main>
-            <h1>{@title}</h1>
+            <div class="shared-results-heading">
+              <h1>{@title}</h1>
+              <a href={@timeline_href}>Task timeline</a>
+            </div>
             {Phoenix.HTML.raw(@body)}
           </main>
         </div>

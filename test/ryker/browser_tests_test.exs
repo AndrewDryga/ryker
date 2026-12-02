@@ -107,6 +107,16 @@ defmodule Ryker.BrowserTestsTest do
     response = BrowserResults.call(page, :browser_results, "reader-token", requester: Reader)
     assert response.status == 200
     assert response.resp_body =~ "<h1>Charts</h1>"
+
+    # A shared chart needs a way back to the attempt that produced it.
+    timeline =
+      "/timeline/#{binding.episode.id}?attempt=#{binding.turn.id}#request-#{binding.turn.id}"
+
+    assert response.resp_body =~ ~s(href="#{timeline}">Task timeline</a>)
+
+    denied = BrowserResults.call(page, :browser_results, "no-access-token", requester: Reader)
+    assert denied.status == 404
+    refute denied.resp_body =~ timeline
     refute response.resp_body =~ "Browser checks"
 
     select!(binding, ["selected"])

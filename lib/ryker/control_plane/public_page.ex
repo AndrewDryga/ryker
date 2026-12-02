@@ -13,7 +13,8 @@ defmodule Ryker.ControlPlane.PublicPage do
         __changed__: nil,
         title: title,
         body: IO.iodata_to_binary(body),
-        repository: options[:repository]
+        repository: options[:repository],
+        timeline_href: options[:timeline_href]
       }
       |> Layouts.public_page()
       |> Safe.to_iodata()
