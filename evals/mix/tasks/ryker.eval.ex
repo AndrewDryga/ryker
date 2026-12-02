@@ -182,7 +182,7 @@ defmodule Mix.Tasks.Ryker.Eval do
 
   def run(_arguments) do
     Mix.raise(
-      "usage: mix ryker.eval trend [history-directory] | world-pack" <>
+      "usage: mix ryker.eval world-pack" <>
         " | world --results /absolute/shard.json --shard I/N" <>
         " | world-shards --shards N" <>
         " | world-merge --results /absolute/world-results.json /absolute/shard.json..." <>
@@ -191,7 +191,8 @@ defmodule Mix.Tasks.Ryker.Eval do
         " [--concurrency N | --local-endpoint URL --local-model NAME]" <>
         " | reactions --results /absolute/reactions.json" <>
         " | improvement-replay --runs /absolute/analysis-runs.jsonl" <>
-        " --results /absolute/improvement-replay.json [--concurrency N]"
+        " --results /absolute/improvement-replay.json [--concurrency N]" <>
+        " | trend [history-directory]"
     )
   end
 
