@@ -1268,7 +1268,10 @@ defmodule Ryker.Runtime.Assembly do
         Credentials.provider(:slack_app, "primary")
       )
 
-    bot_client = slack_bot_client()
+    # The gateway, task authorizer and interaction handlers share this client.
+    # Its workspace-bound grants change with the applied Slack settings.
+    guests = MapSet.new(settings.slack.allowed_guests, &{settings.slack.workspace_ref, &1})
+    bot_client = %{slack_bot_client() | allowed_guests: guests}
 
     runtime =
       defaults

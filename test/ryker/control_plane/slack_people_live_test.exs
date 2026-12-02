@@ -191,6 +191,53 @@ defmodule Ryker.ControlPlane.SlackPeopleLiveTest do
     assert Agent.get(listed, & &1.calls) == 1
   end
 
+  test "choosing a guest grants and revokes member access independently of operators",
+       %{people: listed} do
+    names!(%{})
+    slack_on!([@andrew])
+    guest = %{id: "UGUEST", name: "Ada Guest", guest_workspace: @workspace}
+    other = %{id: "UOTHER", name: "Other Guest", guest_workspace: "TOTHER"}
+    member = %{id: @andrew, name: "Workspace member"}
+    Agent.update(listed, &%{&1 | people: [guest, other, member]})
+
+    {:ok, view, _html} = open("/integrations/slack")
+    view |> element("button", "Choose guests") |> render_click()
+    render_async(view)
+    assert rows(view) == ["Ada Guest"]
+
+    view |> form("#slack-people", %{"allowed_guests" => [guest.id]}) |> render_submit()
+    slack = Settings.fetch!().slack
+    assert slack.allowed_guests == [guest.id]
+    assert slack.operators == [@andrew]
+
+    view |> element("button", "Choose guests") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#slack-people input[value=UGUEST][checked]")
+    view |> form("#slack-people", %{"allowed_guests" => []}) |> render_submit()
+    assert Settings.fetch!().slack.allowed_guests == []
+  end
+
+  test "an older picker cannot restore another operator's revoked guest grant", %{people: listed} do
+    names!(%{})
+    slack_on!([])
+    guest = %{id: "UGUEST", name: "Ada Guest", guest_workspace: @workspace}
+    Agent.update(listed, &%{&1 | people: [guest]})
+    revision = Settings.fetch!().installation.revision
+    {:ok, granted} = Settings.save_slack(%{allowed_guests: [guest.id]}, revision, @actor)
+
+    {:ok, view, _html} = open("/integrations/slack")
+    view |> element("button", "Choose guests") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#slack-people input[value=UGUEST][checked]")
+
+    {:ok, _revoked} =
+      Settings.save_slack(%{allowed_guests: []}, granted.installation.revision, @actor)
+
+    view |> form("#slack-people") |> render_submit()
+    assert Settings.fetch!().slack.allowed_guests == []
+    assert render(view) =~ "The settings changed in the meantime."
+  end
+
   test "with nobody chosen, workspace admins and owners are who can manage Ryker" do
     names!(%{})
     slack_on!([])

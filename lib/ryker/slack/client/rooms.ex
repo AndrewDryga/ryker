@@ -12,6 +12,7 @@ defmodule Ryker.Slack.Client.Rooms do
   was asked for.
   """
   alias Ryker.Slack.Client.{Fields, Pagination, Transport}
+  require Logger
 
   @conversation_page_size 200
 
@@ -187,8 +188,17 @@ defmodule Ryker.Slack.Client.Rooms do
     document = %{"channel" => channel_ref, "users" => user_ref}
 
     case invitation_response(Transport.request(client, :post, "/conversations.invite", document)) do
-      :ok -> {:cont, :ok}
-      {:error, reason} -> {:halt, {:error, reason}}
+      :ok ->
+        {:cont, :ok}
+
+      {:error, {:slack_api_error, reason}}
+      when reason in ["ura_max_channels", "user_is_restricted"] ->
+        # Slack decides which additional channels this particular guest can join.
+        Logger.warning("Slack skipped room invite for #{user_ref} in #{channel_ref}: #{reason}")
+        {:cont, :ok}
+
+      {:error, reason} ->
+        {:halt, {:error, reason}}
     end
   end
 

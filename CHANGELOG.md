@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Under **Integrations → Slack**, choose individual guests who can use Ryker as
+  workspace members, including starting and collaborating on engineering tasks.
+
 ## 0.8.3
 
 - Routing a follow-up and processing its Work session can now read the same

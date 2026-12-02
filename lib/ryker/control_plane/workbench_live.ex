@@ -512,15 +512,25 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   @impl true
   # The people are chosen against the settings the page read; a page that could
   # not read them crashed taking the read apart (2026-10-04 review).
-  def handle_async(:slack_members, {:ok, {:ok, members}}, socket) do
+  def handle_async(
+        :slack_members,
+        {:ok, {:ok, members}},
+        %{assigns: %{slack_people: {:loading, role, revision}}} = socket
+      ) do
     case socket.assigns.settings do
+      {:ok, %{revision: ^revision} = view} ->
+        {:noreply, assign(socket, :slack_people, slack_people(members, view, role))}
+
       {:ok, view} ->
-        {:noreply, assign(socket, :slack_people, slack_people(members, view))}
+        {:noreply,
+         socket |> assign(:slack_people, nil) |> failed({:settings_conflict, view.snapshot})}
 
       _unread ->
         {:noreply, socket |> assign(:slack_people, nil) |> failed(:settings_unavailable)}
     end
   end
+
+  def handle_async(:slack_members, {:ok, {:ok, _members}}, socket), do: {:noreply, socket}
 
   def handle_async(:slack_members, {:ok, {:error, reason}}, socket),
     do: {:noreply, socket |> assign(:slack_people, nil) |> failed(reason)}
@@ -860,7 +870,10 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   end
 
   def handle_event("load-slack-members", _params, socket),
-    do: {:noreply, socket |> assign(setup_notice: nil, setup_failure: nil) |> load_slack_people()}
+    do: {:noreply, load_slack_people(socket)}
+
+  def handle_event("load-slack-guests", _params, socket),
+    do: {:noreply, load_slack_people(socket, :allowed_guests)}
 
   def handle_event("cancel-slack-members", _params, socket),
     do: {:noreply, socket |> cancel_async(:slack_members) |> assign(:slack_people, nil)}
@@ -902,25 +915,30 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
         %{assigns: %{slack_people: %{} = people}} = socket
       ) do
     chosen = chosen_people(people, params)
-    operators = for member <- people.members, MapSet.member?(chosen, member.id), do: member.id
+    ids = for member <- people.members, MapSet.member?(chosen, member.id), do: member.id
 
-    with {:ok, view} <- settings_read(socket),
-         {:ok, _snapshot} <-
-           Settings.save_slack(
-             %{enabled: true, operators: operators},
-             view.revision,
-             actor(socket)
-           ) do
+    {changes, notice} =
+      case people.role do
+        :operators -> {%{enabled: true, operators: ids}, "Saved who can manage Ryker."}
+        :allowed_guests -> {%{allowed_guests: ids}, "Saved allowed guests."}
+      end
+
+    with {:ok, _view} <- settings_read(socket),
+         {:ok, _snapshot} <- Settings.save_slack(changes, people.revision, actor(socket)) do
       {:noreply,
        socket
        |> refresh_settings()
        |> assign(
-         setup_notice: "Saved who can manage Ryker.",
+         setup_notice: notice,
          setup_failure: nil,
          slack_people: nil
        )}
     else
-      {:error, reason} -> {:noreply, failed(socket, reason)}
+      {:error, {:settings_conflict, _} = reason} ->
+        {:noreply, socket |> refresh_settings() |> assign(:slack_people, nil) |> failed(reason)}
+
+      {:error, reason} ->
+        {:noreply, failed(socket, reason)}
     end
   end
 
@@ -2210,12 +2228,25 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   # Reading every page of a large workspace takes a while, so the people load beside the page,
   # which says so; a second click while they load starts nothing (Andrew, 2026-10-01: "button not
   # even blocked making me click it 5 times").
-  defp load_slack_people(%{assigns: %{slack_people: :loading}} = socket), do: socket
+  defp load_slack_people(socket, role \\ :operators)
 
-  defp load_slack_people(socket) do
-    socket
-    |> assign(:slack_people, :loading)
-    |> start_async(:slack_members, slack_members_lister())
+  defp load_slack_people(%{assigns: %{slack_people: {:loading, _, _}}} = socket, _role),
+    do: socket
+
+  defp load_slack_people(socket, role) do
+    case settings_read(socket) do
+      {:ok, view} ->
+        socket
+        |> assign(
+          slack_people: {:loading, role, view.revision},
+          setup_notice: nil,
+          setup_failure: nil
+        )
+        |> start_async(:slack_members, slack_members_lister())
+
+      {:error, reason} ->
+        failed(socket, reason)
+    end
   end
 
   # Who Slack lists as the workspace's people. A console's config may name the lister, as tests
@@ -2230,16 +2261,42 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   defp settings_read(%{assigns: %{settings: {:ok, view}}}), do: {:ok, view}
   defp settings_read(_socket), do: {:error, :settings_unavailable}
 
-  defp slack_people(members, view) do
-    ids = MapSet.new(members, & &1.id)
-    operators = view.snapshot.slack.operators
+  defp slack_people(members, view, role) do
+    saved = Map.fetch!(view.snapshot.slack, role)
+    members = selectable_people(members, view, role)
 
     %{
-      chosen: operators |> MapSet.new() |> MapSet.intersection(ids),
+      chosen: MapSet.new(saved),
       members: members,
       query: "",
+      revision: view.revision,
+      role: role,
       shown: @slack_people_page
     }
+  end
+
+  defp selectable_people(members, view, :allowed_guests) do
+    workspace = view.snapshot.slack.workspace_ref
+
+    guests =
+      Enum.filter(members, &(Map.get(&1, :guest_workspace) == workspace and is_binary(workspace)))
+
+    # A guest who left Slack can still be removed from the saved list.
+    saved =
+      Enum.zip_with(view.snapshot.slack.allowed_guests, view.slack_guests, fn id, person ->
+        %{id: id, name: person.name}
+      end)
+
+    Enum.uniq_by(guests ++ saved, & &1.id)
+  end
+
+  defp selectable_people(members, view, :operators) do
+    slack = view.snapshot.slack
+
+    Enum.filter(members, fn member ->
+      is_nil(Map.get(member, :guest_workspace)) or member.id in slack.operators or
+        (member.guest_workspace == slack.workspace_ref and member.id in slack.allowed_guests)
+    end)
   end
 
   # The rows the page drew say who was shown; of those, the ticked ones are chosen. Everyone the
@@ -2247,7 +2304,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   defp chosen_people(people, params) do
     ids = MapSet.new(people.members, & &1.id)
     shown = params |> Map.get("shown", []) |> List.wrap() |> MapSet.new()
-    ticked = params |> Map.get("operators", []) |> List.wrap() |> MapSet.new()
+    ticked = params |> Map.get(Atom.to_string(people.role), []) |> List.wrap() |> MapSet.new()
 
     kept = MapSet.intersection(ticked, shown)
 

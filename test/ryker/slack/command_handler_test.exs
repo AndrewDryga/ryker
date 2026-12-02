@@ -244,7 +244,7 @@ defmodule Ryker.Slack.CommandHandlerTest do
     assert {:ok, denied} =
              CommandHandler.handle(command("shadow on", "event:guest"), denied_member)
 
-    assert denied["text"] =~ "active full workspace member"
+    assert denied["text"] =~ "active workspace member or an approved guest"
     refute_received {:setting_changed, _change}
   end
 

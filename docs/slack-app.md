@@ -26,6 +26,10 @@ copy. The manifest is `priv/slack/app-manifest.yaml`.
    starts each channel in the default environment (or none, when no environment is the default);
    choose a channel's environment and participation in the guided setup or on its page in Ryker.
 
+Active full members can use Ryker. To give a single- or multi-channel guest the same access,
+open **Integrations → Slack → Allowed guests**, choose the person, and save. The list starts empty.
+Remove a person there to revoke the grant. Slack still determines which channels they can join.
+
 Operators are the people who can manage Ryker from Slack: those chosen under **Integrations →
 Slack** and, unless that page turns it off, the workspace's admins and owners, as Slack reports
 them. Everything below that says "operator" means them (`Ryker.Slack.Operators`).
@@ -204,10 +208,10 @@ operators can use state-specific memory, schedule, publication-recovery, and saf
 controls. Home excludes Slack Connect and private or direct conversations the operator no longer
 shares with the bot. These surfaces do not weaken operator authorization or incident-creation rules.
 
-An explicit repository-change request from an active full workspace member starts an engineering task
+An explicit repository-change request from a workspace member or approved guest starts an engineering task
 without another confirmation. Suggestions nobody requested still offer **Start task**. Work stays in the source Slack
 thread and creates an isolated writable Coop fork; the rest of the shared channel remains read-only.
-Active full members can collaborate there, edit, test, and commit repository files under Coop
+Members and approved guests can collaborate there, edit, test, and commit repository files under Coop
 contributor policy and review the changes. The task runs in its conversation's environment, under
 that environment's contributor policy, and must name one of the environment's repositories; a
 conversation with no environment has none a task could change. The environment supplies the task's

@@ -2,8 +2,8 @@ defmodule Ryker.Slack.AppHome do
   @moduledoc """
   Publishes one bounded, host-rendered Slack App Home view.
 
-  Operational detail is restricted to configured operators. Other active full
-  members receive a small availability page, so opening Home cannot disclose
+  Operational detail is restricted to configured operators. Other authorized workspace
+  members and guests receive a small availability page, so opening Home cannot disclose
   private incident, task, memory, or schedule state.
 
   The dashboard sections are a capped digest. `publish_collection/4` opens the

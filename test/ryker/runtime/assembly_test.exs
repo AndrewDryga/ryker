@@ -242,6 +242,57 @@ defmodule Ryker.Runtime.AssemblyTest do
     assert profile.repository_ref == nil
   end
 
+  defmodule GuestProfile do
+    def request(workspace, :get, "/users.info?user=" <> id, nil, []) do
+      user = %{
+        "id" => id,
+        "team_id" => workspace,
+        "deleted" => false,
+        "is_bot" => false,
+        "is_restricted" => true,
+        "is_ultra_restricted" => false
+      }
+
+      {:ok, %{status: 200, body: %{"ok" => true, "user" => user}}}
+    end
+  end
+
+  test "a saved guest grant permits ordinary repository requests until it is revoked" do
+    _settings = connected!()
+
+    entry = %Ryker.Ingress.Inbox.Entry{
+      source_kind: "slack",
+      source_ref: @workspace,
+      destination_conversation_ref: @channel,
+      actor_kind: :user,
+      actor_ref: "UGUEST"
+    }
+
+    for {guests, allowed} <- [{[], false}, {["UGUEST"], true}, {[], false}] do
+      revision = Settings.fetch!().installation.revision
+      assert {:ok, saved} = Settings.save_slack(%{allowed_guests: guests}, revision, @actor)
+      assert {:ok, configuration} = Assembly.build(bootstrap(), saved)
+      handler = SlackRuntime.options!(configuration.slack).handler_settings
+      # Replay Slack's guest profile through the same client the gateway and task buttons use.
+      assert handler.client == handler.interaction_options.client
+      client = %{handler.client | http: @workspace, requester: GuestProfile}
+
+      options =
+        Map.merge(handler.interaction_options, %{client: client, workspace_ref: @workspace})
+
+      assert handler.directory.user_allowed(client, entry.actor_ref, @workspace) == {:ok, allowed}
+      refute Ryker.Slack.Operators.operator?(options.operators, entry.actor_ref)
+
+      if allowed do
+        assert {:ok, %{repository_ref: "ryker"}} =
+                 Ryker.Slack.TaskAccess.authorize(entry, "ryker", options)
+      else
+        assert Ryker.Slack.TaskAccess.authorize(entry, "ryker", options) ==
+                 {:error, :task_instruction_not_authorized}
+      end
+    end
+  end
+
   test "a fully connected installation assembles one lane per saved connection" do
     settings = connected!()
     assert {:ok, configuration} = Assembly.build(bootstrap(), settings)

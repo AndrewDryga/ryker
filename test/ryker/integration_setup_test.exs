@@ -77,6 +77,7 @@ defmodule Ryker.IntegrationSetupTest do
             "deleted" => false,
             "id" => "U2",
             "is_bot" => false,
+            "is_restricted" => true,
             "profile" => %{"display_name" => "Zoe"},
             "team_id" => "T0123456789"
           },
@@ -313,7 +314,11 @@ defmodule Ryker.IntegrationSetupTest do
     assert Credentials.status(:slack_app, "primary").verification_status == :verified
     assert Credentials.status(:slack_bot, "primary").verification_status == :verified
 
-    assert {:ok, [%{id: "U1", name: "Ada"}, %{id: "U2", name: "Zoe"}]} =
+    assert {:ok,
+            [
+              %{id: "U1", name: "Ada", guest_workspace: nil},
+              %{id: "U2", name: "Zoe", guest_workspace: "T0123456789"}
+            ]} =
              IntegrationSetup.slack_members(requester: Requester)
   end
 
@@ -426,7 +431,7 @@ defmodule Ryker.IntegrationSetupTest do
 
     {:ok, _snapshot} =
       Settings.save_slack(
-        %{enabled: true, operators: ["U1"]},
+        %{enabled: true, operators: ["U1"], allowed_guests: ["U2"]},
         Settings.fetch!().installation.revision,
         @actor
       )
@@ -436,13 +441,19 @@ defmodule Ryker.IntegrationSetupTest do
     assert {:ok, %{enabled: true}} =
              IntegrationSetup.connect_slack(replaced, @actor, requester: Requester)
 
-    assert %{enabled: true, operators: ["U1"], workspace_ref: "T0123456789"} =
+    assert %{
+             enabled: true,
+             operators: ["U1"],
+             allowed_guests: ["U2"],
+             workspace_ref: "T0123456789"
+           } =
              Settings.fetch!().slack
 
     assert {:ok, %{enabled: false}} =
              IntegrationSetup.connect_slack(replaced, @actor, requester: OtherWorkspaceRequester)
 
-    assert %{enabled: false, workspace_ref: "T9999999999"} = Settings.fetch!().slack
+    assert %{enabled: false, allowed_guests: [], workspace_ref: "T9999999999"} =
+             Settings.fetch!().slack
 
     # Slack that was never switched on stays off when its tokens are replaced.
     {:ok, _result} =

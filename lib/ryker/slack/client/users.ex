@@ -3,19 +3,20 @@ defmodule Ryker.Slack.Client.Users do
   People in the workspace: whether someone may use Ryker, who is in a user
   group, and the display name of a person, channel or the workspace itself.
 
-  Only an active full member of this workspace is allowed: a guest, a bot, a
-  deactivated account or someone from another workspace is not. Display names
-  are for reading and never take part in authorization.
+  Active full members and individually approved guests of the configured
+  workspace may use Ryker. A grant identifies a workspace and a Slack user ID.
   """
   alias Ryker.Slack.Client
   alias Ryker.Slack.Client.{Conversations, Fields, Transport}
+  alias Ryker.Slack.MemberDirectory
 
   def user_allowed(client, user_ref, workspace_ref) do
     with :ok <- Fields.slack_id(user_ref),
          :ok <- Fields.slack_id(workspace_ref),
          {:ok, response} <- Transport.request(client, :get, user_path(user_ref), nil),
          {:ok, body} <- Transport.response(response) do
-      allowed_user(body, user_ref, workspace_ref)
+      allowed_guest = MapSet.member?(client.allowed_guests, {workspace_ref, user_ref})
+      allowed_user(body, user_ref, workspace_ref, allowed_guest)
     end
   end
 
@@ -32,7 +33,7 @@ defmodule Ryker.Slack.Client.Users do
          :ok <- Fields.slack_id(workspace_ref),
          {:ok, response} <- Transport.request(client, :get, user_path(user_ref), nil),
          {:ok, body} <- Transport.response(response),
-         {:ok, member} <- allowed_user(body, user_ref, workspace_ref) do
+         {:ok, member} <- allowed_user(body, user_ref, workspace_ref, false) do
       {:ok, member and admin_flag?(body["user"])}
     end
   end
@@ -100,34 +101,34 @@ defmodule Ryker.Slack.Client.Users do
 
   defp user_path(user_ref), do: "/users.info?" <> URI.encode_query(user: user_ref)
 
-  # Whether a users.info reply describes an active full member of this workspace.
   defp allowed_user(
          %{
-           "user" => %{
-             "deleted" => deleted,
-             "id" => user_ref,
-             "is_bot" => is_bot,
-             "is_restricted" => is_restricted,
-             "is_ultra_restricted" => is_ultra_restricted,
-             "team_id" => workspace_ref
-           }
+           "user" =>
+             %{
+               "id" => user_ref,
+               "is_restricted" => is_restricted,
+               "is_ultra_restricted" => is_ultra_restricted,
+               "team_id" => workspace_ref
+             } = user
          },
          user_ref,
-         workspace_ref
+         workspace_ref,
+         allowed_guest
        )
-       when is_boolean(deleted) and is_boolean(is_bot) and is_boolean(is_restricted) and
-              is_boolean(is_ultra_restricted) do
-    {:ok, not deleted and not is_bot and not is_restricted and not is_ultra_restricted}
+       when is_boolean(is_restricted) and is_boolean(is_ultra_restricted) do
+    {:ok,
+     MemberDirectory.active_human?(user) and (allowed_guest or not MemberDirectory.guest?(user))}
   end
 
   defp allowed_user(
          %{"user" => %{"id" => _id, "team_id" => _actual_workspace}},
          _user_ref,
-         _expected_workspace
+         _expected_workspace,
+         _allowed_guest
        ),
        do: {:ok, false}
 
-  defp allowed_user(_body, _user_ref, _workspace_ref),
+  defp allowed_user(_body, _user_ref, _workspace_ref, _allowed_guest),
     do: {:error, {:slack_protocol_error, :user}}
 
   defp admin_flag?(user),

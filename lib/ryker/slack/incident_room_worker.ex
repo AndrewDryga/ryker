@@ -679,7 +679,7 @@ defmodule Ryker.Slack.IncidentRoomWorker do
   defp destination_pause_ref(room), do: "#{room.ref}:channel"
 
   # Who the room invites: its people and its groups' members, less Ryker. A
-  # person who cannot join (deactivated, a guest, from another workspace) and
+  # person without access (deactivated, an unapproved guest, from another workspace) and
   # a group with nobody in it are left out, with a line in the log: one such
   # name on a channel's list blocked every room from that channel. The
   # audience is read until its invitations go out, and not again.
