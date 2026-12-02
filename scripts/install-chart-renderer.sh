@@ -20,23 +20,39 @@ else
 fi)
 unzip -p "$work/archive" bin/vl-convert > "$work/vl-convert"
 chmod 0755 "$work/vl-convert"
-# The Docker-less amd64 Coop box builds on Bookworm. Its glibc predates the
-# published executable. Use a private loader only for that development host.
-if [ "${2:-}" = --host ] && [ "$asset" = linux-64 ] &&
-   dpkg --compare-versions "$(getconf GNU_LIBC_VERSION | cut -d ' ' -f 2)" lt 2.39; then
+# Older Linux development hosts (including the Docker-less amd64 Bookworm
+# worker) can run the same binary with a private loader. Keep it in the
+# platform cache; neither system libraries nor the controller need it.
+if [ "${2:-}" = --host ] && [ "$(uname -s)" = Linux ] &&
+   ! "$work/vl-convert" --version >/dev/null 2>&1; then
+  case "$asset" in
+    linux-64)
+      package=2814165ecd61dee3d64ca4dedfbe47fc9da5e3d1
+      checksum=b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf
+      library=x86_64-linux-gnu
+      loader=ld-linux-x86-64.so.2 ;;
+    linux-aarch64)
+      package=0211eeeed5b5ca90c8c47ed06e22e557a82795d2
+      checksum=0966fc3da1a26cc57647c68b5736f791b6e7eb498173a7993f63b6c89b4ed4f5
+      library=aarch64-linux-gnu
+      loader=ld-linux-aarch64.so.1 ;;
+  esac
   compat=vl-convert-1.9.0-glibc-2.41-deb13u5
-  curl -fsSL --retry 3 -o "$work/libc6.deb" https://snapshot.debian.org/file/2814165ecd61dee3d64ca4dedfbe47fc9da5e3d1
-  (cd "$work" && echo 'b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf  libc6.deb' | sha256sum -c -)
-  dpkg-deb -x "$work/libc6.deb" "$work/$compat"
+  curl -fsSL --retry 3 -o "$work/libc6.deb" "https://snapshot.debian.org/file/$package"
+  (cd "$work" && echo "$checksum  libc6.deb" | sha256sum -c -)
+  mkdir "$work/$compat"
+  ar p "$work/libc6.deb" data.tar.xz | tar -xJf - -C "$work/$compat"
   mv "$work/vl-convert" "$work/$compat/vl-convert"
   compat_dir=$(dirname "$destination")/$compat
   mv -T "$work/$compat" "$compat_dir" 2>/dev/null || test -x "$compat_dir/vl-convert"
-  cat > "$work/vl-convert" <<'SH'
+  cat > "$work/vl-convert" <<SH
 #!/bin/sh
-root=$(dirname "$0")/vl-convert-1.9.0-glibc-2.41-deb13u5
-lib=$root/usr/lib/x86_64-linux-gnu
-exec "$lib/ld-linux-x86-64.so.2" --library-path "$lib" "$root/vl-convert" "$@"
+root=\$(dirname "\$0")/$compat
+lib=\$root/usr/lib/$library
+exec "\$lib/$loader" --library-path "\$lib" "\$root/vl-convert" "\$@"
 SH
   chmod 0755 "$work/vl-convert"
+  "$compat_dir/usr/lib/$library/$loader" \
+    --library-path "$compat_dir/usr/lib/$library" "$compat_dir/vl-convert" --version >/dev/null
 fi
 mv "$work/vl-convert" "$destination"

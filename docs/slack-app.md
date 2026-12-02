@@ -119,7 +119,7 @@ set `RYKER_CHART_RENDERER` to that directory's absolute `vl-convert` path when r
 outside Docker. Each chart accepts at most 500 observations, six series and 24 categories per
 axis, and rendering stops after 15 seconds. The controller renders one chart at a time;
 parallel calls receive a retryable busy result. It accepts values and labels, never raw Vega
-expressions, data URLs or file paths. Its bundled converter also disables external data loading.
+expressions, data URLs or file paths. Ryker checks the specification for URL fields and restricts the converter’s network access.
 
 Slack displays only the manifest's static slash-command usage hint; it does not ask the app for
 dynamic subcommand completions. Keep the hint short, and keep it to verbs that exist. The hint names

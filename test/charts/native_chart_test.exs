@@ -30,7 +30,7 @@ defmodule Ryker.NativeChartTest do
     end
   end
 
-  test "the converter refuses external data even inside a layer" do
+  test "chart rendering refuses external data even inside a layer" do
     for url <- ["http://127.0.0.1/chart-data", "file:///etc/hosts"] do
       spec = %{
         "title" => %{"text" => "External"},
