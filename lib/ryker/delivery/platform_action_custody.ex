@@ -1,6 +1,6 @@
 defmodule Ryker.Delivery.PlatformActionCustody do
   @moduledoc """
-  Durable outbox custody for model-requested, host-authorized platform actions.
+  Durable outbox custody for platform actions, including host-authored notices.
 
   A live Work binding may freeze one immutable action per natural host slot.
   Provider workers see only the already-bound route and document. Exact retries
@@ -46,6 +46,37 @@ defmodule Ryker.Delivery.PlatformActionCustody do
   # its kind. Single digits: the slots order by their text.
   @numbered %{set_slack_reaction: "reaction", post_slack_update: "update"}
   @numbered_tools Map.keys(@numbered)
+
+  @doc "Queues the host's PR blocker reply under the durable identity of the admitted comment."
+  def enqueue_blocked_notice_in_transaction(turn, %Request{} = request) do
+    # The owning turn is locked. A retry can replace that turn while answering the same input.
+    ref = request.ref
+
+    unless Repo.exists?(PlatformAction.Query.by_action_ref(ref)) do
+      attributes = %{
+        tool: :github_blocked_notice,
+        host_slot: ref,
+        kind: :message,
+        transport: request.transport,
+        conversation_ref: request.conversation_ref,
+        thread_ref: request.thread_ref,
+        source_item_ref: nil,
+        document: request.document
+      }
+
+      fingerprint =
+        CanonicalJSON.digest([
+          ref,
+          request.conversation_ref,
+          request.thread_ref,
+          request.document
+        ])
+
+      insert_action!(turn.episode_id, turn.id, ref, attributes, fingerprint)
+    end
+
+    :ok
+  end
 
   @doc "The tools whose actions are sent in the order the model asked for them."
   @spec numbered_tools() :: [atom()]
@@ -279,6 +310,7 @@ defmodule Ryker.Delivery.PlatformActionCustody do
     query =
       episode_id
       |> PlatformAction.Query.by_episode_id()
+      |> PlatformAction.Query.by_tools(@tools)
       |> PlatformAction.Query.ordered_by_oldest()
 
     query = if turn_id, do: PlatformAction.Query.by_turn_id(query, turn_id), else: query

@@ -13,7 +13,7 @@ defmodule Ryker.Work.Custody.Sessions do
   alias Ryker.Episodes
   alias Ryker.Repo
   alias Ryker.Work.Custody
-  alias Ryker.Work.Custody.Turns
+  alias Ryker.Work.Custody.{Delivery, Turns}
   alias Ryker.Work.{OperationKeys, ReadySessions, RepositoryContext, RepositorySource, Session}
   alias Ryker.Work.Turn
 
@@ -456,7 +456,7 @@ defmodule Ryker.Work.Custody.Sessions do
            {:ok, episode} <- fetch_and_lock_episode_owner(episode_id, :turn, found.owner_ref),
            {:ok, session} <- fetch_and_lock_latest_session(episode_id),
            {:ok, turn} <- owner_turn(episode, session) do
-        block_owner_turn(turn, code, detail)
+        block_owner_turn(episode, turn, code, detail)
       else
         {:ok, %Episodes.Episode{}} -> nil
         {:error, reason} -> Repo.rollback(reason)
@@ -469,7 +469,7 @@ defmodule Ryker.Work.Custody.Sessions do
          do: insert_turn(episode, session)
   end
 
-  defp block_owner_turn(%Turn{status: :pending} = turn, code, detail) do
+  defp block_owner_turn(episode, %Turn{status: :pending} = turn, code, detail) do
     changeset =
       Turn.Changeset.block(turn, %{
         last_error_code: code,
@@ -482,12 +482,16 @@ defmodule Ryker.Work.Custody.Sessions do
       })
 
     case persist_update(changeset, :work_unrunnable_turn) do
-      {:ok, blocked} -> blocked
-      {:error, reason} -> Repo.rollback(reason)
+      {:ok, blocked} ->
+        Delivery.notify_blocked_request(episode, blocked)
+        blocked
+
+      {:error, reason} ->
+        Repo.rollback(reason)
     end
   end
 
-  defp block_owner_turn(%Turn{} = turn, _code, _detail), do: turn
+  defp block_owner_turn(_episode, %Turn{} = turn, _code, _detail), do: turn
 
   defp isolate_transferred_owner(episode, session) do
     stale_turns =
