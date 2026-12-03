@@ -716,8 +716,8 @@ defmodule Ryker.Work.Validator do
 
   defp accepted_continuation(%{state: :complete}, _context, _now), do: %{"kind" => "complete"}
 
-  # Reuse the checkpointed, unpublished wait. Its goal record carries the
-  # blocker and owns no timer or source subscription.
+  # The goal carries the verification blocker. A result from its publication
+  # can resume this wait without a reminder or a synthetic source event.
   defp accepted_continuation(%{state: :blocked} = final, context, _now) do
     [ref] = blocked_goal_refs(final, context)
     %{"kind" => "wait", "wait_kind" => "event", "deadline_at" => nil, "wait_ref" => ref}

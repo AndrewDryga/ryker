@@ -196,7 +196,7 @@ defmodule Ryker.Work.Prompt do
   and check the change in the isolated working copy, then commit it there. Do not run git push or
   open a pull request from the model runtime, even if the person's request says to push or open one.
   Ryker reviews the committed working copy and handles the branch push and draft pull request through
-  its publication flow after local work completes. Your local completion remains internal while
+  its publication flow after local work settles. Your local completion remains internal while
   those checks and the push run. A publication_result input returns the actual outcome to you:
   read get_work_state. If task_card_delivered is true, let the task card carry routine PR and CI
   progress. Answer a direct question, provide a requested result or artifact, or explain a new
@@ -226,8 +226,8 @@ defmodule Ryker.Work.Prompt do
   is a comparison; only results for the candidate count. Keep the original verification goal open
   and continue while a supported retry or independent check can still produce evidence.
   Follow the repository's distinction between local gates and checks that run in CI. For an
-  implementation task, once the required local checks pass, finish local work so Ryker can
-  open the draft and CI can start. Verification-only tasks finish on the requested check evidence.
+  implementation task, run the supported local checks so Ryker can open the draft and CI can start.
+  Verification-only tasks finish on the requested check evidence.
   If required verification remains unsupported, finish independent checks, preserve the changes
   and state exactly which required checks remain unverified. Record the affected goal as blocked
   without claiming success or bypassing a required gate. Do not request or schedule reminders for
@@ -240,10 +240,12 @@ defmodule Ryker.Work.Prompt do
   instruction to continue work they already authorized. Respect an explicit instruction to pause.
   When no further check can run and there is no actual outside result or decision to await,
   a bound repository task returns outcome.state blocked with the current required goal_state
-  record_ref from update_goal. A read-only conversation without a bound task reports its observed
+  record_ref from update_goal. Commit completed implementation and put unavailable local checks
+  in the self_review stage. Report the check results and revision once. Ryker can use the task's
+  draft permission to review the saved commit and let repository CI check it. Continue on the
+  publication and CI results Ryker sends. Use check evidence for that exact PR head before marking
+  a verification goal complete. A read-only conversation without a bound task reports its
   check results and the remaining gaps in a visible reply, without opening a question or event.
-  Report the failed check and revision once. Ryker retains the working copy and the open goal
-  without publishing or scheduling another check.
 
   The fixed tools are exposed by the controller-tools MCP server. work.controller_tools names
   the tools supplied to this session. They need not appear as separate top-level functions: use the

@@ -209,10 +209,12 @@ defmodule Ryker.Publication.Completion do
       |> Episodes.Origin.Query.by_episode_id()
       |> Episodes.Origin.Query.by_native_input_id(identity)
 
-    if Repo.exists?(existing), do: :ok, else: admit_once(episode, turn, identity, now, outcome)
+    if Repo.exists?(existing),
+      do: :ok,
+      else: admit_once(publication, episode, turn, identity, now, outcome)
   end
 
-  defp admit_once(episode, turn, identity, now, outcome) do
+  defp admit_once(publication, episode, turn, identity, now, outcome) do
     destination = turn_destination(turn, episode)
 
     outcome =
@@ -236,25 +238,78 @@ defmodule Ryker.Publication.Completion do
              source: %{kind: "system", ref: @source},
              source_capabilities: %{},
              source_item_ref: nil
-           }),
-         {:ok, _transitions} <-
-           Episodes.apply_batch_in_transaction([
-             %Episodes.Command.AdmitInput{
-               actor_ref: Ingress.Input.actor_ref(input),
-               destination: episode_destination(episode),
-               episode_id: episode.id,
+           }) do
+      admit_task_input_in_transaction(publication, %Episodes.Command.AdmitInput{
+        actor_ref: Ingress.Input.actor_ref(input),
+        destination: episode_destination(episode),
+        episode_id: episode.id,
+        episode_key: episode.key,
+        execution_mode: episode.execution_mode,
+        linked_episode_id: episode.linked_episode_id,
+        native_input_id: input.native_input_id,
+        occurred_at: now,
+        payload: Ingress.Input.document(input),
+        revision: 1,
+        turn_ref: "turn:#{identity}"
+      })
+    end
+  end
+
+  @doc false
+  def admit_task_input_in_transaction(publication, command) do
+    with {:ok, [transition]} <- Episodes.apply_batch_in_transaction([command]) do
+      resume_verification(source_turn(publication), transition, command)
+    end
+  end
+
+  defp resume_verification(turn, %{episode: episode, event: event}, command) do
+    if turn_owns_verification_wait?(turn, episode) do
+      case Episodes.apply_batch_in_transaction([
+             %Episodes.Command.ResumeWait{
                episode_key: episode.key,
-               execution_mode: episode.execution_mode,
-               linked_episode_id: episode.linked_episode_id,
-               native_input_id: input.native_input_id,
-               occurred_at: now,
-               payload: Ingress.Input.document(input),
-               revision: 1,
-               turn_ref: "turn:#{identity}"
+               expected_wait: %{kind: :event, ref: episode.owner_ref},
+               occurred_at: command.occurred_at,
+               resolution_ref: event.dedupe_key,
+               turn_ref: command.turn_ref
              }
            ]) do
+        {:ok, _transitions} -> :ok
+        {:error, reason} -> {:error, reason}
+      end
+    else
       :ok
     end
+  end
+
+  @doc false
+  def turn_owns_verification_wait?(
+        %Work.Turn{episode_id: id, continuation: %{"wait_ref" => ref}} = turn,
+        %Episodes.Episode{id: id, owner_ref: ref} = episode
+      ) do
+    Episodes.Episode.verification_blocked?(episode) and owns_wait_mark?(turn, ref)
+  end
+
+  def turn_owns_verification_wait?(_turn, _episode), do: false
+
+  defp owns_wait_mark?(turn, ref) do
+    delivery_ref = turn.delivery_ref
+
+    mark =
+      turn.episode_id
+      |> Episodes.Event.Query.by_episode_id()
+      |> Episodes.Event.Query.wait_marks(ref)
+      |> Episodes.Event.Query.ordered_by_sequence_desc()
+      |> Episodes.Event.Query.limit_to(1)
+      |> Repo.peek()
+
+    is_binary(delivery_ref) and
+      match?(
+        %Episodes.Event{
+          kind: :delivery_confirmed,
+          payload: %{"expected_delivery_ref" => ^delivery_ref}
+        },
+        mark
+      )
   end
 
   defp report_content(publication) do
@@ -291,14 +346,15 @@ defmodule Ryker.Publication.Completion do
     }
   end
 
-  defp source_turn(%Publication{
-         episode_id: episode_id,
-         review_request_ref: "task-readiness:" <> id
-       }) do
+  @doc false
+  def source_turn(%Publication{
+        episode_id: episode_id,
+        review_request_ref: "task-readiness:" <> id
+      }) do
     same_episode_turn(id, episode_id)
   end
 
-  defp source_turn(_publication), do: nil
+  def source_turn(_publication), do: nil
 
   defp same_episode_turn(id, episode_id) do
     with {:ok, id} <- Ecto.UUID.cast(id),

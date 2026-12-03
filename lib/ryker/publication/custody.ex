@@ -14,6 +14,7 @@ defmodule Ryker.Publication.Custody do
   alias Ryker.Delivery
   alias Ryker.Episodes
   alias Ryker.GitHub
+  alias Ryker.GitObject
   alias Ryker.Lease
   alias Ryker.Maps
   alias Ryker.Publication.{Card, Completion, ConflictReceipt, FixLoop, Followup, Followups}
@@ -26,6 +27,7 @@ defmodule Ryker.Publication.Custody do
 
   @claimable [:review_pending, :review_ready, :publish_pending, :published_ready]
   @checkpointed_candidate ~w(repository_ref base_revision committed_revision candidate_tree_sha256)
+  @source_refused "publication_source_changed"
   # Refusals a first draft recovers from only on a new branch, by Update.
   @new_branch_refusals ~w(publication_authorization_revoked publication_branch_has_closed_pull_request publication_refused)
   @publication_conflicts ~w(publication_branch_already_exists publication_branch_changed publication_existing_pull_request_changed publication_pull_request_mismatch publication_authorization_revoked publication_push_outcome_unverified publication_branch_has_closed_pull_request publication_refused)
@@ -49,7 +51,7 @@ defmodule Ryker.Publication.Custody do
     end
   end
 
-  @doc "Queue a confirmed task's ordinary checks inside accepted Work-result custody."
+  @doc "Queue a confirmed task's host-authored readiness offer."
   def ensure_task_review_in_transaction(episode, session, turn, settling_ref \\ nil)
 
   def ensure_task_review_in_transaction(
@@ -64,7 +66,7 @@ defmodule Ryker.Publication.Custody do
         %Episodes.Episode{} = episode,
         %Work.Session{workspace_task: %{"offer_ref" => task_ref}, repository_ref: repository} =
           session,
-        %Work.Turn{continuation: %{"kind" => "complete"}} = turn,
+        %Work.Turn{} = turn,
         settling_ref
       )
       when is_binary(repository) and is_binary(session.coop_session_id) do
@@ -257,21 +259,37 @@ defmodule Ryker.Publication.Custody do
   @spec unchanged_since_requested?(Work.Turn.t()) :: boolean()
   def unchanged_since_requested?(%Work.Turn{episode_id: episode_id} = turn)
       when is_binary(episode_id) do
-    case Completion.report_source(turn) do
-      %Work.Turn{} = source ->
-        same_checkpoint?(source, turn)
+    latest =
+      episode_id
+      |> Publication.Query.by_episode_id()
+      |> Publication.Query.ordered_by_recent()
+      |> Publication.Query.limit_to(1)
+      |> Repo.peek()
 
-      nil ->
-        episode_id
-        |> Publication.Query.by_episode_id()
-        |> Publication.Query.ordered_by_recent()
-        |> Publication.Query.limit_to(1)
-        |> Repo.peek()
-        |> unchanged_since_requested?(turn)
+    if replacing_deferred_review?(latest, turn) do
+      false
+    else
+      case Completion.report_source(turn) do
+        %Work.Turn{} = source -> same_checkpoint?(source, turn)
+        nil -> unchanged_since_requested?(latest, turn)
+      end
     end
   end
 
   def unchanged_since_requested?(_turn), do: false
+
+  defp replacing_deferred_review?(
+         %Publication{status: :discarded, discarded_reason: :review_session_closed} = publication,
+         turn
+       )
+       when publication.session_id != turn.session_id do
+    match?(
+      %Work.Turn{continuation: %{"wait_ref" => "record:goal_state:" <> _}},
+      Completion.source_turn(publication)
+    )
+  end
+
+  defp replacing_deferred_review?(_publication, _turn), do: false
 
   # Answering a question on the pull request is a completed task turn too. It
   # re-armed the published draft with nothing changed, and Ryker force-pushed a
@@ -280,10 +298,11 @@ defmodule Ryker.Publication.Custody do
   # generation's turn left it has nothing to publish. This also prevents a
   # publication-outcome reply from rearming a refused candidate unchanged.
   defp unchanged_since_requested?(
-         %Publication{review_request_ref: "task-readiness:" <> armed_id},
+         %Publication{review_request_ref: "task-readiness:" <> armed_id} = publication,
          %Work.Turn{} = turn
        ) do
-    with {:ok, armed_id} <- Ecto.UUID.cast(armed_id),
+    with false <- replacing_deferred_review?(publication, turn),
+         {:ok, armed_id} <- Ecto.UUID.cast(armed_id),
          {:ok, %Work.Turn{} = armed_turn} <- Repo.fetch(Work.Turn.Query.by_id(armed_id)),
          %{} = published <- checkpointed_candidate(armed_turn) do
       published == checkpointed_candidate(turn)
@@ -358,7 +377,92 @@ defmodule Ryker.Publication.Custody do
     with :ok <- reference(worker_ref, :worker_ref),
          :ok <- positive(lease_seconds, :lease_seconds),
          :ok <- Completion.resume_pending(@publication_conflicts) do
+      claim_or_queue(worker_ref, lease_seconds)
+    end
+  end
+
+  defp claim_or_queue(worker_ref, lease_seconds) do
+    case Repo.transaction(fn -> claim_next_locked(worker_ref, lease_seconds) end) do
+      {:ok, nil} -> queue_and_claim(worker_ref, lease_seconds)
+      result -> result
+    end
+  end
+
+  defp queue_and_claim(worker_ref, lease_seconds) do
+    with :queued <- queue_blocked_draft() do
       Repo.transaction(fn -> claim_next_locked(worker_ref, lease_seconds) end)
+    end
+  end
+
+  # This also picks up work that settled before the controller could publish
+  # it. Use its existing task grant and checkpoint, with the usual readiness
+  # record and independent Coop review before any GitHub write.
+  defp queue_blocked_draft do
+    Publication.Query.blocked_draft_tasks()
+    |> Repo.all()
+    |> Stream.filter(fn {episode, _turn_id} -> Records.only_local_verification_open?(episode) end)
+    |> Enum.find_value({:ok, nil}, &queue_one_draft/1)
+  end
+
+  defp queue_one_draft({episode, turn_id}) do
+    case Repo.transaction(fn -> queue_blocked_draft_locked(episode, turn_id) end) do
+      {:ok, :queued} -> :queued
+      {:ok, :ineligible} -> nil
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp queue_blocked_draft_locked(%Episodes.Episode{id: episode_id} = candidate, turn_id) do
+    with :ok <- Episodes.ConversationLock.lock(Completion.episode_destination(candidate)),
+         {:ok, %{id: ^episode_id}} <-
+           Episodes.fetch_and_lock_current_in_transaction(candidate.key),
+         {episode, turn, session, task} <-
+           Repo.peek(Publication.Query.blocked_draft_task(episode_id, turn_id)),
+         true <- Completion.turn_owns_verification_wait?(turn, episode),
+         true <- Records.only_local_verification_open?(episode),
+         commit when is_binary(commit) <- blocked_checkpoint_commit(turn, session),
+         {:ok, %Work.Result{delivery: :reply}} <-
+           Work.ValidationIntent.result(turn.validation_intent) do
+      payload = %{
+        "title" => task.payload["title"],
+        "body" =>
+          "Local verification is incomplete. This draft lets repository CI check the change.\n\n" <>
+            "Ryker saved implementation commit `#{commit}`."
+      }
+
+      with {:ok, _offer} <-
+             Records.create_blocked_task_offer_in_transaction(episode, turn, payload),
+           :ok <- ensure_task_review_in_transaction(episode, session, turn) do
+        :queued
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    else
+      _ineligible -> :ineligible
+    end
+  end
+
+  defp blocked_checkpoint_commit(turn, session) do
+    case Repo.peek(
+           CoopFleet.WorkspaceCheckpointTransfer.Query.saved_by(
+             session.id,
+             Work.OperationKeys.checkpoint(turn)
+           )
+         ) do
+      %{
+        descriptor: %{
+          "committed_revision" => commit,
+          "base_revision" => base,
+          "repository_ref" => repository
+        }
+      }
+      when repository == session.repository_ref and commit != base ->
+        source = get_in(turn.submission || %{}, ["context", "workspace", "source"])
+
+        if GitObject.id?(commit) and commit != (source || %{})["selected_commit"], do: commit
+
+      _no_committed_change ->
+        nil
     end
   end
 
@@ -1052,37 +1156,63 @@ defmodule Ryker.Publication.Custody do
              session_id: session.coop_session_id
            }),
          :ok <- exact_review_job(prepared, session) do
-      # Something moved while the change was being checked, which says nothing
-      # about the change: ask again as it is, without posting a refusal.
-      if FixLoop.recheck?(publication, prepared),
-        do: update!(publication, FixLoop.recheck_attributes(publication, now), now),
-        else: persist_review(publication, prepared, gate_output, now)
+      cond do
+        not same_checkpoint_source?(publication, session, prepared) ->
+          persist_review(publication, prepared, gate_output, now, %{
+            last_error_code: @source_refused,
+            last_error_detail: "The trusted review did not check the saved implementation."
+          })
+
+        FixLoop.recheck?(publication, prepared) ->
+          update!(publication, FixLoop.recheck_attributes(publication, now), now)
+
+        true ->
+          persist_review(publication, prepared, gate_output, now)
+      end
     else
       false -> Repo.rollback(:publication_review_generation_stale)
       {:error, reason} -> Repo.rollback(reason)
     end
   end
 
+  defp same_checkpoint_source?(publication, session, review) do
+    case Completion.source_turn(publication) do
+      %Work.Turn{continuation: %{"wait_ref" => "record:goal_state:" <> _}} = turn ->
+        source = get_in(turn.submission || %{}, ["context", "workspace", "source"])
+        commit = blocked_checkpoint_commit(turn, session)
+
+        is_binary(commit) and commit == review["source_head"] and
+          (is_nil(source) or
+             (is_binary(source["admitted_tree"]) and
+                source["admitted_tree"] != review["source_tree"]))
+
+      _ordinary_review ->
+        true
+    end
+  end
+
   # A phase that completes clears the failure an earlier attempt recorded. The
   # stale code used to ride along into every later phase, so a publication that
   # had recovered on its own stayed on the Failures page as broken.
-  defp persist_review(publication, prepared, gate_output, now) do
-    update!(
-      publication,
-      %{
-        review_document: prepared,
-        review_fingerprint: Review.fingerprint(prepared),
-        review_gate_output: gate_output,
-        reviewed_at: now,
-        last_error_code: nil,
-        last_error_detail: nil,
-        lease_expires_at: nil,
-        lease_owner: nil,
-        lease_ref: nil,
-        status: :review_ready
-      },
-      now
-    )
+  defp persist_review(publication, prepared, gate_output, now, refusal \\ %{}) do
+    attributes =
+      Map.merge(
+        %{
+          review_document: prepared,
+          review_fingerprint: Review.fingerprint(prepared),
+          review_gate_output: gate_output,
+          reviewed_at: now,
+          last_error_code: nil,
+          last_error_detail: nil,
+          lease_expires_at: nil,
+          lease_owner: nil,
+          lease_ref: nil,
+          status: :review_ready
+        },
+        refusal
+      )
+
+    update!(publication, attributes, now)
   end
 
   defp store_publication_locked(publication_ref, lease_ref, receipt) do
@@ -1418,6 +1548,18 @@ defmodule Ryker.Publication.Custody do
     }
 
     cond do
+      publication.last_error_code == @source_refused ->
+        update!(
+          publication,
+          %{
+            delivered
+            | last_error_code: @source_refused,
+              last_error_detail: publication.last_error_detail
+          }
+          |> Map.put(:status, :blocked),
+          now
+        )
+
       Review.publishable?(publication.review_document) ->
         update!(publication, reviewed_or_authorized_draft(publication, delivered, now), now)
 
@@ -1521,12 +1663,26 @@ defmodule Ryker.Publication.Custody do
 
   # The grant is the confirmed task record itself: revoke the confirmation or
   # name a different repository and there is no authority left to carry.
-  defp draft_grant(%Publication{episode_id: episode_id, repository: repository})
+  defp draft_grant(%Publication{episode_id: episode_id, repository: repository} = publication)
        when is_binary(episode_id) and is_binary(repository) do
-    Repo.peek(Records.Record.Query.task_grant(episode_id, repository))
+    if draft_candidate_current?(publication),
+      do: Repo.peek(Records.Record.Query.task_grant(episode_id, repository))
   end
 
   defp draft_grant(_publication), do: nil
+
+  defp draft_candidate_current?(%Publication{last_error_code: @source_refused}), do: false
+
+  defp draft_candidate_current?(publication) do
+    case Completion.source_turn(publication) do
+      %Work.Turn{continuation: %{"wait_ref" => "record:goal_state:" <> _}} = turn ->
+        episode = Repo.peek(Episodes.Episode.Query.by_id(turn.episode_id))
+        Completion.turn_owns_verification_wait?(turn, episode)
+
+      _ordinary_review ->
+        true
+    end
+  end
 
   # The same confirmation that grants the task's draft grants its own work
   # another turn; without it there is nobody's task left to continue.
@@ -1545,7 +1701,8 @@ defmodule Ryker.Publication.Custody do
         (Review.publishable?(publication.review_document) or
            Review.draft_shareable?(publication.review_document))
     else
-      approved and Review.draft_shareable?(publication.review_document)
+      approved and draft_candidate_current?(publication) and
+        Review.draft_shareable?(publication.review_document)
     end
   end
 
@@ -1597,11 +1754,13 @@ defmodule Ryker.Publication.Custody do
   The chat card offers approval by the same rule.
   """
   @spec approvable?(Publication.t()) :: boolean()
-  def approvable?(%Publication{status: :reviewed, review_document: review}),
-    do: Review.publishable?(review)
+  def approvable?(%Publication{last_error_code: @source_refused}), do: false
 
-  def approvable?(%Publication{status: :blocked, review_document: review}),
-    do: Review.draft_shareable?(review)
+  def approvable?(%Publication{status: :reviewed, review_document: review} = publication),
+    do: draft_candidate_current?(publication) and Review.publishable?(review)
+
+  def approvable?(%Publication{status: :blocked, review_document: review} = publication),
+    do: draft_candidate_current?(publication) and Review.draft_shareable?(review)
 
   defp exact_approval?(publication, attributes) do
     publication.approval_ref == attributes.approval_ref and

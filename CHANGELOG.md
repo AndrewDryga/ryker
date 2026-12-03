@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.2
+
+- A confirmed implementation with a saved commit can open a draft when local verification cannot finish. Ryker keeps the pending checks visible and continues from the publication and CI results.
+
 ## 0.11.1
 
 - Activity gives questions, tasks, pull requests, reviews, and issues distinct icons. Rows show where each request came from and keep GitHub issue and pull request numbers visible.

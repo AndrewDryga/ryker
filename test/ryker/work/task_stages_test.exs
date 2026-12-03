@@ -806,6 +806,23 @@ defmodule Ryker.Work.TaskStagesTest do
 
   defp row(rows, stage), do: Enum.find(rows, &(&1["stage"] == stage))
 
+  test "a passing review and CI leave a blocked local verification goal visible" do
+    facts =
+      facts(
+        publication: %{published() | review_document: %{"gate" => "passed"}},
+        followup: %Followup{checks_state: :passing},
+        plan: plan([goal("full-suite", "self_review", "blocked", %{"detail" => "Out of memory"})])
+      )
+
+    rows = TaskStages.build(facts)
+
+    assert row(rows, "self_review")["state"] == "failed"
+    assert [%{"detail" => "Out of memory"}] = row(rows, "self_review")["subtasks"]
+    assert row(rows, "draft_pr")["state"] == "completed"
+    assert row(rows, "ci")["state"] == "completed"
+    assert row(rows, "review_and_merge")["state"] == "pending"
+  end
+
   # A turn the host blocked before any worker turn was bound: no session id, no
   # coop turn, nothing but the saved error to say what happened.
   defp never_started(detail) do

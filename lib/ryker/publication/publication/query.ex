@@ -1,6 +1,7 @@
 defmodule Ryker.Publication.Publication.Query do
   @moduledoc "Changes Work published, for every read of `episode_publications`."
   use Ryker, :query
+  alias Ryker.CoopFleet
   alias Ryker.Episodes
   alias Ryker.Publication.{Followup, Publication}
   alias Ryker.Records
@@ -17,6 +18,103 @@ defmodule Ryker.Publication.Publication.Query do
 
   def by_record_id(queryable \\ all(), record_id),
     do: where(queryable, [episode_publications: p], p.record_id == ^record_id)
+
+  @doc "Live confirmed repository tasks whose first draft is stopped at local verification."
+  def blocked_draft_tasks do
+    blocked_draft_candidates()
+    |> select([blocked_task: e, blocked_turn: t], {e, t.id})
+  end
+
+  def blocked_draft_task(episode_id, turn_id) do
+    blocked_draft_candidates()
+    |> where([blocked_task: e, blocked_turn: t], e.id == ^episode_id and t.id == ^turn_id)
+    |> select(
+      [blocked_task: e, blocked_turn: t, blocked_session: s, confirmed_task: r],
+      {e, t, s, r}
+    )
+  end
+
+  defp blocked_draft_candidates do
+    from(episode in Episodes.Episode,
+      as: :blocked_task,
+      join: turn in Work.Turn,
+      as: :blocked_turn,
+      on: turn.episode_id == episode.id,
+      join: session in Work.Session,
+      as: :blocked_session,
+      on: session.id == turn.session_id and session.episode_id == episode.id,
+      join: task in Records.Record,
+      as: :confirmed_task,
+      on:
+        task.confirmed_episode_id == episode.id and
+          task.ref == fragment("?::jsonb->>'offer_ref'", session.workspace_task)
+    )
+    |> current_blocked_work()
+    |> granted_implementation()
+    |> with_local_check_blocker()
+    |> where(not exists(other_draft_request()) and exists(committed_checkpoint()))
+    |> order_by([blocked_turn: t], desc: t.accepted_at, desc: t.id)
+  end
+
+  defp with_local_check_blocker(queryable) do
+    from([blocked_task: episode] in queryable,
+      join: blocker in Records.Record,
+      on: blocker.ref == episode.owner_ref and blocker.episode_id == episode.id,
+      join: goal in Records.Record,
+      on: goal.episode_id == episode.id and goal.subject_ref == blocker.subject_ref,
+      where:
+        blocker.kind == "goal_state" and goal.kind == "goal" and
+          fragment("?::jsonb->>'stage' = 'self_review'", goal.payload) and
+          fragment("?::jsonb->>'kind' = 'check'", goal.payload) and
+          fragment("?::jsonb->>'authority' = 'read_only'", goal.payload)
+    )
+  end
+
+  defp current_blocked_work(queryable) do
+    where(
+      queryable,
+      [blocked_task: e, blocked_turn: t],
+      e.execution_mode == :live and e.state == :waiting_for_event and
+        e.owner_kind == :event and is_nil(e.history_pruned_at) and
+        t.status == :settled and not is_nil(t.result_ref) and is_nil(t.operational_pruned_at) and
+        fragment("?::jsonb->>'wait_ref' = ?", t.continuation, e.owner_ref)
+    )
+  end
+
+  defp granted_implementation(queryable) do
+    where(
+      queryable,
+      [blocked_session: s, confirmed_task: r],
+      not is_nil(s.coop_session_id) and is_nil(s.publication_target) and
+        fragment("?::jsonb->>'purpose' IS DISTINCT FROM 'verification'", s.workspace_task) and
+        r.kind == "task_offer" and r.status == :confirmed and
+        fragment("?::jsonb->>'repository' = ?", r.payload, s.repository_ref)
+    )
+  end
+
+  defp committed_checkpoint do
+    from(c in CoopFleet.WorkspaceCheckpointTransfer,
+      where: c.session_ref == fragment("?::text", parent_as(:blocked_session).id),
+      where:
+        fragment(
+          "?::jsonb->>'committed_revision' <> ?::jsonb->>'base_revision'",
+          c.descriptor,
+          c.descriptor
+        ),
+      select: 1
+    )
+  end
+
+  defp other_draft_request do
+    from(p in Publication,
+      where: p.episode_id == parent_as(:blocked_task).id,
+      where:
+        p.status != :discarded or
+          is_nil(p.discarded_reason) or p.discarded_reason != :review_session_closed or
+          p.session_id == parent_as(:blocked_session).id,
+      select: 1
+    )
+  end
 
   @doc "Exact offer record IDs consumed by this episode's canonical publication custody."
   def select_consumed_record_ids(queryable \\ all(), episode_id, record_ids) do
