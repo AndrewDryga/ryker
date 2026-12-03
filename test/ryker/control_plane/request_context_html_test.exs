@@ -1315,6 +1315,51 @@ defmodule Ryker.ControlPlane.RequestContextHTMLTest do
     end
   end
 
+  test "an emoji catalog keeps its names in one compact disclosure" do
+    # The prompt inspector gave each name in the Slack catalog a full-width
+    # row, pushing the actual briefing dozens of screens down.
+    names = ~w(3head 4260-skull-cry 5head afk among_us_dance among_us_orange_dance)
+    observed_at = "2026-12-03T19:27:00Z"
+
+    catalog = %{
+      "aliases" => %{"black-square" => "black_large_square"},
+      "names" => names,
+      "observed_at" => observed_at
+    }
+
+    bundle = %{"custom_emoji" => catalog}
+
+    for {root, conversation, suffix} <- [
+          {"context", bundle, ".custom_emoji"},
+          {"work", %{"bundle" => bundle}, ".bundle.custom_emoji"}
+        ] do
+      context = %{"conversation_context" => conversation}
+
+      html =
+        context
+        |> InspectionRedactor.artifact()
+        |> RequestContextHTML.assembly("$." <> root, "emoji-context")
+        |> IO.iodata_to_binary()
+        |> LazyHTML.from_fragment()
+
+      disclosure = LazyHTML.query(html, "details[data-source=custom_emoji]")
+      assert LazyHTML.text(LazyHTML.query(disclosure, "summary")) =~ "6 names"
+      assert Enum.empty?(LazyHTML.attribute(disclosure, "open"))
+      assert LazyHTML.text(disclosure) =~ "black_large_square"
+      assert LazyHTML.text(disclosure) =~ observed_at
+
+      rendered = LazyHTML.query(disclosure, ".prompt-emoji-names li")
+      assert Enum.map(rendered, &LazyHTML.text/1) == names
+      assert Enum.empty?(LazyHTML.query(disclosure, ".context-items"))
+
+      assert [%{path: path, value: ^catalog}] =
+               RequestContextHTML.prompt_parts(%{root => context})
+               |> Enum.filter(&(&1.title == "Custom emoji"))
+
+      assert path == "$." <> root <> ".conversation_context" <> suffix
+    end
+  end
+
   test "an incomplete instruction is labelled before its source disclosure opens" do
     # A shortened policy otherwise looked complete in the visible source list.
     artifact = InspectionRedactor.artifact("Host-authored retained instructions", max_bytes: 10)
