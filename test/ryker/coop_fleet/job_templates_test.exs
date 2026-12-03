@@ -50,11 +50,16 @@ defmodule Ryker.CoopFleet.JobTemplatesTest do
     assert {:ok, _digest} = JobSpec.digest(job)
   end
 
-  test "every job carries caps the smallest worker can enforce" do
-    for purpose <- [:admission, :contributor, :learning] do
+  test "repository jobs have room for tooling beside a warm routing session" do
+    # Fifteen processes hit the 2 GiB container limit over two days on VA1.
+    routing = JobTemplates.execution(%Work{}, :admission, false)["resources"]
+    assert routing["memory_bytes"] == 2 * 1_073_741_824
+    assert JobTemplates.resources() == routing
+
+    for purpose <- [:code_review, :contributor, :deep, :knowledge, :standard] do
       assert JobTemplates.execution(%Work{}, purpose, true)["resources"] == %{
                "cpu_millis" => 1_500,
-               "memory_bytes" => 2 * 1_073_741_824,
+               "memory_bytes" => 3 * 1_073_741_824,
                "pids" => 4_096
              }
     end

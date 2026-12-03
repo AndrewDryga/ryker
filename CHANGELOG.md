@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.5
+
+- New repository jobs have 3 GiB of memory for the model and repository tooling. A warm routing session still fits beside them on a stock worker.
+- The console coalesces background changes after a costly refresh. Activity refreshes for accounting changes when a usage filter is active.
+- Repeated Coop session evidence updates its observation count and latest timestamp in one PostgreSQL write.
+
 ## 0.11.4
 
 - Untagged replies in Slack threads Ryker has joined can recover earlier requests from the thread. A conversational follow-up can resolve a pending clarification without choosing a repository.

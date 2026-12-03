@@ -37,19 +37,21 @@ defmodule Ryker.ControlPlane.ActivityPage do
   @doc """
   The topics an open Activity page listens to, as the context functions that
   subscribe to them (`Ryker.ControlPlane.WorkbenchLive`): every request and
-  message, and the routing usage its filters read; the active schedules it
-  lists; and the workers and settings its worker line reads. It also woke on
-  incident rooms and thread statuses for an overview it no longer reads.
+  message, the active schedules it lists, and the workers and settings its
+  worker line reads. An active usage filter also reads the execution ledger.
   """
-  def subscriptions do
-    [
+  def subscriptions(params) do
+    topics = [
       {Episodes, :subscribe_episodes, []},
       {Ingress.Inbox, :subscribe_inputs, []},
-      {Accounting, :subscribe_usage, []},
       {Schedules, :subscribe_schedules, []},
       {CoopFleet.ControlPlane.Workers, :subscribe_workers, []},
       {Settings, :subscribe, []}
     ]
+
+    if UsageProjection.filtered?(params),
+      do: [{Accounting, :subscribe_usage, []} | topics],
+      else: topics
   end
 
   def render(assigns) do

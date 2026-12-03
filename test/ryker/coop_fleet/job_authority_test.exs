@@ -205,7 +205,7 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
 
     assert job["resources"] == %{
              "cpu_millis" => 1_500,
-             "memory_bytes" => 2 * 1_073_741_824,
+             "memory_bytes" => 3 * 1_073_741_824,
              "pids" => 4_096
            }
 

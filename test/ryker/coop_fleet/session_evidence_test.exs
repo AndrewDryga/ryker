@@ -201,6 +201,38 @@ defmodule Ryker.CoopFleet.SessionEvidenceTest do
     assert rewound.first_captured_at == first.first_captured_at
   end
 
+  test "an unchanged capture counts without a database uniqueness error" do
+    # VA1 logged 58 duplicate-key errors in one day for captures we accepted.
+    session = bound_session!("same-state")
+    assert {:ok, %{recorded: :inserted}} = record(session)
+
+    handler = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:ryker, :repo, :query],
+        fn
+          _,
+          _,
+          %{result: {:error, %Postgrex.Error{postgres: %{code: :unique_violation}}}},
+          owner ->
+            if self() == owner, do: send(owner, :capture_unique_violation)
+
+          _, _, _, _ ->
+            :ok
+        end,
+        self()
+      )
+
+    try do
+      assert {:ok, %{evidence: %{capture_count: 2}, recorded: :unchanged}} = record(session)
+      refute_received :capture_unique_violation
+    after
+      :telemetry.detach(handler)
+    end
+  end
+
   test "a genuinely changed session records a new state beside the old one" do
     session = bound_session!("changed")
 

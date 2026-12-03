@@ -118,6 +118,7 @@ defmodule Ryker.CoopFleet.JobTemplates do
   # The stock 4-vCPU, 8-GiB guest reserves a quarter of its capacity for the
   # host. A warm routing session and a contributor must fit side by side.
   @resources %{"cpu_millis" => 1_500, "memory_bytes" => 2 * 1_073_741_824, "pids" => 4_096}
+  @repository_resources Map.put(@resources, "memory_bytes", 3 * 1_073_741_824)
 
   @doc "Resources requested by a background session before its job is frozen."
   def resources, do: @resources
@@ -132,7 +133,7 @@ defmodule Ryker.CoopFleet.JobTemplates do
       "mode" => "normal",
       "environment" => %{},
       "check" => JobSetup.no_check(),
-      "resources" => @resources,
+      "resources" => if(repository?, do: @repository_resources, else: @resources),
       "repository_read_only" => not repository? or purpose != :contributor,
       "egress" => egress(purpose),
       "limits" => %{
