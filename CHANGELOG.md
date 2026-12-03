@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.3
+
+- Background jobs check available CPU and memory before reserving a worker. Learning can start on a partially occupied worker when it has enough capacity.
+- Recovery explains when a credential blocks a saved answer. Closing a stopped request shows its permanent effect before confirmation.
+
 ## 0.10.2
 
 - When Ryker stops before it can answer a pull request comment or review, it replies where the request was made. The notice explains how to retry. Repeated attempts reuse the same notice.
