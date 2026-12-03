@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.6
+
+- Worker VMs accept a guest memory setting. The guest trims unused disk blocks on startup and through Debian's trim timer so the backing filesystem can reclaim them.
+
 ## 0.11.5
 
 - The prompt inspector shows custom emoji in a collapsed row with a count. Open it to see the names in a compact, wrapping list.

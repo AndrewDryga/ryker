@@ -62,6 +62,9 @@ def main():
     worker = os.environ["WORKER_ID"]
     if worker != worker.lower() or not re.fullmatch(DNS_LABEL, worker):
         raise SystemExit("WORKER_ID must be a lowercase DNS label")
+    memory_mib = os.environ.get("GUEST_MEMORY_MIB", "8192")
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", memory_mib):
+        raise SystemExit("GUEST_MEMORY_MIB must be a positive whole number of MiB")
     controller = controller_environment(os.environ["RYKER_WORKER_CONTROLLER"])
     key = Path("/secrets/operator.pub").read_text().strip()
     if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [^\r\n]+)?", key):
@@ -102,9 +105,9 @@ def main():
         qmp = work / "qmp"
         vm = subprocess.Popen([
             "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4",
-            "-m", "8192", "-display", "none", "-monitor", "none", "-serial", "stdio",
+            "-m", memory_mib, "-display", "none", "-monitor", "none", "-serial", "stdio",
             "-qmp", f"unix:{qmp},server=on,wait=off", "-no-reboot",
-            "-drive", f"file={disk},format=qcow2,if=virtio,cache=none",
+            "-drive", f"file={disk},format=qcow2,if=virtio,cache=none,discard=unmap",
             "-drive", f"file={work}/seed.iso,format=raw,if=virtio,readonly=on",
             "-drive", f"file={ROOT}/tools.iso,format=raw,if=virtio,readonly=on",
             "-netdev", "user,id=guest,ipv6=off,hostfwd=tcp:127.0.0.1:2222-:22",
