@@ -70,6 +70,7 @@ defmodule Ryker.Work.PromptTest do
     assert instructions =~ "run the remaining tests in smaller groups"
     assert instructions =~ "compare the test input with the tracked file at that revision"
     assert instructions =~ "Wait only for an identified result that can actually arrive"
+    assert instructions =~ "Running Ryker's own failed checks is not a human prerequisite"
     refute instructions =~ "use an event-only wait for further instructions"
   end
 
