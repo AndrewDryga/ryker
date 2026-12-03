@@ -74,6 +74,27 @@ defmodule Ryker.ControlPlane.ActivityLiveTest do
     %{items: items, reachable: reachable}
   end
 
+  test "Activity shows purpose in the tile and the service in the source line", %{items: items} do
+    Agent.update(items, fn _ ->
+      [
+        Map.merge(item(1), %{
+          source: "GitHub",
+          request_kind: :review,
+          kind_label: "Code review · PR #42"
+        }),
+        Map.merge(item(2), %{source: "Slack", request_kind: :question, kind_label: "Question"})
+      ]
+    end)
+
+    {:ok, view, _} = live(signed_in_conn() |> Map.put(:host, "localhost"), "/")
+    assert has_element?(view, "#activity-episode-id-1 .entity-icon[data-tone=accent] svg")
+    assert has_element?(view, "#activity-episode-id-1 .entity-meta-source", "GitHub")
+    assert has_element?(view, "#activity-episode-id-1 .entity-meta-source svg")
+    assert has_element?(view, "#activity-episode-id-1 .entity-meta", "Code review · PR #42")
+    assert has_element?(view, "#activity-episode-id-2 .entity-icon[data-tone=info] svg")
+    assert has_element?(view, "#activity-episode-id-2 .entity-meta-source", "Slack")
+  end
+
   test "the activity landing page loads historical filter choices only when used" do
     # The unfiltered landing page scanned historical accounting and conversations
     # on both HTTP and connected mounts, delaying the first usable request list.

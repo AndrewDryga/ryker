@@ -145,8 +145,8 @@ defmodule Ryker.ControlPlane.ActivityPage do
           name={title(item)}
           href={item.href}
           link_row
-          icon={source_icon(item)}
-          icon_tone={source_tone(item)}
+          icon={request_icon(item)}
+          icon_tone={request_tone(item)}
           group={item[:group]}
           state={state(item.state)}
           at={at(item, @now)}
@@ -295,18 +295,29 @@ defmodule Ryker.ControlPlane.ActivityPage do
     for {key, name} <- @views, do: {name, filter_path(path, params, key), current == key}
   end
 
-  # Where the request came from and its repository; when is the row's edge.
-  defp meta(item), do: [item[:kind_label], {:strong, where(item)}, item.repository]
+  defp meta(item),
+    do: [{:icon, source_icon(item), where(item)}, item[:kind_label], item.repository]
 
-  # Where a request came from is the one thing its tile says.
-  defp source_icon(%{source: "Slack"}), do: :hash
-  defp source_icon(%{source: "GitHub"}), do: :code
+  defp request_icon(%{request_kind: :review}), do: :code_review
+  defp request_icon(%{request_kind: :pull_request}), do: :pull_request
+  defp request_icon(%{request_kind: :issue}), do: :issue
+  defp request_icon(%{request_kind: :coding}), do: :code
+  defp request_icon(%{request_kind: :question}), do: :help
+  defp request_icon(%{request_kind: :incident}), do: :incident
+  defp request_icon(%{request_kind: :scheduled}), do: :clock
+  defp request_icon(%{request_kind: :conversation}), do: :chat
+  defp request_icon(%{request_kind: :integration}), do: :plug
+  defp request_icon(item), do: source_icon(item)
+
+  defp source_icon(%{source: "Slack"}), do: :slack
+  defp source_icon(%{source: "GitHub"}), do: :github
   defp source_icon(%{source: "Direct conversation"}), do: :chat
   defp source_icon(_item), do: :plug
 
-  defp source_tone(%{source: "Slack"}), do: :info
-  defp source_tone(%{source: "Direct conversation"}), do: :accent
-  defp source_tone(_item), do: :off
+  defp request_tone(%{request_kind: kind}) when kind in [:review, :coding], do: :accent
+  defp request_tone(%{request_kind: :question}), do: :info
+  defp request_tone(%{request_kind: :incident}), do: :warn
+  defp request_tone(_item), do: :off
 
   # Under its day's heading a row says only the clock time, in UTC like every
   # time Chat shows. A row that changed since the list was drawn stays under
