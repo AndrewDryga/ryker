@@ -51,7 +51,7 @@ defmodule Ryker.Publication.Custody do
     end
   end
 
-  @doc "Queue a confirmed task's host-authored readiness offer."
+  @doc "Queue a confirmed task's ordinary checks inside accepted Work-result custody."
   def ensure_task_review_in_transaction(episode, session, turn, settling_ref \\ nil)
 
   def ensure_task_review_in_transaction(
@@ -64,12 +64,23 @@ defmodule Ryker.Publication.Custody do
 
   def ensure_task_review_in_transaction(
         %Episodes.Episode{} = episode,
-        %Work.Session{workspace_task: %{"offer_ref" => task_ref}, repository_ref: repository} =
-          session,
-        %Work.Turn{accepted_at: %DateTime{}, result_ref: result_ref} = turn,
+        %Work.Session{workspace_task: %{"offer_ref" => _}, repository_ref: repository} = session,
+        %Work.Turn{continuation: %{"kind" => "complete"}} = turn,
         settling_ref
       )
-      when is_binary(result_ref) and is_binary(repository) and is_binary(session.coop_session_id) do
+      when is_binary(repository) and is_binary(session.coop_session_id) do
+    queue_task_review(episode, session, turn, settling_ref)
+  end
+
+  def ensure_task_review_in_transaction(_episode, _session, _turn, _settling_ref), do: :ok
+
+  defp queue_task_review(
+         episode,
+         %Work.Session{workspace_task: %{"offer_ref" => task_ref}, repository_ref: repository} =
+           session,
+         turn,
+         settling_ref
+       ) do
     case fetch_confirmed_task_readiness(episode, turn, task_ref) do
       {:ok, {%Records.Record{} = offer, %Records.Record{} = task}} ->
         # The confirmed task grant authorizes its checks. The task's pinned
@@ -104,8 +115,6 @@ defmodule Ryker.Publication.Custody do
         :ok
     end
   end
-
-  def ensure_task_review_in_transaction(_episode, _session, _turn, _settling_ref), do: :ok
 
   @doc "Whether this task turn's new local candidate lacks verified publication."
   @spec task_review_pending?(Episodes.Episode.t(), Work.Session.t(), Work.Turn.t()) :: boolean()
@@ -432,7 +441,7 @@ defmodule Ryker.Publication.Custody do
 
       with {:ok, _offer} <-
              Records.create_blocked_task_offer_in_transaction(episode, turn, payload),
-           :ok <- ensure_task_review_in_transaction(episode, session, turn) do
+           :ok <- queue_task_review(episode, session, turn, nil) do
         :queued
       else
         {:error, reason} -> Repo.rollback(reason)
