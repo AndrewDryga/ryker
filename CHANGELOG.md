@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+
+- Activity gives questions, tasks, pull requests, reviews, and issues distinct icons. Rows show where each request came from and keep GitHub issue and pull request numbers visible.
+
 ## 0.11.0
 
 - A replacement turn recognizes the native GitHub verdict already posted for the same review request and commit.
