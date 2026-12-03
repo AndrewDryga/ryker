@@ -136,7 +136,7 @@ defmodule Ryker.ControlPlane.LearningActivity do
     %{
       titles: ConversationProjection.titles(direct),
       rechecked: rechecked,
-      causes: stale_attempts(exhausted),
+      causes: specific_attempt_causes(exhausted),
       names: if(Enum.any?(rows, & &1.repository_ref), do: RepositoryNames.all(), else: %{}),
       now: DateTime.utc_now()
     }
@@ -323,19 +323,21 @@ defmodule Ryker.ControlPlane.LearningActivity do
   """
   @spec cause_code(Learning.Batch.t()) :: String.t() | nil
   def cause_code(%Learning.Batch{error_code: "learning_retry_exhausted", id: id}),
-    do: Map.get(stale_attempts([id]), id, "learning_retry_exhausted")
+    do: Map.get(specific_attempt_causes([id]), id, "learning_retry_exhausted")
 
   def cause_code(%Learning.Batch{error_code: code}), do: code
 
-  # The stopped batches, of `ids`, whose latest attempt stopped on a topic that
-  # lost its sources.
-  defp stale_attempts([]), do: %{}
+  # Recover a specific cause for older batches whose last start was reported as exhausted.
+  defp specific_attempt_causes([]), do: %{}
 
-  defp stale_attempts(ids) do
+  defp specific_attempt_causes(ids) do
     ids
     |> LearningActivity.Query.latest_errors()
     |> Repo.all()
-    |> Enum.filter(fn {_id, code} -> code == "knowledge_target_unavailable" end)
+    |> Enum.map(fn {id, run} -> {id, Learning.LearningRun.failure_code(run)} end)
+    |> Enum.filter(fn {_id, code} ->
+      code in ["knowledge_target_unavailable", "learning_provider_limited"]
+    end)
     |> Map.new()
   end
 
@@ -527,7 +529,7 @@ defmodule Ryker.ControlPlane.LearningActivity do
       else: "Ryker could not confirm this model execution at first, then confirmed it stopped."
   end
 
-  def attempt_error(%{error_code: code}), do: error(code)
+  def attempt_error(attempt), do: error(Learning.LearningRun.failure_code(attempt))
 
   def error(nil), do: nil
 
@@ -538,6 +540,13 @@ defmodule Ryker.ControlPlane.LearningActivity do
   def error("scope_capacity") do
     "These messages come from too many places to learn from together. What Ryker already learned stays."
   end
+
+  def error("learning_provider_limited") do
+    "The model provider rate-limited the attempt. A retry waits at least ten minutes from the refusal."
+  end
+
+  def error("learning_provider_failed"),
+    do: "The worker reported that the model provider did not complete the attempt."
 
   def error("learning_judgment_deferred"),
     do: "The model found nothing safe and useful to change. Its reason is saved in the attempt."
