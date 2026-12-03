@@ -606,6 +606,7 @@ defmodule Ryker.Records do
       {:ok, %{kind: "emisar_approval"}} -> false
       {:ok, %{kind: "event_wait"}} when input.actor.kind == :user -> true
       {:ok, %{kind: "event_wait", payload: payload}} -> event_wait_matches?(payload, input)
+      {:ok, %{kind: "goal_state", payload: %{"state" => "blocked"}}} -> input.actor.kind == :user
       {:ok, %{kind: "input_request"}} -> input.actor.kind == :user
       {:error, :not_found} -> true
       {:ok, _other_record} -> false
@@ -1203,23 +1204,70 @@ defmodule Ryker.Records do
   end
 
   defp current_required_goals(records) do
-    records
-    |> goals_from_records()
+    states = latest_goal_states(records)
+
+    goals =
+      records
+      |> goals_from_records(states)
+      |> Enum.reject(&(&1["state"] in @terminal_goal_states))
+
+    open_ids = MapSet.new(goals, & &1["id"])
+    blocked = for %{"id" => id, "state" => "blocked"} <- goals, into: MapSet.new(), do: id
+    unavailable = blocked_dependents(goals, open_ids, blocked)
+
+    goals
     |> Enum.flat_map(fn goal ->
-      if goal["required"] and goal["state"] not in @terminal_goal_states do
-        [Map.take(goal, ~w(id requested_outcome state))]
+      if goal["required"] do
+        summary = Map.take(goal, ~w(id requested_outcome state))
+
+        cond do
+          goal["state"] == "blocked" ->
+            [Map.put(summary, "blocked_ref", Map.fetch!(states, goal["id"]).ref)]
+
+          MapSet.member?(unavailable, goal["id"]) ->
+            [Map.put(summary, "blocked_by_dependency", true)]
+
+          true ->
+            [summary]
+        end
       else
         []
       end
     end)
   end
 
-  defp goals_from_records(records) do
-    states =
-      records
-      |> Enum.filter(&(&1.kind == "goal_state"))
-      |> Map.new(&{&1.subject_ref, &1})
+  # A required parent cannot finish with a blocked child, and a dependent cannot
+  # start before its prerequisite finishes. Follow both relationships transitively.
+  defp blocked_dependents(goals, open_ids, blocked) do
+    expanded =
+      Enum.reduce(goals, blocked, fn goal, acc ->
+        cond do
+          goal["required"] and MapSet.member?(open_ids, goal["parent_goal_id"]) and
+              MapSet.member?(blocked, goal["id"]) ->
+            MapSet.put(acc, goal["parent_goal_id"])
 
+          Enum.any?(goal["prerequisite_goal_ids"] || [], &MapSet.member?(blocked, &1)) ->
+            MapSet.put(acc, goal["id"])
+
+          true ->
+            acc
+        end
+      end)
+
+    if MapSet.equal?(expanded, blocked),
+      do: expanded,
+      else: blocked_dependents(goals, open_ids, expanded)
+  end
+
+  defp latest_goal_states(records) do
+    records
+    |> Enum.filter(&(&1.kind == "goal_state"))
+    |> Map.new(&{&1.subject_ref, &1})
+  end
+
+  defp goals_from_records(records), do: goals_from_records(records, latest_goal_states(records))
+
+  defp goals_from_records(records, states) do
     successors =
       records
       |> Enum.filter(&(&1.kind == "goal"))

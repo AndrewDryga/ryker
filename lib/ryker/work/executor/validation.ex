@@ -357,6 +357,11 @@ defmodule Ryker.Work.Executor.Validation do
 
       {:ok,
        prepared
+       |> Map.put(
+         "bound_task",
+         match?(%{"offer_ref" => ref} when is_binary(ref), claim.session.workspace_task) and
+           is_binary(claim.session.repository_ref)
+       )
        |> Map.put("purpose", purpose)
        |> Map.put("admitted_source_commit", source_commit)
        |> compare_submitted_input(claim.session, changes)}

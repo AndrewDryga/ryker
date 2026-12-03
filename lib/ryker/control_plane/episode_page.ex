@@ -2867,6 +2867,9 @@ defmodule Ryker.ControlPlane.EpisodePage do
   defp pending_answer_label(%{episode: %{state: :waiting_for_input}}),
     do: "Waiting for your answer"
 
+  defp pending_answer_label(%{episode: %{next_action: "verification blocked"}}),
+    do: "Verification blocked"
+
   defp pending_answer_label(%{episode: %{state: :waiting_for_event}}),
     do: "Waiting for an event"
 
@@ -2874,6 +2877,8 @@ defmodule Ryker.ControlPlane.EpisodePage do
   defp pending_answer_label(_), do: "Follow-up in progress"
 
   defp wait_state(%{episode: %{state: state}}) when state in [:cancelled, :complete], do: "done"
+
+  defp wait_state(%{episode: %{next_action: "verification blocked"}}), do: "blocked"
 
   defp wait_state(%{episode: %{state: state}})
        when state in [:waiting_for_input, :waiting_for_event],
@@ -2886,6 +2891,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
       {"working", _state} -> "New steps appear here as they happen."
       {"waiting", :waiting_for_input} -> "Answer Ryker's question in the conversation to go on."
       {"waiting", _state} -> "The work goes on when it arrives."
+      {"blocked", _state} -> nil
       {"done", _state} -> nil
     end
   end

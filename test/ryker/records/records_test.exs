@@ -640,8 +640,10 @@ defmodule Ryker.Records.RecordsTest do
                "state" => "blocked"
              })
 
-    assert [%{"id" => "verify-workers", "state" => "blocked"}] =
+    assert [%{"id" => "verify-workers", "state" => "blocked", "blocked_ref" => blocked_ref}] =
              Records.open_required_goals(claim.episode.id)
+
+    assert blocked_ref == goal_state.ref
 
     assert Enum.map(
              [evidence, coverage, finding, progress, goal, assessment, goal_state],

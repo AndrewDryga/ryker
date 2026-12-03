@@ -192,6 +192,11 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
   defp name_repository(detail, _names), do: detail
 
   defp page_state(%Episodes.Episode{state: :working}, %{}), do: "blocked"
+
+  defp page_state(%Episodes.Episode{state: :waiting_for_event} = episode, _stopped) do
+    if Episodes.Episode.verification_blocked?(episode), do: "blocked", else: "waiting_for_event"
+  end
+
   defp page_state(%Episodes.Episode{state: state}, _stopped), do: to_string(state)
 
   # Only offer another page when one exists and the bound has not been reached.
@@ -377,15 +382,18 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
     }
   end
 
-  defp stopped(%Episodes.Episode{state: :waiting_for_event}, _turn) do
-    %{
-      action: nil,
-      attempted: [],
-      headline: "Waiting for an event",
-      href: nil,
-      reason:
-        "Ryker paused this request and picks it up again when the event it waits for happens or its deadline passes."
-    }
+  defp stopped(%Episodes.Episode{state: :waiting_for_event} = episode, _turn) do
+    if Episodes.Episode.verification_blocked?(episode) do
+      %{
+        action: nil,
+        attempted: [],
+        headline: "Verification blocked",
+        href: nil,
+        reason: "Ryker saved the working copy and the required check that could not run."
+      }
+    else
+      event_wait_stop()
+    end
   end
 
   defp stopped(%Episodes.Episode{state: :cancelled}, _turn) do
@@ -670,8 +678,25 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
 
   def resolvable?(episode, turn), do: current_blocked_turn?(episode, turn)
 
+  defp event_wait_stop do
+    %{
+      action: nil,
+      attempted: [],
+      headline: "Waiting for an event",
+      href: nil,
+      reason:
+        "Ryker paused this request and picks it up again when the event it waits for happens or its deadline passes."
+    }
+  end
+
   defp next_action(%Episodes.Episode{state: :waiting_for_input}, _turn), do: "operator input"
-  defp next_action(%Episodes.Episode{state: :waiting_for_event}, _turn), do: "external event"
+
+  defp next_action(%Episodes.Episode{state: :waiting_for_event} = episode, _turn) do
+    if Episodes.Episode.verification_blocked?(episode),
+      do: "verification blocked",
+      else: "external event"
+  end
+
   defp next_action(_episode, %Work.Turn{status: :blocked}), do: "operator recovery"
   defp next_action(%Episodes.Episode{owner_kind: :delivery}, _turn), do: "deliver result"
   defp next_action(%Episodes.Episode{state: :complete}, _turn), do: "complete"

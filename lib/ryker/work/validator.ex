@@ -151,7 +151,7 @@ defmodule Ryker.Work.Validator do
       |> String.byte_slice(0, 3_000)
 
     [
-      "Do not complete while required goals remain open: #{summary}. Continue the work, wait with a durable record, or call update_goal with completed, excluded, or cancelled for each goal before completing."
+      "Do not complete while required goals remain open: #{summary}. Continue independent work. Wait for an actual pending result or decision. If required checks on a bound repository task cannot run, report the blocker with outcome.state blocked and its current goal_state ref. Use update_goal to close goals only when their recorded disposition is accurate."
       | violations
     ]
   end
@@ -487,6 +487,23 @@ defmodule Ryker.Work.Validator do
     end
   end
 
+  defp continuation_violations(violations, %{state: :blocked} = final, context, _now) do
+    if context.execution_mode == :live and context.workspace["bound_task"] == true and
+         Enum.all?(
+           context.open_required_goals,
+           &(&1.state == "blocked" or Map.get(&1, :blocked_by_dependency, false))
+         ) and
+         match?([_ref], blocked_goal_refs(final, context)) and
+         referenced_waits(final, context) == [] do
+      violations
+    else
+      [
+        "Use blocked only for a repository task with a current required blocked goal_state in outcome.record_refs after finishing all independent required checks. Keep a real question, approval or event on its own waiting outcome."
+        | violations
+      ]
+    end
+  end
+
   defp continuation_violations(violations, final, context, now) do
     named = referenced_waits(final, context)
 
@@ -699,6 +716,13 @@ defmodule Ryker.Work.Validator do
 
   defp accepted_continuation(%{state: :complete}, _context, _now), do: %{"kind" => "complete"}
 
+  # Reuse the checkpointed, unpublished wait. Its goal record carries the
+  # blocker and owns no timer or source subscription.
+  defp accepted_continuation(%{state: :blocked} = final, context, _now) do
+    [ref] = blocked_goal_refs(final, context)
+    %{"kind" => "wait", "wait_kind" => "event", "deadline_at" => nil, "wait_ref" => ref}
+  end
+
   # A wait on an approval ends when its run does, never by the clock: Emisar
   # cancels the run of an expired approval within minutes and the watcher
   # reports that (`Ryker.Emisar.Approvals`). An approval whose deadline passed
@@ -716,6 +740,13 @@ defmodule Ryker.Work.Validator do
       [%{continuation: continuation}] ->
         continuation
     end
+  end
+
+  defp blocked_goal_refs(final, context) do
+    for %{blocked_ref: ref} <- context.open_required_goals,
+        ref in final.record_refs,
+        get_in(context.records, [ref, :kind]) == "goal_state",
+        do: ref
   end
 
   defp prepare_context(%{} = context) do
@@ -832,6 +863,21 @@ defmodule Ryker.Work.Validator do
 
   defp prepare_open_goals(_goals),
     do: {:error, {:invalid_work_validation_context, :open_required_goals}}
+
+  defp prepare_open_goal(%{"blocked_by_dependency" => true} = goal) do
+    with {:ok, prepared} <- prepare_open_goal(Map.delete(goal, "blocked_by_dependency")) do
+      {:ok, Map.put(prepared, :blocked_by_dependency, true)}
+    end
+  end
+
+  defp prepare_open_goal(%{"state" => "blocked", "blocked_ref" => ref} = goal) do
+    with true <- Reference.token?(ref),
+         {:ok, prepared} <- prepare_open_goal(Map.delete(goal, "blocked_ref")) do
+      {:ok, Map.put(prepared, :blocked_ref, ref)}
+    else
+      _invalid -> {:error, {:invalid_work_validation_context, :open_required_goals}}
+    end
+  end
 
   defp prepare_open_goal(
          %{
@@ -1033,9 +1079,10 @@ defmodule Ryker.Work.Validator do
            Maps.exact_keys?(
              workspace,
              fields,
-             ~w(purpose admitted_source_commit submitted_input_unchanged)
+             ~w(purpose admitted_source_commit submitted_input_unchanged bound_task)
            ),
          true <- is_boolean(Map.get(workspace, "submitted_input_unchanged", false)),
+         true <- is_boolean(Map.get(workspace, "bound_task", false)),
          true <-
            Map.get(workspace, "purpose", "implementation") in ~w(implementation verification),
          true <-
@@ -1116,7 +1163,15 @@ defmodule Ryker.Work.Validator do
   end
 
   defp final_violation(:state),
-    do: "outcome.state must be complete, waiting_for_input, or waiting_for_event."
+    do: "outcome.state must be complete, waiting_for_input, waiting_for_event, or blocked."
+
+  defp final_violation(:blocked_requires_visible_reply) do
+    "Send a visible reply with the failed check and observed limit. Keep the required blocked goal_state in outcome.record_refs."
+  end
+
+  defp final_violation(:blocked_goal_required) do
+    "outcome.state blocked must reference the latest update of a required blocked repository goal."
+  end
 
   defp final_violation(:record_refs) do
     "outcome.record_refs must contain at most 64 unique host-issued references using only letters, numbers, underscore, dot, colon, or hyphen, each at most 256 characters."

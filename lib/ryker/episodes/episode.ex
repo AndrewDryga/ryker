@@ -58,4 +58,15 @@ defmodule Ryker.Episodes.Episode do
           queued_input_order_keys: [String.t()],
           history_pruned_at: DateTime.t() | nil
         }
+
+  @doc "Whether this episode is being held on a required goal without an event source."
+  @spec verification_blocked?(t()) :: boolean()
+  def verification_blocked?(%__MODULE__{
+        state: :waiting_for_event,
+        owner_kind: :event,
+        owner_ref: "record:goal_state:" <> _
+      }),
+      do: true
+
+  def verification_blocked?(%__MODULE__{}), do: false
 end

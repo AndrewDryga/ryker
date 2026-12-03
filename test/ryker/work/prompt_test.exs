@@ -62,6 +62,18 @@ defmodule Ryker.Work.PromptTest do
              "preserve the changes and state exactly which required checks remain unverified"
   end
 
+  test "an interrupted repository check stays with the worker that owns verification" do
+    # A committed exporter passed 23 focused tests. A heap failure, interrupted suite
+    # and blank template copy then left it waiting for someone to type a resume phrase.
+    instructions = normalized_instructions()
+    assert instructions =~ "Retry an interrupted check on the same revision"
+    assert instructions =~ "run the remaining tests in smaller groups"
+    assert instructions =~ "compare the test input with the tracked file at that revision"
+    assert instructions =~ "Wait only for an identified result that can actually arrive"
+    assert instructions =~ "Running Ryker's own failed checks is not a human prerequisite"
+    refute instructions =~ "use an event-only wait for further instructions"
+  end
+
   test "an unchanged human wait stays quiet except for its explicitly due reminder" do
     instructions = normalized_instructions()
     assert instructions =~ "A continued human wait is not a new update"
