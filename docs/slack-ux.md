@@ -284,9 +284,9 @@ summaries. Before submission, Ryker freezes a transcript that ends at the target
 thread reply gets the thread's root and the replies before the target, and a top-level message
 gets the top-level messages before it, never replies lifted out of other threads. The window holds
 20 earlier messages by default (a code default between 10 and 20, not a setting), and nothing that
-arrived after the target can enter it. Retained inputs are authoritative; a bounded read of Slack
-history (at most three pages) fills only gaps that retention has already reclaimed, and the frozen
-manifest says which happened.
+arrived after the target can enter it. Retained inputs are authoritative. A bounded read of the
+exact thread (at most three pages) lets a tagged request use earlier messages Ryker missed,
+including messages sent before it joined. The frozen manifest records what could be retrieved.
 
 This applies to explicit mentions even when broad proactive triage is off. Top-level context can
 include ambient messages that were never Ryker work, allowing the agent to recognize that two

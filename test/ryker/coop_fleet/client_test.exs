@@ -3331,19 +3331,25 @@ defmodule Ryker.CoopFleet.ClientTest do
   # operation (2026-11). The saved 500 replayed under the same key on every
   # retry, so the turn never reached Coop again and spent each attempt on it.
   # With no operation for the key, the submit failed: the turn submits again.
-  test "a submit Coop failed before reserving an operation is a failed submit", %{
+  test "a worker HTTP error before reservation leaves no durable mutation to replay", %{
     client: client,
     session: session
   } do
-    session = bind_session!(session, "remote:submit-server-error")
+    session = bind_session!(session, "remote:operation-server-error")
     missing = {:error, {:coop_error, 404, "operation_not_found", "No operation."}}
 
-    for status <- [500, 503] do
-      key = "submit-server-error:#{status}"
+    methods = [
+      {"submit_turn", "SubmitTurn"},
+      {"validate_candidate", "ValidateTurnCandidate"},
+      {"checkpoint_workspace", "CheckpointWorkspace"}
+    ]
+
+    for {kind, method} <- methods, status <- [500, 503] do
+      key = "operation-server-error:#{kind}:#{status}"
 
       command =
         command!(session, key,
-          kind: "submit_turn",
+          kind: kind,
           payload: %{"coop_session_id" => session.coop_session_id, "expected_revision" => 3},
           key: key
         )
@@ -3356,14 +3362,14 @@ defmodule Ryker.CoopFleet.ClientTest do
                "error_code" => "internal_error",
                "error_detail" => "changed",
                "id" => "fleet-command:#{command.id}",
-               "method" => "SubmitTurn",
+               "method" => method,
                "state" => "failed"
              }
 
       assert_receive {:fleet_command, _, "reconcile_operation", %{"operation_key" => ^key}, _, _}
 
       # Coop reserved it after all: its own operation decides.
-      native = %{"id" => "native-submit", "method" => "SubmitTurn", "state" => "running"}
+      native = %{"id" => "native-operation", "method" => method, "state" => "running"}
       Process.put(:coop_fleet_reconcile_result, native)
       assert Client.operation_by_key(client, key) == {:ok, native}
 
@@ -3737,10 +3743,9 @@ defmodule Ryker.CoopFleet.ClientTest do
     }
   end
 
-  # Every task's commit read "Reviewed changes", Coop's fixed message (2026-10-09). A worker that
-  # accepts a review's commit message is told the task's title and what was asked; an older one,
-  # which refuses fields it does not know, is sent none and keeps Coop's message.
-  test "a review names its commit only for a worker that accepts the message", %{
+  # CI rejected a draft's generated commit for a free-form title and a long
+  # body copied from the assignment. The submitted commit needs a short subject.
+  test "a review submits a conventional subject without the private assignment", %{
     client: client,
     session: session
   } do
@@ -3759,11 +3764,26 @@ defmodule Ryker.CoopFleet.ClientTest do
     assert {:ok, _} = Client.run_review(client, session.coop_session_id, "named-review-key", 4)
     assert_receive {:fleet_command, _session, "run_review", named, "named-review-key", _options}
 
-    assert named["commit_message"] ==
-             "Add the sweep line to README\n\nAdd the line 'sweep' at the end of README.md."
+    assert named["commit_message"] == "chore: Add the sweep line to README"
 
     assert {:ok, %{"body" => %{"commit_message" => _message}}} =
              Ryker.CoopFleet.Requests.encode("run_review", named, nil)
+
+    for {title, expected} <- [
+          {"fix(review): Preserve the commit title", "fix(review): Preserve the commit title"},
+          {"fix(#{String.duplicate("scope", 15)}): Preserve the subject",
+           "fix: Preserve the subject"}
+        ] do
+      session
+      |> Ecto.Changeset.change(workspace_task: %{task | "title" => title})
+      |> Repo.update!()
+
+      key = "named-review-key:#{Ecto.UUID.generate()}"
+      assert {:ok, _} = Client.run_review(client, session.coop_session_id, key, 4)
+
+      assert_receive {:fleet_command, _session, "run_review", %{"commit_message" => ^expected},
+                      ^key, _}
+    end
 
     older = session!()
     older = older |> Ecto.Changeset.change(workspace_task: task) |> Repo.update!()

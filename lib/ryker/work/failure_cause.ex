@@ -275,6 +275,12 @@ defmodule Ryker.Work.FailureCause do
 
   def explain(_detail), do: nil
 
+  @doc "Whether a stored failure identifies an internal worker error without exposing its detail."
+  def worker_internal_error?(detail) when is_binary(detail),
+    do: Regex.match?(@coop_internal, detail)
+
+  def worker_internal_error?(_detail), do: false
+
   @doc """
   What a card says of a blocked turn. A person's Stop saves the sentence its
   control wrote for the reader, and the card keeps it. Anything else saved a

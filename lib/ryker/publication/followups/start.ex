@@ -7,8 +7,9 @@ defmodule Ryker.Publication.Followups.Start do
 
   Ryker only checks the pull requests it opened, each on its own ten-minute
   timer while it is open (`Followups.Polls`), and never scans a repository. A
-  webhook only makes that one check due now, for an open pull request this
-  publication recorded, and never for a head other than the one it recorded.
+  webhook only makes that one check due now. Check events must match the
+  reviewed head. A close event asks GitHub for the final state of the known
+  pull request, including when a later head was merged.
   """
   alias Ryker.Publication.{Custody, Followup, Publication}
   alias Ryker.Publication.Followups.Store
@@ -97,7 +98,7 @@ defmodule Ryker.Publication.Followups.Start do
              is_map(payload) do
     with true <- event_name in ~w(check_run check_suite pull_request workflow_run),
          {:ok, number, head_sha} <- github_event_identity(event_name, payload) do
-      states = tracked_states(event_name, payload)
+      {states, head_sha} = poll_scope(event_name, payload, head_sha)
       Store.transaction(fn -> nudge_github_locked(repository, number, head_sha, states) end)
     else
       false -> {:ok, :ignored}
@@ -144,10 +145,24 @@ defmodule Ryker.Publication.Followups.Start do
   # never tracked again (2026-10-04 review). GitHub announces the reopen with
   # the pull request open, and that makes its check due; the check finds it
   # open and resumes the timer.
-  defp tracked_states("pull_request", %{"pull_request" => %{"state" => "open"}}),
-    do: [:open, :closed]
+  defp poll_scope(
+         "pull_request",
+         %{"action" => "reopened", "pull_request" => %{"state" => "open"}},
+         _head
+       ),
+       do: {[:closed], nil}
 
-  defp tracked_states(_event_name, _payload), do: [:open]
+  defp poll_scope(
+         "pull_request",
+         %{"action" => "closed", "pull_request" => %{"state" => "closed"}},
+         _head
+       ),
+       do: {[:open, :stale, :expired], nil}
+
+  defp poll_scope("pull_request", %{"pull_request" => %{"state" => "open"}}, head),
+    do: {[:open, :closed], head}
+
+  defp poll_scope(_event_name, _payload, head), do: {[:open], head}
 
   defp nudge_github_locked(repository, number, head_sha, states) do
     now = Repo.now!()

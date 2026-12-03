@@ -361,8 +361,8 @@ defmodule Ryker.Admission.ConversationContext do
     end
   end
 
-  # A stand-alone ping can point to a preceding message Slack never delivered
-  # to Ryker, even when the thread root was already captured.
+  # A person can adopt another participant's earlier request. Even a full
+  # retained window can miss a message sent before Ryker joined the thread.
   defp fill(
          retained,
          %{source_ref: workspace, execution_mode: :live, slack_audience: audience} = entry,
@@ -370,9 +370,8 @@ defmodule Ryker.Admission.ConversationContext do
          limit,
          {:slack_request, workspace, module, client}
        )
-       when audience in [:mention, :direct] and length(retained) < limit do
-    reader = if bare_ping?(entry), do: {module, client}
-    fill(retained, entry, :thread_reply, limit, reader)
+       when audience in [:mention, :direct] do
+    fill_from_provider(retained, entry, :thread_reply, limit, {module, client})
   end
 
   defp fill(retained, entry, kind, limit, {:slack_request, _workspace, _module, _client}),
@@ -383,7 +382,13 @@ defmodule Ryker.Admission.ConversationContext do
 
   defp fill(retained, _entry, _kind, _limit, nil), do: {retained, "retained_only"}
 
-  defp fill(retained, entry, kind, limit, {module, client}) when length(retained) < limit do
+  defp fill(retained, entry, kind, limit, {_module, _client} = reader)
+       when length(retained) < limit,
+       do: fill_from_provider(retained, entry, kind, limit, reader)
+
+  defp fill(retained, _entry, _kind, _limit, _reader), do: {retained, "retained"}
+
+  defp fill_from_provider(retained, entry, kind, limit, {module, client}) do
     case provider_messages(module, client, entry, kind) do
       {:ok, provider, complete?} ->
         merged = merge_messages(retained, uncaptured_messages(entry, provider), limit)
@@ -394,8 +399,6 @@ defmodule Ryker.Admission.ConversationContext do
         {retained, "provider_unavailable:#{error_code(reason)}"}
     end
   end
-
-  defp fill(retained, _entry, _kind, _limit, _reader), do: {retained, "retained"}
 
   defp merge_messages(retained, provider, limit) do
     (retained ++ provider)

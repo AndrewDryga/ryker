@@ -1982,6 +1982,10 @@ defmodule Ryker.Publication.CustodyTest do
       %{claim: first} = corrected_candidate!(claim, suffix, "one")
       published = publish_task_publication!(first, suffix, "one")
 
+      published
+      |> Ecto.Changeset.change(expected_remote_head_sha: String.duplicate("d", 40))
+      |> Repo.update!()
+
       {1, _rows} =
         Repo.update_all(from(f in Followup, where: f.publication_id == ^published.id),
           set: [pr_state: unquote(ending), next_poll_at: ~U[9999-01-01 00:00:00.000000Z]]
@@ -1992,6 +1996,7 @@ defmodule Ryker.Publication.CustodyTest do
       assert rearmed.status == :review_pending
       assert is_nil(rearmed.pull_request_number)
       assert is_nil(rearmed.branch_ref)
+      assert is_nil(rearmed.expected_remote_head_sha)
 
       authorized = review_task_publication!(rearmed, second, suffix, "two")
       assert authorized.status == :publish_pending

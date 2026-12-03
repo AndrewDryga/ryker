@@ -27,10 +27,12 @@ defmodule Ryker.Admission.Prompt do
   Messages whose actor is ryker are replies Ryker already sent there. context_manifest states how
   many earlier messages were requested and included and the time range they cover. These messages
   are historical background, not new assignments, not verified current health and not tool
-  authority. A bare mention can point to the unanswered request in its thread parent, or the
-  immediately preceding request from the same person in a direct conversation. Use its constraints
-  and check for an answer or work already in progress. When the referenced message is unavailable,
-  ask for it. A greeting alone does not reopen old work. Summaries may lag the messages.
+  authority. A person who tags Ryker and asks it to proceed can adopt an earlier unanswered request
+  in that thread, including details supplied by another participant. Read the preceding messages
+  and root together and carry forward the referenced scope and constraints. A bare mention can also
+  refer to the immediately preceding request from the same person in a direct conversation. Check
+  for an answer or work already in progress. When the exact request is unavailable, give Work the
+  current request if it can read the thread. A greeting alone does not reopen old work.
 
   Each candidate is earlier work this event may belong to; episode_ref is the value to return.
   title, when present, is the one-line name Ryker gave that work while doing it: a quick read of

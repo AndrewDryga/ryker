@@ -205,6 +205,44 @@ defmodule Ryker.Admission.ConversationContextTest do
     refute_received :read_missing_thread
   end
 
+  # A person explicitly adopted a guest's earlier request in the same thread.
+  # Ryker had retained later replies, but it asked for the request again.
+  test "an explicit request reads unseen predecessors even with a full retained window" do
+    parent = "1789000000.000100"
+    record!("Planning the release", ts: parent)
+
+    for index <- 1..20 do
+      record!("Earlier #{index}",
+        ts: "17890000#{String.pad_leading(Integer.to_string(index), 2, "0")}.000100",
+        thread_ref: parent
+      )
+    end
+
+    current =
+      record!("<@UBOT> do what the previous person asked",
+        ts: "1789000023.000100",
+        thread_ref: parent,
+        addressing: [slack_audience: :mention, slack_bot_user_ref: "UBOT"]
+      )
+
+    request = %{
+      "ts" => "1789000021.000100",
+      "thread_ts" => parent,
+      "user" => "UOTHER",
+      "text" => "Check the deploy, migrations, and alerts."
+    }
+
+    reader = {:slack_request, @workspace, __MODULE__.FakeRootReader, {self(), [request]}}
+
+    assert %{bundle: bundle, manifest: manifest} =
+             ConversationContext.capture(current, reader: reader)
+
+    assert manifest["source_read"] == "provider_paged"
+    assert length(bundle["messages"]) == 20
+    assert List.last(bundle["messages"])["actor_ref"] == "slack:user:UOTHER"
+    assert List.last(bundle["messages"])["content"]["text"] == request["text"]
+  end
+
   test "deleting the message itself removes its transcript from later context" do
     root_ref = "1793332733.098479"
     record!("<@UBOT>", ts: root_ref, files: [%{"transcript" => "Roll back the payments deploy"}])

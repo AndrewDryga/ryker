@@ -15,7 +15,6 @@ defmodule Ryker.CoopFleet.Client do
   alias Ryker.Reference
   alias Ryker.Repo
   alias Ryker.Retention
-  alias Ryker.StateTools
   alias Ryker.Work
   require Logger
 
@@ -43,9 +42,8 @@ defmodule Ryker.CoopFleet.Client do
 
   @repository_freshness_capability "repository-freshness"
   @review_commit_message_capability %{"name" => "review-commit-message", "version" => "1"}
-  # Coop takes at most 4,096 bytes; the title and the request share the rest.
-  @commit_title_bytes 400
-  @commit_request_bytes 3_200
+  @commit_title_bytes 80
+  @conventional_subject ~r/\A(?<type>build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?<scope>\([^()]+\))?(?<breaking>!)?: (?<subject>\S.*)\z/
 
   @doc """
   The capability versions a worker must advertise to be given a session:
@@ -488,66 +486,77 @@ defmodule Ryker.CoopFleet.Client do
 
   @impl true
   def run_review(client, coop_session_id, key, expected_revision) do
-    with {:ok, %Work.Session{id: session_id} = session} <-
-           fetch_session_by_coop_id(coop_session_id) do
+    with {:ok, session} <- fetch_session_by_coop_id(coop_session_id) do
       payload =
         %{"coop_session_id" => coop_session_id, "expected_revision" => expected_revision}
-        |> with_commit_message(session)
         |> with_review_parent(session)
 
-      case Repo.fetch(Command.Query.by_idempotency_key(key)) do
-        {:ok,
-         %Command{
-           status: :uncertain,
-           session_id: ^session_id,
-           kind: "run_review",
-           payload: ^payload
-         } =
-             command} ->
-          reconcile_review(client, session, command, coop_session_id, expected_revision)
-
-        {:ok, %Command{status: :uncertain}} ->
-          {:error, {:coop_worker_command_conflict, key}}
-
-        _not_uncertain ->
-          execute(client, session, "run_review", payload, key)
-      end
+      run_review_command(client, session, key, payload)
     end
   end
+
+  defp run_review_command(client, %{id: session_id} = session, key, payload) do
+    case Repo.fetch(Command.Query.by_idempotency_key(key)) do
+      {:ok, %Command{session_id: ^session_id, kind: "run_review"} = command} ->
+        if Map.delete(command.payload, "commit_message") == payload do
+          resume_review_command(client, session, command, payload)
+        else
+          {:error, {:coop_worker_command_conflict, key}}
+        end
+
+      {:ok, %Command{}} ->
+        {:error, {:coop_worker_command_conflict, key}}
+
+      {:error, :not_found} ->
+        execute(client, session, "run_review", with_commit_message(payload, session), key)
+    end
+  end
+
+  defp resume_review_command(
+         client,
+         session,
+         %Command{status: :uncertain} = command,
+         %{"coop_session_id" => coop_session_id, "expected_revision" => expected_revision}
+       ),
+       do: reconcile_review(client, session, command, coop_session_id, expected_revision)
+
+  defp resume_review_command(client, session, command, _payload),
+    do: execute(client, session, "run_review", command.payload, command.idempotency_key)
 
   defp with_review_parent(payload, %Work.Session{publication_target: %{"head_commit" => head}}),
     do: Map.put(payload, "parent_head", head)
 
   defp with_review_parent(payload, _session), do: payload
 
-  # Every task's commit read "Reviewed changes", Coop's fixed message (2026-10-09). A worker that
-  # advertises the field is told what the commit changes: the task's title, then what was asked.
-  # An older worker refuses fields it does not know, so it is sent none and keeps Coop's message.
+  # Coop squashes the reviewed tree into a new commit. Use a conventional
+  # subject as a default and keep the assignment in its original conversation.
   defp with_commit_message(
          payload,
-         %Work.Session{workspace_task: %{"title" => title} = task} = session
+         %Work.Session{workspace_task: %{"title" => title}} = session
        )
        when is_binary(title) do
     if worker_names_review_commits?(session.id),
-      do: Map.put(payload, "commit_message", commit_message(title, task["prompt"])),
+      do: Map.put(payload, "commit_message", commit_message(title)),
       else: payload
   end
 
   defp with_commit_message(payload, _session), do: payload
 
-  defp commit_message(title, prompt) do
-    title = title |> String.trim() |> Ryker.Text.cut(@commit_title_bytes)
+  defp commit_message(title) do
+    subject =
+      title |> String.split() |> Enum.join(" ") |> String.trim_trailing(".") |> String.trim()
 
-    request = prompt |> StateTools.TaskTools.request() |> request_text()
+    case Regex.named_captures(@conventional_subject, subject) do
+      %{"type" => type, "scope" => scope, "breaking" => breaking, "subject" => body} ->
+        scope = if byte_size(scope) <= 32, do: scope, else: ""
+        prefix = type <> scope <> breaking <> ": "
+        prefix <> Ryker.Text.cut(body, @commit_title_bytes - byte_size(prefix))
 
-    case request do
-      "" -> title
-      request -> title <> "\n\n" <> Ryker.Text.cut(request, @commit_request_bytes)
+      nil ->
+        subject = if subject == "", do: "apply reviewed changes", else: subject
+        "chore: " <> Ryker.Text.cut(subject, @commit_title_bytes - byte_size("chore: "))
     end
   end
-
-  defp request_text(request) when is_binary(request), do: String.trim(request)
-  defp request_text(_request), do: ""
 
   defp worker_names_review_commits?(session_id) do
     session_id
@@ -1236,10 +1245,9 @@ defmodule Ryker.CoopFleet.Client do
   # saved HTTP refusal is not a native operation receipt: look up that exact
   # operation before deciding whether this mutation failed without one.
   #
-  # A submit Coop answered with a server error is the same: Coop checks a
-  # pending workspace restore before it reserves the operation, and a store
-  # read that failed there answers 500. Replaying the saved 500 under the same
-  # key never reached Coop again, so every retry spent an attempt on it.
+  # An HTTP 500 may be recorded before Coop reserves the operation. Replaying
+  # the saved response on the same key spends attempts without reaching Coop.
+  # The exact operation lookup is what permits a safe next generation.
   defp reconcile_delivered_refusal(
          client,
          %Command{status: :succeeded, kind: kind} = command,
@@ -1248,7 +1256,8 @@ defmodule Ryker.CoopFleet.Client do
        )
        when (status == 409 and kind in ["submit_turn", "cancel_turn", "close_session"] and
                code in ["invalid_session_state", "revision_conflict"]) or
-              (status in 500..599 and kind == "submit_turn") do
+              (status in 500..599 and
+                 kind in ["submit_turn", "validate_candidate", "checkpoint_workspace"]) do
     with {:ok, session} <- fetch_command_session(command),
          true <- exact_operation_owner?(command, session, key) do
       case execute_read(client, session, "reconcile_operation", %{"operation_key" => key}) do
@@ -1369,8 +1378,19 @@ defmodule Ryker.CoopFleet.Client do
     end
   end
 
-  defp execute(client, session, kind, payload, key),
-    do: client.bridge.execute(session, kind, payload, key, client.bridge_options)
+  defp execute(client, session, kind, payload, key) do
+    result = client.bridge.execute(session, kind, payload, key, client.bridge_options)
+
+    case result do
+      {:error, {:coop_error, status, "internal_error", _detail}} when status >= 500 ->
+        Logger.warning("Coop #{kind} returned HTTP #{status} on Work session #{session.id}")
+
+      _other ->
+        :ok
+    end
+
+    result
+  end
 
   # A worker keeps a transport-uncertain receipt forever. Replaying that
   # receipt is not a fresh outage: reconcile its exact operation before cleanup
@@ -1991,6 +2011,8 @@ defmodule Ryker.CoopFleet.Client do
 
   defp operation_method("create_session"), do: "CreateRemoteSession"
   defp operation_method("submit_turn"), do: "SubmitTurn"
+  defp operation_method("validate_candidate"), do: "ValidateTurnCandidate"
+  defp operation_method("checkpoint_workspace"), do: "CheckpointWorkspace"
   defp operation_method("close_session"), do: "CloseSession"
   defp operation_method("cancel_turn"), do: "CancelTurn"
 

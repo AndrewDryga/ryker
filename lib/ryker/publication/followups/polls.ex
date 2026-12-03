@@ -10,7 +10,8 @@ defmodule Ryker.Publication.Followups.Polls do
   remaining verification without treating the merge as deployment evidence.
 
   An open pull request is checked again every ten minutes until it merges,
-  closes, goes stale or reaches its deadline, so Ryker keeps tracking it when
+  closes or reaches its deadline. A changed head stops verification, while
+  status checks keep following the pull request even when
   no GitHub webhook reaches it. A webhook or a person's check request makes
   the next check due at once. A check GitHub does not answer is tried again
   after a delay, and the deadline ends those too.
@@ -73,57 +74,66 @@ defmodule Ryker.Publication.Followups.Polls do
     with {:ok, followup, publication, now} <-
            Leases.fetch_and_lock_poll(publication_ref, lease_ref),
          :ok <- exact_status(publication, status) do
-      cond do
-        past_deadline?(followup, now) ->
-          expire(
-            followup,
-            publication,
-            status,
-            %{
-              checks_state: status["checks_state"],
-              checks_total: status["checks_total"],
-              checks_passed: status["checks_passed"],
-              checks_failed: status["checks_failed"],
-              checks_url: status["checks_url"]
-            },
-            now
-          )
+      same_head? = status["head_sha"] == publication.commit_sha
+      observed_head = if same_head?, do: nil, else: status["head_sha"]
+      publication = mark_observed_head!(publication, observed_head, now)
+      checks = check_attributes(status, same_head?)
 
-        status["head_sha"] != publication.commit_sha ->
-          _publication = mark_stale_publication!(publication, status["head_sha"], now)
-
-          {attributes, summary} = changed_head_transition(status)
-
-          transition_poll(
-            followup,
-            publication,
-            status,
-            attributes,
-            {:status, :failed, summary},
-            @far_future,
-            now
-          )
-
-        true ->
-          poll_transition(followup, publication, status, now)
-      end
+      if status["state"] == "open" and past_deadline?(followup, now),
+        do: expire(followup, publication, status, checks, now),
+        else: observe_status(followup, publication, status, checks, same_head?, now)
     else
       {:error, reason} -> Repo.rollback(reason)
     end
   end
 
-  defp changed_head_transition(%{"merged" => true} = status) do
-    {%{
-       pr_state: :stale,
-       merge_sha: status["merge_sha"],
-       merged_at: parse_optional_datetime!(status["merged_at"])
-     },
-     "The pull request merged with a different head than Ryker reviewed. Automatic verification stopped; review the observed change before continuing."}
+  defp observe_status(followup, publication, status, checks, true, now),
+    do: poll_transition(followup, publication, status, checks, now)
+
+  defp observe_status(followup, publication, status, checks, false, now) do
+    {attributes, transition} = changed_head_transition(status)
+    attributes = Map.merge(attributes, checks)
+    next_poll_at = next_check(attributes.pr_state, now)
+    transition_poll(followup, publication, status, attributes, transition, next_poll_at, now)
   end
 
-  defp changed_head_transition(%{"merged" => false}) do
+  defp check_attributes(status, true) do
+    %{
+      checks_state: status["checks_state"],
+      checks_total: status["checks_total"],
+      checks_passed: status["checks_passed"],
+      checks_failed: status["checks_failed"],
+      checks_url: status["checks_url"]
+    }
+  end
+
+  defp check_attributes(_status, false) do
+    %{
+      checks_state: :unknown,
+      checks_total: 0,
+      checks_passed: 0,
+      checks_failed: 0,
+      checks_url: nil
+    }
+  end
+
+  defp changed_head_transition(%{"merged" => true} = status) do
+    {%{
+       pr_state: :merged,
+       merge_sha: status["merge_sha"],
+       merged_at: parse_optional_datetime!(status["merged_at"])
+     }, {:merged, :succeeded, "GitHub merged the pull request after its head changed."}}
+  end
+
+  defp changed_head_transition(%{"state" => "closed"}) do
+    {%{pr_state: :closed},
+     {:closed, :stopped, "GitHub closed the pull request after its head changed."}}
+  end
+
+  defp changed_head_transition(%{"state" => "open"}) do
     {%{pr_state: :stale},
-     "Someone changed the pull request outside Ryker, so Ryker stopped tracking it until a new change is reviewed."}
+     {:status, :failed,
+      "The pull request head changed. Verification paused for the new revision."}}
   end
 
   # A poll GitHub did not answer is due again after the delay. The deadline
@@ -160,18 +170,21 @@ defmodule Ryker.Publication.Followups.Polls do
     end
   end
 
-  defp past_deadline?(followup, now),
-    do: followup.pr_state == :open and DateTime.compare(now, followup.deadline_at) != :lt
+  defp past_deadline?(followup, now), do: DateTime.compare(now, followup.deadline_at) != :lt
 
   defp expire(followup, publication, observation, attributes, now) do
     attributes = Map.put(attributes, :pr_state, :expired)
+
+    transition =
+      if followup.pr_state != :expired,
+        do: {:deadline, :failed, "Automatic pull-request tracking reached its hard deadline."}
 
     transition_poll(
       followup,
       publication,
       observation,
       attributes,
-      {:deadline, :failed, "Automatic pull-request tracking reached its hard deadline."},
+      transition,
       @far_future,
       now
     )
@@ -186,7 +199,10 @@ defmodule Ryker.Publication.Followups.Polls do
        else: {:error, :publication_lifecycle_identity_mismatch}
   end
 
-  defp mark_stale_publication!(publication, observed_head_sha, now) do
+  defp mark_observed_head!(%{expected_remote_head_sha: head} = publication, head, _now),
+    do: publication
+
+  defp mark_observed_head!(publication, observed_head_sha, now) do
     publication
     |> Publication.Changeset.update(%{
       expected_remote_head_sha: observed_head_sha,
@@ -196,7 +212,7 @@ defmodule Ryker.Publication.Followups.Polls do
     |> tap(&Custody.broadcast_publication_updated/1)
   end
 
-  defp poll_transition(followup, publication, status, now) do
+  defp poll_transition(followup, publication, status, checks, now) do
     pr_state =
       cond do
         status["merged"] -> :merged
@@ -204,18 +220,17 @@ defmodule Ryker.Publication.Followups.Polls do
         true -> :open
       end
 
-    attributes = %{
-      checks_failed: status["checks_failed"],
-      checks_passed: status["checks_passed"],
-      checks_state: status["checks_state"],
-      checks_total: status["checks_total"],
-      checks_url: status["checks_url"],
-      merge_sha: status["merge_sha"],
-      merged_at: parse_optional_datetime!(status["merged_at"]),
-      pr_state: pr_state
-    }
+    attributes =
+      Map.merge(checks, %{
+        merge_sha: status["merge_sha"],
+        merged_at: parse_optional_datetime!(status["merged_at"]),
+        pr_state: pr_state
+      })
 
-    transition = transition(followup, publication, status, pr_state)
+    transition =
+      if pr_state == :merged and past_deadline?(followup, now),
+        do: {:merged, :succeeded, "GitHub merged the pull request."},
+        else: transition(followup, publication, status, pr_state)
 
     transition_poll(
       followup,
@@ -228,9 +243,9 @@ defmodule Ryker.Publication.Followups.Polls do
     )
   end
 
-  # The deadline is checked first on every poll, so an open pull request past
-  # it is marked expired at its next check and then checked no more.
-  defp next_check(:open, now), do: DateTime.add(now, @recheck_seconds, :second)
+  defp next_check(state, now) when state in [:open, :stale],
+    do: DateTime.add(now, @recheck_seconds, :second)
+
   defp next_check(_pr_state, _now), do: @far_future
 
   # --- the lifecycle event it means -----------------------------------------
@@ -299,7 +314,9 @@ defmodule Ryker.Publication.Followups.Polls do
               source: nil,
               state: state,
               summary: summary,
-              wakeup?: lifecycle_wakeup?(kind, state)
+              wakeup?:
+                status["head_sha"] == publication.commit_sha and not past_deadline?(followup, now) and
+                  lifecycle_wakeup?(kind, state)
             })
 
           {Map.put(attributes, :last_event_key, key), event}

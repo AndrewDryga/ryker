@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.3
+
+- Slack mentions can use earlier messages in the same thread, including requests made before Ryker joined.
+- Task cards show what happened on GitHub when a pull request closed or merged after its head changed. Verification stays tied to the reviewed commit.
+- Generated review commits use a short subject. Failed worker validation and checkpoint operations can retry without starting the model over when the worker confirms the original operation failed.
+
 ## 0.11.2
 
 - A confirmed implementation with a saved commit can open a draft when local verification cannot finish. Ryker keeps the pending checks visible and continues from the publication and CI results.

@@ -239,14 +239,8 @@ defmodule Ryker.Publication.Custody do
   # out (2026-10-04 review). Work after a merge or close opens a new draft; the
   # ended one stays in the task's lifecycle history.
   defp ended_pull_request(%Publication{status: :published} = publication) do
-    ended? =
-      publication.id
-      |> Followup.Query.by_publication_id()
-      |> Followup.Query.ended()
-      |> Repo.exists?()
-
     # The remote identity is whole or absent (`episode_publication_remote_identity_valid`).
-    if ended?,
+    if ended?(publication),
       do: %{
         branch_ref: nil,
         commit_sha: nil,
@@ -259,6 +253,13 @@ defmodule Ryker.Publication.Custody do
   end
 
   defp ended_pull_request(_publication), do: %{}
+
+  defp ended?(publication) do
+    publication.id
+    |> Followup.Query.by_publication_id()
+    |> Followup.Query.ended()
+    |> Repo.exists?()
+  end
 
   @doc """
   Whether completed task turn `turn` left its workspace as the turn that armed
@@ -353,6 +354,12 @@ defmodule Ryker.Publication.Custody do
          repository
        ),
        do: true
+
+  defp rearmable?(
+         %Publication{status: :published, repository: repository} = publication,
+         repository
+       ),
+       do: ended?(publication)
 
   defp rearmable?(
          %Publication{status: status, approval_ref: nil, repository: repository},

@@ -101,6 +101,24 @@ defmodule Ryker.Work.BlockedPRNoticeTest do
     assert PlatformActionCustody.claim_next("publisher", 60) == {:ok, nil}
   end
 
+  test "an exhausted worker server error gives the requester its safe cause" do
+    command = request!()
+    assert {:ok, claim} = Custody.claim_next("worker:work", 60)
+
+    assert {:ok, _} =
+             block(
+               claim,
+               {:work_retry_exhausted,
+                {:coop_error, 500, "internal_error", "worker-private-detail"}}
+             )
+
+    settle!(command)
+    assert {:ok, %{action: action}} = PlatformActionCustody.claim_next("publisher", 60)
+    assert {:ok, request} = PlatformActionCustody.request(action)
+    assert request.document["message"] =~ "My worker kept returning server errors"
+    refute request.document["message"] =~ "worker-private-detail"
+  end
+
   test "a comment deleted before settlement gets no blocker reply" do
     command = request!()
     assert {:ok, claim} = Custody.claim_next("worker:work", 60)
@@ -175,12 +193,11 @@ defmodule Ryker.Work.BlockedPRNoticeTest do
     command
   end
 
-  defp block(claim) do
-    {code, detail} =
-      Ryker.ErrorDetail.describe(
-        {:work_turn_terminal, "failed", "acp_quiet", "worker-private-detail"},
-        :work_execution_failed
-      )
+  defp block(
+         claim,
+         reason \\ {:work_turn_terminal, "failed", "acp_quiet", "worker-private-detail"}
+       ) do
+    {code, detail} = Ryker.ErrorDetail.describe(reason, :work_execution_failed)
 
     Custody.request_block(
       claim.episode.id,

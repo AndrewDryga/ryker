@@ -47,19 +47,147 @@ defmodule Ryker.Publication.FollowupsTest do
       |> Map.put("head_sha", String.duplicate("d", 40))
 
     assert {:ok, followup} = Followups.store_poll(publication.ref, claim.lease_ref, status)
-    assert followup.pr_state == :stale
+    assert followup.pr_state == :merged
     assert followup.merge_sha == status["merge_sha"]
     assert DateTime.to_iso8601(followup.merged_at) == "2026-08-28T12:05:00.000000Z"
     assert followup.checks_state == :unknown
     assert Repo.get!(Publication, publication.id).expected_remote_head_sha == status["head_sha"]
-    changed = Repo.get_by!(LifecycleEvent, publication_id: publication.id, kind: :status)
+    changed = Repo.get_by!(LifecycleEvent, publication_id: publication.id, kind: :merged)
     assert changed.observation == status
     assert changed.wakeup_state == :none
-    refute Repo.get_by(LifecycleEvent, publication_id: publication.id, kind: :merged)
   end
 
   # The next check of a follow-up that is never checked again.
   @never ~U[9999-01-01 00:00:00.000000Z]
+
+  # An external edit made a draft stale. It merged minutes later, and the
+  # stale card kept asking the requester to review it days after GitHub closed it.
+  test "a closing webhook reconciles the merged state of an already stale draft" do
+    %{publication: publication} = PublicationFixture.published!("merge-after-stale")
+    head = String.duplicate("d", 40)
+    mark_stale!(publication, head)
+    Repo.update_all(Followup.Query.by_publication_id(publication.id), set: [next_poll_at: @never])
+
+    webhook = %{
+      "action" => "closed",
+      "pull_request" => %{
+        "state" => "closed",
+        "number" => publication.pull_request_number,
+        "head" => %{"sha" => head}
+      }
+    }
+
+    assert Followups.nudge_github_event("acme/ryker", "pull_request", "merged", webhook) ==
+             {:ok, :nudged}
+
+    assert {:ok, claim} = Followups.claim_poll("merge-after-stale", 60)
+    remote = Map.put(merged_status(publication), "head_sha", head)
+    assert {:ok, followup} = Followups.store_poll(publication.ref, claim.lease_ref, remote)
+    assert followup.pr_state == :merged
+    assert followup.merge_sha == remote["merge_sha"]
+    assert followup.checks_state == :unknown
+    assert followup.next_poll_at == @never
+    assert Repo.get!(Publication, publication.id).expected_remote_head_sha == head
+
+    assert Repo.get_by!(LifecycleEvent, publication_id: publication.id, kind: :merged).wakeup_state ==
+             :none
+  end
+
+  test "a stale draft resumes polling after upgrade even when GitHub sends no webhook" do
+    %{publication: publication} = PublicationFixture.published!("poll-parked-draft")
+    open = ended_status(publication, "stale")
+    mark_stale!(publication, open["head_sha"])
+    Repo.update_all(Followup.Query.by_publication_id(publication.id), set: [next_poll_at: @never])
+
+    assert {:ok, claim} = Followups.claim_poll("poll-parked-draft", 60)
+    polled_after = Repo.now!()
+    assert {:ok, followup} = Followups.store_poll(publication.ref, claim.lease_ref, open)
+    assert followup.pr_state == :stale
+    assert_next_check(followup, ten_minutes_after: polled_after)
+    assert Followups.claim_poll("poll-not-due", 60) == {:ok, nil}
+
+    Repo.update_all(Followup.Query.by_publication_id(publication.id),
+      set: [next_poll_at: Repo.now!()]
+    )
+
+    assert {:ok, claim} = Followups.claim_poll("poll-closed-draft", 60)
+
+    assert {:ok, %{pr_state: :closed, next_poll_at: @never}} =
+             Followups.store_poll(publication.ref, claim.lease_ref, %{open | "state" => "closed"})
+
+    webhook = %{
+      "action" => "reopened",
+      "pull_request" => %{
+        "state" => "open",
+        "number" => publication.pull_request_number,
+        "head" => %{"sha" => open["head_sha"]}
+      }
+    }
+
+    assert Followups.nudge_github_event("acme/ryker", "pull_request", "reopened", webhook) ==
+             {:ok, :nudged}
+
+    assert {:ok, claim} = Followups.claim_poll("poll-reopened-draft", 60)
+
+    assert {:ok, %{pr_state: :stale}} =
+             Followups.store_poll(publication.ref, claim.lease_ref, open)
+  end
+
+  test "a late close reconciles GitHub facts without restarting expired verification" do
+    %{publication: publication} =
+      PublicationFixture.published!("late-merge", pull_request_number: 93)
+
+    reach_deadline!(publication)
+
+    Repo.update_all(Followup.Query.by_publication_id(publication.id),
+      set: [pr_state: :stale, next_poll_at: @never]
+    )
+
+    assert {:ok, claim} = Followups.claim_poll("late-merge", 60)
+    open = lifecycle_status(publication, "passing", false)
+    foreign = %{open | "head_sha" => String.duplicate("d", 40)}
+
+    assert {:ok, %{pr_state: :expired, checks_state: :unknown}} =
+             Followups.store_poll(publication.ref, claim.lease_ref, foreign)
+
+    webhook = %{
+      "action" => "closed",
+      "pull_request" => %{
+        "state" => "closed",
+        "number" => publication.pull_request_number,
+        "head" => %{"sha" => publication.commit_sha}
+      }
+    }
+
+    for {case_name, state} <- [
+          {"unavailable", :unavailable},
+          {"reopened", open},
+          {"merged", merged_status(publication)}
+        ] do
+      assert Followups.nudge_github_event("acme/ryker", "pull_request", case_name, webhook) ==
+               {:ok, :nudged}
+
+      assert {:ok, claim} = Followups.claim_poll("late-merge", 60)
+      store_late_poll!(publication, claim, state)
+      assert Followups.claim_poll("late-merge", 60) == {:ok, nil}
+    end
+
+    event = Repo.get_by!(LifecycleEvent, publication_id: publication.id, kind: :merged)
+    assert event.wakeup_state == :none
+    assert event.summary == "GitHub merged the pull request."
+  end
+
+  defp store_late_poll!(publication, claim, :unavailable) do
+    assert {:ok, %{pr_state: :expired, next_poll_at: @never}} =
+             Followups.defer_poll(publication.ref, claim.lease_ref, 30, :github_unavailable)
+  end
+
+  defp store_late_poll!(publication, claim, %{"state" => state} = status) do
+    expected = if state == "closed", do: :merged, else: :expired
+
+    assert {:ok, %{pr_state: ^expected, next_poll_at: @never}} =
+             Followups.store_poll(publication.ref, claim.lease_ref, status)
+  end
 
   # Harvested 2026-10-29: a person's request to resolve PR conflicts sat behind
   # Ryker's own question for eleven hours. A second task stayed on its CI wait
@@ -835,10 +963,9 @@ defmodule Ryker.Publication.FollowupsTest do
     assert_next_check(polled, ten_minutes_after: polled_after)
   end
 
-  # A merge, a close, a head moved outside this publication and the thirty-day
-  # deadline are facts a person owns; checking again would spend GitHub calls
-  # on a pull request Ryker no longer tracks.
-  for ending <- ~w(merged closed stale expired) do
+  # A merge, a close and the deadline settle automatic polling. A pull request
+  # whose head moved can still later merge or close.
+  for ending <- ~w(merged closed expired) do
     test "a #{ending} pull request is not checked again" do
       %{publication: publication} = PublicationFixture.published!("ended-#{unquote(ending)}")
       if unquote(ending) == "expired", do: reach_deadline!(publication)

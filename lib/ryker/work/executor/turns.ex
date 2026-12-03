@@ -401,7 +401,7 @@ defmodule Ryker.Work.Executor.Turns do
         {:error, {:coop_protocol_error, :workspace_checkpoint}}
 
       {:error, {:coop_error, _status, code, _detail} = reason}
-      when code in ["storage_unavailable", "repository_unavailable"] ->
+      when code in ["storage_unavailable", "repository_unavailable", "internal_error"] ->
         reconcile_checkpoint_refusal(claim, settings, reason, code)
 
       {:error, reason} ->
