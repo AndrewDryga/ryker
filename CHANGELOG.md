@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.2
+
+- When Ryker stops before it can answer a pull request comment or review, it replies where the request was made. The notice explains how to retry. Repeated attempts reuse the same notice.
+
 ## 0.10.1
 
 - Task timelines show previews of delivered images. Open a preview or its filename to see the full-size image.
