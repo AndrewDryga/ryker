@@ -721,7 +721,8 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     updates =
       Enum.map(briefing["thread_updates"] || [], &%{"kind" => "thread_update", "update" => &1})
 
-    (work_input_documents(briefing) ++
+    ([briefing["routing_clarification"]] ++
+       work_input_documents(briefing) ++
        updates ++
        guidance ++ memory ++ Records.DerivedContext.submission_documents(briefing))
     |> Enum.reject(&is_nil/1)

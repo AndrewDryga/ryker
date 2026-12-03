@@ -1,5 +1,6 @@
 defmodule Ryker.Work.PersonalizationSnapshot do
   @moduledoc "Reauthorize saved personal context before disclosing or reusing it."
+  alias Ryker.Admission
   alias Ryker.Behaviors
   alias Ryker.CanonicalJSON
   alias Ryker.Episodes
@@ -24,8 +25,14 @@ defmodule Ryker.Work.PersonalizationSnapshot do
     actor = actor(destination)
 
     with {:ok, facts} <- facts(person, actor, destination.destination_conversation_ref),
+         {:ok, question_facts} <-
+           Admission.Clarifications.fact_receipts(
+             get_in(submission, ["context", "routing_clarification"]),
+             actor,
+             destination.destination_conversation_ref
+           ),
          {:ok, preferences} <- preferences(preferences, destination, session, actor) do
-      {:ok, %{"facts" => facts, "preferences" => preferences}}
+      {:ok, %{"facts" => union!(facts, question_facts), "preferences" => preferences}}
     end
   end
 

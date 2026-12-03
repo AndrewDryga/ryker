@@ -13,6 +13,7 @@ defmodule Ryker.Delivery.RoutingResponse do
     belongs_to(:input, Ingress.Inbox.Entry)
     field(:position, :integer)
     field(:kind, Ecto.Enum, values: [:reaction, :message])
+    field(:question_history, :map)
     field(:decision_ref, :string)
     field(:delivery_ref, :string)
     field(:transport, :string)
@@ -23,7 +24,7 @@ defmodule Ryker.Delivery.RoutingResponse do
     field(:document_fingerprint, :string)
 
     field(:status, Ecto.Enum,
-      values: [:pending, :blocked, :delivered, :superseded],
+      values: [:pending, :blocked, :delivered, :superseded, :cancelled],
       default: :pending
     )
 
@@ -47,4 +48,29 @@ defmodule Ryker.Delivery.RoutingResponse do
   end
 
   @type t :: %__MODULE__{}
+
+  # Slack's receipt identifies the actual post time, not when a lost response
+  # was reconciled. Local Chat becomes visible only when custody confirms it.
+  def published_at(%__MODULE__{
+        status: :delivered,
+        transport: "slack",
+        external_receipt: %{"message_ref" => message_ref}
+      }),
+      do: Ryker.Slack.message_datetime(message_ref)
+
+  def published_at(%__MODULE__{
+        status: :delivered,
+        transport: "control_plane",
+        delivered_at: %DateTime{} = at
+      }),
+      do: {:ok, at}
+
+  def published_at(_response), do: :error
+
+  def timeline_at(response) do
+    case published_at(response) do
+      {:ok, at} -> at
+      :error -> response.delivered_at || response.inserted_at
+    end
+  end
 end

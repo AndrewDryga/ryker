@@ -401,8 +401,10 @@ defmodule Ryker.Learning.LearningSources do
     end
   end
 
-  defp candidate_sources(candidate),
-    do: candidate.source_documents |> Enum.map(&input_sources/1) |> merge()
+  defp candidate_sources(candidate) do
+    inputs = Enum.map(candidate.source_documents, &input_sources/1)
+    merge([document_sources(candidate.clarification) | inputs])
+  end
 
   defp input_sources(%{"event_kind" => "delete"}), do: nil
   defp input_sources(document), do: matching_input_sources(document)
@@ -597,6 +599,9 @@ defmodule Ryker.Learning.LearningSources do
 
   def document_sources(%{"kind" => "work_input", "input" => document}),
     do: work_document_sources(document)
+
+  def document_sources(%{"source_ref" => "routing-clarification:" <> _} = document),
+    do: Admission.Clarifications.sources(document)
 
   # These require the receiving destination and exact producer ownership.
   # KnowledgeSnapshot resolves them together, once per producing session.

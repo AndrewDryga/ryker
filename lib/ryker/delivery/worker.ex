@@ -63,6 +63,9 @@ defmodule Ryker.Delivery.Worker do
       {:ok, {status, _kind, _delivery_ref}} when status in [:held, :delivered] ->
         0
 
+      {:ok, {:cancelled, _kind, _delivery_ref}} ->
+        0
+
       {:ok, {:deferred, kind, delivery_ref, reason}} ->
         Logger.warning("#{kind} delivery #{delivery_ref} deferred: #{inspect(reason)}")
         0

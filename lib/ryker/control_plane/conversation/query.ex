@@ -94,6 +94,10 @@ defmodule Ryker.ControlPlane.Conversation.Query do
     from(entry in Ingress.Inbox.Entry,
       left_join: episode in Episodes.Episode,
       on: episode.id == entry.episode_id,
+      left_join: question in Delivery.RoutingResponse,
+      on:
+        question.input_id == episode.id and
+          fragment("? LIKE 'routing-question:%'", episode.owner_ref),
       where:
         entry.destination_transport == "control_plane" and
           entry.destination_conversation_ref in ^refs,
@@ -103,19 +107,31 @@ defmodule Ryker.ControlPlane.Conversation.Query do
          %{
            attention:
              fragment(
-               "coalesce(bool_or(? = 'blocked' OR (? <> 'complete' AND EXISTS (SELECT 1 FROM episode_work_turns AS turn WHERE turn.episode_id = ? AND turn.status = 'blocked'))), false)",
+               "coalesce(bool_or(? = 'blocked' OR ? = 'blocked' OR (? <> 'complete' AND EXISTS (SELECT 1 FROM episode_work_turns AS turn WHERE turn.episode_id = ? AND turn.status = 'blocked'))), false)",
                entry.status,
+               question.status,
                episode.state,
                episode.id
              ),
            working:
              fragment(
-               "coalesce(bool_or(? = 'pending' OR ? = 'working'), false)",
+               "coalesce(bool_or(? = 'pending' OR ? = 'working' OR ? = 'pending'), false)",
                entry.status,
-               episode.state
+               episode.state,
+               question.status
              ),
            waiting_for_you:
-             fragment("coalesce(bool_or(? = 'waiting_for_input'), false)", episode.state),
+             fragment(
+               "coalesce(bool_or(? = 'waiting_for_input' AND ? NOT LIKE 'routing-question:%'), false)",
+               episode.state,
+               episode.owner_ref
+             ),
+           waiting_for_requester:
+             fragment(
+               "coalesce(bool_or(? = 'waiting_for_input' AND ? = 'delivered'), false)",
+               episode.state,
+               question.status
+             ),
            waiting: fragment("coalesce(bool_or(? = 'waiting_for_event'), false)", episode.state)
          }}
     )

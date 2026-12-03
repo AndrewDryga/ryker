@@ -11,6 +11,7 @@ defmodule Ryker.Admission do
   """
   alias Ryker.Admission.Attempts
   alias Ryker.Admission.{Candidate, CandidateSearch, Context, ConversationContext}
+  alias Ryker.Admission.Clarifications
   alias Ryker.Admission.{ConversationSummaries, CorrelationScope, Decision, Occurrences, Prompt}
   alias Ryker.Admission.Ranking
   alias Ryker.Behaviors
@@ -199,6 +200,7 @@ defmodule Ryker.Admission do
             8
           )
       }
+      |> freeze_personal_sources()
       |> Learning.LearningSources.freeze()
       |> Prompt.fit()
       |> Ryker.Admission.BatchRouting.attach()
@@ -206,6 +208,45 @@ defmodule Ryker.Admission do
       {:error, reason} -> Repo.rollback(reason)
     end
   end
+
+  # A question can quote another question even when the bounded current
+  # profile omits the original fact. Flatten its content-free ancestry once;
+  # retaining a question never depends on retaining older question bodies.
+  defp freeze_personal_sources(context) do
+    actor = Ingress.Input.actor_ref(context.input)
+    conversation = context.input_entry.destination_conversation_ref
+
+    case People.FactSnapshot.authorize(context.person_asking || [], actor, conversation) do
+      {:ok, direct} ->
+        inherited =
+          Enum.map(
+            context.candidates,
+            &(&1.clarification && &1.clarification["personal_source_dependencies"])
+          )
+
+        sources =
+          Enum.reduce(Enum.reject(inherited, &is_nil/1), direct, &merge_personal_sources/2)
+
+        %{context | personal_source_dependencies: sources}
+
+      _unavailable ->
+        Repo.rollback({:admission_rejected, :context_stale})
+    end
+  end
+
+  defp merge_personal_sources(sources, current) when is_map(sources) and is_map(current) do
+    merged =
+      Map.merge(current, sources, fn _id, left, right ->
+        if left != right, do: Repo.rollback({:admission_rejected, :context_stale})
+        left
+      end)
+
+    if map_size(merged) > 10_000, do: Repo.rollback({:admission_rejected, :context_stale})
+    merged
+  end
+
+  defp merge_personal_sources(_sources, _current),
+    do: Repo.rollback({:admission_rejected, :context_stale})
 
   # The adapter selected this environment before routing. Repository choice
   # and the origin of reusable knowledge must not redefine the request's target.
@@ -302,7 +343,7 @@ defmodule Ryker.Admission do
          :ok <- allowed_reactions(context.input, decision),
          {:ok, candidate} <- selected_candidate(context, decision.episode_ref),
          :ok <- allowed_relation(candidate, decision.relation),
-         :ok <- allowed_repository(context, decision),
+         :ok <- allowed_repository(context, decision, candidate),
          :ok <- allowed_repository_source(context, decision),
          :ok <- source_owner_selection(context, candidate, decision) do
       {:ok,
@@ -337,11 +378,18 @@ defmodule Ryker.Admission do
              context.input_entry.destination_conversation_ref
            ),
          :ok <-
+           People.FactSnapshot.authorize_receipts(
+             context.personal_source_dependencies,
+             actor,
+             context.input_entry.destination_conversation_ref
+           ),
+         :ok <-
            ConversationSummaries.reauthorize(
              context.input_entry,
              context.conversation_context,
              context.built_at
-           ) do
+           ),
+         :ok <- reauthorize_questions(context) do
       reauthorize_candidates(context)
     else
       :error -> {:error, {:admission_rejected, :context_stale}}
@@ -351,6 +399,13 @@ defmodule Ryker.Admission do
   end
 
   def reauthorize_work_scope(_context), do: {:error, {:admission_rejected, :context}}
+
+  defp reauthorize_questions(context) do
+    if Enum.all?(
+         context.candidates,
+         &(Clarifications.authorize_document(&1.clarification, context.input_entry) == :ok)
+       ), do: :ok, else: {:error, {:admission_rejected, :context_stale}}
+  end
 
   defp reauthorize_candidates(%Context{candidates: []}), do: :ok
 
@@ -414,6 +469,43 @@ defmodule Ryker.Admission do
   # The repositories offered are route authority: a new episode on a route
   # with several names one of them, and no other route may name any. The
   # parser already keeps every other action from naming one.
+  defp allowed_repository(
+         context,
+         %Decision{action: :continue_episode, repository: chosen} = decision,
+         %Candidate{} = candidate
+       ) do
+    cond do
+      Clarifications.waiting?(candidate.episode) and
+          not Clarifications.answerable?(candidate.episode, context.input) ->
+        {:error, {:admission_rejected, :clarification_answer_not_allowed}}
+
+      context.input.event_kind == :delete and Clarifications.waiting?(candidate.episode) ->
+        :ok
+
+      Clarifications.waiting?(candidate.episode) ->
+        allowed_repository(context, %{decision | action: :start_episode})
+
+      is_nil(chosen) ->
+        :ok
+
+      true ->
+        {:error, {:admission_rejected, :repository_not_available}}
+    end
+  end
+
+  defp allowed_repository(
+         context,
+         %Decision{action: :reply, relation: :same_work} = decision,
+         %Candidate{} = candidate
+       ) do
+    if Clarifications.waiting?(candidate.episode),
+      do: {:error, {:admission_rejected, :clarification_requires_continuation}},
+      else: allowed_repository(context, decision)
+  end
+
+  defp allowed_repository(context, decision, _candidate),
+    do: allowed_repository(context, decision)
+
   defp allowed_repository(%Context{repository_choices: []}, %Decision{repository: nil}), do: :ok
 
   defp allowed_repository(%Context{repository_choices: []}, _decision),
@@ -452,7 +544,7 @@ defmodule Ryker.Admission do
     case source_owner_candidate(context) do
       {owner, revision}
       when revision < context.input.revision and
-             decision.action in [:start_episode, :continue_episode, :reply] ->
+             decision.action in [:start_episode, :continue_episode, :reply, :ask] ->
         if valid_source_owner_selection?(owner, candidate, decision),
           do: :ok,
           else: {:error, {:admission_rejected, :source_item_owner, owner_ref: owner.ref}}
@@ -775,7 +867,8 @@ defmodule Ryker.Admission do
     with :ok <- same_input(entry, context),
          :ok <- lease_owned(entry, lease_ref),
          {:ok, selection} <- validate(context, decision),
-         {:ok, selection, source_owner} <- current_routing_scope(context, selection) do
+         {:ok, selection, source_owner} <- current_routing_scope(context, selection),
+         :ok <- clarification_delivery_ready(context, selection) do
       apply_and_persist(
         context,
         entry,
@@ -786,6 +879,15 @@ defmodule Ryker.Admission do
         work_policy
       )
     end
+  end
+
+  # A person's answer can arrive while Slack's post receipt is being recovered.
+  # Leave the inbox undecided until publication is proved; admitting it into the
+  # still-waiting episode would consume it without ever waking that request.
+  defp clarification_delivery_ready(context, selection) do
+    if Clarifications.awaiting_delivery?(existing_episode(selection), context.input),
+      do: {:error, {:admission_wait, :routing_question_delivery}},
+      else: :ok
   end
 
   defp apply_and_persist(
@@ -852,7 +954,7 @@ defmodule Ryker.Admission do
 
   defp source_owner_matches_selection?(owner, selection) do
     case selection.decision.action do
-      action when action in [:start_episode, :continue_episode, :reply] ->
+      action when action in [:start_episode, :continue_episode, :reply, :ask] ->
         source_owner_routing_matches?(owner, selection)
 
       _non_routing_action ->
@@ -969,7 +1071,7 @@ defmodule Ryker.Admission do
 
   defp finalize_assignment_runs(entry, decision, decision_ref, episode, outcome) do
     selected_episode =
-      if decision.action in [:start_episode, :continue_episode, :reply], do: episode
+      if decision.action in [:start_episode, :continue_episode, :reply, :ask], do: episode
 
     Behaviors.StandingRules.finalize_assignment_runs_in_transaction(
       Ingress.Inbox.ref(entry),
@@ -1067,13 +1169,13 @@ defmodule Ryker.Admission do
   end
 
   defp routes_episode?(%{decision: %{action: action}})
-       when action in [:start_episode, :continue_episode, :reply],
+       when action in [:start_episode, :continue_episode, :reply, :ask],
        do: true
 
   defp routes_episode?(_selection), do: false
 
   defp creates_episode?(%{decision: %{action: action}} = selection)
-       when action in [:start_episode, :reply],
+       when action in [:start_episode, :reply, :ask],
        do: is_nil(existing_episode(selection))
 
   defp creates_episode?(_selection), do: false
@@ -1170,6 +1272,16 @@ defmodule Ryker.Admission do
   defp apply_episode(_context, _entry, %{decision: %{action: action}})
        when action in [:ignore, :react, :quick_reply],
        do: {:ok, [], nil}
+
+  defp apply_episode(context, entry, %{decision: %{action: :ask}} = selection) do
+    admit = admit_command(context, entry, selection)
+
+    with {:ok, [admitted]} <- apply_admit(admit, nil),
+         {:ok, waiting} <- Clarifications.start_in_transaction(admitted.episode, entry) do
+      transitions = [admitted | waiting]
+      {:ok, transitions, List.last(transitions).episode}
+    end
+  end
 
   defp apply_episode(context, entry, selection) do
     admit = admit_command(context, entry, selection)
@@ -1337,6 +1449,14 @@ defmodule Ryker.Admission do
 
   defp maybe_pin_episode(nil, _work_policy, _decision), do: :ok
   defp maybe_pin_episode(_episode, nil, _decision), do: :ok
+  defp maybe_pin_episode(%Episodes.Episode{state: :cancelled}, _work_policy, _decision), do: :ok
+
+  defp maybe_pin_episode(
+         %Episodes.Episode{owner_ref: "routing-question:" <> _id},
+         _work_policy,
+         _decision
+       ),
+       do: :ok
 
   # A new conversation may take a Work session kept ready for its exact pin
   # (`Ryker.Work.ReadySessions`); a later message finds the episode's own.
@@ -1406,6 +1526,7 @@ defmodule Ryker.Admission do
         Candidate.new(%{
           allowed_relations:
             Candidate.allowed_relations(ranked.episode, %{
+              input: input,
               continuation_window: settings.continuation_window,
               input_repository: candidate_input_repository(entry),
               now: arrived,
@@ -1417,7 +1538,8 @@ defmodule Ryker.Admission do
           episode: ranked.episode,
           idle_minutes: max(div(DateTime.diff(arrived, ranked.episode.updated_at), 60), 0),
           match: Ranking.document(ranked),
-          outcome: Map.get(outcomes, ranked.episode.id),
+          outcome: clarification_outcome(ranked.episode, Map.get(outcomes, ranked.episode.id)),
+          clarification: Clarifications.offered_document(ranked.episode, entry),
           same_thread: ranked.features.same_thread,
           source_owner: ranked.source_owner
         })
@@ -1447,6 +1569,12 @@ defmodule Ryker.Admission do
   # What each candidate last said or decided: routing chose between earlier
   # work it knew only by its opening message and the state "complete".
   @outcome_characters 240
+
+  defp clarification_outcome(episode, previous) do
+    if Clarifications.waiting?(episode),
+      do: "Routing clarification: awaiting the person's answer",
+      else: previous
+  end
 
   defp candidate_outcomes([]), do: %{}
 

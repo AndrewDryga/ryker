@@ -34,6 +34,7 @@ defmodule Ryker.Operator.Delivery do
         |> Delivery.RoutingResponse.Query.by_status(:blocked)
         |> Delivery.RoutingResponse.Query.ordered_by_recently_updated()
         |> Delivery.RoutingResponse.Query.limit_to(limit)
+        |> Delivery.RoutingResponse.Query.with_input()
         |> Repo.all()
 
       actions =
@@ -77,7 +78,13 @@ defmodule Ryker.Operator.Delivery do
 
   defp lookup(delivery_ref) do
     message = Repo.peek(Work.Turn.Query.by_delivery_ref(delivery_ref))
-    response = Repo.peek(Delivery.RoutingResponse.Query.by_delivery_ref(delivery_ref))
+
+    response =
+      Repo.peek(
+        Delivery.RoutingResponse.Query.by_delivery_ref(delivery_ref)
+        |> Delivery.RoutingResponse.Query.with_input()
+      )
+
     action = Repo.peek(Delivery.PlatformAction.Query.by_action_ref(delivery_ref))
     report = Repo.peek(WeeklyReport.Report.Query.by_delivery_ref(delivery_ref))
 
@@ -124,6 +131,9 @@ defmodule Ryker.Operator.Delivery do
   end
 
   defp response_item(response) do
+    response = Repo.preload(response, :input)
+    clarification? = response.input.decision_action == :ask
+
     %{
       attempt_count: response.attempt_count,
       delivery_ref: response.delivery_ref,
@@ -131,7 +141,13 @@ defmodule Ryker.Operator.Delivery do
       error_detail: response.last_error_detail,
       held: response |> Delivery.RoutingResponse.Query.held_behind() |> Repo.aggregate(:count),
       input_id: response.input_id,
-      kind: if(response.kind == :message, do: :quick_reply, else: :reaction),
+      episode_id: response.input.episode_id,
+      kind:
+        cond do
+          clarification? -> :clarification
+          response.kind == :message -> :quick_reply
+          true -> :reaction
+        end,
       retry_generation: response.retry_generation,
       status: response.status,
       updated_at: response.updated_at

@@ -45,6 +45,10 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
       |> assign(:explanation, explanation(request))
       |> assign(:decision, decision)
       |> assign(:answers, answers)
+      |> assign(
+        :answer_label,
+        if(Enum.any?(answers, &(&1.label == "Question")), do: "Question", else: "Selected reply")
+      )
       |> assign(:choice, List.first(choice))
       |> assign(:unused_history, unused_history)
       |> assign(:one_unused_outcome?, match?([%{outcomes: [_]}], unused_history))
@@ -117,8 +121,22 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
         :if={@result? && @request.source_kind == :completion_review}
         review={@request[:background] || %{}}
       />
-      <section :if={@answers != []} class="routing-answers" aria-label="Selected reply">
-        <Components.message_block :for={answer <- @answers} sender="Ryker" context="Selected reply">
+      <Components.disclosure
+        :if={@answers != [] && @answer_label == "Question"}
+        id={"#{@request.id}-selected-question"}
+        label="Selected question"
+        kind={:source}
+      >
+        <div :for={question <- @answers} class="routing-answers">
+          {Ryker.ControlPlane.SlackMarkdown.html(question.value)}
+        </div>
+      </Components.disclosure>
+      <section
+        :if={@answers != [] && @answer_label != "Question"}
+        class="routing-answers"
+        aria-label={@answer_label}
+      >
+        <Components.message_block :for={answer <- @answers} sender="Ryker" context={@answer_label}>
           {Ryker.ControlPlane.SlackMarkdown.html(answer.value)}
         </Components.message_block>
       </section>
@@ -635,6 +653,7 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
   defp admission_headline(%{"action" => "ignore"}), do: "No reply needed"
   defp admission_headline(%{"action" => "react"}), do: "Reaction selected"
   defp admission_headline(%{"action" => "quick_reply"}), do: "Quick reply selected"
+  defp admission_headline(%{"action" => "ask"}), do: "Clarification requested"
   defp admission_headline(%{"action" => "start_episode"}), do: "New work requested"
   defp admission_headline(%{"action" => "continue_episode"}), do: "Continue existing work"
   defp admission_headline(_candidate), do: "Routing result"
@@ -712,7 +731,7 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
   end
 
   defp stand_alone?(%{"action" => action, "relation" => "unrelated"}),
-    do: action in ~w(quick_reply react ignore reply)
+    do: action in ~w(quick_reply react ignore reply ask)
 
   defp stand_alone?(_candidate), do: false
 
@@ -789,6 +808,7 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
   defp decision_label("reply"), do: "Reply in the conversation"
   defp decision_label("react"), do: "React only"
   defp decision_label("quick_reply"), do: "Answer right away, no work"
+  defp decision_label("ask"), do: "Ask a question before starting work"
   defp decision_label("ignore"), do: "No response"
   defp decision_label(action) when is_binary(action), do: String.replace(action, "_", " ")
 
@@ -852,6 +872,9 @@ defmodule Ryker.ControlPlane.EpisodeRequest do
   defp sentiment_fact(_candidate), do: nil
 
   # Routing selected these messages; delivery is recorded separately.
+  defp answer_facts(%{"action" => "ask", "messages" => [question]}),
+    do: [%{label: "Question", value: question, presentation: :message}]
+
   defp answer_facts(%{"action" => "quick_reply", "messages" => [message]})
        when is_binary(message),
        do: [%{label: "Answer", value: message, presentation: :message}]

@@ -5,7 +5,7 @@ defmodule Ryker.LocalRouting.SchemaTest do
   alias Ryker.LocalRouting.Schema
 
   @fields ~w(action episode_ref messages reactions reason relation repository repository_source work_class)
-  @actions [:start_episode, :continue_episode, :reply, :quick_reply, :react, :ignore]
+  @actions [:start_episode, :continue_episode, :reply, :ask, :quick_reply, :react, :ignore]
 
   # Routing's contract states its fields once and each allowed shape of a
   # decision beside them in a top-level oneOf. A grammar-constrained local
@@ -17,7 +17,7 @@ defmodule Ryker.LocalRouting.SchemaTest do
     local = Schema.local(Decision.json_schema(@actions, :any, true, ["acme-api", "acme-web"]))
 
     assert Map.keys(local) == ["anyOf"]
-    assert length(local["anyOf"]) == 9
+    assert length(local["anyOf"]) == 11
 
     for shape <- local["anyOf"] do
       assert shape["type"] == "object"

@@ -84,7 +84,7 @@ defmodule Ryker.Behaviors.StandingRules do
   @doc false
   @spec finalize_assignment_runs_in_transaction(
           String.t(),
-          :start_episode | :continue_episode | :reply | :quick_reply | :react | :ignore,
+          :start_episode | :continue_episode | :reply | :ask | :quick_reply | :react | :ignore,
           String.t(),
           Episodes.Episode.t() | nil,
           :decided | :superseded
@@ -96,7 +96,15 @@ defmodule Ryker.Behaviors.StandingRules do
         episode,
         outcome
       )
-      when action in [:start_episode, :continue_episode, :reply, :quick_reply, :react, :ignore] and
+      when action in [
+             :start_episode,
+             :continue_episode,
+             :reply,
+             :ask,
+             :quick_reply,
+             :react,
+             :ignore
+           ] and
              outcome in [:decided, :superseded] do
     with true <- Repo.in_transaction?(),
          :ok <- reference(input_ref, :input_ref),
@@ -332,7 +340,7 @@ defmodule Ryker.Behaviors.StandingRules do
 
   defp finalize_assignment_runs_locked(input_ref, action, decision_ref, episode, outcome) do
     episode_id =
-      if action in [:start_episode, :continue_episode, :reply] and episode, do: episode.id
+      if action in [:start_episode, :continue_episode, :reply, :ask] and episode, do: episode.id
 
     StandingAssignmentRun.Query.by_source_input_ref(input_ref)
     |> StandingAssignmentRun.Query.ordered_by_oldest()
@@ -368,7 +376,7 @@ defmodule Ryker.Behaviors.StandingRules do
   end
 
   defp valid_final_episode(action, %Episodes.Episode{}, _outcome)
-       when action in [:start_episode, :continue_episode, :reply],
+       when action in [:start_episode, :continue_episode, :reply, :ask],
        do: :ok
 
   defp valid_final_episode(action, nil, _outcome) when action in [:quick_reply, :react, :ignore],

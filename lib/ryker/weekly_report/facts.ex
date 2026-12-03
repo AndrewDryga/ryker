@@ -41,7 +41,7 @@ defmodule Ryker.WeeklyReport.Facts do
   @negative [:frustrated, :asked_again, :edited]
   # A message routing left alone was not handled; a reply or a reaction
   # routing sent itself answered it on the spot.
-  @handled [:quick_reply, :react, :reply, :start_episode, :continue_episode]
+  @handled [:ask, :quick_reply, :react, :reply, :start_episode, :continue_episode]
   @on_the_spot [:quick_reply, :react]
   @named_pull_requests 5
   @named_questions 5

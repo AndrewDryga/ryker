@@ -148,12 +148,13 @@ defmodule Ryker.Ingress.Input do
   alone: nothing answers, reacts to or starts work for a message that is gone.
   """
   @spec allowed_actions(t()) :: [
-          :start_episode | :continue_episode | :reply | :quick_reply | :react | :ignore
+          :start_episode | :continue_episode | :reply | :ask | :quick_reply | :react | :ignore
         ]
   def allowed_actions(%__MODULE__{event_kind: :delete}), do: [:continue_episode, :ignore]
 
   def allowed_actions(%__MODULE__{} = input) do
     [:start_episode, :continue_episode, :reply] ++
+      if(clarification?(input), do: [:ask], else: []) ++
       if(quick_reply?(input), do: [:quick_reply], else: []) ++
       if(Map.has_key?(input.source_capabilities, "react"), do: [:react], else: []) ++
       [:ignore]
@@ -163,6 +164,9 @@ defmodule Ryker.Ingress.Input do
     do: kind in ["slack", "control_plane"]
 
   defp quick_reply?(_input), do: false
+
+  defp clarification?(%__MODULE__{event_kind: :message} = input), do: quick_reply?(input)
+  defp clarification?(_input), do: false
 
   @spec reaction_names(t()) :: :any | [String.t()] | nil
   def reaction_names(%__MODULE__{

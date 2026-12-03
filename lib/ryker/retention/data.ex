@@ -368,7 +368,19 @@ defmodule Ryker.Retention.Data do
 
   @finished_routing_responses %{
     table: "delivery_routing_responses",
-    where: "status IN ('delivered', 'superseded')",
+    as: "response",
+    where: """
+    status IN ('delivered', 'superseded', 'cancelled') AND NOT EXISTS (
+      SELECT 1 FROM episode_kernel_episodes episode
+      WHERE episode.id = response.input_id
+        AND ((episode.state = 'waiting_for_input' AND episode.owner_kind = 'input'
+              AND episode.owner_ref = 'routing-question:' || response.input_id::text)
+          OR EXISTS (SELECT 1 FROM episode_work_sessions session
+                     JOIN ingress_inbox_entries input ON input.id = response.input_id
+                     WHERE input.decision_action = 'ask' AND session.episode_id = episode.id
+                       AND #{@session_not_discarded}))
+    )
+    """,
     age: "updated_at",
     horizon: :operational_data_seconds
   }
@@ -554,6 +566,13 @@ defmodule Ryker.Retention.Data do
     WHERE input.operational_pruned_at IS NULL
       AND input.status = ANY($1)
       AND input.updated_at < (SELECT clock_timestamp() - ($2 * interval '1 second'))
+      AND NOT EXISTS (
+        SELECT 1 FROM episode_kernel_episodes episode
+        WHERE episode.id = input.id
+          AND episode.state = 'waiting_for_input'
+          AND episode.owner_kind = 'input'
+          AND episode.owner_ref = 'routing-question:' || input.id::text
+      )
       AND NOT EXISTS (
         SELECT 1 FROM delivery_routing_responses response
         WHERE response.input_id = input.id AND response.status IN ('pending', 'blocked')

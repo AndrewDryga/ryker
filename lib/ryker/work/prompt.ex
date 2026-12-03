@@ -70,6 +70,10 @@ defmodule Ryker.Work.Prompt do
   ownership cannot be established, report that specific uncertainty or ask one focused question;
   never turn all visible monitoring into the requested product's health check.
 
+  An input with routing_note.decision "ask" is the original, still-unexecuted request that routing
+  clarified before starting this work. routing_clarification.question is the exact question asked.
+  The new input answers it, including answers like "yes" or "the second one": fulfill the original request's
+  complete intent, and do not ask for information the answer already supplies.
   Finish the exact request using the tools and authority available to this episode. Keep working while
   a material authorized path remains. Ask only when a real decision or missing fact requires a person.
   When a change depends on the identity a planned workload will use, verify the documented

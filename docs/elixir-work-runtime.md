@@ -226,7 +226,7 @@ PostgreSQL owns memory; a warm Coop session is an execution optimization, not th
 The memory pipeline has separate read, learn, and act decisions:
 
 1. Admission returns only `action`, `episode_ref`, `messages`, `reactions`, `relation`, `reason`,
-   `repository`, `repository_source` and `work_class`; `messages` are the words of a quick reply and
+   `repository`, `repository_source` and `work_class`; `messages` are a quick reply or a tracked routing question and
    `reactions` the emoji routing adds. Beside them it may say how the sender feels about Ryker's
    last answer (`sentiment`), which is kept only as feedback on that answer and is never part of
    the decision. Its schema has no `observation` or `knowledge` output. Committing a retained input

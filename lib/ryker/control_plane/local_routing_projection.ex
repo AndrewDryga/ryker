@@ -55,6 +55,7 @@ defmodule Ryker.ControlPlane.LocalRoutingProjection do
     "continue" => "Earlier work",
     "reply" => "A reply",
     "quick_reply" => "A quick reply",
+    "ask" => "A clarification question",
     "react" => "An emoji",
     "ignore" => "Leaving it",
     "unreadable" => "Something unreadable"

@@ -95,6 +95,14 @@ defmodule Ryker.Admission.Dispatcher do
   defp dispatch_failure(
          claim,
          input_ref,
+         {:admission_wait, :routing_question_delivery} = reason,
+         settings
+       ),
+       do: wait(claim, input_ref, reason, settings.retry_max_ms, settings.now.())
+
+  defp dispatch_failure(
+         claim,
+         input_ref,
          {:coop_worker_capacity_unavailable, _session_id} = reason,
          settings
        ),
@@ -394,6 +402,9 @@ defmodule Ryker.Admission.Dispatcher do
        when is_binary(code) and byte_size(code) in 1..120 do
     {code, ErrorDetail.detail(reason)}
   end
+
+  defp describe_error({:admission_wait, :routing_question_delivery} = reason),
+    do: {"routing_question_delivery_wait", ErrorDetail.detail(reason)}
 
   defp describe_error(reason), do: ErrorDetail.describe(reason, :admission_execution_failed)
 

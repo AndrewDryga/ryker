@@ -2,8 +2,24 @@ defmodule Ryker.Delivery.RoutingResponse.Query do
   @moduledoc "What routing sent by itself, for every read of `delivery_routing_responses`."
   use Ryker, :query
   alias Ryker.Delivery.RoutingResponse
+  alias Ryker.Ingress
 
   def all, do: from(responses in RoutingResponse, as: :delivery_routing_responses)
+
+  @doc "Include the originating routing decision without per-response reads."
+  def with_input(queryable), do: preload(queryable, :input)
+
+  @doc "Routing's clarification for an episode, not a Work reply."
+  def clarifications_of_episode(episode_id) do
+    from(response in all(),
+      join: input in Ingress.Inbox.Entry,
+      on: input.id == response.input_id,
+      where:
+        input.episode_id == ^episode_id and input.decision_action == :ask and
+          response.kind == :message,
+      order_by: [asc: response.inserted_at]
+    )
+  end
 
   def by_delivery_ref(queryable \\ all(), delivery_ref),
     do: where(queryable, [delivery_routing_responses: r], r.delivery_ref == ^delivery_ref)

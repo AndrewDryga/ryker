@@ -36,6 +36,15 @@ defmodule Ryker.Delivery.Adapters do
   def publish(_request, _registrations, _before_write),
     do: {:error, {:invalid_delivery_adapters, :request}}
 
+  @doc "Looks for an earlier message without authorizing any new visible effect."
+  def reconcile_message(%Request{kind: :message} = request, registrations) do
+    with {:ok, registration} <- fetch_registration(registrations, request.transport) do
+      if function_exported?(registration.message_publisher, :reconcile_message, 2),
+        do: registration.message_publisher.reconcile_message(request, registration.binding),
+        else: {:error, {:delivery_message_reconciliation_not_supported, request.transport}}
+    end
+  end
+
   @spec update_message(Request.t(), String.t(), map(), map()) :: :ok | {:error, term()}
   def update_message(%Request{kind: :message} = request, message_ref, document, registrations)
       when is_binary(message_ref) and is_map(document) and is_map(registrations) do

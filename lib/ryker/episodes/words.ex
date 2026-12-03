@@ -27,6 +27,7 @@ defmodule Ryker.Episodes.Words do
   def label("ignore"), do: "No response needed"
   def label("react"), do: "Reaction selected"
   def label("quick_reply"), do: "Answered right away"
+  def label("ask"), do: "Clarification requested"
   def label("reply"), do: "Reply selected"
   def label(value), do: Wording.label(value)
 

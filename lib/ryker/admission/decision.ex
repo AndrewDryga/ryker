@@ -2,6 +2,11 @@ defmodule Ryker.Admission.Decision do
   @moduledoc """
   The complete model-controlled portion of source admission.
 
+  `ask` starts a tracked request waiting on one question in `messages`, without
+  starting Work or choosing its repository. A continuation answering that
+  clarification can select its working repository; the host refuses rebinding
+  work that already has a session.
+
   Candidate references are opaque values supplied by the host. The decision
   never contains a channel, thread, delivery destination, or raw episode identity.
   On a new episode in an environment with several repositories it names, by
@@ -26,7 +31,7 @@ defmodule Ryker.Admission.Decision do
   alias Ryker.Maps
   alias Ryker.Work
 
-  @actions [:start_episode, :continue_episode, :reply, :quick_reply, :react, :ignore]
+  @actions [:start_episode, :continue_episode, :reply, :ask, :quick_reply, :react, :ignore]
   @relations [:same_work, :history_only, :unrelated]
   @work_classes [:conversational, :standard, :deep]
   @fields ~w(action episode_ref messages reactions relation reason repository repository_source work_class)
@@ -57,7 +62,8 @@ defmodule Ryker.Admission.Decision do
 
   @type t :: %__MODULE__{
           unrequested_observation: boolean(),
-          action: :start_episode | :continue_episode | :reply | :quick_reply | :react | :ignore,
+          action:
+            :start_episode | :continue_episode | :reply | :ask | :quick_reply | :react | :ignore,
           episode_ref: String.t() | nil,
           messages: [String.t()] | nil,
           reactions: [String.t()] | nil,
@@ -333,10 +339,15 @@ defmodule Ryker.Admission.Decision do
     [
       shape("start_episode", nil, "unrelated", :investigation, new_episode),
       shape("start_episode", :reference, "history_only", :investigation, new_episode),
-      shape("continue_episode", :reference, "same_work", :investigation, pinned),
+      shape("continue_episode", :reference, "same_work", :investigation, pinned)
+      |> sends("repository", nullable_repository_schema(repository_choices)),
       shape("reply", nil, "unrelated", :conversation, pinned),
       shape("reply", :reference, "same_work", :conversation, pinned),
       shape("reply", :reference, "history_only", :conversation, pinned),
+      shape("ask", nil, "unrelated", nil, pinned)
+      |> sends("messages", Map.put(messages_schema(), "maxItems", 1)),
+      shape("ask", :reference, "history_only", nil, pinned)
+      |> sends("messages", Map.put(messages_schema(), "maxItems", 1)),
       "quick_reply"
       |> shape(nil, "unrelated", nil, pinned)
       |> sends("messages", messages_schema())
@@ -449,7 +460,7 @@ defmodule Ryker.Admission.Decision do
   # reacting and ignoring inherit whatever their work already pinned.
   defp parse_repository(_action, nil), do: {:ok, nil}
 
-  defp parse_repository(:start_episode, value) do
+  defp parse_repository(action, value) when action in [:start_episode, :continue_episode] do
     if bounded_text?(value, 256), do: {:ok, value}, else: invalid(:repository)
   end
 
@@ -485,7 +496,11 @@ defmodule Ryker.Admission.Decision do
       else: invalid(:messages)
   end
 
-  defp parse_messages(action, nil) when action != :quick_reply, do: {:ok, nil}
+  defp parse_messages(:ask, [message]) do
+    if bounded_text?(message, @maximum_message), do: {:ok, [message]}, else: invalid(:messages)
+  end
+
+  defp parse_messages(action, nil) when action not in [:quick_reply, :ask], do: {:ok, nil}
   defp parse_messages(_action, _messages), do: invalid(:messages)
 
   # A reaction is one to three different emoji; a quick reply may add them to
@@ -527,7 +542,9 @@ defmodule Ryker.Admission.Decision do
        when action in [:start_episode, :continue_episode] and work_class in [:standard, :deep],
        do: :ok
 
-  defp validate_work_class(action, nil) when action in [:quick_reply, :react, :ignore], do: :ok
+  defp validate_work_class(action, nil) when action in [:ask, :quick_reply, :react, :ignore],
+    do: :ok
+
   defp validate_work_class(_action, _work_class), do: invalid(:work_class)
 
   defp validate_shape(:continue_episode, ref, :same_work) when is_binary(ref), do: :ok
@@ -538,6 +555,10 @@ defmodule Ryker.Admission.Decision do
   defp validate_shape(:start_episode, ref, :history_only) when is_binary(ref), do: :ok
   defp validate_shape(:start_episode, nil, :history_only), do: invalid(:episode_ref)
   defp validate_shape(:start_episode, _ref, _relation), do: invalid(:relation)
+
+  defp validate_shape(:ask, nil, :unrelated), do: :ok
+  defp validate_shape(:ask, ref, :history_only) when is_binary(ref), do: :ok
+  defp validate_shape(:ask, _ref, _relation), do: invalid(:relation)
 
   defp validate_shape(:reply, nil, :unrelated), do: :ok
 

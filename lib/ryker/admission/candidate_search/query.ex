@@ -44,10 +44,41 @@ defmodule Ryker.Admission.CandidateSearch.Query do
       |> Work.Session.Query.with_pin(work_scope)
       |> select([episode_work_sessions: s], 1)
 
+    clarification =
+      from(entry in Ingress.Inbox.Entry.Query.all(),
+        where:
+          entry.episode_id == parent_as(:episode_kernel_episodes).id and
+            entry.decision_action == :ask,
+        select: 1
+      )
+
+    matching_clarification =
+      from([ingress_inbox_entries: e] in clarification,
+        where:
+          fragment(
+            "(?::jsonb ->> 'environment_ref') IS NOT DISTINCT FROM ?::text",
+            e.work_profile,
+            ^work_scope.environment_ref
+          ),
+        where:
+          fragment(
+            "(?::jsonb ->> 'emisar_connection_ref') IS NOT DISTINCT FROM ?::text",
+            e.work_profile,
+            ^work_scope.emisar_connection_ref
+          )
+      )
+
     if Enum.all?(work_scope, fn {_field, value} -> is_nil(value) end) do
-      where(queryable, not exists(latest) or exists(matching))
+      where(
+        queryable,
+        exists(matching) or
+          (not exists(latest) and (not exists(clarification) or exists(matching_clarification)))
+      )
     else
-      where(queryable, exists(matching))
+      where(
+        queryable,
+        exists(matching) or (not exists(latest) and exists(matching_clarification))
+      )
     end
   end
 

@@ -383,9 +383,10 @@ defmodule Ryker.Admission.Executor do
        when is_map(profile) do
     case Ingress.WorkProfile.restore(profile) do
       {:ok, restored} ->
-        if Work.ReadySessions.pooled_source?(decision.repository_source),
-          do: Ingress.WorkProfile.reading_placement(restored, work_class, repository),
-          else: Ingress.WorkProfile.policy_for(restored, work_class, repository)
+        if Work.ReadySessions.pooled_source?(decision.repository_source) and
+             not (decision.action == :continue_episode and is_binary(repository)),
+           do: Ingress.WorkProfile.reading_placement(restored, work_class, repository),
+           else: Ingress.WorkProfile.policy_for(restored, work_class, repository)
 
       {:error, reason} ->
         {:error, reason}
@@ -973,7 +974,7 @@ defmodule Ryker.Admission.Executor do
   end
 
   defp violation({:admission_rejected, :repository_required, details}) do
-    "repository is required on start_episode for this source: name the repository the new work changes, one of #{inspect(details[:allowed])} from repository_choices."
+    "repository is required when starting work or continuing a request that was waiting for a repository. Choose one of #{inspect(details[:allowed])} from repository_choices. If the repository is still unclear, leave the request waiting."
   end
 
   defp violation({:admission_rejected, :repository_not_allowed, details}) do
@@ -985,7 +986,7 @@ defmodule Ryker.Admission.Executor do
   end
 
   defp violation({:invalid_decision, :repository}) do
-    "repository must be null, or on start_episode the ref of one repository listed in repository_choices. Other actions keep the repository their work already pinned."
+    "repository must be null except on start_episode or continue_episode answering a Routing clarification, where it names one repository listed in repository_choices. Already-started work keeps its pinned repository."
   end
 
   defp violation({:invalid_decision, :repository_source}) do
@@ -993,7 +994,7 @@ defmodule Ryker.Admission.Executor do
   end
 
   defp violation({:invalid_decision, :messages}) do
-    "messages must be null except on quick_reply, where it lists one to three short messages sent in order, each nonblank text of at most 1,000 characters."
+    "messages must be null except on quick_reply (one to three short messages) or ask (exactly one question). Each item is nonblank text of at most 1,000 characters."
   end
 
   defp violation({:invalid_decision, :reactions}) do

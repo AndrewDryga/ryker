@@ -58,6 +58,22 @@ defmodule Ryker.Slack.PublisherTest do
     assert length(FakeSlackAPI.state(api).posts) == 1
   end
 
+  test "reconciliation alone never posts a missing message" do
+    {:ok, api} = FakeSlackAPI.start_link(lose: [:post_message])
+    request = message_request()
+    binding = publisher_binding(api)
+
+    assert Publisher.reconcile_message(request, binding) == :not_found
+    assert FakeSlackAPI.state(api).posts == []
+
+    assert Publisher.publish_message(request, binding) ==
+             {:error, {:delivery_uncertain, :socket_closed}}
+
+    assert {:ok, receipt} = Publisher.reconcile_message(request, binding)
+    assert receipt["delivery_ref"] == request.ref
+    assert length(FakeSlackAPI.state(api).posts) == 1
+  end
+
   # The tenant install, 2026-10-13: two questions in two threads were answered in the second one's
   # thread only, and the first read as if Ryker had ignored it. The answer is posted once, and
   # each other thread it answers gets a short note linking to it. A retry finds both and posts

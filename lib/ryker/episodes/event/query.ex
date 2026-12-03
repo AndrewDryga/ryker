@@ -17,6 +17,15 @@ defmodule Ryker.Episodes.Event.Query do
 
   def by_kind(queryable, kind), do: where(queryable, [episode_kernel_events: e], e.kind == ^kind)
 
+  @doc "Admissions of every retained revision of one original input."
+  def by_native_input_id(queryable, native_input_id) do
+    where(
+      queryable,
+      [episode_kernel_events: e],
+      fragment("?::jsonb ->> 'native_input_id'", e.payload) == ^native_input_id
+    )
+  end
+
   @doc """
   The events that started wait `wait_ref`, accepted a silent result that went
   on to wait on it, or confirmed a delivery that did: the moments a later input answers it.

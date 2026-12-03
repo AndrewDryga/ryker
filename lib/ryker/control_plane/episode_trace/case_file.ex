@@ -52,7 +52,13 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
     revisions = episode_id |> revisions() |> Enum.map(&revision_message(&1, options))
 
     attachments = Attachments.by_turn(episode, turns)
-    replies = turns |> Enum.flat_map(&case_reply(&1, options, attachments)) |> Enum.take(-20)
+
+    replies =
+      ((turns |> Enum.flat_map(&case_reply(&1, options, attachments))) ++
+         case_questions(episode_id, options))
+      |> Enum.sort_by(& &1.at, DateTime)
+      |> Enum.take(-20)
+
     updates = case_updates(episode_id, options)
     latest_reply = List.last(replies)
     current_turn = List.last(turns)
@@ -77,7 +83,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
       reply: latest_reply && latest_reply.text,
       reply_status: latest_reply && latest_reply.status,
       reply_request_id: latest_reply && latest_reply.id,
-      awaiting_reply: is_nil(current_turn) or is_nil(current_turn.delivery_document),
+      awaiting_reply: awaiting_reply?(episode, latest_reply, current_turn),
       conversation:
         Enum.sort_by(
           revisions ++ Enum.filter(replies, & &1.delivered) ++ updates,
@@ -85,6 +91,42 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
           DateTime
         )
     }
+  end
+
+  defp awaiting_reply?(%{owner_ref: "routing-question:" <> _}, reply, _turn),
+    do: is_nil(reply) or not reply.delivered
+
+  defp awaiting_reply?(_episode, _reply, turn), do: is_nil(turn) or is_nil(turn.delivery_document)
+
+  defp case_questions(episode_id, options) do
+    episode_id
+    |> Delivery.RoutingResponse.Query.clarifications_of_episode()
+    |> Repo.all()
+    |> Enum.map(fn response ->
+      artifact = InspectionRedactor.artifact(response.document["message"], options)
+
+      %{
+        id: response.id,
+        owner: {:input, response.input_id},
+        at: Delivery.RoutingResponse.timeline_at(response),
+        actor: "Ryker",
+        title: "Clarification",
+        delivery_ref: response.delivery_ref,
+        delivered: response.status == :delivered,
+        status:
+          case response.status do
+            :pending -> "Sending question"
+            :blocked -> "Question delivery unconfirmed"
+            :delivered -> "Question sent"
+            :cancelled -> "Question cancelled"
+            :superseded -> "Question superseded"
+          end,
+        text: artifact.text,
+        available: artifact.state == :retained,
+        attachments: [],
+        href: "#request-#{response.input_id}"
+      }
+    end)
   end
 
   @doc """

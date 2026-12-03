@@ -16,11 +16,14 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
   alias Ryker.ControlPlane.EpisodeTrace.{CaseFile, Input, Maintenance, Outcome, Preparation}
   alias Ryker.ControlPlane.EpisodeTrace.ToolActivity
   alias Ryker.ControlPlane.{PageRead, SavedRecords, Units}
+  alias Ryker.ConversationRef
+  alias Ryker.Delivery
   alias Ryker.Episodes
   alias Ryker.Ingress
   alias Ryker.Operator
   alias Ryker.Records
   alias Ryker.Repo
+  alias Ryker.Slack
   alias Ryker.StateTools
   alias Ryker.Wording
   alias Ryker.Work
@@ -349,6 +352,21 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
     ]
   end
 
+  defp stopped(
+         %Episodes.Episode{state: :waiting_for_input, owner_ref: "routing-question:" <> _} =
+           episode,
+         _turn
+       ) do
+    response =
+      episode.id
+      |> Delivery.RoutingResponse.Query.by_input_id()
+      |> Delivery.RoutingResponse.Query.ordered_by_position()
+      |> Repo.all()
+      |> List.first()
+
+    clarification_stop(response)
+  end
+
   defp stopped(%Episodes.Episode{state: :waiting_for_input}, _turn) do
     %{
       action: "Answer the question in the conversation",
@@ -361,7 +379,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
 
   defp stopped(%Episodes.Episode{state: :waiting_for_event}, _turn) do
     %{
-      action: "Nothing to do now",
+      action: nil,
       attempted: [],
       headline: "Waiting for an event",
       href: nil,
@@ -418,6 +436,57 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
   end
 
   defp stopped(_episode, _turn), do: nil
+
+  defp clarification_stop(%Delivery.RoutingResponse{status: :delivered} = question) do
+    %{
+      action: nil,
+      attempted: [],
+      headline: "Waiting for an answer",
+      href: question_link(question),
+      link_label: "Open conversation",
+      reason: "The original requester can reply in the same thread to start this task."
+    }
+  end
+
+  defp clarification_stop(%Delivery.RoutingResponse{status: :blocked, delivery_ref: ref}) do
+    %{
+      action: "Check question delivery",
+      attempted: [],
+      headline: "Question delivery needs attention",
+      href: Paths.failure("delivery", ref),
+      reason: "Ryker could not confirm whether the question reached the conversation."
+    }
+  end
+
+  defp clarification_stop(_response) do
+    %{
+      action: "Nothing to do now",
+      attempted: [],
+      headline: "Sending a question",
+      href: nil,
+      reason: "Ryker is posting the question in the original conversation."
+    }
+  end
+
+  defp question_link(%{transport: "slack"} = question) do
+    case ConversationRef.parse_slack(question.conversation_ref) do
+      {:ok, workspace, channel} ->
+        Slack.archive_url(
+          workspace,
+          channel,
+          question.external_receipt["message_ref"],
+          question.thread_ref
+        )
+
+      :error ->
+        nil
+    end
+  end
+
+  defp question_link(%{transport: "control_plane", conversation_ref: "control-plane:lab:" <> id}),
+    do: Paths.conversation(id)
+
+  defp question_link(_question), do: nil
 
   defp started(0), do: nil
   defp started(1), do: "Started once"

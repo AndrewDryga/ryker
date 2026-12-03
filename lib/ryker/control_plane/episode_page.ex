@@ -225,7 +225,7 @@ defmodule Ryker.ControlPlane.EpisodePage do
       </section>
       <section :if={@snapshot.trace.stopped && !@startup} class="story-stop">
         <p class="ui-eyebrow">NEXT ACTION</p><h3>{@snapshot.trace.stopped.headline}</h3>
-        <p>{@snapshot.trace.stopped.reason}</p><strong>{@snapshot.trace.stopped.action}</strong>
+        <p>{@snapshot.trace.stopped.reason}</p><strong :if={@snapshot.trace.stopped.action}>{@snapshot.trace.stopped.action}</strong>
         <a
           :if={@snapshot.trace.stopped.href}
           class="ui-button secondary"

@@ -1504,6 +1504,20 @@ defmodule Ryker.ControlPlane.FailureExplanation do
         "Ryker sends the same words to the same place. If they already arrived, they are not sent twice."
     }
 
+  defp delivery_parts(:clarification),
+    do: %{
+      title: "Question delivery needs attention",
+      affected: "Delivery is unconfirmed; the question may already be visible.",
+      happened:
+        "Ryker needed one answer before starting work, but could not confirm its question's delivery",
+      affects: ["This saved question still needs delivery reconciliation."],
+      left: "The question's delivery stays unresolved.",
+      label: "Check and retry question delivery",
+      question: "Check and retry this clarification's delivery?",
+      effect:
+        "Ryker checks for the saved question first. It can send it only while its request and sources remain current; an obsolete question is only looked up, never posted. It does not run a model."
+    }
+
   defp delivery_parts(:platform_action),
     do: %{
       title: "A step the task asked for stopped",

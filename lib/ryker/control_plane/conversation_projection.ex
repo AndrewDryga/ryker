@@ -120,6 +120,7 @@ defmodule Ryker.ControlPlane.ConversationProjection do
   defp conversation_status(%{attention: true}), do: :attention
   defp conversation_status(%{working: true}), do: :working
   defp conversation_status(%{waiting_for_you: true}), do: :waiting_for_you
+  defp conversation_status(%{waiting_for_requester: true}), do: :waiting_for_requester
   defp conversation_status(%{waiting: true}), do: :waiting
   defp conversation_status(_needs), do: :replied
 

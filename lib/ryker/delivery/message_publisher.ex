@@ -10,8 +10,9 @@ defmodule Ryker.Delivery.MessagePublisher do
   @callback publish_message(Request.t(), term(), before_write()) ::
               {:ok, map()} | {:error, term()}
   @callback update_message(Request.t(), String.t(), map(), term()) :: :ok | {:error, term()}
+  @callback reconcile_message(Request.t(), term()) :: {:ok, map()} | :not_found | {:error, term()}
 
-  @optional_callbacks update_message: 4, publish_message: 3
+  @optional_callbacks update_message: 4, publish_message: 3, reconcile_message: 2
 
   @doc "Reserve the first write, retaining its identity if the remote outcome is uncertain."
   def with_reservation(reserve, write) do

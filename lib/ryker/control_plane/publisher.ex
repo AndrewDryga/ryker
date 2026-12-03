@@ -19,6 +19,11 @@ defmodule Ryker.ControlPlane.Publisher do
   @impl true
   def publish_message(request, _binding), do: receipt(request)
 
+  # Chat becomes visible only when custody confirms its receipt. There is no
+  # external post to reconcile after a lost loopback return.
+  @impl Ryker.Delivery.MessagePublisher
+  def reconcile_message(_request, _binding), do: :not_found
+
   # A Chat card is drawn from the durable records whenever a page reads it, so an
   # update (an Emisar approval's status, say) has no message to repaint here.
   # Refusing it was permanent and blocked every approval watch started from

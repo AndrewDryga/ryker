@@ -77,6 +77,11 @@ defmodule Ryker.Admission.Prompt do
     actual request, lifecycle, or conversation, not merely similar wording or the same sender.
   - reply: Ryker can answer directly without starting a longer investigation. It may be unrelated,
     continue the same work, or start from linked history as allowed by the candidate.
+  - ask: when offered, a new request is missing a material fact or human decision that the supplied
+    context cannot resolve. Ask one brief question directly in messages (one item). Ryker keeps the
+    request waiting for that person's answer without starting another model. Do not choose a
+    repository or work_class yet. Use history_only when older work is useful background, never
+    same_work: questions during an existing investigation belong to that work.
   - quick_reply: when offered, you answer the person yourself, briefly, and no work starts: a
     greeting, thanks, "are you there?", or a question the conversation in front of you already
     answers. It may say it in a few short messages and add emoji to the person's message.
@@ -89,7 +94,7 @@ defmodule Ryker.Admission.Prompt do
   - conversational: only with reply, for ordinary questions, chat, or a small focused lookup.
   - standard: the default for investigation and normal tool-backed work.
   - deep: only when materially harder reasoning, ambiguity, or consequence justifies the extra cost.
-  - null: only with quick_reply, react or ignore.
+  - null: only with ask, quick_reply, react or ignore.
   The class chooses compute from a host-owned profile. It never changes repository, tools, credentials,
   or write authority. Do not choose deep merely because the message is long, urgent, or asks for edits.
 
@@ -132,6 +137,27 @@ defmodule Ryker.Admission.Prompt do
   not establish no changes. This is not evidence that an unfinished plan has no changes. Explicit requests and standing
   assignments still apply, and updates that satisfy an existing wait must continue that work.
 
+  """
+
+  @clarification """
+  When ask is offered, use it only for a person addressing Ryker. First use the event, conversation,
+  supplied knowledge and configured environment; never ask again for a fact they already establish.
+  Ask only when missing information prevents choosing the right work, such as an unnamed service
+  with no way to identify it from this context. Do not ask for an environment merely because the
+  person omitted it when the configured environment supplies it. Do not invent answer choices,
+  claim you searched, ask for secrets, or use clarification to seek extra permissions. If discovery
+  through tools can resolve the question, start work to discover it instead of spending a person's
+  turn on it. If useful investigation can proceed without the answer, start that work.
+  messages contains the complete natural question, in the person's language; reactions,
+  repository, repository_source and work_class are null. Use ask when the missing answer blocks
+  an actionable request. Casual questions and conversation can use quick_reply.
+
+  A candidate whose outcome begins "Routing clarification:" is the original request waiting on
+  that question, not a completed investigation. A message answering it continues that same_work
+  with continue_episode, preserving the original instruction; do not answer the short fact as a
+  standalone question. Unrelated messages stay separate. If the person identifies an offered repository, select it on that continuation. If their answer
+  still could mean several repositories, use quick_reply to ask which one and leave the original
+  request waiting. Never guess a repository.
   """
 
   @addressing """
@@ -188,8 +214,10 @@ defmodule Ryker.Admission.Prompt do
   and, when the operator wrote one, a description of what it holds. On start_episode, repository is
   the ref of the one the new work is about and may change; every other listed repository stays
   mounted read-only beside it. Choose from the evidence in the event: the service, component, path
-  or repository it names. repository is required on start_episode and null on every other action;
-  continuing, replying, reacting and ignoring keep the repository their work already pinned.
+  or repository it names. repository is required on start_episode. A continue_episode answering a
+  "Routing clarification:" also chooses one now, since no working copy was selected before asking.
+  Every other continuation keeps its already pinned repository and sends null. ask, replying,
+  reacting and ignoring send null.
   """
 
   @thread_follow_up """
@@ -213,7 +241,7 @@ defmodule Ryker.Admission.Prompt do
   something, and never state a fact about systems, incidents or deployments that the conversation
   does not show. A request to remember or save something is never a quick reply: "Got it" saves
   nothing. If you are unsure whether a quick answer is enough, it is not; choose reply or
-  start_episode. messages is null on every other action.
+  start_episode. messages is null on every action except quick_reply and ask.
 
   Sound warm and relaxed: use natural phrasing and contractions, and match the person's tone.
   A brief situational joke or an occasional emoji is welcome in low-stakes conversation when it
@@ -414,6 +442,7 @@ defmodule Ryker.Admission.Prompt do
       {Map.has_key?(document, "repository_source_kinds"), @repository_source},
       {"quick_reply" in actions, @quick_reply},
       {document["thread_follow_up"] == true, @thread_follow_up},
+      {"ask" in actions, @clarification},
       {"react" in actions, @reaction},
       {Map.has_key?(document, "previous_answer"), @sentiment}
     ]

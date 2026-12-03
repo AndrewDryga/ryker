@@ -367,13 +367,31 @@ The model chooses one of:
 - `start_episode`: begin new work, optionally linked to older history;
 - `continue_episode`: add this input to one offered episode;
 - `reply`: answer directly without a longer investigation;
+- `ask`: ask one necessary clarification of a person in Slack or Chat before starting Work.
+  The question is the single item in `messages`; no repository, execution class or tool authority
+  is selected. The request waits durably, and the ordinary routing outbox delivers the question.
+  A same-person answer in that thread after delivery resumes the original request. The router
+  must continue that request, not treat the short answer as a new assignment. Bots, another
+  actor/thread and inputs predating delivery cannot consume the wait. Questions inside work
+  already underway still use Work's `request_input`;
 - `quick_reply`: for a person writing in Slack or Chat, answer by itself without starting work, in
   `messages` (one to three short messages sent in order), optionally with `reactions` (up to three
   emoji added to the person's message);
 - `react`: acknowledge with one to three emoji in `reactions` when the source supports reactions; or
 - `ignore`: take no visible action and preserve a short factual reason.
 
-`messages` is `null` on every action but `quick_reply`, and `reactions` on every action but
+A clarification's complete original instruction is mandatory in its first Work briefing, not a
+truncated history preview. Routing and Work receive the exact question under its original frozen
+source dependencies; personal facts inherit the existing disclosure ledger and are rechecked for
+the current requester. A delivered bot message is not an independent source of its generated text.
+Automatic conversation capture replaces known clarification posts with a content-free marker;
+only the source-authorized question document supplies their meaning. Minimal scoped message
+identities survive history pruning so provider rereads cannot resurrect withdrawn question prose.
+Unanswered questions keep their original input and delivery proof through operational retention.
+Deleting the original request cancels its wait without starting Work; obsolete unsent questions
+retire as cancelled deliveries, not retryable failures.
+
+`messages` is `null` on every action but `quick_reply` and `ask`, and `reactions` on every action but
 `quick_reply` and `react` (`invalid_decision: messages` / `reactions`). Every emoji must be one the
 source takes: one of the adapter's names when it issues them (`admission_rejected:
 reaction_not_allowed`), and none at all where it cannot react (`admission_rejected:
@@ -384,7 +402,7 @@ this shape by the migration that introduced it, their fingerprints taken again.
 
 It also chooses one abstract `work_class` for work-producing actions. `reply` requires
 `conversational`; `start_episode` and `continue_episode` require `standard` or `deep`;
-`quick_reply`, `react` and `ignore` require `null`. The host maps that bounded class through the
+`ask`, `quick_reply`, `react` and `ignore` require `null`. The host maps that bounded class through the
 adapter-owned Work profile:
 
 | Work class | Recommended Coop target | Intended use |
@@ -398,8 +416,10 @@ carries `repository_choices`, those repositories by ref with the description the
 each, and a `start_episode` decision must set `repository` to one of those refs: the repository the
 new work is about and may change. The others, and every read-only repository, which is never a
 choice, stay mounted read-only beside it. The list is
-frozen with the context, so the receipt shows exactly the choices the model had. Every other
-action, and every route with one repository or none, sends `null` (`invalid_decision: repository`
+frozen with the context, so the receipt shows exactly the choices the model had. A continuation
+answering a routing clarification makes this choice now: no Work session was pinned when routing
+asked. The selected repository becomes the primary checkout for the first Work turn. An already-started continuation cannot change its repository. Every other action, and
+every route with one repository or none, sends `null` (`invalid_decision: repository`
 for another action, `admission_rejected: repository_not_available` for a route without choices); a
 missing or unlisted choice is rejected in the same Coop turn (`admission_rejected:
 repository_required` / `repository_not_allowed`). On its default branch the chosen repository
