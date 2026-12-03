@@ -8,6 +8,10 @@
 - Install, upgrade and deploy check model image inputs before building. Unchanged images can start without a download.
 - Repository search and selection use LiveView and retain choices across refreshes and reconnects.
 
+## 0.10.2
+
+- When Ryker stops before it can answer a pull request comment or review, it replies where the request was made. The notice explains how to retry. Repeated attempts reuse the same notice.
+
 ## 0.10.1
 
 - Task timelines show previews of delivered images. Open a preview or its filename to see the full-size image.
