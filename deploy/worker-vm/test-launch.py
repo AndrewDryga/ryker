@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import launch
 from launch import controller_environment
@@ -92,7 +92,7 @@ class ExistingDiskTest(unittest.TestCase):
                 self.assertRaisesRegex(SystemExit, "start VM"),
             ):
                 launch.main()
-            self.assertEqual(run.call_args_list[0].args, (["qemu-img", "resize", "-f", "qcow2", disk, "300G"],))
+            self.assertEqual(run.call_args_list[0], call(["qemu-img", "resize", "-f", "qcow2", disk, "300G"], check=True))
             args = popen.call_args.args[0]
             self.assertEqual(args[args.index("-m") + 1], "10240")
             self.assertIn(f"file={disk},format=qcow2,if=virtio,cache=none,discard=unmap", args)
