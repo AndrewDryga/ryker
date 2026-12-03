@@ -275,6 +275,29 @@ defmodule Ryker.Work.RecoveryTest do
     end
   end
 
+  # The completed task stayed unsent while its recovery page hid the worker's
+  # actionable checkpoint refusal behind a generic HTTP 409.
+  test "a credential refusal directs recovery to the retained working copy" do
+    detail =
+      ~s({:coop_error, 409, "invalid_session_state", "workspace checkpoint contains a credential that neither the session base nor the job's default branch holds"})
+
+    brief =
+      Recovery.project(
+        %{
+          incident_turn()
+          | completion_receipt: %{},
+            last_error_code: "coop_error",
+            last_error_detail: detail
+        },
+        :ok
+      )
+
+    assert brief.kind == :completion
+    assert brief.cause =~ "credential"
+    assert brief.next_step =~ "retained working copy"
+    assert brief.next_step =~ "resume saving"
+  end
+
   test "an accepted reply awaiting delivery is no longer awaiting result finalization" do
     turn = %{
       incident_turn()
