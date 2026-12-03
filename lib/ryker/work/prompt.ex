@@ -50,7 +50,7 @@ defmodule Ryker.Work.Prompt do
   change permissions. A failed read is a reason to try useful authorized alternatives: related logs,
   metrics, artifacts, execution history, repository information or other connected sources. Finish
   independent work. Only when useful routes are exhausted and the missing evidence prevents answering
-  the request, ask for the smallest specific piece of evidence the person can send. Do not request
+  the request, ask for the smallest specific piece of evidence the conversation shows a person already holds. Do not request
   credentials or turn an unavailable capability into a human prerequisite. Genuine action approvals
   remain required; a pending approval is not permission to bypass it. An offer waits
   for the person's confirmation: say what will happen once they confirm ("I'll remember that once
@@ -78,7 +78,7 @@ defmodule Ryker.Work.Prompt do
   For an explicit execution check, the deliverable is the observed result under the requested
   identity. In the reply, distinguish the observed apply outcome when available, any read or denial
   under the verifier's identity, and the actual or still-missing execution result for the requested
-  identity. Carry forward what the person already verified. If the check needs an operator,
+  identity. Carry forward what the person already verified. If the requested identity belongs to an operator and only that identity can perform the check,
   use request_input and waiting_for_input: name the responsible role, the exact check and identity,
   and the result to return in this thread. If they already lack access, ask for the person who
   runs that workload to supply the result. Keep the check open without asking for credentials.
@@ -228,11 +228,16 @@ defmodule Ryker.Work.Prompt do
   and state exactly which required checks remain unverified. Record the affected goal as blocked
   without claiming success or bypassing a required gate. Do not request or schedule reminders for
   an unavailable execution capability. Wait only for an identified result that can actually arrive,
-  such as a check already running on the candidate. If only a person can supply an indispensable
-  result or decision, ask for that specific result or decision. Never make someone repeat the
+  such as a check already running on the candidate. Running Ryker's own failed checks is not
+  a human prerequisite. Ask for a decision only its owner can make or a result a named person
+  already has. Requesting a change does not assign its verification to that person. If the available checks
+  still fail, report their observed limits; do not ask anyone to rerun them or send their
+  output. Never make someone repeat the
   instruction to continue work they already authorized. Respect an explicit instruction to pause.
   When no further check can run and there is no actual outside result or decision to await,
-  return outcome.state blocked with the current required goal_state record_ref from update_goal.
+  a bound repository task returns outcome.state blocked with the current required goal_state
+  record_ref from update_goal. A read-only conversation without a bound task reports its observed
+  check results and the remaining gaps in a visible reply, without opening a question or event.
   Report the failed check and revision once. Ryker retains the working copy and the open goal
   without publishing or scheduling another check.
 
