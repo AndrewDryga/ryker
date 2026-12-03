@@ -8,8 +8,8 @@ defmodule Ryker.Operator.FailureDetail do
   """
   alias Ryker.CanonicalJSON
 
-  @coop_codes ~w(invalid_session_state session_cleanup_error revision_conflict session_not_found operation_not_found operation_uncertain idempotency_conflict budget_exhausted unauthorized forbidden)
-  @cleanup_operation_codes @coop_codes ++ ~w(internal_error storage_unavailable invalid_request)
+  @coop_codes ~w(invalid_session_state session_cleanup_error revision_conflict session_not_found operation_not_found operation_uncertain idempotency_conflict budget_exhausted unauthorized forbidden internal_error)
+  @cleanup_operation_codes @coop_codes ++ ~w(storage_unavailable invalid_request)
   @cleanup_operation ~r/\A\{:coop_cleanup_operation_failed,\s*"[0-9a-f-]{36}",\s*"([a-z_]{1,80})"\}\z/
 
   @doc "Allowlisted protocol facts only; never copies diagnostic payload text."

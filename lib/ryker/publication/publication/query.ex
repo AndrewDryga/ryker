@@ -449,6 +449,17 @@ defmodule Ryker.Publication.Publication.Query do
   def published(queryable),
     do: where(queryable, [episode_publications: p], p.status == :published)
 
+  def published_after(queryable, at),
+    do: where(queryable, [episode_publications: p], p.published_at > ^at)
+
+  def select_review_source_head(queryable) do
+    select(
+      queryable,
+      [episode_publications: p],
+      fragment("?::jsonb ->> 'source_head'", p.review_document)
+    )
+  end
+
   @doc """
   Publications that may still publish: neither published nor discarded. A
   blocked one waits for someone to recover it from its session's workspace.

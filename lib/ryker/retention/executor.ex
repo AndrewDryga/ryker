@@ -378,7 +378,7 @@ defmodule Ryker.Retention.Executor do
       session.id,
       lease_ref,
       revision,
-      session.discard_plan_accept_unmerged or Custody.published?(session),
+      session.discard_plan_accept_unmerged,
       session.discard_plan_accept_dirty
     )
   end

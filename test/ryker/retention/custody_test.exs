@@ -218,15 +218,25 @@ defmodule Ryker.Retention.CustodyTest do
     assert resumed.cleanup_status == :active
   end
 
-  test "a writable wait requires the exact latest candidate checkpoint and its retained body" do
+  # VA1 left a completed dependency patch's closed workspace "checking what is
+  # safe to remove" for three days. A waiting task that can resume from its
+  # checkpoint still needs to finish the worker's normal discard checks.
+  test "a waiting task can reclaim a clean copy while keeping its exact checkpoint" do
     root = Path.join(System.tmp_dir!(), "ryker-wait-checkpoint-#{Ecto.UUID.generate()}")
     previous = System.get_env("RYKER_STATE_DIR")
+    previous_key = System.get_env("RYKER_CHECKPOINT_KEY")
+    key = :binary.copy(<<9>>, 32)
     System.put_env("RYKER_STATE_DIR", root)
+    System.put_env("RYKER_CHECKPOINT_KEY", Base.encode64(key))
 
     on_exit(fn ->
       if previous,
         do: System.put_env("RYKER_STATE_DIR", previous),
         else: System.delete_env("RYKER_STATE_DIR")
+
+      if previous_key,
+        do: System.put_env("RYKER_CHECKPOINT_KEY", previous_key),
+        else: System.delete_env("RYKER_CHECKPOINT_KEY")
 
       File.rm_rf!(root)
     end)
@@ -270,12 +280,29 @@ defmodule Ryker.Retention.CustodyTest do
 
     bundle = :binary.copy(<<3>>, 4096)
     reference = %{"sha256" => Ryker.Crypto.sha256_hex(bundle), "byte_size" => byte_size(bundle)}
-    key = Ryker.Secret.new(:binary.copy(<<9>>, 32))
+
+    assert {:ok, body_command} =
+             ControlPlane.enqueue_command(
+               create.placement_id,
+               "get_checkpoint_bundle",
+               %{"operation_id" => "op_checkpoint-waiting"},
+               "read:bundle:waiting"
+             )
+
+    body_command =
+      Repo.update!(
+        Ecto.Changeset.change(body_command,
+          status: :succeeded,
+          completed_at: Repo.now!(),
+          result: %{"status" => 200},
+          result_fingerprint: String.duplicate("b", 64)
+        )
+      )
 
     transfer =
       Repo.insert!(%Ryker.CoopFleet.WorkspaceCheckpointTransfer{
         command_id: command.id,
-        body_command_id: command.id,
+        body_command_id: body_command.id,
         session_ref: session.id,
         repository_ref: session.repository_ref,
         checkpoint_ref: "checkpoint:waiting",
@@ -284,7 +311,7 @@ defmodule Ryker.Retention.CustodyTest do
         descriptor: %{"version" => 2, "checkpoint_ref" => "checkpoint:waiting"},
         bundle_sha256: reference["sha256"],
         bundle_byte_size: reference["byte_size"],
-        encryption_key_sha256: Ryker.Crypto.sha256_hex(Ryker.Secret.reveal(key))
+        encryption_key_sha256: Ryker.Crypto.sha256_hex(key)
       })
 
     assert Custody.claim_next("cleanup:missing-body", 60) == {:ok, nil}
@@ -292,11 +319,11 @@ defmodule Ryker.Retention.CustodyTest do
 
     assert Ryker.CoopFleet.Bodies.put(
              Path.join(root, "worker-bodies"),
-             command.id,
+             body_command.id,
              :response,
              reference,
              [bundle],
-             key
+             Ryker.Secret.new(key)
            ) == :ok
 
     transfer = Repo.update!(Ecto.Changeset.change(transfer, session_ref: Ecto.UUID.generate()))
@@ -313,8 +340,62 @@ defmodule Ryker.Retention.CustodyTest do
     assert {:ok, _} = Custody.begin_grace(session.id, lease, 0)
     assert {:ok, close} = Custody.claim_next("cleanup:close-writable", 60)
     assert {:ok, _closed} = Custody.mark_closed(session.id, close.lease_ref)
-    assert Custody.claim_next("cleanup:keep-writable-primary", 60) == {:ok, nil}
-    assert Custody.eligible_copies(Repo.now!(), 10) == {[], 0}
+
+    System.put_env("RYKER_CHECKPOINT_KEY", Base.encode64(:binary.copy(<<7>>, 32)))
+    assert Custody.claim_next("cleanup:unreadable-checkpoint", 60) == {:ok, nil}
+    System.put_env("RYKER_CHECKPOINT_KEY", Base.encode64(key))
+
+    assert {:ok, plan_claim} = Custody.claim_next("cleanup:plan-writable", 60)
+    assert plan_claim.session.id == session.id
+    assert plan_claim.session.cleanup_status == :plan_pending
+    assert {:ok, _} = Custody.freeze_plan_revision(session.id, plan_claim.lease_ref, 8, false)
+    response = discard_plan(session.coop_session_id, 8, false, false)
+    assert {:ok, plan} = Plan.prepare(response, session.coop_session_id, 8, false)
+
+    assert {:ok, %{cleanup_status: :discard_pending}} =
+             Custody.store_plan(session.id, plan_claim.lease_ref, plan, 21_600)
+
+    assert {:ok, discard} = Custody.claim_next("cleanup:discard-writable", 60)
+
+    assert {:ok, %{cleanup_status: :discarded}} =
+             Custody.settle_discard(
+               session.id,
+               discard.lease_ref,
+               Custody.discard_key(discard.session),
+               session.coop_session_id
+             )
+
+    assert Repo.get!(Episodes.Episode, session.episode_id).state == :waiting_for_event
+
+    command.id
+    |> Command.Query.by_id()
+    |> Repo.update_all(set: [updated_at: ~U[2020-01-01 00:00:00.000000Z]])
+
+    assert {:ok, _} =
+             Ryker.Retention.Data.prune(%{
+               audit_data_seconds: 60,
+               closed_work_seconds: 60,
+               conversation_memory_seconds: 60,
+               episode_history_seconds: 60,
+               operational_data_seconds: 60,
+               routing_examples_enabled: false,
+               routing_examples_seconds: 60,
+               work_examples_enabled: false,
+               work_examples_seconds: 60
+             })
+
+    assert {:ok, successor} =
+             WorkSessions.pin_episode(session.episode_id, session.policy, session.policy_digest)
+
+    assert successor.generation == session.generation + 1
+
+    assert {restorable, source} =
+             successor
+             |> Ryker.CoopFleet.WorkspaceCheckpointTransfer.Query.latest_for_replacement()
+             |> Repo.one()
+
+    assert source.id == session.id
+    assert restorable.id == transfer.id
   end
 
   test "resuming between a waiting close request and its reply cannot close the successor" do

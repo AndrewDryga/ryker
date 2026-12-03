@@ -237,9 +237,12 @@ a fresh physical window and preserves the original logical start. The first subm
 clock for submitted runs, preserving `started_at` as the original host start. Historical submitted
 runs without the newer clock retain their recorded start. Old create receipts remain available to
 cleanup, which streams all evidence rather than treating more than 100 attempts as ambiguity.
-Provider failure, semantic rejection and match correction have separate reasons but share the
-absolute start budget. Source/version invalidation before a start is free; invalidating a completed
-model execution does not undo its cost. No reset on a new generation or receipt pruning.
+Provider failure, semantic rejection and match correction share the start budget. When the worker
+proves that an attempt stopped because the provider rate-limited it, the batch waits at least ten
+minutes and up to an hour for its next attempt. That refusal leaves one start available even if
+it used the last allotted start. Every start remains counted. Source/version invalidation before
+a start is free. Invalidating a completed execution keeps its cost recorded, as do new generations
+and receipt pruning.
 Recovery of a prepared but never-started run must pass through the durable counted-start boundary
 before any remote execution. Reclaiming it cannot loop forever with zero starts or spend twice.
 If one assigned original becomes unavailable, retire that membership rather than silently marking
@@ -248,7 +251,7 @@ eligible originals within the same batch and lifetime budget. Preserve attempted
 move survivors into a fresh batch to obtain more starts. Operator retry must not reopen unavailable
 memberships, and validates only the surviving inputs it can actually retry.
 Transient transport uncertainty resumes the same operation key, not a new billable judgment.
-After the start budget is exhausted defer the whole batch with a visible reason; do not blame one input.
+If the batch exhausts its start budget without a confirmed throttle, defer it with a visible reason.
 Retry delays are bounded. A conversation pauses new model starts temporarily after repeated
 failed batches; other conversations continue. Operator retry is explicit and audited.
 Each operator retry grants exactly one additional host start using the displayed budget version;

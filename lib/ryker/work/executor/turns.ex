@@ -404,6 +404,13 @@ defmodule Ryker.Work.Executor.Turns do
       when code in ["storage_unavailable", "repository_unavailable", "internal_error"] ->
         reconcile_checkpoint_refusal(claim, settings, reason, code)
 
+      {:error, {:coop_error, 409, "invalid_session_state" = code, detail} = reason}
+      when detail in [
+             "checkpoint requires a parked runtime",
+             "checkpoint requires an idle retained writable session with one bound task"
+           ] ->
+        reconcile_checkpoint_refusal(claim, settings, reason, code)
+
       {:error, reason} ->
         {:error, reason}
     end

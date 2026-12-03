@@ -51,9 +51,9 @@ defmodule Ryker.Retention.Cleanup.Query do
           WHEN ? = 'grace' THEN COALESCE(?, ?)
           WHEN ? IN ('plan_pending', 'discard_pending') THEN GREATEST(COALESCE(?, ?), ?)
           WHEN ? = 'retained' THEN COALESCE(
-            ?,
-            (SELECT max(published.published_at) FROM episode_publications AS published
-              WHERE published.session_id = ? AND published.status = 'published'),
+            LEAST(?, (SELECT min(published.published_at) FROM episode_publications AS published
+              WHERE published.session_id = ? AND published.status = 'published'
+              AND published.published_at > ?)),
             ?
           )
           ELSE ?
@@ -79,6 +79,7 @@ defmodule Ryker.Retention.Cleanup.Query do
         unquote(session).cleanup_status,
         unquote(session).cleanup_next_attempt_at,
         unquote(session).id,
+        unquote(session).updated_at,
         unquote(session).updated_at,
         unquote(session).updated_at
       )
@@ -418,7 +419,8 @@ defmodule Ryker.Retention.Cleanup.Query do
     )
   end
 
-  # A closed read-only primary has no work to restore when a waiting episode resumes.
+  # A waiting episode can release its copy if it can resume from the source or
+  # its latest checkpoint. The same proof is needed after close, through discard.
   defp work_waiting do
     latest =
       from(turn in Work.Turn,
@@ -454,21 +456,8 @@ defmodule Ryker.Retention.Cleanup.Query do
     dynamic(
       [episode_work_sessions: session, episode_kernel_episodes: episode],
       session.execution_kind == :work and
-        ^waiting_primary() and
         episode.state in [:waiting_for_input, :waiting_for_event] and
         episode.queued_input_refs == [] and exists(subquery(latest))
-    )
-  end
-
-  defp waiting_primary do
-    dynamic(
-      [episode_work_sessions: session],
-      is_nil(session.closed_at) or
-        (is_nil(session.workspace_task) and not is_nil(session.repository_ref) and
-           fragment(
-             "(?::jsonb -> 'repository_read_only') = 'true'::jsonb",
-             session.worker_job_document
-           ))
     )
   end
 
@@ -582,21 +571,23 @@ defmodule Ryker.Retention.Cleanup.Query do
     )
   end
 
-  # Retained work is reconsidered from fresh evidence, never from a manual edit:
-  # an unmerged workspace once its publication is durable or its recorded head
-  # is the unchanged read-only source, and dirty work when its recheck falls due.
+  # Recheck clean work after Git advances, and dirty work after it becomes
+  # clean. Unmerged copies saved before scheduled rechecks are due immediately.
   defp retained_status_filter(now) do
-    published_session_ids =
+    new_publication =
       from(publication in Publication.Publication,
         where: publication.status == :published,
-        select: publication.session_id
+        where: publication.session_id == parent_as(:episode_work_sessions).id,
+        where: publication.published_at > parent_as(:episode_work_sessions).updated_at,
+        select: 1
       )
 
     dynamic(
       [episode_work_sessions: session],
       session.cleanup_status == :retained and
         ((session.retained_reason == "unpublished_unmerged" and
-            (session.id in subquery(published_session_ids) or
+            (is_nil(session.cleanup_next_attempt_at) or session.cleanup_next_attempt_at <= ^now or
+               exists(subquery(new_publication)) or
                fragment(
                  """
                  (?::jsonb -> 'repository_read_only') = 'true'::jsonb AND

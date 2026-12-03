@@ -104,7 +104,7 @@ defmodule Ryker.Retention.DispatcherTest do
                "discard-review:" <> session.id
              )
 
-    assert Repo.get!(Session, session.id).discard_plan_unchanged_head == nil
+    assert Repo.get!(Session, session.id).discard_plan_unchanged_head == String.duplicate("e", 40)
 
     assert {:ok, {:executed, %{phase: :planned}}} =
              run(api, "cleanup:expired-review:confirmed-plan")
@@ -304,6 +304,35 @@ defmodule Ryker.Retention.DispatcherTest do
     end
   end
 
+  # One VA1 worker returned this internal error for all eight plan requests,
+  # leaving a closed session stranded after the worker was taking work again.
+  test "a failed inspection retries slowly without discarding on an error" do
+    session = terminal_session!("inspection-backoff")
+    place!(session, "worker-inspection")
+
+    {:ok, api} =
+      FakeAPI.start_link(sessions: [remote_session(session)], stored_failures: [:plan])
+
+    assert {:ok, %{executed: 1}} = run_pass(api, "cleanup:inspection:grace")
+    assert {:ok, %{executed: 1}} = run_pass(api, "cleanup:inspection:close")
+
+    assert {:ok, %{deferred: 1}} =
+             run_pass(api, "cleanup:inspection:error", max_attempts: 1)
+
+    waiting = Repo.get!(Session, session.id)
+    assert waiting.cleanup_status == :plan_pending
+    assert DateTime.diff(waiting.cleanup_next_attempt_at, Repo.now!(), :second) in 21_595..21_600
+    refute Enum.any?(FakeAPI.calls(api), &match?({:discard, _, _}, &1))
+
+    heartbeat!("worker-inspection")
+    assert {:ok, %{attempted: 0}} = run_pass(api, "cleanup:inspection:heartbeat")
+    make_due!(session.id)
+    assert {:ok, %{executed: 1}} = run_pass(api, "cleanup:inspection:recheck")
+    assert Repo.get!(Session, session.id).cleanup_status == :discard_pending
+    assert {:ok, %{executed: 1}} = run_pass(api, "cleanup:inspection:remove")
+    assert Repo.get!(Session, session.id).cleanup_status == :discarded
+  end
+
   # A routing turn was still running on its session when cleanup closed it (2026-10-11). The
   # worker refused ("session must have no active or queued turns"), cleanup stopped after that
   # one try and listed the session for a person, and the fleet kept the refusal under the
@@ -369,6 +398,32 @@ defmodule Ryker.Retention.DispatcherTest do
     end
   end
 
+  # VA1 still had copies marked unmerged the day after their PR was merged.
+  # A fresh worker plan must be able to reclaim a copy on updated Git evidence.
+  test "retained commits are checked again before being reclaimed" do
+    session = terminal_session!("merged-after-close")
+    paths = workspace(%{"dirty" => false, "unmerged" => true})
+    {:ok, api} = FakeAPI.start_link(sessions: [remote_session(session)], workspace: paths)
+
+    assert {:ok, {:executed, %{phase: :closed}}} = run(api, "cleanup:merged-later:close")
+    assert {:ok, {:executed, %{phase: :retained}}} = run(api, "cleanup:merged-later:plan")
+    retained = Repo.get!(Session, session.id)
+    assert %DateTime{} = retained.cleanup_next_attempt_at
+    assert run(api, "cleanup:merged-later:wait") == {:ok, :idle}
+
+    make_recheck_due!(session.id)
+
+    assert {:ok, {:executed, %{phase: :retained}}} =
+             run(api, "cleanup:merged-later:still-unmerged")
+
+    refute Enum.any?(FakeAPI.calls(api), &match?({:discard, _, _}, &1))
+
+    FakeAPI.set_workspace(api, session.coop_session_id, Map.put(paths, "unmerged", false))
+    make_recheck_due!(session.id)
+    assert {:ok, {:executed, %{phase: :planned}}} = run(api, "cleanup:merged-later:merged")
+    assert {:ok, {:executed, %{phase: :discarded}}} = run(api, "cleanup:merged-later:discard")
+  end
+
   # A copy with uncommitted changes was kept and checked again forever, and the page offered no
   # way to let it go: two sat since late September (manual test, 2026-10-09). A person can now
   # discard the changes, after which Coop plans and removes the copy.
@@ -409,8 +464,49 @@ defmodule Ryker.Retention.DispatcherTest do
              Enum.filter(FakeAPI.calls(api), &match?({:plan, _, _}, &1))
   end
 
-  test "published unmerged work is explicitly accepted and then reclaimed" do
-    %{episode: episode} = PublicationFixture.published!("retention-published")
+  # A persisted unconditional approval must not survive an upgrade into a
+  # later plan or the removal of a head no one approved.
+  test "headless pending approvals are replanned before removal" do
+    for phase <- [:plan_pending, :discard_pending] do
+      session = terminal_session!("old-approval-#{phase}")
+      files = workspace(%{"dirty" => false, "unmerged" => true})
+      {:ok, api} = FakeAPI.start_link(sessions: [remote_session(session)], workspace: files)
+      assert {:ok, {:executed, %{phase: :closed}}} = run(api, "cleanup:old-approval:close")
+
+      session = Repo.get!(Session, session.id)
+
+      {operation, plan} =
+        if phase == :discard_pending do
+          {:ok, response} =
+            FakeAPI.plan_discard(api, session.coop_session_id, "old-acceptance", 8, false, true)
+
+          {:ok, plan} = Ryker.Retention.Plan.prepare(response, session.coop_session_id, 8, true)
+          {plan["operation_id"], plan}
+        else
+          {nil, nil}
+        end
+
+      session
+      |> Ecto.Changeset.change(
+        cleanup_status: phase,
+        discard_plan_accept_unmerged: true,
+        discard_plan_expected_revision: 8,
+        discard_plan_operation_id: operation,
+        discard_plan_fingerprint: if(plan, do: CanonicalJSON.digest(plan)),
+        discard_plan: plan
+      )
+      |> Repo.update!()
+
+      assert {:ok, {:executed, %{phase: :retained}}} = run(api, "cleanup:old-approval:replan")
+      refute Enum.any?(FakeAPI.calls(api), &match?({:discard, _, _}, &1))
+    end
+  end
+
+  # Session-wide publication authority would let a scheduled recheck discard
+  # commits added after the published review. Only the reviewed head is safe.
+  test "a publication releases its reviewed copy while keeping later unmerged commits" do
+    %{episode: episode, publication: publication} =
+      PublicationFixture.published!("retention-published")
 
     {_count, nil} =
       Repo.update_all(
@@ -436,6 +532,21 @@ defmodule Ryker.Retention.DispatcherTest do
       )
 
     assert {:ok, {:executed, %{phase: :closed}}} = run(api, "cleanup:published:close")
+
+    assert {:ok, {:executed, %{phase: :retained}}} = run(api, "cleanup:published:changed")
+    refute Enum.any?(FakeAPI.calls(api), &match?({:discard, _, _}, &1))
+
+    FakeAPI.set_workspace(
+      api,
+      session.coop_session_id,
+      workspace(%{
+        "dirty" => false,
+        "unmerged" => true,
+        "head" => publication.review_document["source_head"]
+      })
+    )
+
+    make_recheck_due!(session.id)
     assert {:ok, {:executed, %{phase: :planned}}} = run(api, "cleanup:published:plan")
 
     planned = Repo.get!(Session, session.id)

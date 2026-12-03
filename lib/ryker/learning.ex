@@ -43,6 +43,9 @@ defmodule Ryker.Learning do
       "A proposed create matched an existing subject. The required alternatives are now offered. " <>
         "Update the matching subject using its exact reference/version, or use an unused key only " <>
         "for a genuinely distinct subject. Defer if the distinction cannot be established.",
+    "knowledge_target_unavailable" =>
+      "A subject in the previous answer lost its supporting sources. Leave out the unavailable subject. " <>
+        "Keep distinct subjects supported by the current messages, or return no updates.",
     "invalid_learning_result" => @contract_feedback,
     "output_contract_failed" => @contract_feedback
   }
@@ -842,6 +845,9 @@ defmodule Ryker.Learning do
        when status in [:prepared, :stale],
        do: previous_batch_error(settings)
 
+  defp retry_error_code(%{error_code: "learning_provider_failed", result: nil}, settings),
+    do: previous_batch_error(settings)
+
   defp retry_error_code(nil, settings), do: previous_batch_error(settings)
   defp retry_error_code(%LearningRun{error_code: code}, _settings), do: code
 
@@ -852,6 +858,7 @@ defmodule Ryker.Learning do
     id
     |> LearningRun.Query.by_batch_id()
     |> LearningRun.Query.attempted()
+    |> LearningRun.Query.without_unanswered_provider_failures()
     |> LearningRun.Query.ordered_by_recent()
     |> LearningRun.Query.limit_to(1)
     |> LearningRun.Query.select_error_codes()

@@ -23,6 +23,14 @@ defmodule Ryker.Learning.LearningRun.Query do
   def by_error_code(queryable, error_code),
     do: where(queryable, [conversation_learning_runs: r], r.error_code == ^error_code)
 
+  def without_unanswered_provider_failures(queryable) do
+    where(
+      queryable,
+      [conversation_learning_runs: r],
+      is_nil(r.error_code) or r.error_code != "learning_provider_failed" or not is_nil(r.result)
+    )
+  end
+
   def by_policy(queryable \\ all(), policy, policy_digest) do
     where(
       queryable,

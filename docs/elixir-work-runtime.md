@@ -405,7 +405,8 @@ attempts under that settings digest until the configuration changes.
 
 Three host starts are allowed initially for one batch, shared by provider failures, semantic
 rejection, and match corrections. Provider-internal attempts have their own frozen-job limit;
-three host starts are not necessarily three model invocations. Restart, generation changes, source
+three host starts can involve more model invocations. An exact terminal rate-limit receipt
+leaves one start available after a cooldown of ten minutes to one hour. Restart, generation changes, source
 invalidation after a start, and receipt pruning do not erase spent starts. An audited operator
 retry grants exactly one additional start against the displayed `budget_version`: its ceiling is
 the lifetime starts already spent plus one. Duplicate or stale requests cannot increase that grant.
@@ -1012,12 +1013,12 @@ The frozen worker job must prove a read-only or workspace-free session; a writab
 requires the successful checkpoint for that exact candidate and retry generation, with its version-2
 transfer and retained bundle. These checks repeat under the owner and session locks.
 
-Closing a wait preserves the episode history. Coop's periodic maintenance can
-then reclaim each clean, independently proven companion copy, even if the primary contains unpublished
-work. A reply during unleased grace reuses the session; after cleanup starts, Work creates a successor
-and writable tasks restore their checkpoint. A closed read-only primary with a validated source commit and no writable task goes through
-normal discard planning while the episode waits. The worker checks the copy before removal.
-Writable primaries stay until the episode finishes or a newer generation replaces them. Other writable sessions remain open.
+Closing a wait preserves the episode history. Coop's periodic maintenance can reclaim each clean,
+independently proven companion copy, even if the primary contains unpublished work. A reply during
+unleased grace reuses the session. After cleanup starts, Work creates a successor and writable tasks
+restore their checkpoint. A closed waiting copy with the same recovery proof goes through normal
+discard planning. Dirty and unpublished work keeps its copy while the worker periodically rechecks
+whether the files are clean and the commits have reached the default branch.
 
 A publication someone discarded is finished: cleanup and history retention wait only for one that
 may still publish. Commits it never published keep its workspace retained, as any others do.
@@ -1028,8 +1029,9 @@ them without one. A worker that is away is waited for like any outage. A session
 removed from Ryker, or whose worker's Coop answers that it no longer knows it, ends with a
 `worker_removed` or `remote_absent` receipt instead of waiting for a person who cannot help.
 
-Blocked cleanup exposes its exact phase and bounded diagnostic in the local control plane. A
-confirmed operator may rearm that same phase without changing the frozen session identity. A clean
+Failed inspections retry at the retained-copy recheck interval after the usual attempts.
+Working copies shows when the next inspection is due. Blocked cleanup exposes its exact phase and
+bounded diagnostic. A confirmed operator may rearm that phase with the same session identity. A clean
 workspace retained only for unpublished, unmerged commits may be explicitly discarded, but that
 action always obtains a fresh Coop plan with unmerged acceptance; dirty work remains retained. Both
 actions are idempotent and leave an audit row.

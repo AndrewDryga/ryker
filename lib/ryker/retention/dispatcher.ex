@@ -155,9 +155,10 @@ defmodule Ryker.Retention.Dispatcher do
         {:ok, {:executed, execution}}
 
       {:error, reason} ->
-        if retryable?(reason, claim.session.cleanup_attempt_count, settings),
-          do: defer(claim, reason, settings),
-          else: block(claim, reason)
+        if plan_internal_error?(claim.session, reason) or
+             retryable?(reason, claim.session.cleanup_attempt_count, settings),
+           do: defer(claim, reason, settings),
+           else: block(claim, reason)
     end
   end
 
@@ -180,20 +181,40 @@ defmodule Ryker.Retention.Dispatcher do
   defp execution_adapter(_execution_kind, settings), do: {settings.api, settings.client}
 
   defp defer(claim, reason, settings) do
-    retry_seconds =
-      Backoff.delay(
-        claim.session.cleanup_attempt_count,
-        settings.retry_base_seconds,
-        settings.retry_max_seconds
-      )
-
     {code, detail} = describe(reason)
+    attempts = claim.session.cleanup_attempt_count
+
+    {code, retry_seconds} =
+      cond do
+        plan_internal_error?(claim.session, reason) and attempts >= settings.max_attempts ->
+          {"coop_discard_plan_internal_error", settings.retained_recheck_seconds}
+
+        plan_internal_error?(claim.session, reason) ->
+          {"coop_discard_plan_internal_error", retry_delay(attempts, settings)}
+
+        true ->
+          {code, retry_delay(attempts, settings)}
+      end
 
     case Custody.defer(claim.session.id, claim.lease_ref, retry_seconds, code, detail) do
       {:ok, _session} -> {:ok, {:deferred, reason}}
       {:error, defer_reason} -> {:error, {:retention_dispatch_failed, reason, defer_reason}}
     end
   end
+
+  defp retry_delay(attempts, settings),
+    do: Backoff.delay(attempts, settings.retry_base_seconds, settings.retry_max_seconds)
+
+  # Planning only inspects the workspace. A worker failure during that phase
+  # never authorizes removal, and a later inspection may succeed. After the
+  # usual attempts, check at the same pace as other retained copies.
+  defp plan_internal_error?(
+         %{cleanup_status: :plan_pending},
+         {:coop_error, 500, "internal_error", _}
+       ),
+       do: true
+
+  defp plan_internal_error?(_session, _reason), do: false
 
   defp block(claim, reason) do
     {code, detail} = describe(reason)

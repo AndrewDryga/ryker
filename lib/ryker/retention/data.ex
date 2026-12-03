@@ -261,6 +261,9 @@ defmodule Ryker.Retention.Data do
   # succeeded and failed ones used to go, so a "delivered" or "uncertain" one
   # kept its session, placement and prompt for good (2026-10-04 review).
   #
+  # An unfinished episode can still restore a discarded working copy. Keep
+  # the command that owns its checkpoint transfer as well as the bundle
+  # command, since removing the former cascades into the transfer.
   # The session is asked about per row, not joined: joined, PostgreSQL drove
   # the read from the discarded sessions and sorted every command they ever
   # had to delete 100 (245,272 of them each pass on the tenant install,
@@ -276,6 +279,16 @@ defmodule Ryker.Retention.Data do
     AND NOT EXISTS (
       SELECT 1 FROM coop_worker_workspace_checkpoints AS checkpoint
       WHERE checkpoint.body_command_id = command.id
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM coop_worker_workspace_checkpoints AS checkpoint
+      WHERE checkpoint.command_id = command.id
+        AND EXISTS (
+          SELECT 1 FROM episode_work_sessions AS source
+          JOIN episode_kernel_episodes AS episode ON episode.id = source.episode_id
+          WHERE source.id = command.session_id
+            AND episode.state NOT IN ('complete', 'cancelled')
+        )
     )
     """,
     age: "updated_at",

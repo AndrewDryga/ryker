@@ -1254,7 +1254,8 @@ defmodule Ryker.CoopFleet.Client do
          key,
          {:coop_error, status, code, detail} = reason
        )
-       when (status == 409 and kind in ["submit_turn", "cancel_turn", "close_session"] and
+       when (status == 409 and
+               kind in ["submit_turn", "cancel_turn", "close_session", "checkpoint_workspace"] and
                code in ["invalid_session_state", "revision_conflict"]) or
               (status in 500..599 and
                  kind in ["submit_turn", "validate_candidate", "checkpoint_workspace"]) do

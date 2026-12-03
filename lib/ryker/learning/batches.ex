@@ -9,7 +9,7 @@ defmodule Ryker.Learning.Batches do
   Every batch or pass this module writes is announced after the outermost
   commit (`Ryker.Learning.subscribe_learning/0`), except a lease renewal.
   """
-  alias Ryker.{AdvisoryLock, CanonicalJSON}
+  alias Ryker.{AdvisoryLock, Backoff, CanonicalJSON}
   alias Ryker.Ingress
   alias Ryker.Learning
   alias Ryker.Learning.{Batch, InputMembership}
@@ -118,7 +118,7 @@ defmodule Ryker.Learning.Batches do
       batch = owned!(claim)
 
       {reason, quota_retry} = release_reason(batch, reason)
-      terminal = terminal_release?(batch, reason)
+      terminal = is_nil(quota_retry) and terminal_release?(batch, reason)
       code = release_code(batch, reason)
 
       if terminal do
@@ -133,6 +133,11 @@ defmodule Ryker.Learning.Batches do
         lease_expires_at: nil,
         status: if(terminal, do: :deferred, else: :queued),
         error_code: code,
+        start_limit:
+          if(quota_retry,
+            do: max(batch.start_limit, batch.start_count + 1),
+            else: batch.start_limit
+          ),
         # The failing conversation rests; unrelated conversations remain eligible.
         next_attempt_at:
           quota_retry || DateTime.add(Repo.now!(), if(terminal, do: 3600, else: delay_seconds)),
@@ -142,7 +147,7 @@ defmodule Ryker.Learning.Batches do
   end
 
   defp release_reason(batch, :learning_provider_failed) do
-    case quota_retry_at(batch.id) do
+    case quota_retry_at(batch) do
       nil -> {:learning_provider_failed, nil}
       retry_at -> {:learning_provider_limited, retry_at}
     end
@@ -151,17 +156,17 @@ defmodule Ryker.Learning.Batches do
   defp release_reason(_batch, reason), do: {reason, nil}
 
   @doc "The earliest retry after a confirmed provider throttle on the previous attempt."
-  @spec quota_retry_at(Ecto.UUID.t()) :: DateTime.t() | nil
-  def quota_retry_at(batch_id) do
+  @spec quota_retry_at(Batch.t()) :: DateTime.t() | nil
+  def quota_retry_at(%Batch{} = batch) do
     run =
-      batch_id
+      batch.id
       |> LearningRun.Query.latest_current()
       |> LearningRun.Query.select_failure()
       |> Repo.one()
 
     if run && run.remote_stopped_at &&
          LearningRun.failure_code(run) == "learning_provider_limited" do
-      DateTime.add(run.remote_stopped_at, 10, :minute)
+      DateTime.add(run.remote_stopped_at, Backoff.delay(batch.start_count, 600, 3_600))
     end
   end
 
@@ -173,8 +178,28 @@ defmodule Ryker.Learning.Batches do
     :learning_remote_unresolved
   ]
 
+  # A stopped candidate can try a narrower answer once without copying from
+  # the invalid topic. Preparation failures have no candidate to correct.
+  defp terminal_release?(%Batch{rebuild_target_id: nil} = batch, :knowledge_target_unavailable) do
+    batch.start_count >= batch.start_limit or not first_stopped_target_refusal?(batch.id)
+  end
+
   defp terminal_release?(batch, reason),
     do: batch.start_count >= batch.start_limit or reason in @stopping_reasons
+
+  defp first_stopped_target_refusal?(batch_id) do
+    refusals =
+      batch_id
+      |> LearningRun.Query.by_batch_id()
+      |> LearningRun.Query.by_error_code("knowledge_target_unavailable")
+      |> LearningRun.Query.by_status(:rejected)
+      |> LearningRun.Query.attempted()
+      |> LearningRun.Query.limit_to(2)
+      |> LearningRun.Query.select_failure()
+      |> Repo.all()
+
+    match?([%{remote_stopped_at: %DateTime{}}], refusals)
+  end
 
   # A cause that stops the batch by itself keeps its name even when it also
   # spent the last start: "every start was used" would hide it and invite one
@@ -415,7 +440,7 @@ defmodule Ryker.Learning.Batches do
         policy_digest: settings.policy_digest,
         start_limit: batch.start_count + 1,
         budget_version: batch.budget_version + 1,
-        next_attempt_at: quota_retry_at(batch.id),
+        next_attempt_at: quota_retry_at(batch),
         completed_at: nil,
         error_code: nil
       )
@@ -683,6 +708,8 @@ defmodule Ryker.Learning.Batches do
   end
 
   defp lease(batch, worker, seconds, now) do
+    recovered? = batch.status == :running
+
     if batch.status == :deferred do
       # This claim is reconciliation of the same unresolved batch. Restore its
       # original membership for the remaining approved budget after stop proof;
@@ -702,7 +729,7 @@ defmodule Ryker.Learning.Batches do
         lease_expires_at: DateTime.add(now, seconds)
       )
 
-    %{batch: batch, lease_ref: batch.lease_ref, inputs: inputs(batch.id)}
+    %{batch: batch, lease_ref: batch.lease_ref, inputs: inputs(batch.id), recovered?: recovered?}
   end
 
   defp owned!(claim) do

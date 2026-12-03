@@ -206,7 +206,7 @@ defmodule Ryker.Operator.Retention do
             cleanup_status: :plan_pending,
             discard_plan: nil,
             discard_plan_accept_unmerged: true,
-            discard_plan_unchanged_head: nil,
+            discard_plan_unchanged_head: workspace["head"],
             discard_plan_expected_revision: nil,
             discard_plan_fingerprint: nil,
             discard_plan_generation: session.discard_plan_generation + 1,

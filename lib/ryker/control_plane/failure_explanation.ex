@@ -211,6 +211,7 @@ defmodule Ryker.ControlPlane.FailureExplanation do
     [
       fact("Slack said", row[:provider_error]),
       fact("Worker response", http_status(row[:diagnosis])),
+      fact("Worker said", row[:worker_condition]),
       fact("Latest failed worker request", @worker_requests[row[:last_failed_worker_request]]),
       fact("Stopped at", stopped_step(row)),
       fact("Worker now", worker_now(Map.get(row, :worker))),
@@ -224,6 +225,9 @@ defmodule Ryker.ControlPlane.FailureExplanation do
 
   defp fact(_label, nil), do: nil
   defp fact(label, value), do: %{label: label, value: value}
+
+  defp http_status(%{http_status: status, code: code}) when is_binary(code),
+    do: "HTTP #{status} (#{words(code)})"
 
   defp http_status(%{http_status: status}), do: "HTTP #{status}"
   defp http_status(_diagnosis), do: nil
@@ -2674,7 +2678,7 @@ defmodule Ryker.ControlPlane.FailureExplanation do
       "The model provider rate-limited the learning attempt.",
       "The worker confirmed that the attempt stopped. Its source messages are still saved.",
       :unknown,
-      "Grant one more start to retry after the ten-minute cooldown. A longer provider limit can still delay learning."
+      "Grant one more start to retry after the provider cooldown."
     )
   end
 
