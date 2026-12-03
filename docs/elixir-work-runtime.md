@@ -922,7 +922,11 @@ An automatic task's local completion is an internal handoff. Review and publicat
 settle without posting template messages or inventing external delivery receipts. Once publication
 finishes or needs an explanation, `Publication.Completion` admits a `publication_result` input
 at the original request's reply destination. Work reads the saved review and receipt and writes
-its own response. GitHub feedback is answered in its original review thread. The input keeps its
+its own response. GitHub feedback is answered in its original review thread. If Work stops for a
+person before it can accept an answer to a PR comment or review, Ryker queues a blocker notice
+in that same thread. The notice and the blocked turn commit together. Retrying the same admitted
+input uses the same notice, including when GitHub posts it but the response is lost.
+The input keeps its
 point-in-time status and receipt; later publication generations never rewrite that evidence.
 Unchanged reporting turns do not publish again. A newer accepted correction queued during a
 publish is reviewed against the same PR after the running phase finishes. Standalone operator

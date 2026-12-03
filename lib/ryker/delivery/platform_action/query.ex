@@ -16,6 +16,8 @@ defmodule Ryker.Delivery.PlatformAction.Query do
 
   def by_tool(queryable, tool), do: where(queryable, [platform_actions: a], a.tool == ^tool)
 
+  def by_tools(queryable, tools), do: where(queryable, [platform_actions: a], a.tool in ^tools)
+
   def by_action_refs(queryable, action_refs),
     do: where(queryable, [platform_actions: a], a.action_ref in ^action_refs)
 

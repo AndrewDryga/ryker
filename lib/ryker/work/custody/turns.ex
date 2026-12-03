@@ -482,6 +482,10 @@ defmodule Ryker.Work.Custody.Turns do
       |> Turn.Changeset.block_completion(receipt, code, detail)
       |> Repo.update()
       |> unwrap_or_rollback(:work_completion_block)
+      |> tap(fn blocked ->
+        episode = Repo.fetch!(Episodes.Episode.Query.by_id(episode_id))
+        Delivery.notify_blocked_request(episode, blocked)
+      end)
     else
       Repo.rollback(:work_completion_receipt_mismatch)
     end

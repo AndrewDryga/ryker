@@ -407,6 +407,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Outcome do
   defp platform_action_title(:post_slack_message), do: "Additional message"
   defp platform_action_title(:post_slack_update), do: "Update"
   defp platform_action_title(:set_slack_reaction), do: "Slack reaction"
+  defp platform_action_title(:github_blocked_notice), do: "GitHub blocker notice"
   defp platform_action_title(:set_github_reaction), do: "GitHub reaction"
   defp platform_action_title(tool), do: human(tool)
 end

@@ -19,7 +19,7 @@ defmodule Ryker.Work.Custody.Cancellation do
   alias Ryker.Settings
   alias Ryker.Work.Cancellation, as: WorkCancellation
   alias Ryker.Work.Custody
-  alias Ryker.Work.Custody.{CurrentAuthority, Sessions, Turns}
+  alias Ryker.Work.Custody.{CurrentAuthority, Delivery, Sessions, Turns}
   alias Ryker.Work.{OperationKeys, Session, Turn}
 
   @doc "Cancel against this observed owner. Held remote work settles through its usual cancellation proof."
@@ -729,6 +729,7 @@ defmodule Ryker.Work.Custody.Cancellation do
              status: :blocked
            }),
          {:ok, turn} <- persist_update(blocked, :work_local_stop) do
+      Delivery.notify_blocked_request(episode, turn)
       %{episode: episode, status: :settled, turn: turn}
     else
       {:error, reason} -> Repo.rollback(reason)
@@ -968,6 +969,7 @@ defmodule Ryker.Work.Custody.Cancellation do
            ),
          {:ok, turn} <- persist_update(changeset, :work_cancellation),
          :ok <- maybe_rotate_cancelled_session(turn.cancellation_intent, receipt, session) do
+      Delivery.notify_blocked_request(settled_episode, turn)
       %{episode: settled_episode, turn: turn}
     else
       {:error, reason} -> Repo.rollback(reason)

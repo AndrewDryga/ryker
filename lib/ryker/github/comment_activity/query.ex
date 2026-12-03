@@ -6,6 +6,23 @@ defmodule Ryker.GitHub.CommentActivity.Query do
   alias Ryker.Publication
   alias Ryker.Work
 
+  def current_origin(id) do
+    from(o in Episodes.Origin, as: :source, where: o.id == ^id)
+    |> current_revision()
+    |> where(
+      not exists(
+        from(e in Ingress.Inbox.Entry,
+          where:
+            e.source_kind == "github" and e.execution_mode == :live and
+              e.source_ref == parent_as(:source).source_ref and
+              e.native_input_id == parent_as(:source).native_input_id and
+              e.revision == parent_as(:source).revision and not is_nil(e.github_withdrawn_at),
+          select: 1
+        )
+      )
+    )
+  end
+
   def pending_entries(name, repository_id) do
     conversation = "github:#{name}:repository:#{repository_id}"
 

@@ -10,7 +10,9 @@ defmodule Ryker.Work.Custody.Delivery do
   with its content and delivery reference, where the host says people still read.
   """
   import Ryker.Work.Custody.Locks
+  alias Ryker.Delivery
   alias Ryker.Episodes
+  alias Ryker.GitHub
   alias Ryker.Lease
   alias Ryker.Maps
   alias Ryker.Repo
@@ -808,6 +810,73 @@ defmodule Ryker.Work.Custody.Delivery do
   end
 
   def bind_task_destination(_episode, %Turn{} = turn), do: {:ok, turn}
+
+  @doc "Queues a terminal worker failure for the person whose PR comment this turn was answering."
+  def notify_blocked_request(
+        %Episodes.Episode{
+          execution_mode: :live,
+          owner_ref: owner,
+          owner_kind: :turn,
+          state: :working
+        } = episode,
+        %Turn{turn_ref: owner, status: :blocked, result_ref: nil, last_error_code: code} = turn
+      )
+      when code not in ["operator_stop", "destination_paused"] do
+    with %Episodes.Origin{
+           transport: "github",
+           source_kind: "github",
+           actor_ref: "github:user:" <> _,
+           source_ref: binding
+         } = origin <- answering_origin(episode, turn),
+         true <- github_comment?(origin.source_item_ref),
+         {:ok, request} <-
+           Delivery.HostNote.request(%Delivery.HostNote{
+             transport: "github",
+             conversation_ref: origin.conversation_ref,
+             thread_ref: origin.thread_ref,
+             execution_mode: :live,
+             ref: "github-blocked-notice:" <> origin.id,
+             message: blocked_message(turn)
+           }),
+         {:ok, %{binding: ^binding, thread: %{kind: kind}}} when kind in ["pull", "review_thread"] <-
+           GitHub.Target.parse(request),
+         true <- Repo.exists?(GitHub.CommentActivity.Query.current_origin(origin.id)) do
+      Delivery.PlatformActionCustody.enqueue_blocked_notice_in_transaction(turn, request)
+    else
+      _ -> :ok
+    end
+  end
+
+  def notify_blocked_request(_episode, _turn), do: :ok
+
+  defp github_comment?("github:issue_comment:" <> _), do: true
+  defp github_comment?("github:pull_request_review:" <> _), do: true
+  defp github_comment?("github:pull_request_review_comment:" <> _), do: true
+  defp github_comment?(_other), do: false
+
+  # A PR can have a different audience from the task. Keep worker logs and private paths out.
+  defp blocked_message(turn) do
+    reason =
+      case turn do
+        %{last_error_detail: "work_turn_terminal: {:work_turn_terminal, " <> terminal} ->
+          if String.starts_with?(terminal, ~s("failed", "acp_quiet",)),
+            do: "My worker timed out before returning an answer.",
+            else: "My worker ended before returning an answer."
+
+        %{last_error_code: "invalid_coop_worker_job"} ->
+          "My worker couldn't start the saved job."
+
+        %{completion_receipt: receipt} when is_map(receipt) ->
+          "I couldn't verify the result."
+
+        _ ->
+          "I couldn't finish the requested work."
+      end
+
+    "I stopped working on this request. " <>
+      reason <>
+      " A Ryker operator can review the failure and retry the request from the Failures page."
+  end
 
   defp answering_origin(%Episodes.Episode{} = episode, %Turn{selected_input_refs: refs})
        when is_list(refs) and refs != [] do
