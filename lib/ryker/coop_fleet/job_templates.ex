@@ -119,6 +119,9 @@ defmodule Ryker.CoopFleet.JobTemplates do
   # host. A warm routing session and a contributor must fit side by side.
   @resources %{"cpu_millis" => 1_500, "memory_bytes" => 2 * 1_073_741_824, "pids" => 4_096}
 
+  @doc "Resources requested by a background session before its job is frozen."
+  def resources, do: @resources
+
   # The template starts without repository setup. JobAuthority resolves a
   # writable source's toolchain, test services, environment and check at its
   # base commit before the job is frozen.

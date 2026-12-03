@@ -523,6 +523,32 @@ defmodule Ryker.ControlPlane.OperatorUsabilityTest do
     assert Enum.any?(explained.affects, &(&1 =~ "until its channel is deleted in Slack"))
   end
 
+  # A stopped task's "Leave it" button opened permanent closure while promising
+  # the request would stay open, even when the worker held a finished answer.
+  test "closing stopped work names the permanent effect before confirmation" do
+    row = %{
+      kind: "work",
+      ref: "episode:one",
+      episode_id: @request_one,
+      action: :retry,
+      attempt_count: 1,
+      status: :blocked,
+      stop_code: "operator_stop",
+      summary: "operator_stop",
+      updated_at: @now
+    }
+
+    for brief <- [%{kind: :execution}, %{kind: :completion}] do
+      options = FailureExplanation.explain(Map.put(row, :work_recovery, brief), @now).options
+
+      assert [%{label: "Close as no longer needed", effect: effect}] =
+               Enum.filter(options, &(&1[:path] == "/actions/episode/#{@request_one}/resolve"))
+
+      assert effect =~ "cannot be reopened"
+      refute Enum.any?(options, &(&1.label == "Leave it"))
+    end
+  end
+
   test "a stuck task on the Failures list says why, in its recovery brief's words" do
     # On 2026-09-18 a task blocked by a stalled worker read "No recognized
     # error explanation" on this list while its own recovery brief, one click

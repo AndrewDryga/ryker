@@ -314,6 +314,16 @@ defmodule Ryker.ControlPlane.FailureExplanation do
   # a step of its own (`leave_path/1`). One already left has nothing to leave.
   defp leave_option(%{left_at: %DateTime{}}, _story, _level), do: nil
 
+  defp leave_option(%{kind: "work", episode_id: id} = row, _story, _level) when is_binary(id) do
+    %{
+      label: "Close as no longer needed",
+      path: leave_path(row),
+      effect:
+        "Ryker ends this request and keeps its history. The request cannot be reopened. Any finished answer still awaiting delivery stays unsent.",
+      recommended: false
+    }
+  end
+
   defp leave_option(row, story, level),
     do: %{
       label: "Leave it",
@@ -861,7 +871,6 @@ defmodule Ryker.ControlPlane.FailureExplanation do
   defp work(row, now) do
     brief = Map.get(row, :work_recovery) || %{}
     cause = work_cause(row, brief)
-    completion = brief[:kind] == :completion
 
     retry = %{
       label: brief[:action_label] || "Run the task again",
@@ -886,27 +895,9 @@ defmodule Ryker.ControlPlane.FailureExplanation do
       outlook: cause.outlook,
       outlook_note: cause.note,
       fix: cause.fix,
-      retry: retry,
-      # Closing belongs to the request's own page, which confirms it against
-      # the request's current owner.
-      alternative:
-        if(is_binary(row[:episode_id]) and not completion and not paused?(row),
-          do: %{
-            label: "Close the request",
-            href: Paths.request(row.episode_id),
-            link: "Open the request",
-            effect:
-              "If the task is no longer needed, \"Close as no longer needed\" on the request's page closes it. Nothing is deleted and nothing is sent to the person who asked."
-          }
-        )
+      retry: retry
     }
   end
-
-  # A task paused for its incident room resumes on its own when the room is
-  # active again, or is closed by Ryker when the room was deleted, so the row
-  # offers no close of its own.
-  defp paused?(%{stop_code: "destination_paused" <> _}), do: true
-  defp paused?(_row), do: false
 
   defp work_title(_row, %{not_started: true}), do: "Code changes could not start"
   defp work_title(_row, %{kind: :completion}), do: "Saving a finished task stopped"
