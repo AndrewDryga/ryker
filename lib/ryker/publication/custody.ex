@@ -66,10 +66,10 @@ defmodule Ryker.Publication.Custody do
         %Episodes.Episode{} = episode,
         %Work.Session{workspace_task: %{"offer_ref" => task_ref}, repository_ref: repository} =
           session,
-        %Work.Turn{} = turn,
+        %Work.Turn{accepted_at: %DateTime{}, result_ref: result_ref} = turn,
         settling_ref
       )
-      when is_binary(repository) and is_binary(session.coop_session_id) do
+      when is_binary(result_ref) and is_binary(repository) and is_binary(session.coop_session_id) do
     case fetch_confirmed_task_readiness(episode, turn, task_ref) do
       {:ok, {%Records.Record{} = offer, %Records.Record{} = task}} ->
         # The confirmed task grant authorizes its checks. The task's pinned
