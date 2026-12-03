@@ -2434,6 +2434,40 @@ defmodule Ryker.ControlPlane.LiveTest do
     refute_receive :reload_page, 150
   end
 
+  test "background changes wait for the page's refresh interval after an expensive read" do
+    # VA1 recorded 9,675 slow reads in a day as open tabs reloaded on updates.
+    socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        reload_scheduled?: false,
+        reload_not_before: System.monotonic_time(:millisecond) + 500
+      }
+    }
+
+    {:noreply, socket} =
+      WorkbenchLive.handle_info({:episode_updated, Ecto.UUID.generate()}, socket)
+
+    assert socket.assigns.reload_scheduled?
+    refute_receive :reload_page, 200
+    assert_receive :reload_page, 1_000
+  end
+
+  test "a pending timer respects the deadline from an intervening refresh" do
+    socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        reload_scheduled?: true,
+        reload_not_before: System.monotonic_time(:millisecond) + 500,
+        unavailable: false
+      }
+    }
+
+    {:noreply, rescheduled} = WorkbenchLive.handle_info(:reload_page, socket)
+    assert rescheduled == socket
+    refute_receive :reload_page, 200
+    assert_receive :reload_page, 1_000
+  end
+
   # The people Slack listed arrived on a page whose settings Ryker could not read, and the page
   # crashed taking `{:ok, view}` apart (2026-10-04 review). It says so instead.
   test "Slack's people arriving while the settings cannot be read is said, never a crash" do

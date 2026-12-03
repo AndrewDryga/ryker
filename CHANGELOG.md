@@ -1,10 +1,16 @@
 # Changelog
 
-## 0.11.7
+## 0.11.8
 
 - Working-copy cleanup revisits unmerged commits as Git advances and continues after internal inspection errors. A waiting task can release a clean copy once Ryker can restore its exact checkpoint.
 - A confirmed provider throttle delays learning and leaves one start available. A rejected answer about an unavailable topic gets one chance to learn from current evidence.
 - Ryker retries saving a completed result when its worker confirms it was still parking. Failure details show the worker's error category alongside its HTTP status.
+
+## 0.11.7
+
+- New repository jobs have 2.75 GiB of memory for the model and repository tooling. A warm routing session still fits beside them on a stock worker.
+- The console coalesces background changes after a costly refresh. Activity refreshes for accounting changes when a usage filter is active.
+- Repeated Coop session evidence updates its observation count and latest timestamp in one PostgreSQL write.
 
 ## 0.11.6
 

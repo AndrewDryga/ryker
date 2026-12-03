@@ -115,12 +115,17 @@ defmodule Ryker.CoopFleet.JobTemplates do
     installation ++ repository ++ environment
   end
 
-  # The stock 4-vCPU, 8-GiB guest reserves a quarter of its capacity for the
-  # host. A warm routing session and a contributor must fit side by side.
+  # Runtime provisioning is applied when the exact job is frozen. The policy
+  # execution retains its resource field so admitted policy digests still match.
   @resources %{"cpu_millis" => 1_500, "memory_bytes" => 2 * 1_073_741_824, "pids" => 4_096}
+  # Coop reserves the same cap for each Compose sidecar. Two reservations
+  # need 5.5 GiB, within the usable budget of a stock 8 GiB guest.
+  @repository_resources Map.put(@resources, "memory_bytes", 2_816 * 1_048_576)
 
-  @doc "Resources requested by a background session before its job is frozen."
-  def resources, do: @resources
+  @doc "Runtime resources requested for a job, per container."
+  def resources(repository? \\ false)
+  def resources(true), do: @repository_resources
+  def resources(false), do: @resources
 
   # The template starts without repository setup. JobAuthority resolves a
   # writable source's toolchain, test services, environment and check at its

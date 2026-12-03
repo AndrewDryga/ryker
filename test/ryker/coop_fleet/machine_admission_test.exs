@@ -75,7 +75,7 @@ defmodule Ryker.CoopFleet.MachineAdmissionTest do
     {:ok, _} = ControlPlane.handle_poll_certificate(certificate, poll)
     worker = Repo.get!(Worker, "model-worker")
     routing = JobTemplates.execution(%Ryker.Settings.Work{}, :admission, false)["resources"]
-    work = JobTemplates.execution(%Ryker.Settings.Work{}, :contributor, true)
+    work = %{"resources" => JobTemplates.resources(true)}
     machine = worker.capacity["machine"]
 
     free =
@@ -85,6 +85,30 @@ defmodule Ryker.CoopFleet.MachineAdmissionTest do
 
     worker = %{worker | capacity: Map.put(worker.capacity, "machine", free)}
     assert MachineResources.fits?(worker, %{session | worker_job_document: work}, Repo.now!())
+  end
+
+  test "a repository job with a Compose sidecar fits below the guest memory ceiling", %{
+    certificate: certificate,
+    session: session
+  } do
+    capacity = report(poll("model-worker"), "a", 3_000, 6)
+    usable = 5_760 * 1_048_576
+
+    capacity =
+      capacity
+      |> put_in(["worker", "capacity", "machine", "memory_bytes"], usable)
+      |> put_in(["worker", "capacity", "machine", "free_memory_bytes"], usable)
+
+    assert {:ok, _} = ControlPlane.handle_poll_certificate(certificate, capacity)
+    worker = Repo.get!(Worker, "model-worker")
+    resources = JobTemplates.resources(true)
+
+    job = %{
+      "resources" => resources,
+      "runtime" => %{"compose" => "test.yml", "max_services" => 1}
+    }
+
+    assert MachineResources.fits?(worker, %{session | worker_job_document: job}, Repo.now!())
   end
 
   # Learning repeatedly crashed before it could start when a reporting machine

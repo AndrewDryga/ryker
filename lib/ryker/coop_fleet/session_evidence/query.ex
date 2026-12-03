@@ -25,18 +25,17 @@ defmodule Ryker.CoopFleet.SessionEvidence.Query do
   end
 
   @doc """
-  The update that records the same state of session `session_id` observed
-  again at `captured_at`: one more capture, and the latest observation moves
-  forward but never back.
+  On a duplicate capture, keep the original evidence and its first timestamp.
+  Increment the count and advance the observation time only if the new clock is later.
   """
-  def observed_again(session_id, fingerprint, captured_at) do
+  def observe_again do
     from(e in all(),
-      where: e.session_id == ^session_id and e.content_fingerprint == ^fingerprint,
       update: [
-        set: [last_captured_at: fragment("GREATEST(?, ?)", ^captured_at, e.last_captured_at)],
+        set: [
+          last_captured_at: fragment("GREATEST(?, EXCLUDED.last_captured_at)", e.last_captured_at)
+        ],
         inc: [capture_count: 1]
-      ],
-      select: e
+      ]
     )
   end
 end
