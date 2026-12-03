@@ -316,7 +316,7 @@ defmodule Ryker.Admission.DecisionTest do
              ]
            }
 
-    assert length(schema["oneOf"]) == 11
+    assert length(schema["oneOf"]) == 12
   end
 
   test "routing answers a simple message itself, with the words it sends" do

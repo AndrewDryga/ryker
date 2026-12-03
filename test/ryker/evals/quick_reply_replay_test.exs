@@ -10,7 +10,9 @@ defmodule Ryker.Evals.QuickReplyReplayTest do
         decision("quick_reply", ["I’ll keep the feedback respectful."]),
         decision("quick_reply", ["Hey!"]),
         decision("quick_reply", ["Which point did you mean?"]),
-        decision("ignore", nil)
+        decision("ignore", nil),
+        decision("quick_reply", ["What was the joke request? I can’t see it in the thread."]),
+        clarification_answer()
       ])
 
     {:ok, judge} = FakeCoopAPI.start_link([judgment()])
@@ -21,7 +23,9 @@ defmodule Ryker.Evals.QuickReplyReplayTest do
     refute report.passed
 
     request = judge |> FakeCoopAPI.state() |> Map.fetch!(:submitted_prompt) |> Jason.decode!()
-    assert [captured, recovered, greeting, missing, ambient] = request["evidence"]["cases"]
+
+    assert [captured, recovered, greeting, missing, ambient, adoption, retry] =
+             request["evidence"]["cases"]
 
     assert length(captured["history"]) == 6
     assert length(recovered["history"]) == 11
@@ -30,6 +34,23 @@ defmodule Ryker.Evals.QuickReplyReplayTest do
     assert greeting["history"] == []
     assert missing["input"]["text"] == "<@URYKER>!!!"
     assert ambient["decision"]["messages"] == nil
+    assert hd(adoption["history"])["actor"] == "UGUEST"
+    assert hd(retry["history"])["actor"] == "UGUEST"
+    assert retry["decision"]["action"] == "continue_episode"
+    assert retry["decision"]["work_class"] == "conversational"
+    assert retry["decision"]["repository"] == nil
+
+    retry_prompt =
+      router |> FakeCoopAPI.state() |> Map.fetch!(:submitted_prompt) |> Jason.decode!()
+
+    assert "ask" in retry_prompt["context"]["allowed_actions"]
+
+    assert retry_prompt["context"]["repository_choices"] == [
+             %{"ref" => "tenant/service"},
+             %{"ref" => "tenant/infrastructure"}
+           ]
+
+    assert retry_prompt["instructions"] =~ "conversational and repository null"
   end
 
   test "starting work for the standalone ping fails the route before judging the wording" do
@@ -39,7 +60,9 @@ defmodule Ryker.Evals.QuickReplyReplayTest do
         decision("quick_reply", ["I’ll keep the feedback respectful."]),
         decision("quick_reply", ["Hey!"]),
         decision("quick_reply", ["Which point did you mean?"]),
-        decision("ignore", nil)
+        decision("ignore", nil),
+        decision("quick_reply", ["What was the joke request? I can’t see it in the thread."]),
+        clarification_answer()
       ])
 
     assert {:ok,
@@ -74,13 +97,22 @@ defmodule Ryker.Evals.QuickReplyReplayTest do
     })
   end
 
+  defp clarification_answer do
+    decision("continue_episode", nil)
+    |> Jason.decode!()
+    |> Map.put("episode_ref", "candidate:dc180245af35")
+    |> Map.put("relation", "same_work")
+    |> Map.put("work_class", "conversational")
+    |> Jason.encode!()
+  end
+
   defp judgment do
     Jason.encode!(%{
       "overall_pass" => false,
       "criteria" =>
         Enum.map(
-          0..2,
-          &%{"index" => &1, "passed" => &1 != 0, "reason" => "Evaluator protocol double."}
+          0..3,
+          &%{"index" => &1, "passed" => &1 in [1, 2], "reason" => "Evaluator protocol double."}
         )
     })
   end

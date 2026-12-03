@@ -401,9 +401,10 @@ delivered. Decisions stored before 2026-09-27 with one `message` or `reaction` w
 this shape by the migration that introduced it, their fingerprints taken again.
 
 It also chooses one abstract `work_class` for work-producing actions. `reply` requires
-`conversational`; `start_episode` and `continue_episode` require `standard` or `deep`;
-`ask`, `quick_reply`, `react` and `ignore` require `null`. The host maps that bounded class through the
-adapter-owned Work profile:
+`conversational`. `start_episode` and `continue_episode` normally require `standard` or `deep`.
+A continuation of the requester's own pending conversational clarification can use
+`conversational`. `ask`, `quick_reply`, `react` and `ignore` require `null`. The host maps that
+bounded class through the adapter-owned Work profile:
 
 | Work class | Recommended Coop target | Intended use |
 | --- | --- | --- |
@@ -416,9 +417,11 @@ carries `repository_choices`, those repositories by ref with the description the
 each, and a `start_episode` decision must set `repository` to one of those refs: the repository the
 new work is about and may change. The others, and every read-only repository, which is never a
 choice, stay mounted read-only beside it. The list is
-frozen with the context, so the receipt shows exactly the choices the model had. A continuation
-answering a routing clarification makes this choice now: no Work session was pinned when routing
-asked. The selected repository becomes the primary checkout for the first Work turn. An already-started continuation cannot change its repository. Every other action, and
+frozen with the context, so the receipt shows exactly the choices the model had. A standard or deep
+continuation answering a routing clarification makes this choice when it starts Work. The selected
+repository becomes the primary checkout for the first Work turn. A conversational clarification uses
+the default conversational placement with `repository: null`. An already-started continuation
+keeps its pinned repository. Every other action, and
 every route with one repository or none, sends `null` (`invalid_decision: repository`
 for another action, `admission_rejected: repository_not_available` for a route without choices); a
 missing or unlisted choice is rejected in the same Coop turn (`admission_rejected:
@@ -556,7 +559,9 @@ the model-admission worker.
 The local backdrop is captured before that transaction opens, behind a cutoff at this input's own
 occurrence, so a message that arrives while the decision is being made — including one already queued
 for Ryker — can never enter an earlier context, and no authorized provider read runs while a
-database snapshot is held.
+database snapshot is held. A live Slack mention, direct message, or human follow-up admitted
+because Ryker is already engaged can fill gaps from its exact Slack thread, including messages
+sent before Ryker joined.
 
 The host snapshots candidates, the conversation's episode count, and the complete active episode ID set
 under one short conversation lock. Only the bounded candidates enter the model prompt. Before a decision

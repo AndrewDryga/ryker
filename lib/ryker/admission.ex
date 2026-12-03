@@ -471,6 +471,17 @@ defmodule Ryker.Admission do
   # parser already keeps every other action from naming one.
   defp allowed_repository(
          context,
+         %Decision{action: :continue_episode, work_class: :conversational},
+         %Candidate{episode: episode}
+       ) do
+    if context.input.event_kind in [:message, :edit] and
+         Clarifications.answerable?(episode, context.input),
+       do: :ok,
+       else: {:error, {:admission_rejected, :not_conversational_clarification}}
+  end
+
+  defp allowed_repository(
+         context,
          %Decision{action: :continue_episode, repository: chosen} = decision,
          %Candidate{} = candidate
        ) do
@@ -885,9 +896,22 @@ defmodule Ryker.Admission do
   # Leave the inbox undecided until publication is proved; admitting it into the
   # still-waiting episode would consume it without ever waking that request.
   defp clarification_delivery_ready(context, selection) do
-    if Clarifications.awaiting_delivery?(existing_episode(selection), context.input),
-      do: {:error, {:admission_wait, :routing_question_delivery}},
-      else: :ok
+    episode = existing_episode(selection)
+
+    cond do
+      match?(
+        %Decision{action: :continue_episode, work_class: :conversational},
+        selection.decision
+      ) and
+          not Clarifications.answerable?(episode, context.input) ->
+        {:error, {:admission_rejected, :context_stale}}
+
+      Clarifications.awaiting_delivery?(episode, context.input) ->
+        {:error, {:admission_wait, :routing_question_delivery}}
+
+      true ->
+        :ok
+    end
   end
 
   defp apply_and_persist(

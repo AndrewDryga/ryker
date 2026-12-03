@@ -974,7 +974,11 @@ defmodule Ryker.Admission.Executor do
   end
 
   defp violation({:admission_rejected, :repository_required, details}) do
-    "repository is required when starting work or continuing a request that was waiting for a repository. Choose one of #{inspect(details[:allowed])} from repository_choices. If the repository is still unclear, leave the request waiting."
+    "A repository is required from #{inspect(details[:allowed])} to start standard or deep Work on this route. For this person's own pending conversational clarification, choose continue_episode with same_work, work_class conversational and repository null. Use quick_reply for a separate short answer. Ask for a repository only when the Work needs that choice and the conversation cannot identify one."
+  end
+
+  defp violation({:admission_rejected, :not_conversational_clarification}) do
+    "A conversational continuation is only for this person's pending routing clarification. Use reply for an already-started conversation or quick_reply for a separate short answer."
   end
 
   defp violation({:admission_rejected, :repository_not_allowed, details}) do
@@ -986,7 +990,7 @@ defmodule Ryker.Admission.Executor do
   end
 
   defp violation({:invalid_decision, :repository}) do
-    "repository must be null except on start_episode or continue_episode answering a Routing clarification, where it names one repository listed in repository_choices. Already-started work keeps its pinned repository."
+    "repository must be null except on start_episode or when a standard or deep continuation starts Work after a routing clarification. Choose one of repository_choices there. A conversational continuation sends repository null. Already-started Work keeps its pinned repository."
   end
 
   defp violation({:invalid_decision, :repository_source}) do

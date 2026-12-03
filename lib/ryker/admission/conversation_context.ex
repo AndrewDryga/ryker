@@ -11,8 +11,8 @@ defmodule Ryker.Admission.ConversationContext do
 
   Retained inputs are authoritative because they carry the revision Ryker
   actually captured. A bounded paginated provider read may fill gaps the
-  retention horizon has already reclaimed; the manifest always says which
-  happened, and it never claims coverage it does not have.
+  retention horizon has already reclaimed or Ryker never saw. The manifest
+  always says which happened, and it never claims coverage it does not have.
   """
   alias Ryker.Admission.Clarifications
   alias Ryker.Admission.ConversationContext
@@ -361,17 +361,20 @@ defmodule Ryker.Admission.ConversationContext do
     end
   end
 
-  # A person can adopt another participant's earlier request. Even a full
-  # retained window can miss a message sent before Ryker joined the thread.
+  # Even a full retained window can miss a message sent before Ryker joined.
+  # Untagged human replies can refer to those messages once it is engaged.
   defp fill(
          retained,
-         %{source_ref: workspace, execution_mode: :live, slack_audience: audience} = entry,
+         %{source_ref: workspace, execution_mode: :live} = entry,
          :thread_reply,
          limit,
          {:slack_request, workspace, module, client}
-       )
-       when audience in [:mention, :direct] do
-    fill_from_provider(retained, entry, :thread_reply, limit, {module, client})
+       ) do
+    if read_thread_history?(entry) do
+      fill_from_provider(retained, entry, :thread_reply, limit, {module, client})
+    else
+      fill(retained, entry, :thread_reply, limit, nil)
+    end
   end
 
   defp fill(retained, entry, kind, limit, {:slack_request, _workspace, _module, _client}),
@@ -387,6 +390,14 @@ defmodule Ryker.Admission.ConversationContext do
        do: fill_from_provider(retained, entry, kind, limit, reader)
 
   defp fill(retained, _entry, _kind, _limit, _reader), do: {retained, "retained"}
+
+  defp read_thread_history?(%{slack_audience: audience}) when audience in [:mention, :direct],
+    do: true
+
+  defp read_thread_history?(%{slack_audience: :ambient, actor_kind: :user} = entry),
+    do: Slack.Engagement.admitted_thread?(entry.engagement_receipt)
+
+  defp read_thread_history?(_entry), do: false
 
   defp fill_from_provider(retained, entry, kind, limit, {module, client}) do
     case provider_messages(module, client, entry, kind) do
@@ -532,14 +543,12 @@ defmodule Ryker.Admission.ConversationContext do
     end
   end
 
-  defp channel_ref(%Ingress.Inbox.Entry{destination_conversation_ref: "slack:" <> _rest = ref}) do
+  defp channel_ref(%Ingress.Inbox.Entry{destination_conversation_ref: ref, source_ref: workspace}) do
     case ConversationRef.parse_slack(ref) do
-      {:ok, _workspace, channel_ref} -> {:ok, channel_ref}
-      :error -> {:error, :conversation_ref}
+      {:ok, ^workspace, channel_ref} -> {:ok, channel_ref}
+      _mismatched -> {:error, :conversation_ref}
     end
   end
-
-  defp channel_ref(_entry), do: {:error, :conversation_ref}
 
   defp root_message(_entry, kind, _messages, _reader) when kind != :thread_reply, do: nil
 

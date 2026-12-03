@@ -319,9 +319,10 @@ what people said: keep it outside the repository; the report holds only identiti
 
 The pseudonymized group-DM case under `testdata/admission/quick-replies/` replays the same
 standalone ping with the context the router originally received and with the missing Slack turns
-restored. It also checks a fresh greeting, an unresolved reference, and a message the humans sent
-to each other. It records route changes and per-case elapsed worker time, and a judge scores the
-actual reply text. An unexpected work start or unsolicited verbal reply fails before judging.
+restored. It also checks a fresh greeting, an unresolved reference, a message the humans sent to
+each other, and an untagged retry where the thread resolves an outstanding clarification. It records
+route changes and per-case elapsed worker time, and a judge scores the actual reply text. An
+unexpected work start or unsolicited verbal reply fails before judging.
 
 Run the fixture on the routing model used by the installation, with a separate judge target and
 the dedicated evaluation worker configured above.
