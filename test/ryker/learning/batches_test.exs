@@ -340,6 +340,38 @@ defmodule Ryker.Learning.BatchesTest do
     assert DateTime.diff(recovered.next_attempt_at, stopped_again, :second) == 1_200
   end
 
+  # The first post-throttle judgment in VA1 repeated the exact rejected
+  # anchors from before the outage. No judgment happened during the throttle.
+  test "a provider refusal keeps the last judgment's correction for the next start" do
+    inputs!()
+    assert {:ok, claim} = Batches.claim("worker", @settings)
+    assert {:ok, run} = Batches.prepare(claim)
+    assert {:ok, _} = Batches.begin_execution(claim, run.id)
+
+    record_stopped_rejection!(run, "knowledge_anchor_not_sourced", %{
+      "kind" => "terminal_turn",
+      "state" => "cancelled"
+    })
+
+    assert {:ok, _} = Batches.release(claim, :knowledge_anchor_not_sourced, 0)
+    assert {:ok, claim} = Batches.claim("worker", @settings)
+    assert {:ok, run} = Batches.prepare(claim)
+    assert run.prompt =~ "An anchor was not present"
+    assert {:ok, _} = Batches.begin_execution(claim, run.id)
+
+    record_stopped_rejection!(run, "learning_provider_failed", %{
+      "kind" => "terminal_turn",
+      "state" => "failed",
+      "failure" => %{"state" => "failed", "error_code" => "rate_limited"}
+    })
+
+    assert {:ok, batch} = Batches.release(claim, :learning_provider_failed, 0)
+    Repo.update_all(Batch.Query.by_id(batch.id), set: [next_attempt_at: Repo.now!()])
+    assert {:ok, claim} = Batches.claim("worker", @settings)
+    assert {:ok, run} = Batches.prepare(claim)
+    assert run.prompt =~ "An anchor was not present"
+  end
+
   test "a stale topic stays the named cause when it stops the last granted start" do
     # QA, 2026-09-25, batch 96368bd7: the first attempt stopped on a topic whose
     # source history was no longer valid; "Grant one more start" ran it again
@@ -652,14 +684,21 @@ defmodule Ryker.Learning.BatchesTest do
   end
 
   defp record_unavailable_topic_stop!(run) do
+    record_stopped_rejection!(run, "knowledge_target_unavailable", %{
+      "kind" => "terminal_turn",
+      "state" => "cancelled"
+    })
+  end
+
+  defp record_stopped_rejection!(run, code, receipt) do
     run.id
     |> LearningRun.Query.by_id()
     |> Repo.update_all(
       set: [
         status: :rejected,
-        error_code: "knowledge_target_unavailable",
+        error_code: code,
         remote_stopped_at: Repo.now!(),
-        stop_receipt: %{"kind" => "terminal_turn", "state" => "cancelled"}
+        stop_receipt: receipt
       ]
     )
   end

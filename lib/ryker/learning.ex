@@ -845,6 +845,9 @@ defmodule Ryker.Learning do
        when status in [:prepared, :stale],
        do: previous_batch_error(settings)
 
+  defp retry_error_code(%{error_code: "learning_provider_failed", result: nil}, settings),
+    do: previous_batch_error(settings)
+
   defp retry_error_code(nil, settings), do: previous_batch_error(settings)
   defp retry_error_code(%LearningRun{error_code: code}, _settings), do: code
 
@@ -855,6 +858,7 @@ defmodule Ryker.Learning do
     id
     |> LearningRun.Query.by_batch_id()
     |> LearningRun.Query.attempted()
+    |> LearningRun.Query.without_unanswered_provider_failures()
     |> LearningRun.Query.ordered_by_recent()
     |> LearningRun.Query.limit_to(1)
     |> LearningRun.Query.select_error_codes()

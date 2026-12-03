@@ -3,7 +3,7 @@
 ## 0.11.8
 
 - Working-copy cleanup revisits unmerged commits as Git advances and continues after internal inspection errors. A waiting task can release a clean copy once Ryker can restore its exact checkpoint.
-- A confirmed provider throttle delays learning and leaves one start available. A rejected answer about an unavailable topic gets one chance to learn from current evidence.
+- A confirmed provider throttle delays learning and leaves one start available. Learning keeps its last correction through a provider failure and can try a narrower answer when a topic loses its sources.
 - Ryker retries saving a completed result when its worker confirms it was still parking. Failure details show the worker's error category alongside its HTTP status.
 
 ## 0.11.7
