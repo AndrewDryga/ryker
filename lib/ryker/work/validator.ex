@@ -34,6 +34,14 @@ defmodule Ryker.Work.Validator do
     "The final response cannot be rendered safely for this destination: #{inspect(reason, limit: 8, printable_limit: 256)}"
   end
 
+  @doc "The correction for a working copy above the worker's untracked file limit."
+  @spec checkpoint_file_violation() :: String.t()
+  def checkpoint_file_violation do
+    limit = CoopFleet.WorkspaceCheckpoint.untracked_file_limit()
+
+    "The working copy exceeds the limit of #{limit} untracked files. Move only scratch files you created outside the copy. Preserve the submitted inputs and intended changes, then return the corrected answer in this turn."
+  end
+
   @spec validate(String.t(), map(), DateTime.t()) :: outcome()
   def validate(candidate, context, %DateTime{} = now) do
     with {:ok, context} <- prepare_context(context),
@@ -166,16 +174,9 @@ defmodule Ryker.Work.Validator do
     do: Work.GuidanceRequirements.violations(context.guidance_requirements, final) ++ violations
 
   defp checkpoint_violations(violations, %{workspace: %{"checkpoint_untracked_count" => count}}) do
-    limit = CoopFleet.WorkspaceCheckpoint.untracked_file_limit()
-
-    if count > limit do
-      [
-        "The working copy has #{count} untracked files. A saved copy can carry up to #{limit}. Move only scratch files you created outside the copy. Preserve the submitted inputs and intended changes, then return the corrected answer in this turn."
-        | violations
-      ]
-    else
-      violations
-    end
+    if count > CoopFleet.WorkspaceCheckpoint.untracked_file_limit(),
+      do: [checkpoint_file_violation() | violations],
+      else: violations
   end
 
   defp checkpoint_violations(violations, _context), do: violations

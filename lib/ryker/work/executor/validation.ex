@@ -83,6 +83,9 @@ defmodule Ryker.Work.Executor.Validation do
     )
   end
 
+  defp validate(_claim, _message, _artifacts, {:reject, violations}, _settings),
+    do: {:reject, violations}
+
   defp validate(claim, message, artifacts, workspace, settings) do
     with {:ok, context} <- validation_context(claim, artifacts, workspace, settings),
          {:accept, %{final: final, result: result}} <-
@@ -368,8 +371,17 @@ defmodule Ryker.Work.Executor.Validation do
        |> checkpoint_workspace_counts(claim.session, settings[:checkpoint_task_id], changes)
        |> compare_submitted_input(claim.session, changes)}
     else
-      false -> {:error, {:invalid_work_executor, :workspace_changes_api}}
-      {:error, reason} -> {:error, reason}
+      false ->
+        {:error, {:invalid_work_executor, :workspace_changes_api}}
+
+      # The fenced verification read can hit the checkpoint limit while
+      # computing the source digest, before it returns any files to count.
+      {:error,
+       {:coop_error, 409, "invalid_session_state", "checkpoint contains too many untracked files"}} ->
+        {:ok, {:reject, [Validator.checkpoint_file_violation()]}}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

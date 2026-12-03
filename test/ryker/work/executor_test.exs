@@ -2774,6 +2774,67 @@ defmodule Ryker.Work.ExecutorTest do
     assert key =~ ":a2:"
   end
 
+  test "verification recovers from a file-limit refusal without waiving its source check" do
+    # Coop's fenced verification digest also uses the file-count limit. It can
+    # refuse before it has returned any changes for Ryker to count.
+    claim = claim_episode!("fenced-verification-checkpoint-file-limit")
+    offer_ref = "operator-fleet-job:checkpoint-verification"
+    source_digest = digest("submitted source")
+
+    task = %{
+      "offer_ref" => offer_ref,
+      "purpose" => "verification",
+      "title" => "Verify the submitted candidate",
+      "verification_input_sha256" => source_digest
+    }
+
+    claim = %{claim | session: task_session!(claim.session, "ryker", task)}
+    candidate = captured_complete_reply()
+
+    refusal =
+      {:error,
+       {:coop_error, 409, "invalid_session_state", "checkpoint contains too many untracked files"}}
+
+    changed_source =
+      Map.put(workspace_changes([]), "working_source_digest", digest("changed source"))
+
+    verified_source = Map.put(workspace_changes([]), "working_source_digest", source_digest)
+
+    {:ok, fake} =
+      FakeAPI.start_link([candidate, candidate, candidate],
+        workspace_task: %{
+          "offer_ref" => offer_ref,
+          "id" => "task:verification",
+          "queue_id" => "queue:verification",
+          "task_id" => "task:verification",
+          "draft_sha256" => String.duplicate("d", 64)
+        },
+        changes: [refusal, changed_source, verified_source]
+      )
+
+    assert {:ok, %{status: :accepted, turn: turn}} = Executor.run(claim, options(fake))
+
+    assert turn.candidate_attempt == 3
+    state = FakeAPI.state(fake)
+    assert state.submit_count == 1
+
+    assert state.verification_requests ==
+             List.duplicate({state.session["id"], state.turn["id"], digest(candidate)}, 3)
+
+    assert [overflow, changed, %{verdict: :accept}] = state.validations
+    assert overflow.verdict == :reject
+    assert Enum.any?(overflow.violations, &String.contains?(&1, "untracked files"))
+    assert changed.verdict == :reject
+
+    assert Enum.any?(
+             changed.violations,
+             &String.contains?(&1, "Restore the submitted working copy")
+           )
+
+    assert [key] = state.checkpoint_keys
+    assert key =~ ":a3:"
+  end
+
   test "uncommitted engineering work is corrected and committed in the same Coop turn" do
     # A completion claim must not escape while intended repository changes are
     # still staged, unstaged, untracked, or conflicted. The correction belongs
