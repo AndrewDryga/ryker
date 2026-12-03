@@ -247,6 +247,37 @@ defmodule Ryker.Learning.BatchesTest do
     assert Batches.claim("worker", @settings) == {:ok, :idle}
   end
 
+  # Two operator-granted starts hit the same provider limit a few minutes apart.
+  test "a confirmed rate limit preserves the next start for after the cooldown" do
+    _entries = inputs!()
+    assert {:ok, claim} = Batches.claim("worker", @settings)
+    assert {:ok, run} = Learning.prepare(Enum.map(claim.inputs, & &1.id), @settings)
+    assert {:ok, _started} = Batches.begin_execution(claim, run.id)
+    stopped = Repo.now!()
+
+    receipt = %{
+      "kind" => "terminal_turn",
+      "state" => "failed",
+      "failure" => %{"state" => "failed", "error_code" => "rate_limited"}
+    }
+
+    Repo.update_all(from(r in LearningRun, where: r.id == ^run.id),
+      set: [
+        status: :rejected,
+        error_code: "learning_provider_failed",
+        remote_stopped_at: stopped,
+        stop_receipt: receipt
+      ]
+    )
+
+    assert {:ok, batch} = Batches.release(claim, :learning_provider_failed, 0)
+    assert batch.error_code == "learning_provider_limited"
+    assert batch.status == :queued
+    assert batch.start_count == 1
+    assert DateTime.diff(batch.next_attempt_at, stopped, :second) == 600
+    assert Batches.claim("same-worker", @settings) == {:ok, :idle}
+  end
+
   test "a stale topic stays the named cause when it stops the last granted start" do
     # QA, 2026-09-25, batch 96368bd7: the first attempt stopped on a topic whose
     # source history was no longer valid; "Grant one more start" ran it again

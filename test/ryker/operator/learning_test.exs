@@ -110,6 +110,49 @@ defmodule Ryker.Operator.LearningTest do
     end
   end
 
+  # A legacy batch's generic error hid two rate-limited starts, including a manual retry.
+  test "granting another start honors the cooldown proven by the previous worker receipt" do
+    inputs!()
+    assert {:ok, claim} = Batches.claim("operator-quota", @settings)
+    assert {:ok, run} = Batches.prepare(claim)
+    assert {:ok, _} = Batches.begin_execution(claim, run.id)
+    stopped = Repo.now!()
+
+    receipt = %{
+      "kind" => "terminal_turn",
+      "state" => "failed",
+      "failure" => %{"state" => "failed", "error_code" => "rate_limited"}
+    }
+
+    Repo.update!(
+      Ecto.Changeset.change(run,
+        status: :rejected,
+        error_code: "learning_provider_failed",
+        remote_stopped_at: stopped,
+        stop_receipt: receipt
+      )
+    )
+
+    assert {:ok, _} = Batches.release(claim, :learning_provider_failed, 0)
+    batch = Repo.get!(Batch, claim.batch.id)
+
+    Repo.update!(
+      Ecto.Changeset.change(batch,
+        status: :deferred,
+        error_code: "learning_retry_exhausted",
+        start_limit: 1
+      )
+    )
+
+    assert {:ok, _receipt} =
+             LearningOperator.retry(batch.id, 0, "operator:local", "learning-retry:quota")
+
+    queued = Repo.get!(Batch, batch.id)
+    assert queued.next_attempt_at == DateTime.add(stopped, 10, :minute)
+    assert {queued.start_count, queued.start_limit} == {1, 2}
+    assert Batches.claim("operator-quota", @settings) == {:ok, :idle}
+  end
+
   test "audited retry grants one extra start without resetting spent starts or duplicating the grant" do
     inputs!()
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.5
+
+- Learning recognizes a confirmed provider rate limit and saves the reason. Automatic and operator-granted retries wait ten minutes after the refusal and keep the configured model-start budget.
+
 ## 0.10.4
 
 - Provider rate limits preserve the attempts available to rebuild a stale briefing. A submission waiting for a worker to pick it up keeps its retry allowance for ten minutes.

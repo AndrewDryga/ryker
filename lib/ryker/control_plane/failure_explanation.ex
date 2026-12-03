@@ -2655,6 +2655,15 @@ defmodule Ryker.ControlPlane.FailureExplanation do
     )
   end
 
+  defp learning_cause(%{summary: "learning_provider_limited"}) do
+    cause(
+      "The model provider rate-limited the learning attempt.",
+      "The worker confirmed that the attempt stopped. Its source messages are still saved.",
+      :unknown,
+      "Grant one more start to retry after the ten-minute cooldown. A longer provider limit can still delay learning."
+    )
+  end
+
   defp learning_cause(%{summary: "knowledge_match_ambiguous"}) do
     cause(
       "More than one learned topic fits these messages.",
