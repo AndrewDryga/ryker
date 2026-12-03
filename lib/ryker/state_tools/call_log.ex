@@ -124,19 +124,19 @@ defmodule Ryker.StateTools.CallLog do
 
   defp github_review(_binding, _tool, _arguments, _answer), do: nil
 
-  @doc "The native review GitHub accepted for this turn and destination before Work accepted its reply."
+  @doc "The native review GitHub accepted for the selected request before Work accepted its reply."
   def fetch_submitted_github_review(turn, target) do
-    turn.id
-    |> CallRecord.Query.submitted_github_review(turn.accepted_at, target)
+    turn
+    |> CallRecord.Query.submitted_github_review(target)
     |> Repo.fetch()
   end
 
   @doc "Whether GitHub returned a decision for this review before the candidate was staged."
-  def review_verdict?(%{candidate_attempt: nil}, _target, _prior_id), do: false
+  def review_verdict?(%{candidate_attempt: nil}, _target, _prior_id, _input_ref), do: false
 
-  def review_verdict?(turn, target, prior_id) do
-    turn.id
-    |> CallRecord.Query.review_verdict(turn.candidate_attempt, target, prior_id)
+  def review_verdict?(turn, target, prior_id, input_ref) do
+    turn
+    |> CallRecord.Query.review_verdict(target, prior_id, input_ref)
     |> Repo.exists?()
   end
 

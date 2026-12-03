@@ -24,31 +24,54 @@ defmodule Ryker.StateTools.CallRecord.Query do
   def called_since(queryable, since),
     do: where(queryable, [episode_work_state_tool_calls: c], c.called_at >= ^since)
 
-  def submitted_github_review(queryable \\ all(), turn_id, accepted_at, target) do
-    from([episode_work_state_tool_calls: c] in queryable,
-      where:
-        c.turn_id == ^turn_id and c.tool == "submit_github_review" and c.status == "completed" and
-          c.answered_at <= ^accepted_at and
-          fragment("? @> ?", c.github_review, type(^target, :map)),
+  def submitted_github_review(queryable \\ all(), turn, target) do
+    calls = review_calls(queryable, turn, turn.selected_input_refs || [], target)
+
+    from([episode_work_state_tool_calls: c] in calls,
+      where: c.answered_at <= ^turn.accepted_at,
       order_by: [desc: c.answered_at, desc: c.id],
       limit: 1,
       select: c.github_review
     )
   end
 
-  def review_verdict(turn_id, attempt, target, prior_id) do
-    dismissed = Map.merge(target, %{"status" => "dismissed", "dismissed_review_id" => prior_id})
+  def review_verdict(queryable \\ all(), turn, target, prior_id, input_ref) do
+    inputs = if input_ref in (turn.selected_input_refs || []), do: [input_ref], else: []
+    dismissed = %{"status" => "dismissed", "dismissed_review_id" => prior_id}
 
-    from([episode_work_state_tool_calls: c] in all(),
+    from([episode_work_state_tool_calls: c] in review_calls(queryable, turn, inputs, target),
       join: candidate in Work.CandidateResponse,
-      on: candidate.turn_id == c.turn_id and candidate.candidate_attempt == ^attempt,
+      on:
+        candidate.turn_id == ^turn.id and candidate.candidate_attempt == ^turn.candidate_attempt,
+      where: c.answered_at <= candidate.recorded_at,
       where:
-        c.turn_id == ^turn_id and c.tool == "submit_github_review" and c.status == "completed" and
-          c.answered_at <= candidate.recorded_at,
-      where:
-        (fragment("? @> ?", c.github_review, type(^target, :map)) and
-           fragment("?->>'status'", c.github_review) in ["approve", "request_changes"]) or
+        fragment("?->>'status'", c.github_review) in ["approve", "request_changes"] or
           fragment("? @> ?", c.github_review, type(^dismissed, :map))
+    )
+  end
+
+  # A transferred turn can prove which request its verdict answered when it selected
+  # just that input. The original call and the candidate keep their own timestamps.
+  defp review_calls(queryable, turn, inputs, target) do
+    inherit? = length(inputs) == 1
+
+    from([episode_work_state_tool_calls: c] in queryable,
+      join: source in Work.Turn,
+      on: source.id == c.turn_id,
+      where: source.episode_id == ^turn.episode_id,
+      where:
+        c.turn_id == ^turn.id or
+          (^inherit? and source.status == :superseded and
+             source.last_error_code == "owner_transferred" and
+             source.selected_input_refs == ^inputs and
+             fragment("?->>'status'", c.github_review) in [
+               "approve",
+               "request_changes",
+               "dismissed"
+             ]),
+      where:
+        c.tool == "submit_github_review" and c.status == "completed" and
+          fragment("? @> ?", c.github_review, type(^target, :map))
     )
   end
 

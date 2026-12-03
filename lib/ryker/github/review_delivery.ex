@@ -1,5 +1,5 @@
 defmodule Ryker.GitHub.ReviewDelivery do
-  @moduledoc "Reconciles a terminal PR reply to the native review this turn already submitted."
+  @moduledoc "Reconciles a terminal PR reply to the native review Ryker already submitted for the request."
   alias Ryker.Delivery
   alias Ryker.GitHub.{Renderer, Target}
   alias Ryker.StateTools

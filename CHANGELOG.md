@@ -2,6 +2,8 @@
 
 ## 0.11.0
 
+- A replacement turn recognizes the native GitHub verdict already posted for the same review request and commit.
+
 - Relearn keeps selected messages across searches, pages and reconnects in the same tab. LiveView checks their revisions and renders the selection. The native form still works with JavaScript disabled.
 - The contributor hook, script checks and flywheel helpers run without Python. Flywheel reviews can resume with their existing cursors and task links.
 - When a task needs a repository choice or another detail before it can start, Ryker asks in the original thread. Your answer starts the same task with the original instruction.
