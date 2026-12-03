@@ -605,6 +605,29 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
     end
   end
 
+  @doc "Whether the exact latest placement's worker is still held for maintenance."
+  @spec awaiting_drained_worker?(Ecto.UUID.t(), pos_integer()) :: boolean()
+  def awaiting_drained_worker?(session_id, generation) do
+    holder =
+      session_id
+      |> Placement.Query.by_session_id()
+      |> Placement.Query.ordered_by_generation_desc()
+      |> Placement.Query.limit_to(1)
+      |> Placement.Query.with_joined_worker()
+      |> Placement.Query.select_with_workers()
+      |> Repo.peek()
+
+    case holder do
+      {%Placement{generation: ^generation, state: state, requirements: requirements},
+       %Worker{state: :draining, revoked_at: nil, drain_requested_at: %DateTime{}} = worker}
+      when state in [:active, :replaced] ->
+        placement_authority_current?(requirements, worker)
+
+      _other ->
+        false
+    end
+  end
+
   @doc false
   def renew_worker_placements(worker, now, lease_seconds) do
     retire_expired_placements(worker, now)

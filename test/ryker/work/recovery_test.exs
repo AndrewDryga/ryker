@@ -59,6 +59,24 @@ defmodule Ryker.Work.RecoveryTest do
              Enum.find(explained.options, &(&1[:label] == "Run the task again"))
   end
 
+  test "an oversized working copy explains why the saved answer is held" do
+    # A completed verification could not be saved. Its failure said to check
+    # the worker's condition even though Coop named its untracked-file limit.
+    turn = %Turn{
+      status: :blocked,
+      completion_receipt: %{"candidate_sha256" => "saved"},
+      last_error_code: "coop_error",
+      last_error_detail:
+        ~s({:coop_error, 409, "invalid_session_state", "checkpoint contains too many untracked files"})
+    }
+
+    brief = Recovery.project(turn, :ok, true)
+    assert brief.kind == :completion
+    assert brief.cause =~ "too many untracked files"
+    assert brief.next_step =~ "Move generated files"
+    assert brief.action_label == "Finish saving the result"
+  end
+
   test "missing or expired evidence never proves that code work did not start" do
     turn = not_started_turn()
 

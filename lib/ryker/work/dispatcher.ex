@@ -79,6 +79,14 @@ defmodule Ryker.Work.Dispatcher do
           rate_limit_wait?(reason) ->
             wait_for_capacity(claim, reported_reason(reason), settings.retry_max_seconds)
 
+          worker_draining?(reported_reason(reason)) ->
+            wait_for_capacity(
+              claim,
+              reported_reason(reason),
+              settings.retry_max_seconds,
+              "coop_worker_draining"
+            )
+
           worker_away?(reason) ->
             wait_for_worker(claim, reason)
 
@@ -87,6 +95,14 @@ defmodule Ryker.Work.Dispatcher do
         end
     end
   end
+
+  # A deliberate drain can outlive the ordinary heartbeat window. Keep the
+  # failed placement's turn available until that worker resumes, even after
+  # fleet retirement replaced the placement. It never bypasses placement checks.
+  defp worker_draining?({:coop_session_replacement_required, session_id, generation}),
+    do: CoopFleet.ControlPlane.awaiting_drained_worker?(session_id, generation)
+
+  defp worker_draining?(_reason), do: false
 
   # A worker that misses its polls leaves its session's placement lapsed and kept for it, and
   # its next poll renews that placement. The turn waits without spending attempts: each try
@@ -507,6 +523,7 @@ defmodule Ryker.Work.Dispatcher do
   # one GitHub keeps refusing still blocks once the attempts run out.
   defp retry_class(:coop_worker_source_unavailable), do: :transient
   defp retry_class(:work_validation_context_changed), do: :transient
+  defp retry_class(:work_remote_operation_in_flight), do: :transient
   # The worker missed its polls and the session's placement lapsed under a command the turn
   # was waiting on (2026-10-10). The worker's next poll renews it, and the next attempt waits
   # for that or moves a turn Coop does not run yet to a new session

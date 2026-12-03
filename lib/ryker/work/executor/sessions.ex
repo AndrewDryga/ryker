@@ -70,8 +70,8 @@ defmodule Ryker.Work.Executor.Sessions do
       {:ok, bound_claim, remote_session} ->
         use_or_rotate_session(bound_claim, remote_session, settings)
 
-      {:error, {:coop_session_replacement_required, _session_id, _generation}} ->
-        replace_lost_session(claim, settings)
+      {:error, {:coop_session_replacement_required, _session_id, _generation} = reason} ->
+        replace_lost_session(claim, settings, reason)
 
       other ->
         other
@@ -87,7 +87,7 @@ defmodule Ryker.Work.Executor.Sessions do
        when is_binary(repository_ref),
        do: repository_capabilities(claim, settings)
 
-  defp replace_lost_session(claim, settings) do
+  defp replace_lost_session(claim, settings, reason \\ :work_remote_operation_in_flight) do
     case continue_on_next_generation(
            claim,
            settings,
@@ -97,7 +97,7 @@ defmodule Ryker.Work.Executor.Sessions do
       # running. Keep its fence and defer the lapse, not stop the request for a
       # person (2026-10-11: a preference request blocked after two attempts).
       {:error, :work_remote_operation_in_flight} ->
-        {:error, {:coop_session_replacement_required, claim.session.id, claim.session.generation}}
+        {:error, reason}
 
       result ->
         result
@@ -116,7 +116,8 @@ defmodule Ryker.Work.Executor.Sessions do
        when is_binary(turn_id),
        do: {:error, reason}
 
-  defp lapsed_placement(claim, _reason, settings), do: replace_lost_session(claim, settings)
+  defp lapsed_placement(claim, reason, settings),
+    do: replace_lost_session(claim, settings, reason)
 
   # Custody mints the next session generation for this turn, which clears its
   # state tools binding, and the executor starts over from there. The binding

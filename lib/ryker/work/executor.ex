@@ -90,6 +90,9 @@ defmodule Ryker.Work.Executor do
          :ok <- Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session),
          {:ok, claim} <- authorize_or_rebuild(claim, remote_session, settings),
          {:ok, claim, remote_turn} <- Turns.ensure_turn(claim, settings) do
+      settings =
+        Map.put(settings, :checkpoint_task_id, get_in(remote_session, ["workspace_task", "id"]))
+
       Turns.await_turn(claim, remote_turn, settings, settings.max_polls)
     end
   end

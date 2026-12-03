@@ -2714,6 +2714,127 @@ defmodule Ryker.Work.ExecutorTest do
              "Open durable waits cannot be abandoned"
   end
 
+  test "an unfinished writable answer is corrected before an oversized working copy can strand it" do
+    # A finished verification report sat unsent after Coop refused to save its
+    # working copy with more than 4,096 untracked files. Correct the candidate
+    # while the same model turn can still put its scratch files outside the copy.
+    claim = claim_episode!("unfinished-checkpoint-file-limit")
+    offer_ref = "record:task_offer:unfinished-checkpoint"
+    task = %{"offer_ref" => offer_ref, "title" => "Verify the candidate"}
+    claim = %{claim | session: task_session!(claim.session, "ryker", task)}
+
+    assert {:ok, question} =
+             Records.create(Records.token(claim.turn), "checkpoint-input", "input_request", %{
+               "choices" => ["Resume in a Docker-capable workspace", "Stop"],
+               "question" =>
+                 "Can this task resume in a Docker-capable workspace to finish validation?"
+             })
+
+    recorded = "testdata/work/hosted-runner-waiting.json" |> File.read!() |> Jason.decode!()
+
+    candidate =
+      recorded["candidate"]
+      |> put_in(["outcome", "record_refs"], [question.ref])
+      |> Jason.encode!()
+
+    paths = for index <- 1..4_096, do: %{"path" => "scratch/#{index}", "status" => "??"}
+    extra = %{"path" => "scratch/overflow", "status" => "??"}
+    queue = %{"path" => ".agent/tasks/.coop-queue.json", "status" => "??"}
+
+    task_file = %{
+      "path" => ".agent/tasks/01_ready/task:checkpoint/notes/wait.md",
+      "status" => "??"
+    }
+
+    {:ok, fake} =
+      FakeAPI.start_link([candidate, candidate],
+        workspace_task: %{
+          "offer_ref" => offer_ref,
+          "id" => "task:checkpoint",
+          "queue_id" => "queue:checkpoint",
+          "task_id" => "task:checkpoint",
+          "draft_sha256" => String.duplicate("d", 64)
+        },
+        changes: [
+          workspace_changes(untracked: [queue, task_file, extra | paths]),
+          workspace_changes(untracked: [queue, task_file | paths])
+        ]
+      )
+
+    assert {:ok, %{status: :accepted, turn: turn}} = Executor.run(claim, options(fake))
+    assert turn.delivery_document["outcome"]["state"] == "waiting_for_input"
+    assert turn.candidate_attempt == 2
+    state = FakeAPI.state(fake)
+    assert state.submit_count == 1
+    assert Enum.map(state.validations, & &1.verdict) == [:reject, :accept]
+    assert [%{violations: [correction]} | _] = state.validations
+    assert correction =~ "4096"
+    assert correction =~ "untracked"
+    assert [key] = state.checkpoint_keys
+    assert key =~ ":a2:"
+  end
+
+  test "verification recovers from a file-limit refusal without waiving its source check" do
+    # Coop's fenced verification digest also uses the file-count limit. It can
+    # refuse before it has returned any changes for Ryker to count.
+    claim = claim_episode!("fenced-verification-checkpoint-file-limit")
+    offer_ref = "operator-fleet-job:checkpoint-verification"
+    source_digest = digest("submitted source")
+
+    task = %{
+      "offer_ref" => offer_ref,
+      "purpose" => "verification",
+      "title" => "Verify the submitted candidate",
+      "verification_input_sha256" => source_digest
+    }
+
+    claim = %{claim | session: task_session!(claim.session, "ryker", task)}
+    candidate = captured_complete_reply()
+
+    refusal =
+      {:error,
+       {:coop_error, 409, "invalid_session_state", "checkpoint contains too many untracked files"}}
+
+    changed_source =
+      Map.put(workspace_changes([]), "working_source_digest", digest("changed source"))
+
+    verified_source = Map.put(workspace_changes([]), "working_source_digest", source_digest)
+
+    {:ok, fake} =
+      FakeAPI.start_link([candidate, candidate, candidate],
+        workspace_task: %{
+          "offer_ref" => offer_ref,
+          "id" => "task:verification",
+          "queue_id" => "queue:verification",
+          "task_id" => "task:verification",
+          "draft_sha256" => String.duplicate("d", 64)
+        },
+        changes: [refusal, changed_source, verified_source]
+      )
+
+    assert {:ok, %{status: :accepted, turn: turn}} = Executor.run(claim, options(fake))
+
+    assert turn.candidate_attempt == 3
+    state = FakeAPI.state(fake)
+    assert state.submit_count == 1
+
+    assert state.verification_requests ==
+             List.duplicate({state.session["id"], state.turn["id"], digest(candidate)}, 3)
+
+    assert [overflow, changed, %{verdict: :accept}] = state.validations
+    assert overflow.verdict == :reject
+    assert Enum.any?(overflow.violations, &String.contains?(&1, "untracked files"))
+    assert changed.verdict == :reject
+
+    assert Enum.any?(
+             changed.violations,
+             &String.contains?(&1, "Restore the submitted working copy")
+           )
+
+    assert [key] = state.checkpoint_keys
+    assert key =~ ":a3:"
+  end
+
   test "uncommitted engineering work is corrected and committed in the same Coop turn" do
     # A completion claim must not escape while intended repository changes are
     # still staged, unstaged, untracked, or conflicted. The correction belongs
@@ -3888,8 +4009,20 @@ defmodule Ryker.Work.ExecutorTest do
   # Found live 2026-10-11: an ordinary preference request stopped after two
   # attempts when a slow worker missed its heartbeat during session creation.
   # Its create was still running; losing the placement was not proof it failed.
-  test "a placement lapse during an unresolved create preserves custody without blocking" do
-    claim = claim_episode!("unresolved-create-placement-lapse")
+  test "an unresolved create preserves the worker's placement generation across session rotation" do
+    first = claim_episode!("unresolved-create-placement-lapse")
+
+    assert {:ok, replacement} =
+             Custody.replace_session_after_placement_loss(
+               first.episode.id,
+               first.turn.turn_ref,
+               first.lease_ref,
+               first.session.generation
+             )
+
+    claim = %{first | session: replacement.session, turn: replacement.turn}
+    assert claim.session.generation == 2
+    placement_failure = {:error, {:coop_session_replacement_required, claim.session.id, 1}}
     {:ok, fake} = fake_for(claim, [reply("unused")])
     {:ok, reads} = Agent.start_link(fn -> 0 end)
 
@@ -3897,7 +4030,7 @@ defmodule Ryker.Work.ExecutorTest do
       Agent.get_and_update(reads, fn
         0 -> {:not_found, 1}
         1 -> {{:ok, running_operation("CreateRemoteSession")}, 2}
-        count -> {placement_lost(claim), count + 1}
+        count -> {placement_failure, count + 1}
       end)
     end
 
@@ -3910,10 +4043,10 @@ defmodule Ryker.Work.ExecutorTest do
                end,
                operation_by_key: lose_reconciliation
              })
-           ) == placement_lost(claim)
+           ) == placement_failure
 
     assert FakeAPI.state(fake).create_count == 1
-    assert Enum.map(episode_sessions(claim), & &1.generation) == [1]
+    assert Enum.map(episode_sessions(claim), & &1.generation) == [1, 2]
     assert reloaded(claim).turn.remote_operation_kind == :create_session
   end
 

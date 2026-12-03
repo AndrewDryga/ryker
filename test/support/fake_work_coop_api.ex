@@ -89,7 +89,8 @@ defmodule Ryker.TestSupport.FakeWorkCoopAPI do
         turn: nil,
         turn_keys: [],
         validation_keys: [],
-        validations: []
+        validations: [],
+        verification_requests: []
       }
     end)
   end
@@ -343,17 +344,32 @@ defmodule Ryker.TestSupport.FakeWorkCoopAPI do
     Agent.get_and_update(agent, fn state ->
       case state.changes do
         [changes, next | remaining] ->
-          {{:ok, changes},
+          {changes_response(changes),
            %{state | changes: [next | remaining], changes_count: state.changes_count + 1}}
 
         [changes] ->
-          {{:ok, changes}, %{state | changes_count: state.changes_count + 1}}
+          {changes_response(changes), %{state | changes_count: state.changes_count + 1}}
 
         [] ->
           {{:error, {:coop_error, 404, "workspace_not_found", "no workspace changes fixture"}},
            %{state | changes_count: state.changes_count + 1}}
       end
     end)
+  end
+
+  defp changes_response({:error, reason}), do: {:error, reason}
+  defp changes_response(changes), do: {:ok, changes}
+
+  @impl true
+  def get_verification_changes(agent, session_id, turn_id, sha256) do
+    Agent.update(agent, fn state ->
+      %{
+        state
+        | verification_requests: [{session_id, turn_id, sha256} | state.verification_requests]
+      }
+    end)
+
+    get_changes(agent, session_id)
   end
 
   @impl true

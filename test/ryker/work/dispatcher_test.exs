@@ -3,6 +3,7 @@ defmodule Ryker.Work.DispatcherTest do
   import Ryker.TestHelpers, only: [digest: 1]
   import Ecto.Query
   alias Ryker.CoopFleet.{Command, ControlPlane, Placement}
+  alias Ryker.CoopFleet.WorkerLifecycle
   alias Ryker.Episodes
   alias Ryker.Fixtures.CoopWorkers
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
@@ -478,6 +479,55 @@ defmodule Ryker.Work.DispatcherTest do
 
     assert {:ok, {:deferred, ^reason}} = Dispatcher.run_once(options({:error, reason}))
     assert Ryker.Repo.get_by!(Turn, episode_id: command.episode_id).work_attempt_count == 1
+  end
+
+  test "a known worker drain preserves attempts after the placement expires" do
+    # Two verification reports stopped with all eight attempts spent 18 seconds
+    # before their worker's replacement became healthy during a planned upgrade.
+    command = create_episode!("worker-drained-placement")
+    session = Ryker.Repo.get_by!(Ryker.Work.Session, episode_id: command.episode_id)
+    WorkerJob.pin!(session)
+    worker_id = "worker-drained-placement"
+    authorize_and_poll!(worker_id)
+
+    assert {:ok, placement} =
+             ControlPlane.place_session(
+               session.id,
+               %{
+                 capability_names: ["controller-tools"],
+                 repository_ref: nil,
+                 workspace_ref: "workspace-main"
+               },
+               60
+             )
+
+    assert {:ok, %{status: :draining}} = WorkerLifecycle.drain(worker_id, "operator:test")
+
+    Ryker.Repo.update_all(from(p in Placement, where: p.id == ^placement.id),
+      set: [state: :replaced, lease_expires_at: DateTime.add(Ryker.Repo.now!(), -660, :second)]
+    )
+
+    reason = {:coop_session_replacement_required, session.id, placement.generation}
+    opts = Keyword.put(options({:error, reason}), :max_attempts, 1)
+
+    for _poll <- 1..3 do
+      assert {:ok, {:deferred, ^reason}} = Dispatcher.run_once(opts)
+      turn = Ryker.Repo.get_by!(Turn, episode_id: command.episode_id)
+      assert turn.work_attempt_count == 0
+      assert turn.last_error_code == "coop_worker_draining"
+      assert turn.status == :pending
+      assert turn.session_id == session.id
+
+      Ryker.Repo.update_all(from(t in Turn, where: t.id == ^turn.id),
+        set: [next_attempt_at: nil]
+      )
+    end
+
+    assert {:ok, %{status: :resumed}} = WorkerLifecycle.resume(worker_id, "operator:test")
+    refute ControlPlane.awaiting_drained_worker?(session.id, placement.generation)
+
+    assert {:ok, {:executed, %{status: :accepted}}} =
+             Dispatcher.run_once(options({:ok, %{status: :accepted}}))
   end
 
   # Creating a session in an environment that mounts 17 repositories stages them for one to four

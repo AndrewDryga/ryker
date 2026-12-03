@@ -181,6 +181,11 @@ defmodule Ryker.Work.FailureCause do
          "Make a worker for this repository available again: enrolled, reporting and not " <>
            "draining. Then retry this task."
      }},
+    {"coop_session_replacement_required",
+     %{
+       cause: "Ryker lost the worker placement for this run before it could continue.",
+       next_step: "Check that the worker is connected and can take work before retrying."
+     }},
     # Andrew, 2026-10-03, of a tenant task that stopped this way: "I don't see
     # error reason, it's super hard to tell what went wrong for a human".
     {"coop_worker_source_unavailable",

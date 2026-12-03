@@ -24,6 +24,26 @@ defmodule Ryker.CoopFleet.WorkspaceCheckpoint do
   @bundle_fields ~w(media_type sha256 byte_size)
   @manifest_fields ~w(version checkpoint_ref repository_ref base_revision branch_ref committed_revision candidate_tree_sha256 untracked_files task_projection gate_receipt)
   @manifest_entry_fields ~w(entry sha256 byte_size)
+
+  @doc "The maximum number of untracked files outside the bound task's projection."
+  @spec untracked_file_limit() :: pos_integer()
+  def untracked_file_limit, do: @maximum_checkpoint_files
+
+  @doc "Count the paths Coop would carry as untracked files in a workspace checkpoint."
+  @spec untracked_file_count([map()], String.t()) :: non_neg_integer()
+  def untracked_file_count(paths, task_id) do
+    Enum.count(paths, fn
+      %{"path" => ".agent/tasks/.coop-queue.json"} ->
+        false
+
+      %{"path" => ".agent/tasks/" <> path} ->
+        not match?([_state, ^task_id, _task_path], String.split(path, "/", parts: 3))
+
+      _path ->
+        true
+    end)
+  end
+
   @manifest_file_fields ~w(path_b64 entry mode sha256 byte_size)
   @task_projection_fields ~w(queue_id task_id id state state_sha256 files)
   @task_states ~w(todo in_progress blocked done)

@@ -11,6 +11,7 @@ defmodule Ryker.Work.Executor.Validation do
   """
   alias Ryker.Artifacts
   alias Ryker.Coop
+  alias Ryker.CoopFleet
   alias Ryker.Delivery
   alias Ryker.GitHub
   alias Ryker.Records
@@ -81,6 +82,9 @@ defmodule Ryker.Work.Executor.Validation do
       result
     )
   end
+
+  defp validate(_claim, _message, _artifacts, {:reject, violations}, _settings),
+    do: {:reject, violations}
 
   defp validate(claim, message, artifacts, workspace, settings) do
     with {:ok, context} <- validation_context(claim, artifacts, workspace, settings),
@@ -364,12 +368,35 @@ defmodule Ryker.Work.Executor.Validation do
        )
        |> Map.put("purpose", purpose)
        |> Map.put("admitted_source_commit", source_commit)
+       |> checkpoint_workspace_counts(claim.session, settings[:checkpoint_task_id], changes)
        |> compare_submitted_input(claim.session, changes)}
     else
-      false -> {:error, {:invalid_work_executor, :workspace_changes_api}}
-      {:error, reason} -> {:error, reason}
+      false ->
+        {:error, {:invalid_work_executor, :workspace_changes_api}}
+
+      # The fenced verification read can hit the checkpoint limit while
+      # computing the source digest, before it returns any files to count.
+      {:error,
+       {:coop_error, 409, "invalid_session_state", "checkpoint contains too many untracked files"}} ->
+        {:ok, {:reject, [Validator.checkpoint_file_violation()]}}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
+
+  defp checkpoint_workspace_counts(
+         workspace,
+         %{workspace_task: task, repository_ref: repository},
+         task_id,
+         changes
+       )
+       when is_map(task) and is_binary(repository) and is_binary(task_id) do
+    count = CoopFleet.WorkspaceCheckpoint.untracked_file_count(changes["untracked"], task_id)
+    Map.put(workspace, "checkpoint_untracked_count", count)
+  end
+
+  defp checkpoint_workspace_counts(workspace, _session, _task_id, _changes), do: workspace
 
   defp candidate_changes(claim, settings, sha256) do
     if operator_verification?(claim.session.workspace_task) do

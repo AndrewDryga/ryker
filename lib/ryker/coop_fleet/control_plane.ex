@@ -47,6 +47,9 @@ defmodule Ryker.CoopFleet.ControlPlane do
   @spec awaiting_worker?(Ecto.UUID.t()) :: boolean()
   defdelegate awaiting_worker?(session_id), to: Placements
 
+  @spec awaiting_drained_worker?(Ecto.UUID.t(), pos_integer()) :: boolean()
+  defdelegate awaiting_drained_worker?(session_id, generation), to: Placements
+
   @doc "Whether this command is inside its bounded worker pickup or execution window."
   @spec awaiting_command?(String.t()) :: boolean()
   defdelegate awaiting_command?(command_id), to: Commands, as: :awaiting?

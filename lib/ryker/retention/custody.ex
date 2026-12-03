@@ -684,7 +684,8 @@ defmodule Ryker.Retention.Custody do
        ) do
     is_nil(session.cleanup_next_attempt_at) or
       DateTime.compare(session.cleanup_next_attempt_at, now) != :gt or
-      publication_since_last_check?(session) or unchanged_review?(session)
+      publication_since_last_check?(session) or unchanged_review?(session) or
+      is_binary(published_sibling_head(session))
   end
 
   defp claimable_status?(
@@ -706,7 +707,7 @@ defmodule Ryker.Retention.Custody do
     do: persist(session, %{cleanup_status: :close_pending})
 
   defp prepare_phase(%Work.Session{cleanup_status: :retained} = session),
-    do: fresh_plan(session)
+    do: fresh_plan(session, published_sibling_head(session))
 
   # Older plans could carry a blanket publication approval. A pending removal
   # under that approval needs a new inspection with an exact authorized head.
@@ -723,13 +724,13 @@ defmodule Ryker.Retention.Custody do
 
   defp prepare_phase(%Work.Session{} = session), do: session
 
-  defp fresh_plan(session) do
+  defp fresh_plan(session, published_head \\ nil) do
     persist(session, %{
       cleanup_status: :plan_pending,
       discard_plan: nil,
       discard_plan_accept_dirty: false,
-      discard_plan_accept_unmerged: false,
-      discard_plan_unchanged_head: nil,
+      discard_plan_accept_unmerged: is_binary(published_head),
+      discard_plan_unchanged_head: published_head,
       discard_plan_expected_revision: nil,
       discard_plan_fingerprint: nil,
       discard_plan_generation: session.discard_plan_generation + 1,
@@ -835,6 +836,20 @@ defmodule Ryker.Retention.Custody do
 
     if GitObject.id?(head), do: head
   end
+
+  defp published_sibling_head(
+         %Work.Session{discard_plan: %{"workspace" => %{"dirty" => false}}} = session
+       ) do
+    head =
+      session.id
+      |> Work.Session.Query.by_id()
+      |> Cleanup.Query.select_published_sibling_head()
+      |> Repo.one()
+
+    if GitObject.id?(head), do: head
+  end
+
+  defp published_sibling_head(_session), do: nil
 
   defp unchanged_review?(%Work.Session{discard_plan: %{"workspace" => workspace}} = session) do
     head = review_source_head(session)
