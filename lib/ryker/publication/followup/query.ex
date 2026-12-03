@@ -4,6 +4,8 @@ defmodule Ryker.Publication.Followup.Query do
   alias Ryker.Episodes
   alias Ryker.Publication.{Followup, Publication}
 
+  @parked ~U[9999-01-01 00:00:00.000000Z]
+
   def all, do: from(followups in Followup, as: :episode_publication_followups)
 
   def by_publication_ids(queryable \\ all(), publication_ids),
@@ -31,15 +33,20 @@ defmodule Ryker.Publication.Followup.Query do
     )
   end
 
-  def poll_due_at(queryable, now),
-    do: where(queryable, [episode_publication_followups: f], f.next_poll_at <= ^now)
+  def poll_due_at(queryable, now) do
+    where(
+      queryable,
+      [episode_publication_followups: f],
+      f.next_poll_at <= ^now or (f.pr_state == :stale and f.next_poll_at == ^@parked)
+    )
+  end
 
   @doc "Follow-ups whose poll is due at `now` and whose lease, if any, ran out."
   def due_unleased_at(queryable, now) do
     where(
-      queryable,
+      poll_due_at(queryable, now),
       [episode_publication_followups: f],
-      f.next_poll_at <= ^now and (is_nil(f.lease_expires_at) or f.lease_expires_at <= ^now)
+      is_nil(f.lease_expires_at) or f.lease_expires_at <= ^now
     )
   end
 
@@ -85,18 +92,24 @@ defmodule Ryker.Publication.Followup.Query do
   publication}`, by publication.
   """
   def merged_matching(repository, references, branch_references, now) do
-    from(f in all(),
+    from(f in recent_merges(now),
       join: p in Publication,
       on: p.id == f.publication_id,
       where:
-        p.status == :published and p.repository == ^repository and f.pr_state == :merged and
-          f.deadline_at > ^now and not is_nil(f.merge_sha),
+        p.status == :published and p.repository == ^repository and
+          is_nil(p.expected_remote_head_sha),
       where:
         p.pull_request_url in ^references or p.branch_ref in ^references or
           p.branch_ref in ^branch_references or p.commit_sha in ^references or
           f.merge_sha in ^references,
       order_by: [asc: p.id],
       select: {f, p}
+    )
+  end
+
+  defp recent_merges(now) do
+    from(f in all(),
+      where: f.pr_state == :merged and f.deadline_at > ^now and not is_nil(f.merge_sha)
     )
   end
 

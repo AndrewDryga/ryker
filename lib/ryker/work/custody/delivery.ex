@@ -22,7 +22,7 @@ defmodule Ryker.Work.Custody.Delivery do
   alias Ryker.Work.Cancellation, as: WorkCancellation
   alias Ryker.Work.Custody
   alias Ryker.Work.Custody.Cancellation
-  alias Ryker.Work.{DeliveryReceipt, Turn}
+  alias Ryker.Work.{DeliveryReceipt, FailureCause, Turn}
 
   @doc "Reserve a first Slack write under the same lock as ingress."
   def begin_slack_write(claim, ref), do: with_slack_delivery(claim, ref, :reserve)
@@ -870,7 +870,9 @@ defmodule Ryker.Work.Custody.Delivery do
           "I couldn't verify the result."
 
         _ ->
-          "I couldn't finish the requested work."
+          if FailureCause.worker_internal_error?(turn.last_error_detail),
+            do: "My worker kept returning server errors while I was finishing the request.",
+            else: "I couldn't finish the requested work."
       end
 
     "I stopped working on this request. " <>

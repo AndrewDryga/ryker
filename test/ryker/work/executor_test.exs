@@ -5372,6 +5372,37 @@ defmodule Ryker.Work.ExecutorTest do
     assert state.turn["state"] == "queued"
   end
 
+  # A local lint correction was ready, but eight worker-side 500s consumed its
+  # retry budget. A terminal validation failure can safely retry the same answer.
+  test "a terminal internal validation failure spends its key and preserves the candidate" do
+    claim = claim_episode!("terminal-validation-server-error")
+    {:ok, fake} = fake_for(claim, [reply("The existing check passed.")])
+    reason = {:coop_operation_failed, "internal_error", "internal server error"}
+
+    fail_validation = fn _fallback ->
+      {:ok,
+       %{
+         "operation" => %{
+           "method" => "ValidateTurnCandidate",
+           "state" => "failed",
+           "error_code" => "internal_error",
+           "error_detail" => "internal server error"
+         }
+       }}
+    end
+
+    assert Executor.run(claim, protocol_options(fake, %{validate_candidate: fail_validation})) ==
+             {:error, {:work_generation_spent, :validation, reason}}
+
+    turn = Repo.get!(Ryker.Work.Turn, claim.turn.id)
+    assert turn.validation_generation > claim.turn.validation_generation
+    assert is_binary(turn.candidate_sha256)
+    assert turn.validation_intent["verdict"] == "accept"
+
+    assert {:ok, %{status: :accepted}} = Executor.run(%{claim | turn: turn}, options(fake))
+    assert FakeAPI.state(fake).submit_count == 1
+  end
+
   test "direct cancellation conflicts and uncertain outcomes preserve remote custody" do
     conflict = cancel_claim!("direct-cancel-conflict", "running")
     {:ok, conflict_fake} = fake_for(conflict, [])

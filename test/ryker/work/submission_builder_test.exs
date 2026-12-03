@@ -14,6 +14,7 @@ defmodule Ryker.Work.SubmissionBuilderTest do
   alias Ryker.Fixtures.TaskOffer
   alias Ryker.Fixtures.WorkSessions
   alias Ryker.GitHub.SourceRef, as: GitHubSourceRef
+  alias Ryker.Ingress.{Inbox, Input}
   alias Ryker.Inspectors
   alias Ryker.Instructions
   alias Ryker.Knowledge.KnowledgeSnapshot
@@ -2372,6 +2373,109 @@ defmodule Ryker.Work.SubmissionBuilderTest do
     assert ledger["inputs"]["current"] == 2
     assert ledger["inputs"]["earlier_not_resent"] == 1
     refute Map.has_key?(ledger["inputs"], "omitted_fit")
+  end
+
+  # A follow-up asked Ryker to act on an earlier message from another person.
+  # The running session only had its original context and asked them to repeat it.
+  test "a selected Slack follow-up brings its own frozen thread into a continuing session" do
+    source = %{
+      conversation_ref: "slack:T123:C123",
+      thread_ref: "1788562304.000001",
+      transport: "slack"
+    }
+
+    first =
+      claim_episode_payload!("new-thread-context", %{"text" => "Are you there?"},
+        destination: source
+      )
+
+    text = "Please check the API, worker and database."
+    at = DateTime.add(@now, 3, :second)
+
+    assert {:ok, input} =
+             Input.new(%{
+               actor: %{kind: :user, ref: "U2"},
+               content: %{"text" => "Do it"},
+               destination: destination(first),
+               event_kind: :message,
+               event_ref: "Ev-thread-follow-up",
+               native_input_id: "slack:T123:C123:1788562304.000003",
+               occurred_at: at,
+               occurred_at_source: :source,
+               revision: 1,
+               source: %{kind: "slack", ref: "T123"},
+               source_capabilities: %{},
+               source_item_ref: "1788562304.000003"
+             })
+
+    assert {:ok, %{entry: entry}} = Inbox.record(input)
+
+    snapshot = %{
+      "context_manifest" => %{"kind" => "thread_reply"},
+      "conversation_context" => %{
+        "messages" => [%{"actor_ref" => "slack:user:U1", "content" => %{"text" => text}}]
+      }
+    }
+
+    decision = %{"action" => "continue_episode", "reason" => "A follow-up in the same thread."}
+
+    entry
+    |> Ecto.Changeset.change(
+      episode_id: first.episode.id,
+      status: :decided,
+      admission_context: snapshot,
+      decision_action: :continue_episode,
+      decision_document: decision,
+      decision_fingerprint: Ryker.CanonicalJSON.digest(decision),
+      decision_ref: "decision:#{entry.id}"
+    )
+    |> Ryker.Repo.update!()
+
+    assert {:ok, _} =
+             Episodes.apply(
+               EpisodeFixtures.admit_input(%{
+                 destination: destination(first),
+                 episode_id: first.episode.id,
+                 episode_key: first.episode.key,
+                 native_input_id: entry.native_input_id,
+                 occurred_at: at,
+                 payload: Input.document(input),
+                 turn_ref: "ingress-turn:#{entry.id}"
+               })
+             )
+
+    next = next_claim!(first, [])
+
+    assert {:ok, %{submission: submission, ledger: %{"mode" => "continuation"}}} =
+             SubmissionBuilder.prepare(next)
+
+    assert submission["context"]["conversation_context"] ==
+             %{
+               "bundle" => snapshot["conversation_context"],
+               "manifest" => snapshot["context_manifest"]
+             }
+
+    assert submission["prompt"] =~ text
+
+    assert [
+             %{
+               "current" => true,
+               "content" => %{"content" => %{"text" => "Do it"}},
+               "source_read" => read
+             }
+           ] =
+             submission["context"]["current_inputs"]["items"]
+
+    assert read == %{
+             "tool" => "read_slack_source",
+             "arguments" => %{
+               "source_ref" => "slack-source:v1:T123:C123:thread:1788562304.000001",
+               "anchor_ref" => "slack-source:v1:T123:C123:message:1788562304.000003",
+               "view" => "thread",
+               "before" => DateTime.to_iso8601(at),
+               "limit" => 20
+             }
+           }
   end
 
   test "the ledger is frozen beside the submission and dropped when unusable" do

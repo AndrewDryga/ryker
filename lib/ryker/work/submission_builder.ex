@@ -357,7 +357,8 @@ defmodule Ryker.Work.SubmissionBuilder do
         "destination" => destination(episode),
         "origins" => origin_summary(episode, origins),
         "signals" => signal_summary(episode),
-        "conversation_context" => admission_backdrop(episode),
+        "conversation_context" =>
+          current_thread_backdrop(episode, active) || admission_backdrop(episode),
         "retained_cases" => Memories.Cases.recall(episode, @retained_cases),
         "linked_history_ref" => episode.linked_episode_id,
         "mode" => "full",
@@ -531,7 +532,12 @@ defmodule Ryker.Work.SubmissionBuilder do
       |> Ryker.Work.ThreadUpdates.put(episode, snapshot)
       |> maybe_put_repository_knowledge(session.repository_ref)
 
-    {context, eligible} = context |> Map.merge(metadata) |> fit_optional_notes()
+    {context, eligible} =
+      context
+      |> Map.merge(metadata)
+      |> put_thread_backdrop(current_thread_backdrop(episode, snapshot.active))
+      |> fit_optional_notes()
+
     context_bytes = context |> CanonicalJSON.encode!() |> byte_size()
 
     if context_bytes <= @maximum_context_bytes,
@@ -760,6 +766,11 @@ defmodule Ryker.Work.SubmissionBuilder do
       |> Map.put_new("source_ref", event.dedupe_key)
       |> then(&if(note, do: Map.put(&1, "routing_note", note), else: &1))
 
+    document =
+      if current or required,
+        do: put_slack_source_read(document, command["payload"]),
+        else: document
+
     source_linked_input(event, document, sources, not (current or required))
   end
 
@@ -854,6 +865,77 @@ defmodule Ryker.Work.SubmissionBuilder do
   end
 
   defp put_source_ref(document, _payload), do: document
+
+  defp put_slack_source_read(
+         document,
+         %{
+           "destination" => %{"conversation_ref" => conversation, "thread_ref" => thread},
+           "source" => %{"kind" => "slack"},
+           "source_item_ref" => message
+         }
+       ) do
+    with "slack-source:v1:" <> _ <- document["source_ref"],
+         %{} = read <- Memories.MemorySourceLink.message("slack", conversation, message, thread) do
+      read = put_in(read, ["arguments", "before"], document["occurred_at"])
+      Map.put(document, "source_read", read)
+    else
+      _unavailable -> document
+    end
+  end
+
+  defp put_slack_source_read(document, _payload), do: document
+
+  # A new Slack request can adopt another person's words from the same thread
+  # even in an existing Work session. Read only the selected input's frozen
+  # capture so the rest of the thread cannot move the briefing on a retry.
+  defp current_thread_backdrop(episode, inputs) do
+    case Enum.flat_map(inputs, &slack_admission_id/1) do
+      [] -> nil
+      ids -> selected_thread_backdrop(episode.id, ids)
+    end
+  end
+
+  defp selected_thread_backdrop(episode_id, ids) do
+    snapshot =
+      ids
+      |> Ingress.Inbox.Entry.Query.by_ids()
+      |> Ingress.Inbox.Entry.Query.by_episode_id(episode_id)
+      |> Ingress.Inbox.Entry.Query.having_admission_context()
+      |> Ingress.Inbox.Entry.Query.ordered_by_occurred_at_desc()
+      |> Ingress.Inbox.Entry.Query.limit_to(1)
+      |> Ingress.Inbox.Entry.Query.select_admission_contexts()
+      |> Repo.one()
+
+    case snapshot do
+      %{"context_manifest" => %{"kind" => "thread_reply"}} = snapshot -> backdrop(snapshot)
+      _no_thread -> nil
+    end
+  end
+
+  defp slack_admission_id(%Episodes.Event{
+         payload: %{
+           "turn_ref" => "ingress-turn:" <> id,
+           "payload" => %{"source" => %{"kind" => "slack"}}
+         }
+       }) do
+    case Ecto.UUID.cast(id) do
+      {:ok, id} -> [id]
+      :error -> []
+    end
+  end
+
+  defp slack_admission_id(_event), do: []
+
+  defp put_thread_backdrop(context, nil), do: context
+
+  defp put_thread_backdrop(context, backdrop) do
+    candidate = Map.put(context, "conversation_context", backdrop)
+    required = Enum.reduce(@optional_notes, candidate, &without_notes/2)
+
+    if CanonicalJSON.encoded_size(required) <= @maximum_context_bytes,
+      do: candidate,
+      else: context
+  end
 
   # The first briefing shows the same surrounding conversation the routing
   # decision was made against, read back from that decision's frozen snapshot.

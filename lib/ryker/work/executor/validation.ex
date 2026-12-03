@@ -144,7 +144,7 @@ defmodule Ryker.Work.Executor.Validation do
         reconcile_validation_response(claim, key, :validation_response, settings)
 
       {:error, {:coop_error, 503, "session_cleanup_error", _detail} = reason} ->
-        recover_validation_cleanup(claim, reason, settings)
+        recover_failed_validation(claim, reason, settings)
 
       {:error, {:coop_error, 409, "operation_uncertain", _detail} = reason} ->
         reconcile_uncertain_validation(claim, reason, settings)
@@ -184,8 +184,8 @@ defmodule Ryker.Work.Executor.Validation do
         {:error, {:coop_protocol_error, :turn_identity}}
 
       {:confirmed_failed, reason} ->
-        if validation_cleanup_failure?(reason),
-          do: recover_validation_cleanup(claim, reason, settings),
+        if retryable_validation_failure?(reason),
+          do: recover_failed_validation(claim, reason, settings),
           else: {:error, {:work_execution_blocked, reason}}
 
       {:uncertain, reason} ->
@@ -210,7 +210,9 @@ defmodule Ryker.Work.Executor.Validation do
     end
   end
 
-  defp recover_validation_cleanup(claim, reason, settings) do
+  # A terminal refusal can safely get a new key only while the same candidate
+  # still awaits this decision. An ambiguous response keeps the original key.
+  defp recover_failed_validation(claim, reason, settings) do
     with {:ok, remote_turn} <- Remote.fetch_bound_turn(claim, settings) do
       recover_validation_state(remote_turn, claim, reason)
     end
@@ -239,10 +241,8 @@ defmodule Ryker.Work.Executor.Validation do
   defp recover_validation_candidate(_candidate, _claim, reason),
     do: {:error, {:work_execution_blocked, reason}}
 
-  defp validation_cleanup_failure?({:coop_operation_failed, "session_cleanup_error", _detail}),
-    do: true
-
-  defp validation_cleanup_failure?(_reason), do: false
+  defp retryable_validation_failure?({:coop_operation_failed, code, _detail}),
+    do: code in ["session_cleanup_error", "internal_error"]
 
   defp reconcile_uncertain_validation(claim, reason, settings) do
     with {:ok, remote_turn} <- Remote.fetch_bound_turn(claim, settings) do

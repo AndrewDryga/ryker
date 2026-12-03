@@ -3,8 +3,8 @@ defmodule Ryker.Publication.Followups do
   Episode-owned custody for a published pull request's remaining lifecycle.
 
   An open pull request Ryker opened is checked every ten minutes until its
-  deadline, and a GitHub webhook makes the next check due at once; no other
-  pull request or repository is scanned. External deployment signals must
+  deadline, including when its head changed. A GitHub close event can still
+  reconcile the final state after the deadline. External deployment signals must
   contain an exact recorded PR URL, branch, head SHA, or merge SHA before they
   can wake the source task.
 
