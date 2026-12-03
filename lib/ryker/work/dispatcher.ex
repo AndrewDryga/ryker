@@ -523,6 +523,7 @@ defmodule Ryker.Work.Dispatcher do
   # one GitHub keeps refusing still blocks once the attempts run out.
   defp retry_class(:coop_worker_source_unavailable), do: :transient
   defp retry_class(:work_validation_context_changed), do: :transient
+  defp retry_class(:work_remote_operation_in_flight), do: :transient
   # The worker missed its polls and the session's placement lapsed under a command the turn
   # was waiting on (2026-10-10). The worker's next poll renews it, and the next attempt waits
   # for that or moves a turn Coop does not run yet to a new session

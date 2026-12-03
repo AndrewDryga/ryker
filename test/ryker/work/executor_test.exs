@@ -4009,8 +4009,20 @@ defmodule Ryker.Work.ExecutorTest do
   # Found live 2026-10-11: an ordinary preference request stopped after two
   # attempts when a slow worker missed its heartbeat during session creation.
   # Its create was still running; losing the placement was not proof it failed.
-  test "a placement lapse during an unresolved create preserves custody without blocking" do
-    claim = claim_episode!("unresolved-create-placement-lapse")
+  test "an unresolved create preserves the worker's placement generation across session rotation" do
+    first = claim_episode!("unresolved-create-placement-lapse")
+
+    assert {:ok, replacement} =
+             Custody.replace_session_after_placement_loss(
+               first.episode.id,
+               first.turn.turn_ref,
+               first.lease_ref,
+               first.session.generation
+             )
+
+    claim = %{first | session: replacement.session, turn: replacement.turn}
+    assert claim.session.generation == 2
+    placement_failure = {:error, {:coop_session_replacement_required, claim.session.id, 1}}
     {:ok, fake} = fake_for(claim, [reply("unused")])
     {:ok, reads} = Agent.start_link(fn -> 0 end)
 
@@ -4018,7 +4030,7 @@ defmodule Ryker.Work.ExecutorTest do
       Agent.get_and_update(reads, fn
         0 -> {:not_found, 1}
         1 -> {{:ok, running_operation("CreateRemoteSession")}, 2}
-        count -> {placement_lost(claim), count + 1}
+        count -> {placement_failure, count + 1}
       end)
     end
 
@@ -4031,10 +4043,10 @@ defmodule Ryker.Work.ExecutorTest do
                end,
                operation_by_key: lose_reconciliation
              })
-           ) == placement_lost(claim)
+           ) == placement_failure
 
     assert FakeAPI.state(fake).create_count == 1
-    assert Enum.map(episode_sessions(claim), & &1.generation) == [1]
+    assert Enum.map(episode_sessions(claim), & &1.generation) == [1, 2]
     assert reloaded(claim).turn.remote_operation_kind == :create_session
   end
 
