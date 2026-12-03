@@ -447,20 +447,33 @@ defmodule Ryker.CoopFleet.ControlPlane.Commands do
   # counts as a failed try again, so one the worker never finishes still stops.
   @running_seconds 30 * 60
 
-  @doc """
-  Whether a worker took command `command_id` within the last half hour, by the
-  database's clock, and has not finished it: waiting for it is not a failed try.
-  """
-  @spec running?(String.t()) :: boolean()
-  def running?(command_id) do
-    with {:ok, id} <- Ecto.UUID.cast(command_id),
-         %Command{status: :acknowledged, acknowledged_at: %DateTime{} = taken_at} <-
-           Repo.peek(Command.Query.by_id(id)) do
-      DateTime.diff(Repo.now!(), taken_at) < @running_seconds
-    else
-      _not_running -> false
+  # A submit that has never left the queue can wait through a brief worker outage.
+  # Measuring from insertion keeps an undeliverable command from renewing this grace.
+  @pickup_seconds 10 * 60
+
+  @doc false
+  @spec awaiting?(String.t()) :: boolean()
+  def awaiting?(command_id) do
+    case Ecto.UUID.cast(command_id) do
+      {:ok, id} ->
+        command = id |> Command.Query.by_id() |> Command.Query.select_wait_state() |> Repo.peek()
+        awaiting_command?(command, Repo.now!())
+
+      :error ->
+        false
     end
   end
+
+  defp awaiting_command?(%Command{status: :acknowledged, acknowledged_at: %DateTime{} = at}, now),
+    do: DateTime.diff(now, at) < @running_seconds
+
+  defp awaiting_command?(
+         %Command{kind: "submit_turn", status: :queued, delivered_at: nil, inserted_at: at},
+         now
+       ),
+       do: DateTime.diff(now, at) < @pickup_seconds
+
+  defp awaiting_command?(_command, _now), do: false
 
   @orphaned_seconds 24 * 60 * 60
 

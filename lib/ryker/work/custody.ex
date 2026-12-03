@@ -398,7 +398,7 @@ defmodule Ryker.Work.Custody do
           Ecto.UUID.t(),
           String.t(),
           pos_integer(),
-          :wait_state_changed | nil
+          :wait_state_changed | :provider_limited | nil
         ) :: {:ok, map()} | {:error, term()}
   defdelegate request_rerun(
                 episode_id,
@@ -411,11 +411,11 @@ defmodule Ryker.Work.Custody do
               ),
               to: Cancellation
 
-  @doc "Whether turn `turn_ref` is a new run `request_rerun/6` made."
-  @spec rerun?(String.t()) :: boolean()
-  defdelegate rerun?(turn_ref), to: Cancellation
+  @doc "The quota backoff step carried by this turn."
+  @spec quota_reruns(String.t()) :: non_neg_integer()
+  defdelegate quota_reruns(turn_ref), to: Cancellation
 
-  @doc "How many reruns came before turn `turn_ref`, its own among them: 0 for a first run."
+  @doc "How many bounded recovery attempts this turn has used, excluding quota waits."
   @spec reruns(String.t()) :: non_neg_integer()
   defdelegate reruns(turn_ref), to: Cancellation
 

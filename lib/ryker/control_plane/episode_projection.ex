@@ -123,6 +123,17 @@ defmodule Ryker.ControlPlane.EpisodeProjection do
   defp episode_subscriptions(nil), do: []
   defp episode_subscriptions(id), do: [{Episodes, :subscribe_episode, [id]}]
 
+  @doc "Whether the current request owner can be closed."
+  @spec resolvable?(String.t()) :: boolean()
+  def resolvable?(key) do
+    query = key |> Episodes.Episode.Query.by_key() |> Episodes.Episode.Query.select_close_owner()
+
+    case Repo.one(query) do
+      {episode, turn} -> EpisodeTrace.resolvable?(episode, turn)
+      nil -> false
+    end
+  end
+
   @doc "One episode page: lifecycle metadata, bounded events and records, trace, accounting and links."
   def fetch(ref, params \\ %{})
 

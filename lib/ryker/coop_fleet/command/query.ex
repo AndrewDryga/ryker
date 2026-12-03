@@ -19,6 +19,14 @@ defmodule Ryker.CoopFleet.Command.Query do
 
   def by_id(queryable \\ all(), id), do: where(queryable, [coop_worker_commands: c], c.id == ^id)
 
+  def select_wait_state(queryable) do
+    select(
+      queryable,
+      [coop_worker_commands: c],
+      struct(c, [:kind, :status, :delivered_at, :acknowledged_at, :inserted_at])
+    )
+  end
+
   def by_idempotency_key(queryable \\ all(), key),
     do: where(queryable, [coop_worker_commands: c], c.idempotency_key == ^key)
 

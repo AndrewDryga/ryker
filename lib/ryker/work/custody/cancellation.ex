@@ -98,7 +98,7 @@ defmodule Ryker.Work.Custody.Cancellation do
           Ecto.UUID.t(),
           String.t(),
           pos_integer(),
-          :wait_state_changed | nil
+          :wait_state_changed | :provider_limited | nil
         ) :: {:ok, map()} | {:error, term()}
   def request_rerun(episode_id, episode_key, turn_ref, turn_id, lease_ref, run \\ 1, cause \\ nil) do
     with {:ok, episode_id} <- uuid(episode_id, :episode_id),
@@ -109,29 +109,53 @@ defmodule Ryker.Work.Custody.Cancellation do
          :ok <- positive_integer(run, :run),
          {:ok, intent} <-
            WorkCancellation.new_transfer(
-             rerun_ref(run, turn_id),
+             rerun_ref(run, turn_id, turn_ref, cause),
              rerun_transfer_ref(turn_id, cause)
            ) do
       request_cancellation(episode_id, episode_key, turn_ref, intent, lease_ref)
     end
   end
 
-  defp rerun_transfer_ref(turn_id, nil), do: "transfer:rerun:#{turn_id}"
+  defp rerun_transfer_ref(turn_id, cause) when cause in [nil, :provider_limited],
+    do: "transfer:rerun:#{turn_id}"
 
   defp rerun_transfer_ref(turn_id, :wait_state_changed),
     do: "transfer:wait-state-changed:#{turn_id}"
 
   # The first rerun keeps the reference it always had; a later one carries its number, so the
   # turn says how many reruns came before it without reading any other.
-  defp rerun_ref(1, turn_id), do: @rerun_prefix <> turn_id
-  defp rerun_ref(run, turn_id), do: "#{@rerun_prefix}#{run}:#{turn_id}"
+  defp rerun_ref(run, turn_id, previous, :provider_limited),
+    do: "#{@rerun_prefix}quota:#{run}:#{reruns(previous)}:#{turn_id}"
+
+  defp rerun_ref(1, turn_id, _previous, _cause), do: @rerun_prefix <> turn_id
+  defp rerun_ref(run, turn_id, _previous, _cause), do: "#{@rerun_prefix}#{run}:#{turn_id}"
 
   @doc false
-  @spec rerun?(String.t()) :: boolean()
-  def rerun?(turn_ref) when is_binary(turn_ref), do: String.starts_with?(turn_ref, @rerun_prefix)
+  @spec quota_reruns(String.t()) :: non_neg_integer()
+  def quota_reruns(@rerun_prefix <> "quota:" <> counts) do
+    {quota, _bounded} = quota_counts(counts)
+    quota
+  end
+
+  # Older references do not distinguish the cause. Keep their existing delay.
+  def quota_reruns(turn_ref), do: reruns(turn_ref)
+
+  defp quota_counts(counts) do
+    with {quota, ":" <> rest} when quota > 0 <- Integer.parse(counts),
+         {bounded, ":" <> _id} when bounded >= 0 <- Integer.parse(rest) do
+      {quota, bounded}
+    else
+      _invalid -> {1, 1}
+    end
+  end
 
   @doc false
   @spec reruns(String.t()) :: non_neg_integer()
+  def reruns(@rerun_prefix <> "quota:" <> counts) do
+    {_quota, bounded} = quota_counts(counts)
+    bounded
+  end
+
   def reruns(@rerun_prefix <> rest) do
     case Integer.parse(rest) do
       {run, ":" <> _turn_id} when run > 1 -> run
