@@ -76,22 +76,26 @@ class ExistingDiskTest(unittest.TestCase):
             key.write_text("ssh-ed25519 QUJD fixture\n")
             (state / ".ryker-volume-id").write_text("f118a0a5-c1e6-45b9-9644-c10963baace8\n")
             env = dict(RYKER_WORKER_VOLUME_ID="f118a0a5-c1e6-45b9-9644-c10963baace8",
-                       WORKER_ID="worker-a", DATA_GIB="300",
+                       WORKER_ID="worker-a", DATA_GIB="300", GUEST_MEMORY_MIB="10240",
                        RYKER_WORKER_CONTROLLER="https://fleet.internal:4322")
             with (
                 patch.dict("launch.os.environ", env),
                 patch("launch.STATE", state),
-                patch("launch.Path", return_value=key),
+                patch("launch.Path", side_effect=lambda path: key if path == "/secrets/operator.pub" else Path(path)),
+                patch("launch.ROOT", Path(__file__).resolve().parent),
                 patch("launch.os.umask"),
                 patch("launch.fcntl.flock", side_effect=lambda lock, _mode: self.addCleanup(lock.close)),
                 patch("launch.subprocess.check_output", return_value=b'{"virtual-size":154618822656}'),
                 patch("launch.os.statvfs", return_value=SimpleNamespace(f_blocks=334, f_frsize=1024**3)),
                 patch("launch.subprocess.run") as run,
-                patch("launch.tempfile.TemporaryDirectory", side_effect=SystemExit("start VM")),
+                patch("launch.subprocess.Popen", side_effect=SystemExit("start VM")) as popen,
                 self.assertRaisesRegex(SystemExit, "start VM"),
             ):
                 launch.main()
-            run.assert_called_once_with(["qemu-img", "resize", "-f", "qcow2", disk, "300G"], check=True)
+            self.assertEqual(run.call_args_list[0].args, (["qemu-img", "resize", "-f", "qcow2", disk, "300G"],))
+            args = popen.call_args.args[0]
+            self.assertEqual(args[args.index("-m") + 1], "10240")
+            self.assertIn(f"file={disk},format=qcow2,if=virtio,cache=none,discard=unmap", args)
 
     def test_larger_existing_disk_keeps_its_capacity_on_rollback(self):
         with patch("launch.subprocess.check_output", return_value=b'{"virtual-size":322122547200}'), \

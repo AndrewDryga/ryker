@@ -23,6 +23,10 @@ install -m 0644 "$tools/coop-worker.service" /etc/systemd/system/
 install -d -o coop -g coop -m 0700 /var/lib/coop/{agents,sessions,tmp}
 install -m 0644 "$tools"/coop-egress.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
+# Enable the stock Debian trim timer for new and already-enrolled guests.
+# Trigger an asynchronous pass on boot to reclaim blocks kept by older QEMU images.
+systemctl enable --now fstrim.timer
+systemctl start --no-block fstrim.service
 systemctl enable --now coop-egress.timer
 systemctl enable --now docker
 systemctl enable --now --no-block coop-worker
