@@ -125,7 +125,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
       ) do
     episode
     |> Episodes.active_input_events()
-    |> Enum.find_value(:ok, &missing_verdict(&1.payload["payload"], episode, turn))
+    |> Enum.find_value(:ok, &missing_verdict(&1.payload["payload"], &1.dedupe_key, episode, turn))
   end
 
   def before_complete(_claim, _state), do: :ok
@@ -138,6 +138,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
              "payload" => %{"pull_request" => %{"number" => number, "head" => %{"sha" => head}}}
            }
          },
+         input_ref,
          episode,
          turn
        ) do
@@ -148,7 +149,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
       "conversation_ref" => episode.destination_conversation_ref
     }
 
-    unless StateTools.CallLog.review_verdict?(turn, target, id) do
+    unless StateTools.CallLog.review_verdict?(turn, target, id, input_ref) do
       action = if id, do: "accept_fixes with review_id #{id}", else: "approve"
 
       {:reject,
@@ -158,5 +159,5 @@ defmodule Ryker.GitHub.ReviewFollowup do
     end
   end
 
-  defp missing_verdict(_input, _episode, _turn), do: nil
+  defp missing_verdict(_input, _input_ref, _episode, _turn), do: nil
 end

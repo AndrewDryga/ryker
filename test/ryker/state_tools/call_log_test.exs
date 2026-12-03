@@ -294,6 +294,103 @@ defmodule Ryker.StateTools.CallLogTest do
              )
   end
 
+  # Four follow-ups exhausted every correction after a replacement turn lost sight of
+  # the native change request GitHub had already accepted for the same input and head.
+  test "a transferred review keeps its verdict only for the input and revision it answered" do
+    head = String.duplicate("c", 40)
+
+    work =
+      bound_turn!("transferred-review", %{
+        destination: %{
+          transport: "github",
+          conversation_ref: "github:main:repository:12",
+          thread_ref: "github:main:pull:42"
+        },
+        payload: %{
+          "source" => %{"kind" => "github"},
+          "content" => %{
+            "prior_review_id" => 77,
+            "payload" => %{"pull_request" => %{"number" => 42, "head" => %{"sha" => head}}}
+          }
+        }
+      })
+
+    [input] = work.episode.active_input_refs
+
+    previous =
+      Repo.insert!(%Turn{
+        session_id: work.session.id,
+        episode_id: work.episode.id,
+        turn_ref: "transferred-source",
+        status: :superseded,
+        last_error_code: "owner_transferred",
+        selected_input_refs: [input]
+      })
+
+    args = %{"number" => 42, "head_sha" => head}
+    receipt = %{"commit_id" => head, "review_id" => 81, "status" => "request_changes"}
+
+    CallLog.record(
+      %{work | turn: previous},
+      "submit_github_review",
+      args,
+      {:ok, receipt},
+      DateTime.utc_now()
+    )
+
+    Repo.insert!(%Ryker.Work.CandidateResponse{
+      turn_id: work.turn.id,
+      candidate_attempt: 1,
+      body: "{}",
+      byte_size: 2,
+      sha256: Ryker.CanonicalJSON.digest(%{}),
+      recorded_at: Repo.now!()
+    })
+
+    turn = %{
+      work.turn
+      | selected_input_refs: [input],
+        candidate_attempt: 1,
+        accepted_at: Repo.now!()
+    }
+
+    target = %{
+      "number" => 42,
+      "head_sha" => head,
+      "thread_ref" => work.episode.destination_thread_ref,
+      "conversation_ref" => work.episode.destination_conversation_ref
+    }
+
+    assert Ryker.GitHub.ReviewFollowup.before_complete(%{work | turn: turn}, :complete) == :ok
+    assert {:ok, %{"review_id" => 81}} = CallLog.fetch_submitted_github_review(turn, target)
+
+    wrong_head = %{target | "head_sha" => String.duplicate("d", 40)}
+    assert CallLog.fetch_submitted_github_review(turn, wrong_head) == {:error, :not_found}
+
+    # A merged-in question still needs its own delivery, even if the review
+    # obligation among those inputs has already been fulfilled.
+    joined = %{turn | selected_input_refs: [input, "another-request"]}
+    assert CallLog.fetch_submitted_github_review(joined, target) == {:error, :not_found}
+    assert Ryker.GitHub.ReviewFollowup.before_complete(%{work | turn: joined}, :complete) == :ok
+
+    Repo.update!(Ecto.Changeset.change(previous, last_error_code: "operator_stop"))
+
+    assert {:reject, [_]} =
+             Ryker.GitHub.ReviewFollowup.before_complete(%{work | turn: turn}, :complete)
+
+    Repo.update!(
+      Ecto.Changeset.change(Repo.reload!(previous),
+        last_error_code: "owner_transferred",
+        selected_input_refs: ["another-request"]
+      )
+    )
+
+    assert {:reject, [_]} =
+             Ryker.GitHub.ReviewFollowup.before_complete(%{work | turn: turn}, :complete)
+
+    assert CallLog.fetch_submitted_github_review(turn, target) == {:error, :not_found}
+  end
+
   defp bound_turn!(suffix, overrides \\ %{}) do
     {:ok, started} =
       Episodes.apply(
