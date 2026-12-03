@@ -231,7 +231,10 @@ defmodule Ryker.Evals.WorldCaseTest do
 
   test "compiles the versioned model-world scenario matrix" do
     assert {:ok, scenarios} = WorldCase.all(@scenario_root)
-    assert length(scenarios) == 61
+    assert length(scenarios) == 62
+
+    assert [%{id: "interrupted-candidate-verification-continues"}] =
+             Enum.filter(scenarios, &("verification-recovery" in &1.tags))
 
     assert for(scenario <- scenarios, "verification-handoff" in scenario.tags, do: scenario.id)
            |> Enum.sort() == [
