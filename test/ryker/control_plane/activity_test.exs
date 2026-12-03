@@ -59,7 +59,45 @@ defmodule Ryker.ControlPlane.ActivityTest do
       })
 
     {:ok, _} = Inbox.record(input)
-    assert %{items: [%{title: "@emisar is #test healthy?"}]} = Activity.list(%{})
+
+    assert %{items: [%{title: "@emisar is #test healthy?", request_kind: :question}]} =
+             Activity.list(%{})
+  end
+
+  # Before Work named a re-review, it had the same generic icon and title as
+  # every other GitHub request. Use the retained request and PR, even without a body.
+  test "GitHub review requests, PR comments, issues and fixes have distinct Activity kinds" do
+    cases = [
+      {"pull:42", %{"event_name" => "pull_request", "request" => "Re-review PR #42."}, :review,
+       "Code review · PR #42", "Review PR #42"},
+      {"pull:43", %{"event_name" => "issue_comment"}, :pull_request, "PR #43", "PR #43"},
+      {"pull:43:review-thread:7",
+       %{
+         "event_name" => "pull_request_review_comment",
+         "payload" => %{"comment" => %{"body" => "Can you explain this?"}}
+       }, :question, "Question · PR #43", "Can you explain this?"},
+      {"issue:15", %{"event_name" => "issues"}, :issue, "Issue #15", "Issue #15"},
+      {"pull:44", %{"event_name" => "ryker_ci_repair", "request" => "Investigate failing CI."},
+       :coding, "Coding task · PR #44", "PR #44"},
+      {"pull:45",
+       %{
+         "event_name" => "issue_comment",
+         "payload" => %{"comment" => %{"body" => "Could you fix the failing test?"}}
+       }, :coding, "Coding task · PR #45", "Could you fix the failing test?"}
+    ]
+
+    expected =
+      for {thread, content, kind, label, title} <- cases do
+        input = github_activity_input!(thread, content)
+        {input.id, kind, label, title}
+      end
+
+    actual =
+      for item <- Activity.list(%{}).items do
+        {item.id, item.request_kind, item.kind_label, item.title}
+      end
+
+    assert Enum.sort(actual) == Enum.sort(expected)
   end
 
   test "an episode reads as the name Work gave it" do
@@ -817,6 +855,7 @@ defmodule Ryker.ControlPlane.ActivityTest do
     row = Enum.find(Activity.list(%{}).items, &(&1.id == task.id))
     assert row.title == "Demo: add a greeting file"
     assert row.kind_label == "Engineering task"
+    assert row.request_kind == :coding
 
     {:ok, input} =
       Ryker.Ingress.Input.new(%{
@@ -934,6 +973,33 @@ defmodule Ryker.ControlPlane.ActivityTest do
     assert claimed == second.id
     assert state(first) == "Answered right away"
     assert state(second) == "Routing"
+  end
+
+  defp github_activity_input!(thread, content) do
+    ref = "github:fixture:" <> Ecto.UUID.generate()
+
+    {:ok, input} =
+      Ryker.Ingress.Input.new(%{
+        actor: %{kind: :user, ref: "github-user:12"},
+        content: content,
+        destination: %{
+          conversation_ref: "github:fixture:repository:10",
+          thread_ref: "github:fixture:" <> thread,
+          transport: "github"
+        },
+        event_kind: :message,
+        event_ref: ref,
+        native_input_id: ref,
+        occurred_at: DateTime.utc_now(),
+        occurred_at_source: :source,
+        revision: 1,
+        source: %{kind: "github", ref: "fixture"},
+        source_capabilities: %{},
+        source_item_ref: ref
+      })
+
+    {:ok, %{entry: entry}} = Inbox.record(input)
+    entry
   end
 
   defp state(entry) do

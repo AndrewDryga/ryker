@@ -80,7 +80,8 @@ defmodule Ryker.ControlPlane.Kit do
   attr(:meta, :list,
     default: [],
     doc:
-      "Facts joined by a middle dot; {:strong, text} emphasises, {:link, text, href} opens " <>
+      "Facts joined by a middle dot. {:strong, text} emphasises, {:icon, name, text} adds a glyph, " <>
+        "{:link, text, href} opens " <>
         "an outside page in a new tab"
   )
 
@@ -277,6 +278,14 @@ defmodule Ryker.ControlPlane.Kit do
   defp fact(%{value: {:strong, text}} = assigns) do
     assigns = assign(assigns, :text, text)
     ~H"<strong>{@text}</strong>"
+  end
+
+  defp fact(%{value: {:icon, icon, text}} = assigns) do
+    assigns = assign(assigns, icon: icon, text: text)
+
+    ~H"""
+    <strong class="entity-meta-source"><Components.icon name={@icon} />{@text}</strong>
+    """
   end
 
   defp fact(%{value: {:link, text, href}} = assigns) do

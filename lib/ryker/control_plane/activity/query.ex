@@ -92,6 +92,26 @@ defmodule Ryker.ControlPlane.Activity.Query do
   def bucket_counts(queryable),
     do: from(row in queryable, group_by: row.bucket, select: {row.bucket, count()})
 
+  # Use the original input's native marker even when its text, or Work's title,
+  # is empty. An ordinary comment on a PR can still be a question or request for edits.
+  defmacrop github_request(source, content) do
+    quote do
+      fragment(
+        """
+        CASE WHEN ? = 'github' THEN
+          (SELECT CASE
+            WHEN document ->> 'event_name' = 'pull_request' AND document ->> 'request' IS NOT NULL THEN 'review'
+            WHEN document ->> 'event_name' = 'ryker_ci_repair' THEN 'coding'
+            WHEN document ->> 'event_name' = 'ryker_action' AND document #>> '{payload,action}' = 'fix_review' THEN 'coding'
+          END FROM (SELECT ?::jsonb AS document) AS original)
+        END
+        """,
+        unquote(source),
+        unquote(content)
+      )
+    end
+  end
+
   # The message that opened each request, as it reads now, read for that
   # request alone.
   defp first_input do
@@ -108,6 +128,7 @@ defmodule Ryker.ControlPlane.Activity.Query do
       on: true,
       select: %{
         content: current.content,
+        github_request: github_request(entry.source_kind, entry.content),
         event_kind: current.event_kind,
         pruned_at: current.operational_pruned_at,
         repository: entry.repository_ref,
@@ -141,6 +162,7 @@ defmodule Ryker.ControlPlane.Activity.Query do
         kind: type(^"episode", :string),
         episode_title: fragment("COALESCE(?, ?)", task.title, digest.title),
         task_kind: task.kind,
+        github_request: input.github_request,
         schedule_title: scheduled.title,
         ref: episode.key,
         conversation: episode.destination_conversation_ref,
@@ -211,6 +233,7 @@ defmodule Ryker.ControlPlane.Activity.Query do
         kind: type(^"admission", :string),
         episode_title: type(^nil, :string),
         task_kind: type(^nil, :string),
+        github_request: github_request(entry.source_kind, entry.content),
         schedule_title: type(^nil, :string),
         ref: fragment("?::text", entry.id),
         conversation: entry.destination_conversation_ref,

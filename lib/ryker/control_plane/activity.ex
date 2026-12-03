@@ -254,21 +254,22 @@ defmodule Ryker.ControlPlane.Activity do
       else: %{item | title: redacted(title, secrets, 240)}
   end
 
-  defp present(%{schedule_title: title} = row, secrets) when is_binary(title) do
-    %{present(%{row | schedule_title: nil}, secrets) | title: redacted(title, secrets, 240)}
-  end
-
   defp present(row, secrets) do
     text = redacted(row.text, secrets, 12_000)
     source = source(row.source)
+    subject = github_subject(row)
+    kind = request_kind(row, subject, text)
 
     title =
       cond do
+        is_binary(row.schedule_title) ->
+          redacted(row.schedule_title, secrets, 240)
+
         text in [nil, ""] and not row.source_available ->
           "Message text no longer available"
 
         text in [nil, ""] or preview_marker?(text) ->
-          source_title(row, source)
+          source_title(row, source, subject, kind)
 
         true ->
           text
@@ -284,11 +285,13 @@ defmodule Ryker.ControlPlane.Activity do
       :episode_state,
       :episode_title,
       :schedule_title,
-      :task_kind
+      :task_kind,
+      :github_request
     ])
     |> Map.merge(%{
       conversation: row.conversation,
-      kind_label: kind_label(row[:task_kind]),
+      request_kind: kind,
+      kind_label: kind_label(row.task_kind, kind, subject),
       title: title,
       source: source,
       href: Paths.request(row.id)
@@ -301,11 +304,73 @@ defmodule Ryker.ControlPlane.Activity do
   defp preview_marker?(text),
     do: String.downcase(String.trim(text)) in ["(no preview available)", "[no preview available]"]
 
-  defp source_title(%{source: "slack", conversation: ref}, _source),
+  defp source_title(%{source: "slack", conversation: ref}, _source, _subject, _kind),
     do: "Message in " <> scope_phrase(ref)
 
-  defp source_title(%{source: "github"}, _source), do: "GitHub request"
-  defp source_title(_row, source), do: source <> " request"
+  defp source_title(_row, _source, {:pull_request, subject}, :review), do: "Review " <> subject
+  defp source_title(_row, _source, {_kind, subject}, _request_kind), do: subject
+  defp source_title(_row, source, nil, _kind), do: source <> " request"
+
+  defp github_subject(%{source: "github", thread: thread}) when is_binary(thread) do
+    case String.split(thread, ":", parts: 5) do
+      ["github", _, "pull", number | _] -> github_number(number, :pull_request, "PR")
+      ["github", _, "issue", number] -> github_number(number, :issue, "Issue")
+      _other -> nil
+    end
+  end
+
+  defp github_subject(_row), do: nil
+
+  defp github_number(number, kind, label) do
+    case Integer.parse(number) do
+      {id, ""} when id > 0 -> {kind, "#{label} ##{id}"}
+      _invalid -> nil
+    end
+  end
+
+  defp request_kind(%{task_kind: "engineering"}, _subject, _text), do: :coding
+  defp request_kind(%{task_kind: "incident"}, _subject, _text), do: :incident
+
+  defp request_kind(%{schedule_title: title}, _subject, _text) when is_binary(title),
+    do: :scheduled
+
+  defp request_kind(%{github_request: "review"}, _subject, _text), do: :review
+  defp request_kind(%{github_request: "coding"}, _subject, _text), do: :coding
+
+  defp request_kind(row, subject, text) do
+    # Only use the opening message, never the generated title. The text
+    # recognizers are intentionally narrow so general discussion keeps its source icon.
+    text = Regex.replace(~r/^(?:<@[[:alnum:]]+>[:,]?\s*)+/, text || "", "")
+
+    cond do
+      review_request?(text) -> :review
+      coding_request?(text) -> :coding
+      question?(text) -> :question
+      subject -> elem(subject, 0)
+      row.source in ~w(slack control_plane) -> :conversation
+      true -> :integration
+    end
+  end
+
+  @polite_request ~S"(?:please\s+)?(?:(?:can|could|would|will) you\s+)?"
+  defp review_request?(text) do
+    Regex.match?(~r/^#{@polite_request}(?:re-?)?review\b.*\b(?:pr|pull request|diff)\b/is, text)
+  end
+
+  defp coding_request?(text) do
+    Regex.match?(
+      ~r/^#{@polite_request}(?:fix|implement|refactor|add|update|remove|write)\b.*\b(?:code|tests?|bugs?|ci|branch|files?|function|implementation)\b/is,
+      text
+    )
+  end
+
+  defp question?(text) do
+    String.ends_with?(text, ["?", "？"]) and
+      Regex.match?(
+        ~r/^(?:what|why|how|when|where|who|which|is|are|do|does|did|can|could|should|would|will)\b/i,
+        text
+      )
+  end
 
   # Rows carry a repository's ref; a person reads its owner/repo name.
   defp repository_names(rows),
@@ -318,9 +383,23 @@ defmodule Ryker.ControlPlane.Activity do
     if artifact.text, do: String.trim(artifact.text)
   end
 
-  defp kind_label("engineering"), do: "Engineering task"
-  defp kind_label("incident"), do: "Incident task"
-  defp kind_label(_kind), do: nil
+  defp kind_label(task, kind, subject) do
+    [purpose_label(task, kind), subject && elem(subject, 1)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
+    |> empty_as_nil()
+  end
+
+  defp empty_as_nil(""), do: nil
+  defp empty_as_nil(label), do: label
+
+  defp purpose_label("engineering", _kind), do: "Engineering task"
+  defp purpose_label(_task, :incident), do: "Incident task"
+  defp purpose_label(_task, :review), do: "Code review"
+  defp purpose_label(_task, :question), do: "Question"
+  defp purpose_label(_task, :coding), do: "Coding task"
+  defp purpose_label(_task, :scheduled), do: "Scheduled run"
+  defp purpose_label(_task, _kind), do: nil
 
   defp source("control_plane"), do: "Direct conversation"
   defp source("slack"), do: "Slack"
