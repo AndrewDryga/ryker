@@ -39,6 +39,7 @@ defmodule Ryker.Records do
   @satisfied_prerequisite_states ~w(completed excluded)
   @shadow_record_kinds ~w(evidence coverage finding progress alert_assessment)
   @confirmation_offer_kinds ~w(task_offer publication_offer schedule_offer automation_change_offer memory_offer preference_offer guidance_offer standing_assignment_offer)
+  @publication_offer "host:publication:ready"
 
   @doc """
   The name `create/5` takes for the records of `turn`; see the moduledoc for
@@ -57,6 +58,38 @@ defmodule Ryker.Records do
           {:ok, Record.t()} | {:error, term()}
   def create(state_token, operation_id, kind, payload, options \\ []) do
     create(state_token, operation_id, kind, payload, options, false)
+  end
+
+  @doc "Records the host's draft request for the settled turn that owns this verification wait."
+  def create_blocked_task_offer_in_transaction(
+        %Episodes.Episode{
+          id: episode_id,
+          state: :waiting_for_event,
+          owner_kind: :event,
+          owner_ref: "record:goal_state:" <> _ = ref
+        } = episode,
+        %Work.Turn{
+          episode_id: episode_id,
+          status: :settled,
+          continuation: %{"kind" => "wait", "wait_kind" => "event", "wait_ref" => ref}
+        } = turn,
+        payload
+      ) do
+    kind = "publication_offer"
+    offer_ref = record_ref(turn.id, @publication_offer, kind)
+
+    with {:ok, prepared} <- RecordPayload.prepare(kind, payload, offer_ref) do
+      create_or_reconcile(
+        episode,
+        turn,
+        @publication_offer,
+        kind,
+        offer_ref,
+        prepared,
+        @maximum_working_goals,
+        false
+      )
+    end
   end
 
   @doc """
@@ -276,6 +309,23 @@ defmodule Ryker.Records do
   end
 
   def goals(_episode_id), do: []
+
+  @doc "Whether the current blocker and all unfinished required goals are local checks."
+  def only_local_verification_open?(%Episodes.Episode{id: id, owner_ref: owner_ref}) do
+    records = goal_records(id)
+    goals = Map.new(goals_from_records(records), &{&1["id"], &1})
+    open = current_required_goals(records)
+
+    Enum.any?(open, &(&1["blocked_ref"] == owner_ref)) and
+      Enum.all?(open, fn goal ->
+        definition = goals[goal["id"]]
+
+        definition["stage"] == "self_review" and
+          (goal["blocked_by_dependency"] == true or
+             (goal["state"] == "blocked" and definition["kind"] == "check" and
+                definition["authority"] == "read_only"))
+      end)
+  end
 
   @doc """
   Internal — a task's plan from its goal records: the current goals of each
@@ -835,11 +885,6 @@ defmodule Ryker.Records do
     "record:#{kind}:#{digest}"
   end
 
-  # The host makes the publication offer when the work completes, so it is
-  # not one of the records the model may write in a turn: a large task that
-  # had written its 64 could not complete (2026-10-04 review).
-  @publication_offer "host:publication:ready"
-
   # Evidence can fill a turn before its goals close. One terminal transition
   # per existing goal must still be writable, or completion's open-goal check
   # becomes impossible to satisfy. Repeated terminal updates keep the budget.
@@ -859,6 +904,7 @@ defmodule Ryker.Records do
   defp record_capacity(%Work.Turn{id: turn_id}, operation_id, _kind, _payload),
     do: record_capacity(turn_id, operation_id)
 
+  # The host's publication offer still fits when Work used its record budget.
   defp record_capacity(_turn_id, @publication_offer), do: :ok
 
   defp record_capacity(turn_id, _operation_id) do

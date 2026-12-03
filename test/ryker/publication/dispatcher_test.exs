@@ -914,6 +914,22 @@ defmodule Ryker.Publication.DispatcherTest do
     assert Agent.get(coop, & &1.session_calls) == 0
   end
 
+  test "a lost worker placement does not retry the same review binding" do
+    %{claim: claim, offer: offer, offer_receipt: receipt} = delivered_offer!("lost-worker")
+
+    assert {:ok, %{publication: publication}} =
+             PublicationCustody.request_review(review_request(claim, offer, receipt))
+
+    reason = {:coop_session_replacement_required, claim.session.id, claim.session.generation}
+    coop = review_coop!(claim, "open", session_errors: [reason])
+    options = dispatcher_options(coop, effects!(publication))
+
+    assert Dispatcher.run_once(options) == {:ok, {:discarded, reason}}
+    assert Dispatcher.run_once(options) == {:ok, :idle}
+    assert Repo.get!(Publication, publication.id).discarded_reason == :review_session_closed
+    assert Agent.get(coop, & &1.session_calls) == 1
+  end
+
   # A failed attempt wrote last_error_code and nothing cleared it: the review
   # that then succeeded carried the old code into every later phase, so a
   # change moving along normally stayed on the Failures page as broken.

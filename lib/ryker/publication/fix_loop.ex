@@ -184,25 +184,20 @@ defmodule Ryker.Publication.FixLoop do
              source: %{kind: "system", ref: @source},
              source_capabilities: %{},
              source_item_ref: nil
-           }),
-         {:ok, [_transition]} <-
-           Episodes.apply_batch_in_transaction([
-             %Episodes.Command.AdmitInput{
-               actor_ref: Ingress.Input.actor_ref(input),
-               destination: Completion.episode_destination(episode),
-               episode_id: episode.id,
-               episode_key: episode.key,
-               execution_mode: episode.execution_mode,
-               linked_episode_id: episode.linked_episode_id,
-               native_input_id: input.native_input_id,
-               occurred_at: input.occurred_at,
-               payload: Ingress.Input.document(input),
-               revision: input.revision,
-               turn_ref:
-                 "turn:publication-fix:#{publication.id}:g#{publication.review_generation}"
-             }
-           ]) do
-      :ok
+           }) do
+      Completion.admit_task_input_in_transaction(publication, %Episodes.Command.AdmitInput{
+        actor_ref: Ingress.Input.actor_ref(input),
+        destination: Completion.episode_destination(episode),
+        episode_id: episode.id,
+        episode_key: episode.key,
+        execution_mode: episode.execution_mode,
+        linked_episode_id: episode.linked_episode_id,
+        native_input_id: input.native_input_id,
+        occurred_at: input.occurred_at,
+        payload: Ingress.Input.document(input),
+        revision: input.revision,
+        turn_ref: "turn:publication-fix:#{publication.id}:g#{publication.review_generation}"
+      })
     end
   end
 
@@ -340,9 +335,9 @@ defmodule Ryker.Publication.FixLoop do
   end
 
   defp at_rest?(publication) do
-    match?(
-      %Episodes.Episode{state: :complete},
-      Repo.peek(Episodes.Episode.Query.by_id(publication.episode_id))
-    )
+    episode = Repo.peek(Episodes.Episode.Query.by_id(publication.episode_id))
+
+    match?(%Episodes.Episode{state: :complete}, episode) or
+      Completion.turn_owns_verification_wait?(Completion.source_turn(publication), episode)
   end
 end

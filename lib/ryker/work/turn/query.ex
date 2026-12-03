@@ -82,7 +82,7 @@ defmodule Ryker.Work.Turn.Query do
       as: :episode_work_sessions,
       on: s.id == t.session_id and s.episode_id == t.episode_id,
       where: t.episode_id == ^episode_id and s.repository_ref == ^repository,
-      where: not is_nil(t.result_ref) and t.continuation == ^%{"kind" => "complete"},
+      where: not is_nil(t.result_ref),
       where: r.kind == "publication_offer" and r.operation_id == "host:publication:ready",
       order_by: [desc: t.accepted_at, desc: t.id],
       limit: 1,

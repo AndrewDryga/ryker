@@ -170,11 +170,18 @@ defmodule Ryker.Work.TaskStages do
   # configured" for the same case).
   defp review_row(%{publication: %Publication.Publication{review_document: review}}, bucket) do
     cond do
-      Publication.Review.no_checks?(review) ->
-        row("self_review", "skipped", [detail: @no_checks] ++ subtasks(bucket))
-
       Publication.Review.gate_failure(review) ->
         row("self_review", "failed", [reason: gate_detail(review)] ++ subtasks(bucket))
+
+      local_checks_blocked?(bucket) ->
+        row(
+          "self_review",
+          "failed",
+          [detail: "local verification incomplete"] ++ subtasks(bucket)
+        )
+
+      Publication.Review.no_checks?(review) ->
+        row("self_review", "skipped", [detail: @no_checks] ++ subtasks(bucket))
 
       reason = incomplete_check(review) ->
         row("self_review", "failed", [reason: reason] ++ subtasks(bucket))
@@ -194,6 +201,9 @@ defmodule Ryker.Work.TaskStages do
       true -> row("self_review", "pending")
     end
   end
+
+  defp local_checks_blocked?(bucket),
+    do: Enum.any?(bucket["leaves"], &(&1["required"] and &1["state"] == "blocked"))
 
   defp draft_pr(
          %{session: %Session{workspace_task: %{"purpose" => "verification"}}, publication: nil},
@@ -437,7 +447,7 @@ defmodule Ryker.Work.TaskStages do
   end
 
   defp review_and_merge(
-         %{publication: %Publication.Publication{status: status} = publication},
+         %{publication: %Publication.Publication{status: status} = publication} = facts,
          ci,
          stale?
        )
@@ -448,7 +458,8 @@ defmodule Ryker.Work.TaskStages do
     # turn yet. A draft opened on an unrun gate used to land here as "🙋 your
     # turn", which reads as work that stood through its checks.
     if not stale? and ci["state"] in ~w(completed skipped) and
-         is_nil(incomplete_check(publication.review_document)),
+         is_nil(incomplete_check(publication.review_document)) and
+         not local_checks_blocked?(bucket(facts, "self_review")),
        do: row("review_and_merge", "waiting", your_turn: true, url: publication.pull_request_url),
        else: row("review_and_merge", "pending", url: publication.pull_request_url)
   end

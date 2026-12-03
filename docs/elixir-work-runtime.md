@@ -586,8 +586,10 @@ The model returns one small JSON document:
 `delivery` is `reply` or `none`. Silence requires a short audited `decision_reason`; a direct human
 request cannot silently disappear. A repository task with an unavailable required check can
 return `blocked` with the record from its latest blocked goal update. The host checkpoints the
-working copy, retains the open goal and delivers the reason. It schedules no check and opens
-no publication offer. A newly admitted human follow-up can resume the same work.
+working copy, retains the open goal and delivers the reason. When a confirmed implementation
+has a saved commit and only local checks are blocked, Ryker sends that commit through the trusted
+review and draft workflow. The draft can start repository CI. The review and publication receipts
+can resume the owning task without a human follow-up. Other blockers remain on their owning goal.
 The other outcomes are `complete`, `waiting_for_input` and `waiting_for_event`.
 A waiting result names every open wait its task holds, and one of them owns the
 task's wait: the question for `waiting_for_input`, otherwise the timed wait that falls due first,

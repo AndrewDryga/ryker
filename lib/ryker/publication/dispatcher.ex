@@ -35,36 +35,56 @@ defmodule Ryker.Publication.Dispatcher do
       settings.executor_options
       |> Keyword.put(:lease_seconds, settings.lease_seconds)
 
-    case settings.executor.run(claim, executor_options) do
-      {:ok, result} ->
-        {:ok, {:executed, result}}
+    claim
+    |> settings.executor.run(executor_options)
+    |> release_claim(claim, settings)
+  end
 
-      {:error, {:publication_review_session_closed, _state} = reason} ->
-        discard(claim, reason)
+  defp release_claim({:ok, result}, _claim, _settings), do: {:ok, {:executed, result}}
 
-      # A person discarded the change while its review ran, or the lease ran
-      # out and another claimant holds it: either way this attempt is over and
-      # has nothing to defer.
-      {:error, :publication_lease_lost = reason} ->
-        {:ok, {:lease_lost, reason}}
+  defp release_claim(
+         {:error, {:publication_review_session_closed, _state} = reason},
+         claim,
+         _settings
+       ),
+       do: discard(claim, reason)
 
-      {:error, reason} ->
-        delay =
-          Backoff.delay(
-            claim.publication.attempt_count,
-            settings.retry_base_seconds,
-            settings.retry_max_seconds
-          )
+  defp release_claim(
+         {:error, {:coop_session_replacement_required, session_id, _generation} = reason},
+         claim,
+         _settings
+       )
+       when session_id == claim.session.id and claim.publication.status == :review_pending,
+       do: discard(claim, reason)
 
-        {code, detail} = describe(reason)
+  defp release_claim(
+         {:error, {:coop_error, 404, "session_not_found", _detail} = reason},
+         claim,
+         _settings
+       )
+       when claim.publication.status == :review_pending,
+       do: discard(claim, reason)
 
-        case Custody.defer(claim.publication.ref, claim.lease_ref, delay, code, detail) do
-          {:ok, _publication} ->
-            {:ok, {:deferred, reason}}
+  # Another claimant or a discard has ended this lease.
+  defp release_claim({:error, :publication_lease_lost = reason}, _claim, _settings),
+    do: {:ok, {:lease_lost, reason}}
 
-          {:error, defer_reason} ->
-            {:error, {:publication_dispatch_failed, reason, defer_reason}}
-        end
+  defp release_claim({:error, reason}, claim, settings) do
+    delay =
+      Backoff.delay(
+        claim.publication.attempt_count,
+        settings.retry_base_seconds,
+        settings.retry_max_seconds
+      )
+
+    {code, detail} = describe(reason)
+
+    case Custody.defer(claim.publication.ref, claim.lease_ref, delay, code, detail) do
+      {:ok, _publication} ->
+        {:ok, {:deferred, reason}}
+
+      {:error, defer_reason} ->
+        {:error, {:publication_dispatch_failed, reason, defer_reason}}
     end
   end
 

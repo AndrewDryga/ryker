@@ -1218,6 +1218,164 @@ defmodule Ryker.Publication.CustodyTest do
     assert PublicationCustody.publication_authorized?(publication)
   end
 
+  # A load-test metrics change had a saved commit and passing focused tests,
+  # but full checks exhausted the worker and the requester had to keep retrying.
+  test "a committed task with only local verification blocked goes to review by itself" do
+    %{claim: claim} = task_episode!("local-checks-exhausted")
+
+    %{claim: work, turn: turn} = blocked_candidate!(claim, "local-checks-exhausted")
+
+    assert Episodes.Episode.verification_blocked?(Repo.get!(Episodes.Episode, work.episode.id))
+    refute Repo.exists?(Publication.Query.by_episode_id(work.episode.id))
+
+    assert {:ok, %{publication: publication} = review_claim} =
+             PublicationCustody.claim_next("publication:recover-checks", 60)
+
+    assert publication.review_request_ref == "task-readiness:#{turn.id}"
+    assert publication.status == :review_pending
+    assert publication.body =~ "Local verification is incomplete."
+    assert publication.body =~ String.duplicate("a", 40)
+    refute publication.body =~ "exhausted the worker"
+
+    assert PublicationCustody.claim_next("publication:recover-again", 60) == {:ok, nil}
+    assert Repo.aggregate(Publication.Query.by_episode_id(work.episode.id), :count) == 1
+
+    review =
+      review_document(work)
+      |> Map.merge(%{
+        "source_head" => String.duplicate("a", 40),
+        "gate" => "startup_error",
+        "not_publishable_reasons" => ["gate_startup_error"],
+        "publishable" => false
+      })
+
+    assert {:ok, _frozen} =
+             PublicationCustody.freeze_review_revision(publication.ref, review_claim.lease_ref, 7)
+
+    assert {:ok, %Publication{status: :review_ready}} =
+             PublicationCustody.store_review(
+               publication.ref,
+               review_claim.lease_ref,
+               1,
+               review,
+               nil
+             )
+
+    assert {:ok, review_result} = PublicationCustody.claim_next("publication:review-result", 60)
+
+    assert {:ok, %Publication{status: :publish_pending} = approved} =
+             PublicationCustody.settle_task_phase(publication.ref, review_result.lease_ref)
+
+    assert PublicationCustody.publication_authorized?(approved)
+
+    assert {:ok, publish} = PublicationCustody.claim_next("publication:create-draft", 60)
+
+    receipt = %{
+      "branch_ref" => "refs/heads/ryker/#{publication.id}",
+      "candidate_tree" => review["candidate_tree"],
+      "commit_sha" => review["candidate_head"],
+      "pull_request_number" => 91,
+      "pull_request_url" => "https://github.com/acme/ryker/pull/91",
+      "repository" => "ryker"
+    }
+
+    assert {:ok, _published} =
+             PublicationCustody.store_publication(publication.ref, publish.lease_ref, receipt)
+
+    assert {:ok, result_claim} = PublicationCustody.claim_next("publication:draft-result", 60)
+
+    assert {:ok, %Publication{status: :published}} =
+             PublicationCustody.settle_task_phase(publication.ref, result_claim.lease_ref)
+
+    assert Repo.get!(Episodes.Episode, work.episode.id).state == :working
+    assert Repo.exists?(Followup.Query.by_publication_id(publication.id))
+  end
+
+  test "incomplete implementation or an absent saved commit cannot start a draft review" do
+    for {suffix, options} <- [
+          {"unfinished-implementation", [implemented: false]},
+          {"blocked-code-repair", [goal_kind: "engineering"]},
+          {"incomplete-independent-check", [independent_check: true]},
+          {"missing-checkpoint", [checkpoint: nil]},
+          {"base-checkpoint", [checkpoint: "b"]}
+        ] do
+      %{claim: claim} = task_episode!(suffix)
+      %{claim: work} = blocked_candidate!(claim, suffix, options)
+
+      assert PublicationCustody.claim_next("publication:#{suffix}", 60) == {:ok, nil}
+      refute Repo.exists?(Publication.Query.by_episode_id(work.episode.id))
+    end
+  end
+
+  test "a review of a different commit or the original source tree cannot publish the draft" do
+    source = %{
+      "admitted_tree" => String.duplicate("3", 40),
+      "selected_commit" => String.duplicate("b", 40)
+    }
+
+    for {suffix, options, reviewed_head} <- [
+          {"wrong-head", [], "2"},
+          {"unchanged-source-tree", [source: source], "a"}
+        ] do
+      %{claim: claim} = task_episode!(suffix)
+      %{claim: work} = blocked_candidate!(claim, suffix, options)
+
+      assert {:ok, %{publication: publication, lease_ref: lease}} =
+               PublicationCustody.claim_next("publication:#{suffix}", 60)
+
+      assert {:ok, _frozen} = PublicationCustody.freeze_review_revision(publication.ref, lease, 7)
+      review = Map.put(review_document(work), "source_head", String.duplicate(reviewed_head, 40))
+
+      assert {:ok, ready} =
+               PublicationCustody.store_review(publication.ref, lease, 1, review, nil)
+
+      assert ready.review_document == review
+      assert ready.last_error_code == "publication_source_changed"
+
+      assert {:ok, result} = PublicationCustody.claim_next("publication:#{suffix}:result", 60)
+
+      assert {:ok, blocked} =
+               PublicationCustody.settle_task_phase(publication.ref, result.lease_ref)
+
+      assert blocked.status == :blocked
+      refute PublicationCustody.approvable?(blocked)
+      assert Repo.get!(Episodes.Episode, work.episode.id).state == :working
+      corrected_candidate!(claim, suffix, "publication-result", resume: true, publication: false)
+    end
+  end
+
+  test "closing a verification wait revokes the saved commit's pending draft grant" do
+    %{claim: claim} = task_episode!("closed-verification")
+    %{claim: work} = blocked_candidate!(claim, "closed-verification")
+
+    assert {:ok, %{publication: publication, lease_ref: lease}} =
+             PublicationCustody.claim_next("publication:close-verification", 60)
+
+    assert {:ok, _frozen} = PublicationCustody.freeze_review_revision(publication.ref, lease, 7)
+    review = Map.put(review_document(work), "source_head", String.duplicate("a", 40))
+    assert {:ok, _ready} = PublicationCustody.store_review(publication.ref, lease, 1, review, nil)
+
+    assert {:ok, result} = PublicationCustody.claim_next("publication:before-close", 60)
+
+    assert {:ok, approved} =
+             PublicationCustody.settle_task_phase(publication.ref, result.lease_ref)
+
+    assert PublicationCustody.publication_authorized?(approved)
+
+    episode = Repo.get!(Episodes.Episode, work.episode.id)
+
+    assert {:ok, _} =
+             Episodes.apply(%Episodes.Command.CancelEpisode{
+               cancel_ref: "cancel:blocked-check",
+               episode_key: episode.key,
+               expected_owner: %{kind: :event, ref: episode.owner_ref},
+               occurred_at: DateTime.utc_now(),
+               reason: "The requester closed this task."
+             })
+
+    refute PublicationCustody.publication_authorized?(approved)
+  end
+
   test "task progress preserves a changed or unverified target after a real push receipt" do
     for state <- ~w(changed_after_push unverified_after_push) do
       target = Ryker.Fixtures.GitHubActions.publication_target()
@@ -2577,6 +2735,77 @@ defmodule Ryker.Publication.CustodyTest do
     %{claim: work, sha256: candidate_sha256, turn: accepted.turn}
   end
 
+  defp blocked_candidate!(claim, suffix, options \\ []) do
+    stage = Keyword.get(options, :stage, "self_review")
+
+    corrected_candidate!(claim, suffix, "blocked",
+      publication: false,
+      checkpoint: Keyword.get(options, :checkpoint, "a"),
+      source: options[:source],
+      result: fn work, final ->
+        token = Records.token(work.turn)
+
+        if Keyword.get(options, :implemented, true) do
+          assert {:ok, _completed} =
+                   Records.create(token, "implementation-complete", "goal_state", %{
+                     "detail" => "The implementation is committed.",
+                     "goal_id" => "engineering-#{suffix}",
+                     "state" => "completed"
+                   })
+        end
+
+        assert {:ok, _goal} =
+                 Records.create(token, "goal-checks", "goal", %{
+                   "authority" => "read_only",
+                   "completion_contract" => "The full check ran on the committed version.",
+                   "id" => "checks",
+                   "kind" => Keyword.get(options, :goal_kind, "check"),
+                   "requested_outcome" => "Run the full check",
+                   "required" => true,
+                   "stage" => stage
+                 })
+
+        if options[:independent_check] do
+          assert {:ok, _independent} =
+                   Records.create(token, "goal-independent-check", "goal", %{
+                     "authority" => "read_only",
+                     "completion_contract" => "Lint ran on the committed version.",
+                     "id" => "lint",
+                     "kind" => "check",
+                     "requested_outcome" => "Run lint separately",
+                     "required" => true,
+                     "stage" => "self_review"
+                   })
+        end
+
+        assert {:ok, blocker} =
+                 Records.create(token, "block-checks", "goal_state", %{
+                   "detail" => "The full check exhausted the worker's memory.",
+                   "goal_id" => "checks",
+                   "state" => "blocked"
+                 })
+
+        final =
+          final
+          |> put_in(["outcome", "state"], "blocked")
+          |> put_in(["outcome", "record_refs"], [blocker.ref])
+          |> Map.put(
+            "message",
+            "Focused tests passed. The full check exhausted the worker's memory."
+          )
+
+        continuation = %{
+          "kind" => "wait",
+          "wait_kind" => "event",
+          "wait_ref" => blocker.ref,
+          "deadline_at" => nil
+        }
+
+        {final, continuation}
+      end
+    )
+  end
+
   # A corrected task turn up to its acceptance, as Work holds it when it
   # decides whether the turn has anything to offer: staged, validated and, with
   # `checkpoint:`, its workspace saved.
@@ -2590,7 +2819,7 @@ defmodule Ryker.Publication.CustodyTest do
              )
 
     :ok = Ryker.Knowledge.KnowledgeSnapshot.expose(work, [])
-    work = bind_remote!(work)
+    work = bind_remote!(work, options[:source])
 
     if Keyword.get(options, :publication, true) do
       assert {:ok, _offer} =
@@ -2618,6 +2847,12 @@ defmodule Ryker.Publication.CustodyTest do
       }
     }
 
+    {final, continuation} =
+      case options[:result] do
+        change when is_function(change, 2) -> change.(work, final)
+        nil -> {final, %{"kind" => "complete"}}
+      end
+
     candidate = Jason.encode!(final)
     candidate_sha256 = digest(candidate)
 
@@ -2633,7 +2868,7 @@ defmodule Ryker.Publication.CustodyTest do
                1
              )
 
-    assert {:ok, result} = Result.new(:reply, final)
+    assert {:ok, result} = Result.new(:reply, final, nil, continuation)
 
     assert {:ok, _intent} =
              Custody.prepare_validation(
@@ -3190,12 +3425,15 @@ defmodule Ryker.Publication.CustodyTest do
     bind_remote!(claim)
   end
 
-  defp bind_remote!(claim) do
+  defp bind_remote!(claim, source \\ nil) do
     WorkerJob.pin!(claim.session)
+
+    context = %{"input" => claim.episode.key}
+    context = if source, do: Map.put(context, "workspace", %{"source" => source}), else: context
 
     assert {:ok, submission} =
              Submission.new(
-               %{"input" => claim.episode.key},
+               context,
                "Implement the frozen request.",
                %{"type" => "object"},
                "work-final-live-v3"
