@@ -2452,6 +2452,22 @@ defmodule Ryker.ControlPlane.LiveTest do
     assert_receive :reload_page, 1_000
   end
 
+  test "a pending timer respects the deadline from an intervening refresh" do
+    socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        reload_scheduled?: true,
+        reload_not_before: System.monotonic_time(:millisecond) + 500,
+        unavailable: false
+      }
+    }
+
+    {:noreply, rescheduled} = WorkbenchLive.handle_info(:reload_page, socket)
+    assert rescheduled == socket
+    refute_receive :reload_page, 200
+    assert_receive :reload_page, 1_000
+  end
+
   # The people Slack listed arrived on a page whose settings Ryker could not read, and the page
   # crashed taking `{:ok, view}` apart (2026-10-04 review). It says so instead.
   test "Slack's people arriving while the settings cannot be read is said, never a crash" do

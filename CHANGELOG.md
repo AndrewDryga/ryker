@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.11.5
+## 0.11.7
 
-- New repository jobs have 3 GiB of memory for the model and repository tooling. A warm routing session still fits beside them on a stock worker.
+- New repository jobs have 2.75 GiB of memory for the model and repository tooling. A warm routing session still fits beside them on a stock worker.
 - The console coalesces background changes after a costly refresh. Activity refreshes for accounting changes when a usage filter is active.
 - Repeated Coop session evidence updates its observation count and latest timestamp in one PostgreSQL write.
 

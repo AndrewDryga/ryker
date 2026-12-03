@@ -717,9 +717,11 @@ checkpoint. The worker and a local clone can both be offline.
 
 To use a smaller worker, set both `RYKER_JOB_CPU_MILLIS` and `RYKER_JOB_MEMORY_MIB`
 on the submit command. For example, 500 and 512 reserve half a CPU and 512 MiB per
-container. The agent and each approved sidecar count separately. The default is
-1.5 CPUs and 2 GiB per container, so a warm routing session and ordinary work
-fit on a stock 4-vCPU, 8-GiB worker. A job can request 10–4000 millicores and 6–8192 MiB.
+container. The agent and each approved sidecar count separately. The defaults
+are 1.5 CPUs and 2.75 GiB per container for repository jobs. A warm routing session
+uses 2 GiB and can run alongside a repository job without sidecars on a stock
+4-vCPU, 8-GiB worker. Submission accepts 10–4000 millicores and 6–8192 MiB
+and caps those requests at the worker job defaults.
 The controller freezes the request on submission. Reusing its ID with different
 resources fails.
 

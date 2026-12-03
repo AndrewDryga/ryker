@@ -427,11 +427,18 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     if socket.assigns.reload_scheduled? do
       socket
     else
-      now = System.monotonic_time(:millisecond)
-      not_before = socket.assigns[:reload_not_before] || now
-      Process.send_after(self(), :reload_page, max(delay, not_before - now))
-      assign(socket, :reload_scheduled?, true)
+      arm_reload(socket, max(delay, reload_wait(socket)))
     end
+  end
+
+  defp arm_reload(socket, delay) do
+    Process.send_after(self(), :reload_page, delay)
+    assign(socket, :reload_scheduled?, true)
+  end
+
+  defp reload_wait(socket) do
+    now = System.monotonic_time(:millisecond)
+    max((socket.assigns[:reload_not_before] || now) - now, 0)
   end
 
   defp reload_drained(socket), do: assign(socket, :reload_scheduled?, false)
@@ -457,8 +464,19 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   # A page that could not be read is read afresh, the way Try again reads it.
   # Merged into what the failed read left, Activity came back empty behind
   # "N new or reordered items" after a database blip.
-  def handle_info(:reload_page, socket),
-    do: {:noreply, socket |> reload_drained() |> refresh(socket.assigns.unavailable)}
+  def handle_info(:reload_page, socket) do
+    # Navigation or an explicit refresh may finish after this timer was armed.
+    wait = reload_wait(socket)
+
+    socket =
+      if socket.assigns.reload_scheduled? and wait > 0 do
+        arm_reload(socket, wait)
+      else
+        socket |> reload_drained() |> refresh(socket.assigns.unavailable)
+      end
+
+    {:noreply, socket}
+  end
 
   def handle_info({:settings_editor_saved, view}, socket) do
     {:noreply, assign(socket, settings: {:ok, view}, settings_error: nil)}
