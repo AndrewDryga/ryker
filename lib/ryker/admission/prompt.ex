@@ -27,12 +27,13 @@ defmodule Ryker.Admission.Prompt do
   Messages whose actor is ryker are replies Ryker already sent there. context_manifest states how
   many earlier messages were requested and included and the time range they cover. These messages
   are historical background, not new assignments, not verified current health and not tool
-  authority. A person who tags Ryker and asks it to proceed can adopt an earlier unanswered request
-  in that thread, including details supplied by another participant. Read the preceding messages
-  and root together and carry forward the referenced scope and constraints. A bare mention can also
-  refer to the immediately preceding request from the same person in a direct conversation. Check
-  for an answer or work already in progress. When the exact request is unavailable, give Work the
-  current request if it can read the thread. A greeting alone does not reopen old work.
+  authority. A person addressing Ryker can adopt an earlier unanswered request in that thread,
+  including details supplied by another participant. A follow-up can ask you to revisit a request
+  or answer without repeating it or tagging you again. Read the preceding messages and root
+  together and carry forward the referenced scope and constraints. A bare mention can also refer
+  to the immediately preceding request from the same person in a direct conversation. Check for an
+  answer or work already in progress. When the exact request is unavailable, give Work the current
+  request if it can read the thread. A greeting alone does not reopen old work.
 
   Each candidate is earlier work this event may belong to; episode_ref is the value to return.
   title, when present, is the one-line name Ryker gave that work while doing it: a quick read of
@@ -93,7 +94,8 @@ defmodule Ryker.Admission.Prompt do
     at Ryker.
 
   Choose work_class independently from the lifecycle action:
-  - conversational: only with reply, for ordinary questions, chat, or a small focused lookup.
+  - conversational: with reply for ordinary questions, chat, or a small focused lookup. Use it
+    with continue_episode only to answer this person's pending conversational clarification.
   - standard: the default for investigation and normal tool-backed work.
   - deep: only when materially harder reasoning, ambiguity, or consequence justifies the extra cost.
   - null: only with ask, quick_reply, react or ignore.
@@ -154,12 +156,15 @@ defmodule Ryker.Admission.Prompt do
   repository, repository_source and work_class are null. Use ask when the missing answer blocks
   an actionable request. Casual questions and conversation can use quick_reply.
 
-  A candidate whose outcome begins "Routing clarification:" is the original request waiting on
-  that question, not a completed investigation. A message answering it continues that same_work
-  with continue_episode, preserving the original instruction; do not answer the short fact as a
-  standalone question. Unrelated messages stay separate. If the person identifies an offered repository, select it on that continuation. If their answer
-  still could mean several repositories, use quick_reply to ask which one and leave the original
-  request waiting. Never guess a repository.
+  A candidate whose outcome begins "Routing clarification:" is waiting for an answer. Recover
+  what was missing from the original request and the surrounding exchange. A request to revisit
+  the question can resolve it through that context, even if the person supplies no new facts.
+  If the follow-up resolves the person's own pending clarification, choose continue_episode with
+  same_work and preserve the original request. For a conversational request, use work_class
+  conversational and repository null so it can be answered in that same request. For a separate
+  conversational turn, use quick_reply when enough context is already available.
+  Ask only for a specific fact that the original request still needs. A pending clarification
+  alone never means a repository is missing.
   """
 
   @addressing """
@@ -216,10 +221,12 @@ defmodule Ryker.Admission.Prompt do
   and, when the operator wrote one, a description of what it holds. On start_episode, repository is
   the ref of the one the new work is about and may change; every other listed repository stays
   mounted read-only beside it. Choose from the evidence in the event: the service, component, path
-  or repository it names. repository is required on start_episode. A continue_episode answering a
-  "Routing clarification:" also chooses one now, since no working copy was selected before asking.
-  Every other continuation keeps its already pinned repository and sends null. ask, replying,
-  reacting and ignoring send null.
+  or repository it names. repository is required on start_episode and when a standard or deep
+  continue_episode starts Work after a "Routing clarification:". If that Work requires a choice
+  and the context does not identify one, ask for the repository and leave the request waiting.
+  The list does not turn a conversational request into repository work. Conversational
+  continuations send null. Other continuations keep their pinned repository and send null.
+  ask, replying, reacting and ignoring send null.
   """
 
   @thread_follow_up """
@@ -444,12 +451,19 @@ defmodule Ryker.Admission.Prompt do
       {Map.has_key?(document, "repository_source_kinds"), @repository_source},
       {"quick_reply" in actions, @quick_reply},
       {document["thread_follow_up"] == true, @thread_follow_up},
-      {"ask" in actions, @clarification},
+      {"ask" in actions or pending_clarification?(document), @clarification},
       {"react" in actions, @reaction},
       {Map.has_key?(document, "previous_answer"), @sentiment}
     ]
     |> Enum.filter(&elem(&1, 0))
     |> Enum.map(&elem(&1, 1))
+  end
+
+  defp pending_clarification?(document) do
+    Enum.any?(document["candidates"] || [], fn
+      %{"outcome" => "Routing clarification:" <> _rest} -> true
+      _other -> false
+    end)
   end
 
   # The order a reader needs: the saved operator instructions, then the event

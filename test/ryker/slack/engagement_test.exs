@@ -94,6 +94,34 @@ defmodule Ryker.Slack.EngagementTest do
     assert Engagement.thread_reason(normalized, "U-BOT") == :quick_reply
   end
 
+  test "work observed in shadow mode cannot invite a live follow-up" do
+    workspace = "TSHADOWENGAGE"
+
+    assert {:ok, _transition} =
+             Episodes.apply(
+               EpisodeFixtures.admit_input(%{
+                 destination: %{
+                   conversation_ref: "slack:#{workspace}:C456",
+                   thread_ref: "1787832000.000100",
+                   transport: "slack"
+                 },
+                 episode_id: Ecto.UUID.generate(),
+                 episode_key: "shadow-thread-engagement",
+                 execution_mode: :shadow,
+                 native_input_id: "slack-message:shadow"
+               })
+             )
+
+    assert {:ok, normalized} =
+             Event.from_socket(thread_reply_envelope(workspace), %{
+               bot_ref: "B-BOT",
+               bot_user_ref: "U-BOT",
+               workspace_ref: workspace
+             })
+
+    refute Engagement.thread_reason(normalized, "U-BOT")
+  end
+
   test "non-Slack and unrelated Slack inputs do not acquire thread engagement" do
     refute Engagement.thread_reason(%{}, "U-BOT")
 

@@ -1,5 +1,6 @@
 defmodule Ryker.Slack.GatewayTest do
   use Ryker.DataCase, async: true
+  alias Ryker.Admission.ConversationContext
   alias Ryker.Artifacts
   alias Ryker.Fixtures.SlackVoice
   alias Ryker.Ingress.Inbox
@@ -22,6 +23,13 @@ defmodule Ryker.Slack.GatewayTest do
     def user_allowed(%{observer: observer}, user_ref, _workspace_ref) do
       send(observer, {:checked_member, user_ref})
       {:ok, true}
+    end
+  end
+
+  defmodule ThreadReader do
+    def read_messages({observer, messages}, channel, thread, query) do
+      send(observer, {:read_thread, channel, thread, query})
+      {:ok, %{"messages" => messages}}
     end
   end
 
@@ -458,6 +466,63 @@ defmodule Ryker.Slack.GatewayTest do
 
     guest = put_in(reply, ["payload", "event", "user"], "UGUEST")
     assert Gateway.handle_envelope(guest, settings) == {:ack, {:ignored, :actor_not_authorized}}
+  end
+
+  # On Dec 3 the user tried again without another mention. The earlier guest
+  # request was in Slack but not in routing's history, and the reply asked
+  # for a repository instead.
+  test "an untagged follow-up reads another participant's earlier request in its exact thread" do
+    settings = settings()
+    thread = "1796232978.646859"
+    request_at = "1796233390.000100"
+    follow_up_at = "1796326061.000100"
+
+    request =
+      message_envelope("Ev-guest-request", "app_mention")
+      |> at(request_at, "<@UBOT> make a dark joke about github")
+      |> put_in(["payload", "event", "thread_ts"], thread)
+      |> put_in(["payload", "event", "user"], "UGUEST")
+
+    mention =
+      message_envelope("Ev-adopt-request", "app_mention")
+      |> at("1796317093.379699", "<@UBOT> he told you to write a joke, do your job")
+      |> put_in(["payload", "event", "thread_ts"], thread)
+
+    follow_up =
+      message_envelope("Ev-recheck-thread", "message")
+      |> at(follow_up_at, "Check again")
+      |> put_in(["payload", "event", "thread_ts"], thread)
+
+    assert Gateway.handle_envelope(request, settings) == {:ack, {:ignored, :actor_not_authorized}}
+    assert {:ack, {:recorded, _ref}} = Gateway.handle_envelope(mention, settings)
+    assert {:ack, {:recorded, ref}} = Gateway.handle_envelope(follow_up, settings)
+    assert {:ok, %{slack_audience: :ambient} = entry} = Inbox.fetch(ref)
+
+    original = request["payload"]["event"]
+
+    elsewhere = %{
+      original
+      | "thread_ts" => "1796232978.646860",
+        "ts" => "1796233390.000200",
+        "text" => "Other thread"
+    }
+
+    messages = [original, elsewhere]
+    reader = {:slack_request, settings.identity.workspace_ref, ThreadReader, {self(), messages}}
+
+    assert %{bundle: bundle, manifest: manifest} =
+             ConversationContext.capture(entry, reader: reader)
+
+    assert Enum.map(bundle["messages"], & &1["content"]["text"]) == [
+             "<@UBOT> make a dark joke about github",
+             "<@UBOT> he told you to write a joke, do your job"
+           ]
+
+    assert hd(bundle["messages"])["actor_ref"] == "slack:user:UGUEST"
+    assert manifest["source_read"] == "provider_paged"
+
+    assert_received {:read_thread, "C456", ^thread,
+                     %{"latest" => ^follow_up_at, "inclusive" => false}}
   end
 
   test "a top-level mention engages its own replies in a mentions-only channel" do

@@ -187,7 +187,11 @@ defmodule Ryker.Admission.PromptTest do
     assert request["instructions"] =~ "explicit source identity"
     assert request["instructions"] =~ "do not ignore the event that closes active work"
     assert request["instructions"] =~ "different explicit run ID or alert start identity"
-    assert request["instructions"] =~ "conversational: only with reply"
+    assert request["instructions"] =~ "conversational: with reply"
+
+    assert request["instructions"] =~
+             "only to answer this person's pending conversational clarification"
+
     assert request["instructions"] =~ "standard: the default for investigation"
     assert request["instructions"] =~ "deep: only when materially harder reasoning"
 

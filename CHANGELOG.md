@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.4
+
+- Untagged replies in Slack threads Ryker has joined can recover earlier requests from the thread. A conversational follow-up can resolve a pending clarification without choosing a repository.
+
 ## 0.11.3
 
 - Slack mentions can use earlier messages in the same thread, including requests made before Ryker joined.

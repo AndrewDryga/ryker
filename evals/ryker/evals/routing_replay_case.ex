@@ -99,7 +99,7 @@ defmodule Ryker.Evals.RoutingReplayCase do
          document:
            replayed
            |> with_sentiment(decision.sentiment)
-           |> with_messages(decision.messages, replay.capture_messages?),
+           |> with_quality_fields(document, replay.capture_messages?),
          passed: replayed == replay.recorded
        }}
     else
@@ -134,8 +134,10 @@ defmodule Ryker.Evals.RoutingReplayCase do
 
   defp with_sentiment(replayed, _none), do: replayed
 
-  defp with_messages(replayed, messages, true), do: Map.put(replayed, "messages", messages)
-  defp with_messages(replayed, _messages, false), do: replayed
+  defp with_quality_fields(replayed, decision, true),
+    do: Map.merge(replayed, Map.take(decision, ~w(messages work_class repository)))
+
+  defp with_quality_fields(replayed, _decision, false), do: replayed
 
   # A person's message from Slack or Chat that follows one of Ryker's messages
   # in the recorded conversation, as routing reads it today

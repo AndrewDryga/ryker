@@ -98,7 +98,7 @@ defmodule Ryker.Admission.Decision do
          {:ok, reactions} <- parse_reactions(action, value["reactions"]),
          :ok <- validate_shape(action, value["episode_ref"], relation),
          :ok <- validate_work_class(action, work_class),
-         {:ok, repository} <- parse_repository(action, value["repository"]),
+         {:ok, repository} <- parse_repository(action, work_class, value["repository"]),
          {:ok, repository_source} <-
            parse_repository_source(action, value["repository_source"]) do
       {:ok,
@@ -341,6 +341,7 @@ defmodule Ryker.Admission.Decision do
       shape("start_episode", :reference, "history_only", :investigation, new_episode),
       shape("continue_episode", :reference, "same_work", :investigation, pinned)
       |> sends("repository", nullable_repository_schema(repository_choices)),
+      shape("continue_episode", :reference, "same_work", :conversation, pinned),
       shape("reply", nil, "unrelated", :conversation, pinned),
       shape("reply", :reference, "same_work", :conversation, pinned),
       shape("reply", :reference, "history_only", :conversation, pinned),
@@ -458,13 +459,14 @@ defmodule Ryker.Admission.Decision do
   # A repository is chosen once, when the episode is created, from the
   # environment's repositories the host offered. Continuing, replying,
   # reacting and ignoring inherit whatever their work already pinned.
-  defp parse_repository(_action, nil), do: {:ok, nil}
+  defp parse_repository(_action, _class, nil), do: {:ok, nil}
 
-  defp parse_repository(action, value) when action in [:start_episode, :continue_episode] do
+  defp parse_repository(action, class, value)
+       when action in [:start_episode, :continue_episode] and class in [:standard, :deep] do
     if bounded_text?(value, 256), do: {:ok, value}, else: invalid(:repository)
   end
 
-  defp parse_repository(_action, _value), do: invalid(:repository)
+  defp parse_repository(_action, _class, _value), do: invalid(:repository)
 
   defp parse_enum(value, allowed, field) when is_binary(value) do
     case Enum.find(allowed, &(Atom.to_string(&1) == value)) do
@@ -536,7 +538,8 @@ defmodule Ryker.Admission.Decision do
   defp work_class_document(nil), do: nil
   defp work_class_document(work_class), do: Atom.to_string(work_class)
 
-  defp validate_work_class(:reply, :conversational), do: :ok
+  defp validate_work_class(action, :conversational) when action in [:reply, :continue_episode],
+    do: :ok
 
   defp validate_work_class(action, work_class)
        when action in [:start_episode, :continue_episode] and work_class in [:standard, :deep],

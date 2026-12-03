@@ -12,6 +12,21 @@ defmodule Ryker.Slack.Engagement do
   alias Ryker.Ingress
   alias Ryker.Repo
 
+  @doc "Whether the live Slack event was admitted because Ryker was engaged in that thread."
+  @spec admitted_thread?(map() | nil) :: boolean()
+  def admitted_thread?(%{"path" => "slack_event", "result" => "process", "checks" => checks})
+      when is_list(checks) do
+    Enum.any?(checks, fn
+      %{"check" => "thread_engagement", "outcome" => reason} ->
+        reason in ~w(prior_mention episode quick_reply)
+
+      _other ->
+        false
+    end)
+  end
+
+  def admitted_thread?(_receipt), do: false
+
   @spec thread_reason(map(), String.t()) :: :prior_mention | :episode | :quick_reply | nil
   def thread_reason(
         %{
@@ -30,7 +45,7 @@ defmodule Ryker.Slack.Engagement do
       prior_mention?(event, bot_user_ref) ->
         :prior_mention
 
-      Repo.exists?(Episodes.Episode.Query.by_thread("slack", conversation_ref, thread_ref)) ->
+      live_episode?(conversation_ref, thread_ref) ->
         :episode
 
       Repo.exists?(
@@ -44,6 +59,13 @@ defmodule Ryker.Slack.Engagement do
   end
 
   def thread_reason(_event, _bot_user_ref), do: nil
+
+  defp live_episode?(conversation_ref, thread_ref) do
+    "slack"
+    |> Episodes.Episode.Query.by_thread(conversation_ref, thread_ref)
+    |> Episodes.Episode.Query.by_execution_mode(:live)
+    |> Repo.exists?()
+  end
 
   defp prior_mention?(
          %{

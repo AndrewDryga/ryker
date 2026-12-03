@@ -54,6 +54,119 @@ defmodule Ryker.Admission.ClarificationTest do
     assert {:ok, nil} == Work.Custody.claim_next("clarification-check", 60, :work)
   end
 
+  # The user had already asked Ryker twice before routing mistook this pending
+  # conversation for a repository choice. A short answer must also retire the wait.
+  test "a conversational retry resumes the original clarification without a repository choice" do
+    profile = profile("clarify-env", nil)
+    root_at = DateTime.add(Repo.now!(), -20)
+    root = slack_timestamp(root_at)
+
+    entry =
+      input!("<@UBOT> he told you to write a joke, do your job", thread: root, profile: profile)
+
+    question = "What was the joke request? I can’t see it in the thread."
+
+    assert {:ok, asked} =
+             Admission.commit(
+               context!(entry),
+               decision!("ask", nil, "unrelated", [question]),
+               "ask:#{entry.id}"
+             )
+
+    delivered = deliver!()
+
+    retry =
+      input!("Check again",
+        thread: entry.destination_thread_ref,
+        at: DateTime.add(delivered.delivered_at, 1),
+        profile: profile
+      )
+
+    guest_request = %{
+      "ts" => slack_timestamp(DateTime.add(root_at, 1)),
+      "thread_ts" => root,
+      "user" => "UGUEST",
+      "text" => "<@UBOT> make a dark joke about github"
+    }
+
+    context = context!(retry, source_reader: {QuestionReader, [guest_request]})
+    candidate = Enum.find(context.candidates, &(&1.episode.id == asked.episode.id))
+
+    answer = %{
+      decision!("continue_episode", candidate.ref, "same_work")
+      | work_class: :conversational
+    }
+
+    assert context.repository_choices != []
+    assert {:ok, {:decided, %{result: resumed}}} = dispatch(answer)
+    assert resumed.episode.id == asked.episode.id
+    assert resumed.episode.state == :working
+    assert resumed.entry.episode_id == asked.episode.id
+    assert resumed.entry.decision_document["repository"] == nil
+
+    assert {:ok, claim} = Work.Custody.claim_next("conversational-retry", 60, :work)
+    assert claim.session.policy =~ "-conversational"
+    assert {:ok, %{submission: submission}} = Work.SubmissionBuilder.prepare(claim)
+
+    assert Enum.any?(
+             submission["context"]["conversation_context"]["bundle"]["messages"],
+             &(get_in(&1, ["content", "text"]) == guest_request["text"])
+           )
+
+    inputs =
+      Enum.map(submission["context"]["inputs"]["items"], &get_in(&1, ~w(content content text)))
+
+    assert inputs == [entry.content["text"], retry.content["text"]]
+
+    assert Repo.aggregate(Work.Turn, :count) == 1
+    assert Repo.aggregate(Delivery.RoutingResponse, :count) == 1
+    assert {:ok, nil} == Work.Custody.claim_next("second-worker", 60, :work)
+
+    later =
+      input!("Thanks",
+        thread: entry.destination_thread_ref,
+        at: DateTime.add(Repo.now!(), 2),
+        profile: profile
+      )
+
+    refute Enum.any?(context!(later).candidates, &Admission.Clarifications.waiting?(&1.episode))
+  end
+
+  test "two frozen conversational follow-ups cannot consume the same clarification twice" do
+    entry = input!("<@UBOT> he told you to write a joke, do your job")
+
+    assert {:ok, asked} =
+             Admission.commit(
+               context!(entry),
+               decision!("ask", nil, "unrelated", ["What was the joke request?"]),
+               "ask:#{entry.id}"
+             )
+
+    delivery = deliver!()
+
+    attempts =
+      for offset <- [1, 2] do
+        reply =
+          input!("Check again",
+            thread: entry.destination_thread_ref,
+            at: DateTime.add(delivery.delivered_at, offset)
+          )
+
+        context = context!(reply)
+        candidate = Enum.find(context.candidates, &(&1.episode.id == asked.episode.id))
+        decision = decision!("continue_episode", candidate.ref, "same_work")
+        {context, %{decision | work_class: :conversational}, "follow-up:#{reply.id}"}
+      end
+
+    [{first, answer, first_ref}, {second, stale_answer, second_ref}] = attempts
+    assert {:ok, %{episode: %{state: :working}}} = Admission.commit(first, answer, first_ref)
+
+    assert Admission.commit(second, stale_answer, second_ref) ==
+             {:error, {:admission_rejected, :context_stale}}
+
+    assert length(Episodes.Origins.for_episode(asked.episode.id)) == 2
+  end
+
   test "a delivered question's answer continues the original request with its original instruction" do
     question = "Should I investigate lantern-api or prism-api?"
 
@@ -927,9 +1040,11 @@ defmodule Ryker.Admission.ClarificationTest do
     assert continued.episode.state == :working
   end
 
-  for invalid <- [:undelivered, :other_actor, :other_thread, :bot, :before_delivery] do
+  for invalid <- [:undelivered, :other_actor, :other_thread, :bot, :before_delivery],
+      class <- [:standard, :conversational] do
     @invalid invalid
-    test "#{invalid} input cannot consume a routing question" do
+    @class class
+    test "#{invalid} input cannot consume a routing question with #{class} Work" do
       entry = input!("Investigate why this service keeps restarting.")
 
       assert {:ok, asked} =
@@ -963,11 +1078,12 @@ defmodule Ryker.Admission.ClarificationTest do
 
       context = context!(answer)
       candidate = Enum.find(context.candidates, &(&1.episode.id == asked.episode.id))
+      decision = %{decision!("continue_episode", candidate.ref, "same_work") | work_class: @class}
 
       result =
         Admission.commit(
           context,
-          decision!("continue_episode", candidate.ref, "same_work"),
+          decision,
           "answer:#{answer.id}"
         )
 
@@ -1360,13 +1476,17 @@ defmodule Ryker.Admission.ClarificationTest do
     entry
   end
 
-  defp context!(entry) do
+  defp context!(entry, options \\ []) do
     assert {:ok, context} =
-             Admission.context(Ingress.Inbox.ref(entry),
-               now: DateTime.add(entry.occurred_at, 2),
-               continuation_window: 1800,
-               history_window: 2_592_000,
-               embedder: nil
+             Admission.context(
+               Ingress.Inbox.ref(entry),
+               options ++
+                 [
+                   now: DateTime.add(entry.occurred_at, 2),
+                   continuation_window: 1800,
+                   history_window: 2_592_000,
+                   embedder: nil
+                 ]
              )
 
     snapshot = Admission.Context.snapshot(context)

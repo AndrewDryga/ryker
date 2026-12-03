@@ -14,10 +14,11 @@ defmodule Ryker.LocalRouting.SchemaTest do
   # them, and every answer would come back without one and be refused. Each
   # shape is sent whole instead.
   test "each shape of a routing decision is sent as a whole object a local grammar can hold" do
-    local = Schema.local(Decision.json_schema(@actions, :any, true, ["acme-api", "acme-web"]))
+    contract = Decision.json_schema(@actions, :any, true, ["acme-api", "acme-web"])
+    local = Schema.local(contract)
 
     assert Map.keys(local) == ["anyOf"]
-    assert length(local["anyOf"]) == 11
+    assert length(local["anyOf"]) == length(contract["oneOf"])
 
     for shape <- local["anyOf"] do
       assert shape["type"] == "object"
@@ -57,7 +58,7 @@ defmodule Ryker.LocalRouting.SchemaTest do
   end
 
   test "the local contract takes every real decision routing's contract takes, and refuses its shapes" do
-    contract = Decision.json_schema(@actions, :any, false, [])
+    contract = Decision.json_schema(@actions, :any, false, ["acme-api", "acme-web"])
     routing = JSV.build!(contract)
     local = JSV.build!(Schema.local(contract))
 
@@ -73,12 +74,26 @@ defmodule Ryker.LocalRouting.SchemaTest do
 
     quick = Jason.decode!(Harvested.hi_quick_reply())
 
+    clarification = %{
+      quick
+      | "action" => "continue_episode",
+        "episode_ref" => "candidate:deed00000001",
+        "messages" => nil,
+        "reactions" => nil,
+        "relation" => "same_work",
+        "work_class" => "conversational"
+    }
+
+    assert {:ok, _} = JSV.validate(clarification, routing, cast: false)
+    assert {:ok, _} = JSV.validate(clarification, local, cast: false)
+
     for refused <- [
           Jason.decode!(Harvested.hi_again_old_contract()),
           Map.delete(quick, "reason"),
           %{quick | "work_class" => "standard"},
           %{quick | "messages" => nil},
-          %{quick | "action" => "reply"}
+          %{quick | "action" => "reply"},
+          %{clarification | "repository" => "acme-api"}
         ] do
       assert {:error, _} = JSV.validate(refused, routing, cast: false)
       assert {:error, _} = JSV.validate(refused, local, cast: false)
