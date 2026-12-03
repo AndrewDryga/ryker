@@ -486,13 +486,19 @@ defmodule Ryker.ControlPlane.FailureProjection do
           # again would only post into a room that no longer exists.
           action: if(room_deleted?(paused_room), do: nil, else: recovery.action),
           paused_room: paused_room,
-          work_recovery: recovery
+          work_recovery: recovery,
+          worker_condition: completion_condition(recovery, item.diagnosis, turn.last_error_detail)
         })
 
       item ->
         item
     end)
   end
+
+  defp completion_condition(%{kind: :completion}, %{http_status: 409}, detail),
+    do: Work.FailureCause.cause(detail)
+
+  defp completion_condition(_recovery, _diagnosis, _detail), do: nil
 
   # The incident room a paused task waits for. An archived room can become
   # active again and the task resumes; a deleted one never can, so its task

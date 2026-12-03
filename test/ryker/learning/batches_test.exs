@@ -247,9 +247,40 @@ defmodule Ryker.Learning.BatchesTest do
     assert Batches.claim("worker", @settings) == {:ok, :idle}
   end
 
-  # Two operator-granted starts hit the same provider limit a few minutes apart.
-  test "a confirmed rate limit preserves the next start for after the cooldown" do
+  # A rejected create for a topic that lost its sources stopped nine current
+  # messages from being learned. Keep the invalid topic out of recall and give
+  # the batch one opportunity to learn from the remaining evidence.
+  test "a stopped candidate about an unavailable topic gets one corrected judgment" do
+    inputs!()
+    assert {:ok, claim} = Batches.claim("worker", @settings)
+    assert {:ok, run} = Batches.prepare(claim)
+    assert {:ok, _} = Batches.begin_execution(claim, run.id)
+    record_unavailable_topic_stop!(run)
+
+    assert {:ok, batch} = Batches.release(claim, :knowledge_target_unavailable, 0)
+    assert batch.status == :queued
+    assert batch.start_count == 1
+    assert {:ok, corrected} = Batches.claim("worker", @settings)
+    assert corrected.inputs == claim.inputs
+    assert {:ok, retry} = Batches.prepare(corrected)
+    assert retry.prompt =~ "Leave out the unavailable subject"
+    assert {:ok, _} = Batches.begin_execution(corrected, retry.id)
+
+    record_unavailable_topic_stop!(retry)
+    assert {:ok, stopped} = Batches.release(corrected, :knowledge_target_unavailable, 0)
+    assert stopped.status == :deferred
+    assert stopped.error_code == "knowledge_target_unavailable"
+    assert stopped.start_count == 2
+  end
+
+  # Two VA1 batches ran out of starts during one provider throttle. Each
+  # refused attempt remains recorded, and neither batch needs an operator
+  # to authorize the next attempt after the provider has had time to recover.
+  test "a confirmed rate limit on the last start queues the same inputs after cooldown" do
     _entries = inputs!()
+    assert {:ok, initial} = Batches.claim("worker", @settings)
+    Repo.update_all(Batch.Query.by_id(initial.batch.id), set: [start_limit: 1])
+    assert {:ok, _} = Batches.yield(initial, 0)
     assert {:ok, claim} = Batches.claim("worker", @settings)
     assert {:ok, run} = Learning.prepare(Enum.map(claim.inputs, & &1.id), @settings)
     assert {:ok, _started} = Batches.begin_execution(claim, run.id)
@@ -274,8 +305,39 @@ defmodule Ryker.Learning.BatchesTest do
     assert batch.error_code == "learning_provider_limited"
     assert batch.status == :queued
     assert batch.start_count == 1
+    assert batch.start_limit == 2
     assert DateTime.diff(batch.next_attempt_at, stopped, :second) == 600
     assert Batches.claim("same-worker", @settings) == {:ok, :idle}
+
+    past = DateTime.add(Repo.now!(), -601)
+    Repo.update_all(Batch.Query.by_id(batch.id), set: [next_attempt_at: past])
+    assert {:ok, next} = Batches.claim("worker", @settings)
+    assert next.batch.id == batch.id
+    assert next.inputs == claim.inputs
+    assert {:ok, new_run} = Batches.prepare(next)
+    assert new_run.id != run.id
+    assert {:ok, _} = Batches.begin_execution(next, new_run.id)
+
+    # Persist the next refusal, then lose the dispatcher before it releases
+    # the batch. Recovery owes that run a cooldown and has no new model start.
+    stopped_again = Repo.now!()
+
+    Repo.update_all(LearningRun.Query.by_id(new_run.id),
+      set: [
+        status: :rejected,
+        error_code: "learning_provider_failed",
+        remote_stopped_at: stopped_again,
+        stop_receipt: receipt
+      ]
+    )
+
+    Repo.update_all(Batch.Query.by_id(batch.id), set: [lease_expires_at: past])
+    settings = Map.merge(@settings, %{worker_ref: "restarted-worker", step_delay_seconds: 0})
+    assert {:ok, recovered} = Ryker.Learning.Dispatcher.run_once(settings)
+    assert recovered.status == :queued
+    assert recovered.start_count == 2
+    assert recovered.start_limit == 3
+    assert DateTime.diff(recovered.next_attempt_at, stopped_again, :second) == 1_200
   end
 
   test "a stale topic stays the named cause when it stops the last granted start" do
@@ -587,6 +649,19 @@ defmodule Ryker.Learning.BatchesTest do
     assert Repo.transaction(fn -> Observations.receive_in_transaction(next) end) == {:ok, :ok}
 
     next
+  end
+
+  defp record_unavailable_topic_stop!(run) do
+    run.id
+    |> LearningRun.Query.by_id()
+    |> Repo.update_all(
+      set: [
+        status: :rejected,
+        error_code: "knowledge_target_unavailable",
+        remote_stopped_at: Repo.now!(),
+        stop_receipt: %{"kind" => "terminal_turn", "state" => "cancelled"}
+      ]
+    )
   end
 
   defp inputs! do

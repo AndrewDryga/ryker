@@ -1502,6 +1502,24 @@ defmodule Ryker.Work.ExecutorTest do
     assert state.create_count == 0
   end
 
+  test "a checkpoint refused while the worker parks can resume the completed result" do
+    {claim, fake} = completed_runner_wait!("checkpoint-not-parked")
+    refusal = {:coop_error, 409, "invalid_session_state", "checkpoint requires a parked runtime"}
+    FakeAPI.update(fake, &Map.put(&1, :checkpoint_error, refusal))
+
+    assert {:ok, {:deferred, _reason}} =
+             Dispatcher.run_claim(claim,
+               worker_ref: "checkpoint-not-parked",
+               executor_options: options(fake)
+             )
+
+    waiting = Repo.get!(Ryker.Work.Turn, claim.turn.id)
+    assert waiting.status == :pending
+    assert waiting.checkpoint_retry_generation == claim.turn.checkpoint_retry_generation + 1
+    assert waiting.completion_receipt["candidate_sha256"] == claim.turn.candidate_sha256
+    assert FakeAPI.state(fake).submit_count == 0
+  end
+
   test "an unproven checkpoint outcome retains its key and its completed answer" do
     {claim, fake} = completed_runner_wait!("checkpoint-uncertain-capacity")
     key = OperationKeys.checkpoint(claim.turn)

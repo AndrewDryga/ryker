@@ -72,6 +72,25 @@ defmodule Ryker.Learning.Dispatcher do
   defp resume_run(claim, %LearningRun{remote_stopped_at: nil} = run, settings),
     do: execute(claim, run, settings)
 
+  # A crash can leave a stopped pass on a running batch before its release.
+  # Reapplying that disposition uses the recorded stop time and start count.
+  defp resume_run(
+         %{recovered?: true} = claim,
+         %LearningRun{status: :rejected, remote_stopped_at: %DateTime{}} = run,
+         settings
+       ) do
+    case LearningRun.failure_code(run) do
+      "learning_provider_limited" ->
+        Batches.release(claim, :learning_provider_failed, settings.step_delay_seconds)
+
+      "knowledge_target_unavailable" ->
+        Batches.release(claim, :knowledge_target_unavailable, settings.step_delay_seconds)
+
+      _other ->
+        prepare(claim, settings)
+    end
+  end
+
   defp resume_run(claim, %LearningRun{}, settings), do: prepare(claim, settings)
   defp resume_run(_claim, _run, _settings), do: {:error, :invalid_learning_run}
 

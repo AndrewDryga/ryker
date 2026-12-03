@@ -218,7 +218,7 @@ defmodule Ryker.ControlPlane.OperatorUsabilityTest do
            |> LazyHTML.text() == "Hi"
 
     details = LazyHTML.query(document, "#failure-summary details:not([open])")
-    assert LazyHTML.text(details) =~ ~r/Worker response\s+HTTP 409/
+    assert LazyHTML.text(details) =~ ~r/Worker response\s+HTTP 409 \(invalid session state\)/
 
     refute detail =~ "stored diagnostic sha256"
     refute [row] |> FailuresPage.list(@now) |> IO.iodata_to_binary() =~ "stored diagnostic"

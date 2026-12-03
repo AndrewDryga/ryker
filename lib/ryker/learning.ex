@@ -43,6 +43,9 @@ defmodule Ryker.Learning do
       "A proposed create matched an existing subject. The required alternatives are now offered. " <>
         "Update the matching subject using its exact reference/version, or use an unused key only " <>
         "for a genuinely distinct subject. Defer if the distinction cannot be established.",
+    "knowledge_target_unavailable" =>
+      "A subject in the previous answer lost its supporting sources. Leave out the unavailable subject. " <>
+        "Keep distinct subjects supported by the current messages, or return no updates.",
     "invalid_learning_result" => @contract_feedback,
     "output_contract_failed" => @contract_feedback
   }

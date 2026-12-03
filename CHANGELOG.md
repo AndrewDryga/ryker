@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.7
+
+- Working-copy cleanup revisits unmerged commits as Git advances and continues after internal inspection errors. A waiting task can release a clean copy once Ryker can restore its exact checkpoint.
+- A confirmed provider throttle delays learning and leaves one start available. A rejected answer about an unavailable topic gets one chance to learn from current evidence.
+- Ryker retries saving a completed result when its worker confirms it was still parking. Failure details show the worker's error category alongside its HTTP status.
+
 ## 0.11.6
 
 - Worker VMs accept a guest memory setting. The guest trims unused disk blocks on startup and through Debian's trim timer so the backing filesystem can reclaim them.

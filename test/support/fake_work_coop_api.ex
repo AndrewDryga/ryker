@@ -313,7 +313,7 @@ defmodule Ryker.TestSupport.FakeWorkCoopAPI do
       state =
         case result do
           {:error, {:coop_error, _status, code, detail}}
-          when code in ["storage_unavailable", "repository_unavailable"] ->
+          when code in ["storage_unavailable", "repository_unavailable", "invalid_session_state"] ->
             operation = %{
               "method" => "CheckpointWorkspace",
               "state" => "failed",

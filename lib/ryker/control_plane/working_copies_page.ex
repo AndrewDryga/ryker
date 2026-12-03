@@ -238,6 +238,26 @@ defmodule Ryker.ControlPlane.WorkingCopiesPage do
 
   defp next(%{status: :grace}, _now), do: "eligible for cleanup when the follow-up window ends"
 
+  defp next(
+         %{
+           status: :plan_pending,
+           summary: "coop_discard_plan_internal_error",
+           cleanup_next_attempt_at: %DateTime{} = at
+         },
+         now
+       ) do
+    if DateTime.after?(at, now) do
+      ShortTime.time(%{
+        __changed__: nil,
+        at: at,
+        now: now,
+        prefix: "worker check failed, retry "
+      })
+    else
+      "worker check failed, ready to retry"
+    end
+  end
+
   defp next(%{status: :retained, summary: "unpublished_unmerged"}, _now),
     do: "may contain unpublished commits; kept until cleanup is safe"
 

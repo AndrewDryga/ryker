@@ -200,7 +200,7 @@ defmodule Ryker.Learning.Rebuilds do
         status: :queued,
         start_limit: batch.start_count + 1,
         budget_version: batch.budget_version + 1,
-        next_attempt_at: Batches.quota_retry_at(batch.id),
+        next_attempt_at: Batches.quota_retry_at(batch),
         completed_at: nil,
         error_code: nil,
         updated_at: Repo.now!()

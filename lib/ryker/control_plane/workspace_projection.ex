@@ -200,6 +200,7 @@ defmodule Ryker.ControlPlane.WorkspaceProjection do
       kind: "coop_session",
       episode_id: session.episode_id,
       episode_ref: episode_ref,
+      cleanup_next_attempt_at: session.cleanup_next_attempt_at,
       execution_kind: session.execution_kind,
       learning_state: learning_state(session, learning_run, learning_batch),
       learning_retry_at: learning_retry_at(learning_batch),

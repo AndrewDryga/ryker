@@ -6,7 +6,7 @@ defmodule Ryker.Retention.Custody do
   are terminal, the owning learning, self-analysis or repository knowledge
   run has exact remote stop proof, an
   admission input has finished or advanced past that session generation, a
-  recoverable wait can close idle execution while retaining its primary, or a
+  recoverable wait can release an idle copy while keeping its recovery source, or a
   routing session started ahead of time was retired before any message
   claimed it (`Ryker.Admission.ReadySessions`); no publication that may still
   publish depends on the session.
@@ -100,10 +100,7 @@ defmodule Ryker.Retention.Custody do
     |> Cleanup.Query.eligible()
     |> Cleanup.Query.waiting_owners()
     |> Repo.all()
-    |> Enum.reject(fn
-      {%{closed_at: %DateTime{}} = session, _episode} -> releasable_primary?(session)
-      {session, episode} -> suspendable_wait?(episode, session)
-    end)
+    |> Enum.reject(fn {session, episode} -> suspendable_wait?(episode, session) end)
     |> Enum.map(fn {session, _episode} -> session.id end)
   end
 
@@ -457,14 +454,6 @@ defmodule Ryker.Retention.Custody do
   def reconsider_reconnected_workers(_error_codes, _stale_seconds),
     do: {:error, {:invalid_retention_custody, :error_codes}}
 
-  @spec published?(Work.Session.t()) :: boolean()
-  def published?(%Work.Session{} = session) do
-    publications = Publication.Publication.Query.by_session_id(session.id)
-
-    Repo.exists?(Publication.Publication.Query.published(publications)) and
-      not Repo.exists?(Publication.Publication.Query.pending(publications))
-  end
-
   # A candidate whose owner another transaction holds, or that stopped being
   # claimable, is passed over for the next in line. Answering nothing would
   # read as an idle pass, and everything behind it would wait for the next
@@ -615,9 +604,6 @@ defmodule Ryker.Retention.Custody do
 
   defp suspendable_wait?(_owner, _session), do: false
 
-  defp recoverable_wait?(%Work.Session{closed_at: %DateTime{}} = session, _turn),
-    do: releasable_primary?(session)
-
   defp recoverable_wait?(session, turn) do
     match?({:ok, _}, CoopFleet.JobAuthority.validate(session)) and
       (is_nil(session.repository_ref) or
@@ -625,29 +611,44 @@ defmodule Ryker.Retention.Custody do
          (is_map(session.workspace_task) and retained_wait_checkpoint?(session, turn)))
   end
 
-  defp releasable_primary?(session) do
-    is_nil(session.workspace_task) and is_binary(session.repository_ref) and
-      is_binary(review_source_head(session))
+  defp retained_wait_checkpoint?(session, turn) do
+    successor = %{session | generation: session.generation + 1}
+
+    expected =
+      CoopFleet.WorkspaceCheckpointTransfer.Query.saved_by(
+        session.id,
+        Work.OperationKeys.checkpoint(turn)
+      )
+
+    with {:ok, {checkpoint, source}} <-
+           Repo.fetch(
+             CoopFleet.WorkspaceCheckpointTransfer.Query.latest_for_replacement(successor)
+           ),
+         true <- source.id == session.id and checkpoint.session_ref == session.id,
+         true <- checkpoint.descriptor["version"] == 2,
+         true <- checkpoint.descriptor["checkpoint_ref"] == checkpoint.checkpoint_ref,
+         true <- checkpoint.encryption_key_sha256 == checkpoint_key_digest(),
+         true <-
+           Repo.exists?(
+             CoopFleet.WorkspaceCheckpointTransfer.Query.by_id(expected, checkpoint.id)
+           ),
+         {:ok, _, _} <-
+           CoopFleet.Bodies.fetch(
+             Path.join(Ryker.Bootstrap.storage_root!(), "worker-bodies"),
+             checkpoint.body_command_id,
+             :response,
+             %{"sha256" => checkpoint.bundle_sha256, "byte_size" => checkpoint.bundle_byte_size}
+           ) do
+      true
+    else
+      _missing_or_mismatched -> false
+    end
   end
 
-  defp retained_wait_checkpoint?(session, turn) do
-    session.id
-    |> CoopFleet.WorkspaceCheckpointTransfer.Query.saved_by(Work.OperationKeys.checkpoint(turn))
-    |> Repo.all()
-    |> Enum.any?(fn checkpoint ->
-      checkpoint.session_ref == session.id and checkpoint.repository_ref == session.repository_ref and
-        checkpoint.descriptor["version"] == 2 and
-        checkpoint.descriptor["checkpoint_ref"] == checkpoint.checkpoint_ref and
-        match?(
-          {:ok, _, _},
-          CoopFleet.Bodies.fetch(
-            Path.join(Ryker.Bootstrap.storage_root!(), "worker-bodies"),
-            checkpoint.body_command_id,
-            :response,
-            %{"sha256" => checkpoint.bundle_sha256, "byte_size" => checkpoint.bundle_byte_size}
-          )
-        )
-    end)
+  defp checkpoint_key_digest do
+    Ryker.Bootstrap.checkpoint_key!() |> Ryker.Crypto.sha256_hex()
+  rescue
+    ArgumentError -> nil
   end
 
   defp replaced_work_session?(%Work.Session{execution_kind: :work} = session),
@@ -679,9 +680,12 @@ defmodule Ryker.Retention.Custody do
   defp claimable_status?(
          %Work.Session{cleanup_status: :retained, retained_reason: "unpublished_unmerged"} =
            session,
-         _now
-       ),
-       do: published?(session) or unchanged_review?(session)
+         now
+       ) do
+    is_nil(session.cleanup_next_attempt_at) or
+      DateTime.compare(session.cleanup_next_attempt_at, now) != :gt or
+      publication_since_last_check?(session) or unchanged_review?(session)
+  end
 
   defp claimable_status?(
          %Work.Session{
@@ -701,7 +705,25 @@ defmodule Ryker.Retention.Custody do
   defp prepare_phase(%Work.Session{cleanup_status: :grace} = session),
     do: persist(session, %{cleanup_status: :close_pending})
 
-  defp prepare_phase(%Work.Session{cleanup_status: :retained} = session) do
+  defp prepare_phase(%Work.Session{cleanup_status: :retained} = session),
+    do: fresh_plan(session)
+
+  # Older plans could carry a blanket publication approval. A pending removal
+  # under that approval needs a new inspection with an exact authorized head.
+  defp prepare_phase(
+         %Work.Session{
+           cleanup_status: status,
+           discard_plan_accept_unmerged: true,
+           discard_plan_accept_dirty: false,
+           discard_plan_unchanged_head: nil
+         } = session
+       )
+       when status in [:plan_pending, :discard_pending],
+       do: fresh_plan(session)
+
+  defp prepare_phase(%Work.Session{} = session), do: session
+
+  defp fresh_plan(session) do
     persist(session, %{
       cleanup_status: :plan_pending,
       discard_plan: nil,
@@ -711,12 +733,11 @@ defmodule Ryker.Retention.Custody do
       discard_plan_expected_revision: nil,
       discard_plan_fingerprint: nil,
       discard_plan_generation: session.discard_plan_generation + 1,
+      discard_generation: session.discard_generation + 1,
       discard_plan_operation_id: nil,
       retained_reason: nil
     })
   end
-
-  defp prepare_phase(%Work.Session{} = session), do: session
 
   defp unfinished_turn?(session_id) do
     session_id
@@ -747,10 +768,10 @@ defmodule Ryker.Retention.Custody do
         fingerprint = CanonicalJSON.digest(plan)
         {status, retained_reason} = plan_outcome(session, plan)
 
-        # A workspace that is dirty today may be clean tomorrow. Schedule the
-        # next fresh plan so the only way out of retention is new evidence.
+        # A fresh plan can see that a dirty copy became clean or that its
+        # commits reached the default branch after the original plan.
         recheck_at =
-          if retained_reason == "dirty",
+          if status == :retained,
             do: DateTime.add(now, retained_recheck_seconds, :second),
             else: nil
 
@@ -793,6 +814,27 @@ defmodule Ryker.Retention.Custody do
 
   defp unchanged_head?(session, workspace),
     do: workspace["head"] == session.discard_plan_unchanged_head
+
+  defp publication_since_last_check?(session) do
+    session.id
+    |> Publication.Publication.Query.by_session_id()
+    |> Publication.Publication.Query.published()
+    |> Publication.Publication.Query.published_after(session.updated_at)
+    |> Repo.exists?()
+  end
+
+  defp published_source_head(session) do
+    head =
+      session.id
+      |> Publication.Publication.Query.by_session_id()
+      |> Publication.Publication.Query.published()
+      |> Publication.Publication.Query.ordered_by_recent()
+      |> Publication.Publication.Query.limit_to(1)
+      |> Publication.Publication.Query.select_review_source_head()
+      |> Repo.one()
+
+    if GitObject.id?(head), do: head
+  end
 
   defp unchanged_review?(%Work.Session{discard_plan: %{"workspace" => workspace}} = session) do
     head = review_source_head(session)
@@ -852,7 +894,9 @@ defmodule Ryker.Retention.Custody do
        ) do
     head =
       session.discard_plan_unchanged_head ||
-        if not accept_unmerged and not accept_dirty, do: review_source_head(session)
+        if not accept_unmerged and not accept_dirty do
+          published_source_head(session) || review_source_head(session)
+        end
 
     persist(session, %{
       discard_plan_accept_dirty: accept_dirty,

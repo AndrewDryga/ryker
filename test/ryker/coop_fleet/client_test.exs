@@ -3296,7 +3296,8 @@ defmodule Ryker.CoopFleet.ClientTest do
     for {kind, method} <- [
           {"submit_turn", "SubmitTurn"},
           {"cancel_turn", "CancelTurn"},
-          {"close_session", "CloseSession"}
+          {"close_session", "CloseSession"},
+          {"checkpoint_workspace", "CheckpointWorkspace"}
         ],
         code <- ["invalid_session_state", "revision_conflict"] do
       key = "http-refusal:#{kind}:#{code}"
