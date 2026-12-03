@@ -1456,6 +1456,25 @@ defmodule Ryker.Records.TaskOffersTest do
     assert goals["checks"]["blocked_by_dependency"] && goals["publish"]["blocked_by_dependency"]
     refute goals["lint"]["blocked_by_dependency"]
 
+    # An excluded prerequisite is satisfied. Its blocked child can no longer
+    # prevent an independent downstream check from starting.
+    assert {:ok, _} =
+             Records.create(token, "exclude-suite", "goal_state", %{
+               "goal_id" => "checks",
+               "state" => "excluded",
+               "detail" => "Only the separately recorded candidate verification is required."
+             })
+
+    remaining = Map.new(Records.open_required_goals(fixture.episode.id), &{&1["id"], &1})
+    refute remaining["publish"]["blocked_by_dependency"]
+
+    assert {:ok, _} =
+             Records.create(token, "start-downstream", "goal_state", %{
+               "goal_id" => "publish",
+               "state" => "working",
+               "detail" => "The prerequisite is satisfied."
+             })
+
     {:ok, _} =
       Episodes.apply(
         EpisodeFixtures.start_wait(%{

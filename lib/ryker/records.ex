@@ -1206,13 +1206,18 @@ defmodule Ryker.Records do
   defp current_required_goals(records) do
     states = latest_goal_states(records)
 
-    goals = goals_from_records(records, states)
+    goals =
+      records
+      |> goals_from_records(states)
+      |> Enum.reject(&(&1["state"] in @terminal_goal_states))
+
+    open_ids = MapSet.new(goals, & &1["id"])
     blocked = for %{"id" => id, "state" => "blocked"} <- goals, into: MapSet.new(), do: id
-    unavailable = blocked_dependents(goals, blocked)
+    unavailable = blocked_dependents(goals, open_ids, blocked)
 
     goals
     |> Enum.flat_map(fn goal ->
-      if goal["required"] and goal["state"] not in @terminal_goal_states do
+      if goal["required"] do
         summary = Map.take(goal, ~w(id requested_outcome state))
 
         cond do
@@ -1233,14 +1238,11 @@ defmodule Ryker.Records do
 
   # A required parent cannot finish with a blocked child, and a dependent cannot
   # start before its prerequisite finishes. Follow both relationships transitively.
-  defp blocked_dependents(goals, blocked) do
+  defp blocked_dependents(goals, open_ids, blocked) do
     expanded =
       Enum.reduce(goals, blocked, fn goal, acc ->
         cond do
-          goal["state"] in @terminal_goal_states ->
-            acc
-
-          goal["required"] and goal["parent_goal_id"] != nil and
+          goal["required"] and MapSet.member?(open_ids, goal["parent_goal_id"]) and
               MapSet.member?(blocked, goal["id"]) ->
             MapSet.put(acc, goal["parent_goal_id"])
 
@@ -1252,7 +1254,9 @@ defmodule Ryker.Records do
         end
       end)
 
-    if MapSet.equal?(expanded, blocked), do: expanded, else: blocked_dependents(goals, expanded)
+    if MapSet.equal?(expanded, blocked),
+      do: expanded,
+      else: blocked_dependents(goals, open_ids, expanded)
   end
 
   defp latest_goal_states(records) do
