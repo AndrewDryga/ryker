@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.9
+
+- Before accepting a writable task's answer, Ryker checks whether its untracked files fit a working-copy checkpoint. The same turn can move generated files out of the copy and finish saving its result.
+
 ## 0.11.8
 
 - Working-copy cleanup revisits unmerged commits as Git advances and continues after internal inspection errors. A waiting task can release a clean copy once Ryker can restore its exact checkpoint.

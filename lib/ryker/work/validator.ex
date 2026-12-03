@@ -8,6 +8,7 @@ defmodule Ryker.Work.Validator do
   prose, infer cause, or impose alert-specific checklists.
   """
   alias Ryker.Artifacts
+  alias Ryker.CoopFleet
   alias Ryker.Maps
   alias Ryker.Reference
   alias Ryker.Slack
@@ -97,6 +98,7 @@ defmodule Ryker.Work.Validator do
     |> due_wait_violations(final, context, now)
     |> abandoned_wait_violations(final, context, now)
     |> continuation_violations(final, context, now)
+    |> checkpoint_violations(context)
     |> workspace_violations(final, context)
     |> open_goal_violations(final, context)
     |> guidance_violations(final, context)
@@ -162,6 +164,21 @@ defmodule Ryker.Work.Validator do
 
   defp guidance_violations(violations, final, context),
     do: Work.GuidanceRequirements.violations(context.guidance_requirements, final) ++ violations
+
+  defp checkpoint_violations(violations, %{workspace: %{"checkpoint_untracked_count" => count}}) do
+    limit = CoopFleet.WorkspaceCheckpoint.untracked_file_limit()
+
+    if count > limit do
+      [
+        "The working copy has #{count} untracked files. A saved copy can carry up to #{limit}. Move only scratch files you created outside the copy. Preserve the submitted inputs and intended changes, then return the corrected answer in this turn."
+        | violations
+      ]
+    else
+      violations
+    end
+  end
+
+  defp checkpoint_violations(violations, _context), do: violations
 
   defp workspace_violations(violations, %{state: :complete}, %{
          workspace: %{"purpose" => "verification", "submitted_input_unchanged" => unchanged}
@@ -1079,7 +1096,7 @@ defmodule Ryker.Work.Validator do
            Maps.exact_keys?(
              workspace,
              fields,
-             ~w(purpose admitted_source_commit submitted_input_unchanged bound_task)
+             ~w(purpose admitted_source_commit submitted_input_unchanged bound_task checkpoint_untracked_count)
            ),
          true <- is_boolean(Map.get(workspace, "submitted_input_unchanged", false)),
          true <- is_boolean(Map.get(workspace, "bound_task", false)),
@@ -1114,8 +1131,16 @@ defmodule Ryker.Work.Validator do
     Enum.all?(
       ~w(committed_count conflict_count staged_count unstaged_count untracked_count),
       &(is_integer(workspace[&1]) and workspace[&1] >= 0)
-    )
+    ) and checkpoint_count_valid?(workspace)
   end
+
+  defp checkpoint_count_valid?(%{
+         "checkpoint_untracked_count" => count,
+         "untracked_count" => total
+       }),
+       do: is_integer(count) and count in 0..total//1
+
+  defp checkpoint_count_valid?(_workspace), do: true
 
   defp continuation_kind(%{"kind" => "wait", "wait_kind" => "input"}), do: :input
   defp continuation_kind(%{"kind" => "wait", "wait_kind" => "event"}), do: :event

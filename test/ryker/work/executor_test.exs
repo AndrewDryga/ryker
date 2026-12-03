@@ -2714,6 +2714,66 @@ defmodule Ryker.Work.ExecutorTest do
              "Open durable waits cannot be abandoned"
   end
 
+  test "an unfinished writable answer is corrected before an oversized working copy can strand it" do
+    # A finished verification report sat unsent after Coop refused to save its
+    # working copy with more than 4,096 untracked files. Correct the candidate
+    # while the same model turn can still put its scratch files outside the copy.
+    claim = claim_episode!("unfinished-checkpoint-file-limit")
+    offer_ref = "record:task_offer:unfinished-checkpoint"
+    task = %{"offer_ref" => offer_ref, "title" => "Verify the candidate"}
+    claim = %{claim | session: task_session!(claim.session, "ryker", task)}
+
+    assert {:ok, question} =
+             Records.create(Records.token(claim.turn), "checkpoint-input", "input_request", %{
+               "choices" => ["Resume in a Docker-capable workspace", "Stop"],
+               "question" =>
+                 "Can this task resume in a Docker-capable workspace to finish validation?"
+             })
+
+    recorded = "testdata/work/hosted-runner-waiting.json" |> File.read!() |> Jason.decode!()
+
+    candidate =
+      recorded["candidate"]
+      |> put_in(["outcome", "record_refs"], [question.ref])
+      |> Jason.encode!()
+
+    paths = for index <- 1..4_096, do: %{"path" => "scratch/#{index}", "status" => "??"}
+    extra = %{"path" => "scratch/overflow", "status" => "??"}
+    queue = %{"path" => ".agent/tasks/.coop-queue.json", "status" => "??"}
+
+    task_file = %{
+      "path" => ".agent/tasks/01_ready/task:checkpoint/notes/wait.md",
+      "status" => "??"
+    }
+
+    {:ok, fake} =
+      FakeAPI.start_link([candidate, candidate],
+        workspace_task: %{
+          "offer_ref" => offer_ref,
+          "id" => "task:checkpoint",
+          "queue_id" => "queue:checkpoint",
+          "task_id" => "task:checkpoint",
+          "draft_sha256" => String.duplicate("d", 64)
+        },
+        changes: [
+          workspace_changes(untracked: [queue, task_file, extra | paths]),
+          workspace_changes(untracked: [queue, task_file | paths])
+        ]
+      )
+
+    assert {:ok, %{status: :accepted, turn: turn}} = Executor.run(claim, options(fake))
+    assert turn.delivery_document["outcome"]["state"] == "waiting_for_input"
+    assert turn.candidate_attempt == 2
+    state = FakeAPI.state(fake)
+    assert state.submit_count == 1
+    assert Enum.map(state.validations, & &1.verdict) == [:reject, :accept]
+    assert [%{violations: [correction]} | _] = state.validations
+    assert correction =~ "4096"
+    assert correction =~ "untracked"
+    assert [key] = state.checkpoint_keys
+    assert key =~ ":a2:"
+  end
+
   test "uncommitted engineering work is corrected and committed in the same Coop turn" do
     # A completion claim must not escape while intended repository changes are
     # still staged, unstaged, untracked, or conflicted. The correction belongs
