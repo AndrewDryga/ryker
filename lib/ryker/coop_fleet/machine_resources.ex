@@ -1,6 +1,6 @@
 defmodule Ryker.CoopFleet.MachineResources do
   @moduledoc false
-  alias Ryker.CoopFleet.{Command, Placement, Worker}
+  alias Ryker.CoopFleet.{Command, JobTemplates, Placement, Worker}
   alias Ryker.Repo
   alias Ryker.Retention
 
@@ -18,7 +18,7 @@ defmodule Ryker.CoopFleet.MachineResources do
         end
       end)
 
-    {cpu, memory} = request(session.worker_job_document, machine)
+    {cpu, memory} = session_request(session, machine)
 
     slots_free?(worker, slots) and cpu <= machine["free_cpu_millis"] - pending_cpu and
       memory <= machine["free_memory_bytes"] - pending_memory
@@ -76,6 +76,11 @@ defmodule Ryker.CoopFleet.MachineResources do
     {next_cpu, next_memory} = request(job, machine)
     {slots + 1, cpu + next_cpu, memory + next_memory}
   end
+
+  defp session_request(%{id: nil, worker_job_document: nil}, machine),
+    do: request(%{"resources" => JobTemplates.resources()}, machine)
+
+  defp session_request(session, machine), do: request(session.worker_job_document, machine)
 
   defp request(%{"resources" => %{"cpu_millis" => cpu, "memory_bytes" => memory}} = job, machine) do
     runtime = Map.get(job, "runtime", %{})

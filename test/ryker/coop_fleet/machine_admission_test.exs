@@ -87,6 +87,22 @@ defmodule Ryker.CoopFleet.MachineAdmissionTest do
     assert MachineResources.fits?(worker, %{session | worker_job_document: work}, Repo.now!())
   end
 
+  # Learning repeatedly crashed before it could start when a reporting machine
+  # checked capacity for a session that had no database ID or frozen job yet.
+  test "background work can check available capacity before a session exists", %{
+    certificate: certificate,
+    session: session
+  } do
+    capacity = report(poll("model-worker"), "a", 6_000, 24)
+    partial = put_in(capacity, ["worker", "capacity", "machine", "free_cpu_millis"], 5_000)
+    {:ok, _} = ControlPlane.handle_poll_certificate(certificate, partial)
+
+    prospective = %Ryker.Work.Session{execution_kind: :learning}
+    assert ControlPlane.worker_available?(prospective, requirements())
+    {:ok, _} = ControlPlane.place_session(session.id, requirements(), 60)
+    refute ControlPlane.worker_available?(prospective, requirements())
+  end
+
   test "placement skips an undersized worker and reserves unbound CPU and RAM", %{
     certificate: certificate,
     session: session

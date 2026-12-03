@@ -279,6 +279,14 @@ defmodule Ryker.Work.Recovery do
   # A save Coop refused because it could not check the default branch is
   # retried under a new key each time, and says so once those run out. Its code
   # is only `work_retry_exhausted`, which says nothing.
+  defp completion_failure(
+         "coop_error",
+         ~s({:coop_error, 409, "invalid_session_state", "workspace checkpoint contains a credential that neither the session base nor the job's default branch holds"})
+       ) do
+    {"The worker detected a credential in the changes it was asked to save.",
+     "Remove the credential from the retained working copy, including the commits being saved."}
+  end
+
   defp completion_failure(code, detail) do
     if FailureCause.default_branch_unchecked?(detail) do
       {FailureCause.explain(detail).cause,

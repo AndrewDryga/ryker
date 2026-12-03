@@ -59,11 +59,16 @@ defmodule Ryker.CoopFleet.Placement.Query do
       where:
         p.worker_id == ^worker_id and p.state in ^Placement.current_states() and
           is_nil(s.coop_session_id),
-      where: s.id != ^except_session_id,
       select: {p.id, p.inserted_at, s}
     )
+    |> except_session(except_session_id)
     |> without_closed_session()
   end
+
+  defp except_session(queryable, nil), do: queryable
+
+  defp except_session(queryable, session_id),
+    do: where(queryable, [coop_session_placements: p], p.session_id != ^session_id)
 
   @doc "Placements through which the worker has not closed its session."
   def without_closed_session(queryable) do
