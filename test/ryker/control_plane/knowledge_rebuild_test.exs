@@ -4,7 +4,16 @@ defmodule Ryker.ControlPlane.KnowledgeRebuildTest do
   import Phoenix.ConnTest, only: [get: 2]
 
   import Phoenix.LiveViewTest,
-    only: [form: 2, form: 3, has_element?: 2, has_element?: 3, live: 2, render_submit: 1]
+    only: [
+      element: 2,
+      form: 2,
+      form: 3,
+      has_element?: 2,
+      has_element?: 3,
+      live: 2,
+      render_hook: 3,
+      render_submit: 1
+    ]
 
   alias Phoenix.HTML.Safe
   alias Plug.Conn.Query
@@ -451,6 +460,45 @@ defmodule Ryker.ControlPlane.KnowledgeRebuildTest do
     assert Repo.aggregate(Action, :count) == 0
   end
 
+  test "the tab restores exact source tuples and the server renders selection and clearing" do
+    {id, current} = unavailable_with_current_original!()
+    {:ok, view, _html} = live(console(), ConversationMemory.topic_path(id) <> "&rebuild_q=keep")
+    assigns = :sys.get_state(view.pid).socket.assigns
+    refute Map.has_key?(assigns, :csrf_secret)
+    refute Map.has_key?(assigns.learned_topic.rebuild.preview, :entries)
+    refute inspect(assigns.learned_topic, limit: :infinity) =~ secret()
+    picker = element(view, "[phx-hook='RelearnSelection']")
+    saved = %{"id" => current.id, "value" => relearn_value(id)}
+
+    scope =
+      view
+      |> Phoenix.LiveViewTest.render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("form[data-relearn-scope]")
+      |> LazyHTML.attribute("data-relearn-scope")
+      |> hd()
+
+    render_hook(picker, "restore-selection", %{
+      "saved" => Jason.encode!(%{scope: scope, items: [saved]}),
+      "available" => true
+    })
+
+    assert has_element?(view, "input[data-relearn-source][checked]")
+    assert has_element?(view, "[data-relearn-count]", "1 of 16 selected")
+    render_hook(picker, "clear-selection", %{})
+    assert has_element?(view, "[data-relearn-count]", "0 of 16 selected")
+    assert has_element?(view, "form[data-relearn-scope] button[type=submit][disabled]")
+
+    render_hook(picker, "select-source", %{
+      "id" => current.id,
+      "tuple" => saved["value"],
+      "checked" => true
+    })
+
+    assert has_element?(view, "[data-relearn-count]", "1 of 16 selected")
+    assert Repo.aggregate(Action, :count) == 0
+  end
+
   test "relearning from the panel opens the request it made" do
     {id, _current} = unavailable_with_current_original!()
     {:ok, view, _html} = live(console(), ConversationMemory.topic_path(id) <> "&rebuild_q=keep")
@@ -581,7 +629,7 @@ defmodule Ryker.ControlPlane.KnowledgeRebuildTest do
   end
 
   defp render(preview) do
-    RelearnPanel.render(%{__changed__: nil, preview: preview, csrf_secret: secret()})
+    RelearnPanel.render(%{__changed__: nil, panel: RelearnPanel.prepare(preview, secret())})
     |> Safe.to_iodata()
     |> IO.iodata_to_binary()
   end

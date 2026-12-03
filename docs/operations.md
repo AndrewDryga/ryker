@@ -1252,6 +1252,7 @@ release. `catalog` and `report` are read-only. Processing records live in Postgr
 included in the normal backup: source coverage, reviewed record versions, proposals, decisions,
 Coop task links and outcome checks. It neither writes human feedback nor installs a scheduler.
 The local Mix equivalent is `scripts/elixir-mix.sh ryker.flywheel REQUEST.json`.
+On the contributor machine, `scripts/flywheel.sh collect` reads Sentry, Prometheus or a local JSONL export using Elixir and the contributor’s curl proxy and trust settings. `scripts/flywheel.sh tasks` reconciles the local Coop queue under the existing task lock. The collector reads the installed run’s window and cursor from the supplied file. Task reconciliation sends its updates to the installed ledger.
 
 Each source retains its own gaps. Resuming rotates the lease so a stale writer cannot advance
 the run. Source bodies remain in their owning stores; the ledger keeps identifiers and

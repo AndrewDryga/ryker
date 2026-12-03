@@ -127,7 +127,7 @@ defmodule Ryker.ControlPlane.RelearnForm do
   defp version(_value, _minimum), do: nil
 
   defp selection(values) when is_list(values) and length(values) in 1..16 do
-    sources = Enum.map(values, &source/1)
+    sources = Enum.map(values, &decode_source/1)
     unique = Enum.uniq_by(sources, & &1["source_input_id"])
 
     if Enum.all?(sources, &is_map/1) and length(unique) == length(sources),
@@ -137,7 +137,8 @@ defmodule Ryker.ControlPlane.RelearnForm do
 
   defp selection(_values), do: {:error, :form}
 
-  defp source(value) when is_binary(value) and byte_size(value) <= 512 do
+  @doc "Decodes a canonical source tuple shared by the selection and the final submission."
+  def decode_source(value) when is_binary(value) and byte_size(value) <= 512 do
     with {:ok, raw} <- Base.url_decode64(value, padding: false),
          {:ok,
           %{"source_input_id" => id, "revision" => revision, "fingerprint" => fingerprint} =
@@ -153,5 +154,5 @@ defmodule Ryker.ControlPlane.RelearnForm do
     end
   end
 
-  defp source(_value), do: nil
+  def decode_source(_value), do: nil
 end

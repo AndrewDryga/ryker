@@ -21,7 +21,11 @@
 # commands is refused too; write such text with an editor.
 set -uo pipefail
 
-command=$(python3 -I -c 'import json, sys; print(json.load(sys.stdin)["tool_input"]["command"])' 2>/dev/null)
+command=$(NODE_OPTIONS='' NODE_PATH='' node -e '
+  const command = JSON.parse(require("node:fs").readFileSync(0, "utf8")).tool_input.command
+  if (typeof command !== "string") process.exit(1)
+  process.stdout.write(command)
+' 2>/dev/null) || { echo "agent-guard: could not read the Bash command. Check Node and the hook input." >&2; exit 2; }
 [[ -n $command ]] || exit 0
 
 refuse() {

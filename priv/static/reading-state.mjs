@@ -1,6 +1,5 @@
 import {draftKey as keyFor} from "./drafts.mjs"
 import {keepDraft, pruneDrafts} from "./draft-store.mjs"
-import {createRelearnPicker} from "./relearn-selection.mjs"
 import {createConversationControls} from "./conversation.mjs"
 import {createComposer} from "./composer.mjs"
 import {captureReadingAnchor, restoreReadingAnchor} from "./history.mjs"
@@ -56,7 +55,6 @@ export function createReadingStateHook(environment = {}) {
       this.active = true
       try { pruneDrafts(storage()) } catch (_) { /* Storage can be disabled. */ }
       this.restoreDrafts()
-      this.relearnPicker = createRelearnPicker(this.el, storage)
       const pushEvent = (name, params, reply) => this.pushEvent(name, params, reply)
       this.conversation = createConversationControls(this.el, {storage, pushEvent})
       this.conversation.restore()
@@ -65,7 +63,6 @@ export function createReadingStateHook(environment = {}) {
       this.composer = createComposer({pushEvent, active: () => this.active, storage, location: loc})
       this.composer.refresh(this.el)
       this.onInput = event => {
-        this.relearnPicker.change(event)
         this.conversation.input(event)
         this.composer.input(event)
         const key = draftKey(event.target)
@@ -80,7 +77,7 @@ export function createReadingStateHook(environment = {}) {
       this.el.addEventListener("input", this.onInput)
       this.el.addEventListener("change", this.onInput)
       this.el.addEventListener("submit", this.onSubmit)
-      this.onClick = event => { this.relearnPicker.click(event); this.conversation.click(event) }
+      this.onClick = event => this.conversation.click(event)
       this.el.addEventListener("click", this.onClick)
       this.onKeydown = event => {
         if (this.conversation.keydown(event)) return
@@ -136,7 +133,6 @@ export function createReadingStateHook(environment = {}) {
         if (node.open) loadInlineOutputs(node, (name, params, reply) => this.pushEvent(name, params, reply))
       })
       this.restoreDrafts()
-      this.relearnPicker.refresh()
       this.conversation.refresh()
       this.composer.refresh(this.el)
       // LiveView restores input focus, but a replaced response body is not an

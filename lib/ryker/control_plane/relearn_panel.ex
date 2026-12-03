@@ -9,28 +9,148 @@ defmodule Ryker.ControlPlane.RelearnPanel do
   summary was a primary input hidden behind a click (Andrew's rules,
   2026-09-25).
   """
-  use Phoenix.Component
+  use Phoenix.LiveComponent
 
   import Ryker.ControlPlane.Components,
     only: [filter_toolbar: 1, form_feedback: 1, pager: 1, timestamp: 1]
 
   alias Ryker.CanonicalJSON
   alias Ryker.ControlPlane.{ConversationMemory, CSRF, Kit, LearningActivity, Paths, SlackMarkdown}
-  alias Ryker.ControlPlane.{GitHubNames, OutboundLink, SourceText}
+  alias Ryker.ControlPlane.{GitHubNames, OutboundLink, RelearnForm, SourceText}
   alias Ryker.GitHub
   alias Ryker.InspectionRedactor
   alias Ryker.Slack
+
+  @limit 16
+
+  @doc "Prepares only the display fields and the action-bound token retained by LiveView."
+  def prepare(preview, secret) do
+    submission = submission(preview)
+
+    %{
+      scope: submission.action <> ":" <> submission.resource,
+      token: CSRF.token(secret, submission.action, submission.resource),
+      submission: submission,
+      sources: sources(preview),
+      preview:
+        Map.take(preview, [
+          :existing_batch,
+          :eligible?,
+          :reason,
+          :topic_id,
+          :q,
+          :page,
+          :pages,
+          :total
+        ])
+        |> Map.update!(:existing_batch, fn batch -> batch && Map.take(batch, [:id]) end)
+    }
+  end
+
+  @impl true
+  def update(%{panel: panel} = assigns, socket) do
+    socket =
+      socket
+      |> assign(assigns)
+      |> assign(:visible, Map.new(panel.sources, &{&1.id, &1.value}))
+      |> assign_new(:items, fn -> [] end)
+      |> assign_new(:storage, fn -> :waiting end)
+      |> assign_new(:stale, fn -> false end)
+
+    {:ok, reconcile(socket, socket.assigns.items)}
+  end
+
+  @impl true
+  def handle_event("restore-selection", %{"available" => true, "saved" => raw}, socket) do
+    items = saved_items(raw, socket.assigns.id)
+    {:noreply, socket |> assign(:storage, :available) |> reconcile(items)}
+  end
+
+  def handle_event("storage-unavailable", _, socket) do
+    {:noreply, socket |> assign(:storage, :unavailable) |> reconcile(socket.assigns.items)}
+  end
+
+  def handle_event("select-source", %{"id" => id, "tuple" => value, "checked" => checked}, socket)
+      when is_boolean(checked) do
+    %{items: items, visible: visible} = socket.assigns
+
+    items =
+      cond do
+        visible[id] != value or not is_binary(value) -> items
+        not checked -> Enum.reject(items, &(&1["id"] == id))
+        Enum.any?(items, &(&1["id"] == id)) -> items
+        length(items) < @limit -> items ++ [%{"id" => id, "value" => value}]
+        true -> items
+      end
+
+    {:noreply, assign(socket, items: items, stale: false)}
+  end
+
+  def handle_event("clear-selection", _, socket),
+    do: {:noreply, assign(socket, items: [], stale: false)}
+
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  # A tab can remember only bounded, canonical tuples. The submission still checks each
+  # one against the current database revision, conversation and execution mode.
+  defp saved_items(raw, scope) when is_binary(raw) and byte_size(raw) <= 10_000 do
+    with {:ok, %{"scope" => ^scope, "items" => items} = saved} when map_size(saved) == 2 <-
+           Jason.decode(raw),
+         true <- is_list(items) and length(items) <= @limit,
+         true <- Enum.all?(items, &valid_item?/1),
+         true <- Enum.uniq_by(items, & &1["id"]) == items do
+      items
+    else
+      _invalid -> []
+    end
+  end
+
+  defp saved_items(_raw, _scope), do: []
+
+  defp valid_item?(%{"id" => id, "value" => value} = item) when map_size(item) == 2,
+    do: match?(%{"source_input_id" => ^id}, RelearnForm.decode_source(value))
+
+  defp valid_item?(_), do: false
+
+  defp reconcile(socket, items) do
+    %{visible: visible, storage: storage, stale: stale} = socket.assigns
+
+    {changed, kept} =
+      Enum.split_with(items, fn %{"id" => id, "value" => value} ->
+        Map.has_key?(visible, id) and visible[id] != value
+      end)
+
+    kept =
+      if storage == :unavailable,
+        do: Enum.filter(kept, &Map.has_key?(visible, &1["id"])),
+        else: kept
+
+    assign(socket, items: kept, stale: stale or changed != [])
+  end
 
   @doc """
   The panel for one topic's `preview`. `error` is why the last submission
   was refused, shown beside the form the person chose sources in.
   """
+  @impl true
   def render(assigns) do
     assigns =
       assigns
       |> assign_new(:error, fn -> nil end)
-      |> assign(:sources, sources(assigns.preview))
-      |> assign(:submission, submission(assigns.preview))
+      |> assign_new(:myself, fn -> nil end)
+      |> assign_new(:items, fn -> [] end)
+      |> assign_new(:storage, fn -> :waiting end)
+      |> assign_new(:stale, fn -> false end)
+      |> assign(assigns.panel)
+
+    visible = MapSet.new(assigns.sources, & &1.id)
+
+    assigns =
+      assign(assigns,
+        limit: @limit,
+        selected: Map.new(assigns.items, &{&1["id"], &1["value"]}),
+        off_page: Enum.reject(assigns.items, &MapSet.member?(visible, &1["id"]))
+      )
 
     ~H"""
     <section class="knowledge-rebuild" id="relearn" aria-label="Relearn this topic">
@@ -64,30 +184,64 @@ defmodule Ryker.ControlPlane.RelearnPanel do
           method="post"
           action={@submission.path}
           phx-submit="relearn-sources"
-          data-relearn-scope={@submission.action <> ":" <> @submission.resource}
+          id={"relearn-selection-" <> @scope}
+          data-relearn-scope={@scope}
+          data-relearn-limit={@limit}
         >
           <input
             type="hidden"
             name="_token"
-            value={CSRF.token(@csrf_secret, @submission.action, @submission.resource)}
+            value={@token}
           />
           <input type="hidden" name="kind" value={@submission.kind} />
           <input type="hidden" name="target" value={@submission.id} />
           <input :for={{name, value} <- @submission.fields} type="hidden" name={name} value={value} />
-          <div data-relearn-hidden hidden></div>
+          <div
+            id={"relearn-tab-" <> @scope}
+            phx-hook={@myself && "RelearnSelection"}
+            phx-target={@myself}
+            data-relearn-saved={
+              if @storage == :available, do: Jason.encode!(%{scope: @scope, items: @items})
+            }
+            data-relearn-hidden
+            hidden
+          >
+            <input
+              :for={item <- @off_page}
+              type="hidden"
+              name="sources[]"
+              value={item["value"]}
+              data-relearn-id={item["id"]}
+            />
+          </div>
           <fieldset>
-            <legend>Choose up to 16 messages about this topic</legend>
+            <legend>Choose up to {@limit} messages about this topic</legend>
             <p class="relearn-hint">
               Nothing is selected automatically. Suggested messages are connected to earlier sources;
               check that they still describe this topic. Choose messages from one execution mode.
             </p>
             <p class="relearn-hint" data-relearn-help>
-              Without JavaScript and browser storage, selections stay on the current page only.
-              Search before selecting messages.
+              <span :if={@stale}>A selected message changed and was removed. Review it before selecting again.</span>
+              <%= case @storage do %>
+                <% :available -> %>
+                  Selections stay in this tab across source searches and pages. Choose messages from one execution mode.
+                <% :unavailable -> %>
+                  Browser storage is unavailable. Selections stay on the current page only. Search before selecting messages.
+                <% :waiting -> %>
+                  Without JavaScript and browser storage, selections stay on the current page only. Search before selecting messages.
+              <% end %>
             </p>
             <div class="relearn-selection-tools">
-              <span data-relearn-count role="status" aria-live="polite" hidden>0 of 16 selected</span>
-              <button type="button" class="ui-button secondary" data-relearn-clear hidden>
+              <span data-relearn-count role="status" aria-live="polite" hidden={@storage == :waiting}>
+                {length(@items)} of {@limit} selected<span :if={@off_page != []}> · {length(@off_page)} on other pages</span>
+              </span>
+              <button
+                type="button"
+                class="ui-button secondary"
+                data-relearn-clear
+                hidden={@storage == :waiting}
+                disabled={@items == []}
+              >
                 Clear selection
               </button>
             </div>
@@ -100,6 +254,8 @@ defmodule Ryker.ControlPlane.RelearnPanel do
                     name="sources[]"
                     value={source.value}
                     data-relearn-source={source.id}
+                    checked={@selected[source.id] == source.value}
+                    disabled={length(@items) >= @limit and !Map.has_key?(@selected, source.id)}
                   />
                   <span>
                     <span class="relearn-source-meta">
@@ -143,7 +299,12 @@ defmodule Ryker.ControlPlane.RelearnPanel do
             it does not reset the amount already spent.
           </p>
           <.form_feedback :if={@error} id="relearn-error" message={@error} tone={:error} />
-          <button type="submit" class="ui-button primary" phx-disable-with="Starting…">{@submission.label}</button>
+          <button
+            type="submit"
+            class="ui-button primary"
+            disabled={@storage != :waiting and @items == []}
+            phx-disable-with="Starting…"
+          >{@submission.label}</button>
         </form>
         <.pager
           page={@preview.page}

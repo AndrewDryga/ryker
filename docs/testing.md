@@ -12,7 +12,7 @@ No one command proves all four.
 | Install and recovery host | POSIX shell and Bash run the Docker Compose lifecycle. Bash bounds Docker commands even when the engine is unresponsive. The optional pool uses the system file-lock utility and the controller image’s Elixir runtime. |
 | Model builds | The controller image supplies standalone Elixir for image reuse and build decisions. The host runs Docker Compose. |
 | Browser and public site | The console and public pages use HTML, CSS and JavaScript. Phoenix supplies its browser client through the Hex dependencies. Node builds the public site and runs the JavaScript tests using its standard library. The optional visual checks use Playwright. |
-| Development and CI | JSV checks JSON schemas and LazyHTML inspects rendered pages. Credo and Sobelow run static checks. Hex itself audits the lock. The evaluation trend reader uses Elixir and Jason. The agent hook uses host Python. Release CI and the status script use the GitHub CLI’s built-in JSON filter. |
+| Development and CI | JSV checks JSON schemas and LazyHTML inspects rendered pages. Credo and Sobelow run static checks. Hex itself audits the lock. The evaluation trend reader and the flywheel helpers use Elixir. The contributor command hook and HTTP test fixtures use the Node.js standard library. Release CI and the status script use the GitHub CLI’s built-in JSON filter. |
 
 ## Focused development tests
 

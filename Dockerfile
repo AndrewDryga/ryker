@@ -118,8 +118,9 @@ RUN sh /tmp/install-chart-renderer.sh /opt/vl-convert
 # also run on Trixie; the worker toolchain retains its Bookworm build base.
 FROM debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
 
+# The release's interactive Erlang terminal uses the terminfo library.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git openssl libstdc++6 libncurses6 \
+ && apt-get install -y --no-install-recommends ca-certificates curl git openssl libstdc++6 libtinfo6 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 ryker \
  && useradd --uid 1000 --gid ryker --home-dir /var/lib/ryker --create-home --shell /usr/sbin/nologin ryker

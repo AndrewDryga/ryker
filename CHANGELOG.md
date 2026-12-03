@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Relearn keeps selected messages across searches, pages and reconnects in the same tab. LiveView checks their revisions and renders the selection. The native form still works with JavaScript disabled.
+- The contributor hook, script checks and flywheel helpers run without Python. Flywheel reviews can resume with their existing cursors and task links.
+
 - When a task needs a repository choice or another detail before it can start, Ryker asks in the original thread. Your answer starts the same task with the original instruction.
 - Compose deployment and worker-pool management run without host Python. Docker handles build storage, and operators choose how to schedule backups, upgrades and monitoring.
 - Routing comparisons use an operator-supplied endpoint. Ryker retires the bundled Qwen service and keeps its comparison history.

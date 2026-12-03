@@ -1,181 +1,114 @@
-import {test} from "node:test"
 import assert from "node:assert/strict"
-import {readFileSync} from "node:fs"
-import vm from "node:vm"
+import test from "node:test"
+import {RelearnSelection} from "../../priv/static/relearn-selection.mjs"
 
-const source = readFileSync(new URL("../../priv/static/reading-state.mjs", import.meta.url), "utf8")
-const imports = {}
-// Load the actual shipped local helpers the shell hook imports.
-for (const match of source.matchAll(/^import \{([^}]+)\} from "\.\/([^"/]+\.mjs)"/gm)) {
-  const module = await import(new URL(`../../priv/static/${match[2]}`, import.meta.url))
-  for (const name of match[1].split(",")) {
-    const [original, local = original] = name.trim().split(/\s+as\s+/)
-    imports[local] = module[original]
+const key = "ryker:relearn-selection:v1"
+function tabStorage(t, storage) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")
+  Object.defineProperty(globalThis, "sessionStorage", {value: storage, configurable: true})
+  t.after(() => previous ? Object.defineProperty(globalThis, "sessionStorage", previous) : delete globalThis.sessionStorage)
+}
+
+function hook() {
+  const calls = []
+  const form = {dataset: {relearnScope: 'topic', relearnLimit: '16'}, addEventListener() {}, removeEventListener() {}}
+  const el = {dataset: {}, closest: () => form}
+  return { ...RelearnSelection, el, form, calls,
+    pushEventTo(target, event, params) { assert.equal(target, el); calls.push([event, params]) }
   }
 }
 
-const scope = "knowledge:relearn:11111111-1111-4111-8111-111111111111:1:1"
-function item(index, revision = 1) {
-  // Structural host-owned source tuples, not invented conversation content.
-  const id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`
-  const value = Buffer.from(JSON.stringify({fingerprint: "a".repeat(64), revision, source_input_id: id})).toString("base64url")
-  return {id, value}
-}
+test("each tab restores its own saved snapshot on mount and reconnect", t => {
+  const tab = new Map([[key, "first tab"]])
+  tabStorage(t, {getItem: key => tab.get(key)})
+  const picker = hook()
+  picker.mounted()
+  tab.set(key, "after a reload")
+  picker.reconnected()
+  assert.deepEqual(picker.calls, [
+    ["restore-selection", {available: true, saved: "first tab"}],
+    ["restore-selection", {available: true, saved: "after a reload"}]
+  ])
+})
 
-function storage() {
-  const values = new Map()
-  return {values, getItem: key => values.get(key) ?? null,
-    setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)}
-}
+test("the live form holds edits until restore includes previously saved selections", t => {
+  tabStorage(t, {getItem: () => JSON.stringify({scope:"topic", items:[{id:"old", value:"tuple"}]})})
+  const picker = hook()
+  let acknowledge
+  picker.pushEventTo = (_el, _event, _params, reply) => { acknowledge = reply }
+  picker.mounted()
+  assert.ok(picker.form.inert)
+  acknowledge()
+  assert.equal(picker.form.inert, false)
+})
 
-function fixture(items, store = storage(), target = scope) {
-  let form
-  const listeners = new Map()
-  const document = {body: {}, documentElement: {scrollHeight: 1000},
-    querySelector: () => ({content: "host-test-csrf"}), getElementById: () => null,
-    addEventListener() {}, removeEventListener() {},
-    createElement: tagName => ({tagName: tagName.toUpperCase(), dataset: {}, type: "", name: "", value: ""})}
-  document.activeElement = document.body
-  const location = {pathname: "/memory/learned", hash: "", search: "?rebuild_page=1"}
-  Object.defineProperty(location, "href", {get() { return `http://127.0.0.1${this.pathname}${this.search}` }})
-  const window = {scrollY: 0, innerHeight: 800, scrollTo() {}, addEventListener() {}, removeEventListener() {}}
-  const root = {ownerDocument: document, querySelectorAll: () => [],
-    querySelector: selector => selector === "form[data-relearn-scope]" ? form : null,
-    contains: node => node === root || node === form || node?.form === form,
-    addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name)}
+test("a pre-restore patch cannot erase a saved selection", t => {
+  const writes = []
+  tabStorage(t, {setItem: (...args) => writes.push(args)})
+  const picker = hook()
+  picker.updated()
+  assert.deepEqual(writes, [])
+  picker.el.dataset.relearnSaved = "server-accepted tuples"
+  picker.updated()
+  assert.deepEqual(writes, [[key, "server-accepted tuples"]])
+})
 
-  function page(entries, resource) {
-    const hidden = {children: [], replaceChildren(...nodes) { this.children = nodes }, appendChild(node) { this.children.push(node) }}
-    const count = {textContent: ""}, help = {textContent: "Selections stay on the current page only."}
-    const submit = {disabled: false}
-    const next = {dataset: {relearnScope: resource}, ownerDocument: document, isConnected: true,
-      matches: selector => selector === "form[data-relearn-scope]", querySelectorAll: () => next.inputs,
-      querySelector: selector => ({"[data-relearn-hidden]": hidden, "[data-relearn-count]": count,
-        "[data-relearn-help]": help, "[data-relearn-clear]": clear, "button[type=submit]": submit})[selector]}
-    const clear = {form: next, hidden: true, disabled: false,
-      closest: selector => selector === "[data-relearn-clear]" ? clear : selector === "form[data-relearn-scope]" ? next : null}
-    next.inputs = entries.map(entry => ({...entry, dataset: {relearnSource: entry.id}, type: "checkbox",
-      tagName: "INPUT", name: "sources[]", checked: false, disabled: false, form: next,
-      matches: selector => selector === "input[data-relearn-source]",
-      closest: selector => selector === "form[data-relearn-scope]" ? next : null}))
-    return Object.assign(next, {hidden, count, help, submit, clear})
+test("navigation and rapid unchecking use the latest input before a server reply", t => {
+  const writes = []
+  tabStorage(t, {getItem: () => null, setItem: (_, value) => writes.push(JSON.parse(value))})
+  const picker = hook()
+  const replies = []
+  picker.pushEventTo = (_el, _event, _params, reply) => { if (_event === 'restore-selection') reply(); else if (reply) replies.push(reply) }
+  picker.mounted()
+  const target = {matches: () => true, value: "tuple", checked: true, dataset: {relearnSource: "source"}}
+  picker.form.querySelectorAll = () => target.checked ? [target] : []
+  picker.change({target})
+  assert.deepEqual(writes.at(-1).items, [{id:"source", value:"tuple"}])
+  target.checked = false
+  picker.change({target})
+  assert.deepEqual(writes.at(-1).items, [])
+  picker.el.dataset.relearnSaved = JSON.stringify({scope:"topic", items:[{id:"source", value:"tuple"}]})
+  replies.shift()()
+  assert.deepEqual(writes.at(-1).items, [])
+  picker.el.dataset.relearnSaved = JSON.stringify({scope:"topic", items:[]})
+  replies.shift()()
+  assert.deepEqual(writes.at(-1).items, [])
+})
+
+test("clear empties the native submission and a new choice immediately, before a reply", t => {
+  const writes = []
+  tabStorage(t, {getItem: () => null, setItem: (_, value) => writes.push(JSON.parse(value))})
+  const picker = hook()
+  picker.mounted()
+  const first = {value: "old", checked: true, dataset: {relearnSource: "first"}}
+  const second = {value: "new", checked: false, disabled: true, matches: () => true, dataset: {relearnSource: "second"}}
+  let hidden = [{remove: () => {hidden = []}}]
+  const submit = {disabled: false}
+  picker.form.querySelectorAll = selector => {
+    if (selector === "input[data-relearn-source]") return [first, second]
+    if (selector === "input[data-relearn-id]") return hidden
+    return [first, second].filter(input => input.checked)
   }
-  form = page(items, target)
-  const hook = vm.runInNewContext(source.replace(/^import .*$/gm, "").replace(/^export /gm, "") + "\ncreateReadingStateHook()",
-    {...imports, document, window, location, sessionStorage: store})
-  const mounted = Object.assign({el: root}, hook)
-  mounted.mounted()
-  function emit(type, element) {
-    const event = {type, target: element, defaultPrevented: false,
-      preventDefault() { this.defaultPrevented = true }}
-    listeners.get(type)?.(event)
-    return event
-  }
-  return {store, hook: mounted, get form() { return form },
-    choose(index, checked = true) { const input = form.inputs[index]; input.checked = checked; emit("change", input) },
-    clear() { emit("click", form.clear) },
-    submit() { return emit("submit", form) },
-    values() { return [...form.inputs.filter(input => input.checked && !input.disabled), ...form.hidden.children].map(input => input.value).sort() },
-    patch(entries, resource = target) {
-      mounted.beforeUpdate(); form = page(entries, resource); mounted.updated()
-    },
-    navigate(entries, resource = target) {
-      location.search = "?rebuild_q=decision&rebuild_page=2"
-      mounted.beforeUpdate(); form = page(entries, resource); mounted.updated()
-    }}
-}
-
-test("source selection starts empty and never stores message prose", () => {
-  const f = fixture([item(1)])
-  assert.deepEqual(f.values(), [])
-  assert.equal(f.form.submit.disabled, true)
-  f.choose(0)
-  assert.equal(f.store.values.size, 1)
-  const saved = JSON.parse([...f.store.values.values()][0])
-  assert.deepEqual(Object.keys(saved).sort(), ["items", "scope"])
-  assert.deepEqual(saved.items, [item(1)])
+  picker.form.querySelector = () => submit
+  picker.clear({target: {closest: () => true}})
+  assert.equal(submit.disabled, true)
+  assert.equal(first.checked, false)
+  assert.equal(second.disabled, false)
+  assert.equal(hidden.length, 0)
+  second.checked = true
+  picker.change({target: second})
+  assert.deepEqual(writes.at(-1).items, [{id:"second", value:"new"}])
 })
 
-test("explicit selections span source pages and searches without intercepting native POST", async () => {
-  // The previous picker discarded the first page's decision when an operator
-  // navigated to the correction. The actual reading-state hook is exercised.
-  const f = fixture([item(1)])
-  f.choose(0); f.navigate([item(2)]); f.choose(0)
-  assert.deepEqual(f.values(), [item(1).value, item(2).value].sort())
-  assert.match(f.form.count.textContent, /2 of 16/)
-  assert.match(f.form.count.textContent, /1 on other pages/)
-  assert.equal(f.submit().defaultPrevented, false)
-  const reloaded = fixture([item(2)], f.store)
-  assert.deepEqual(reloaded.values(), f.values())
-})
-
-test("the sixteen-source limit includes selections on other pages", () => {
-  const f = fixture(Array.from({length: 16}, (_, index) => item(index + 1)))
-  for (let index = 0; index < 16; index++) f.choose(index)
-  f.navigate([item(17)])
-  assert.equal(f.form.inputs[0].disabled, true)
-  f.choose(0)
-  assert.equal(f.form.inputs[0].checked, false)
-  assert.equal(f.values().length, 16)
-})
-
-test("a newly visible revision invalidates selection rather than silently selecting changed text", () => {
-  const f = fixture([item(1)])
-  f.choose(0); f.patch([item(1, 2)])
-  assert.deepEqual(f.values(), [])
-  assert.match(f.form.help.textContent, /changed/)
-  f.patch([item(1)])
-  assert.deepEqual(f.values(), [])
-})
-
-test("target versions and retry budgets never inherit another request's selection", () => {
-  for (const next of [scope + ":new-version", "learning:reselect:batch:1:2:2"]) {
-    const f = fixture([item(1)])
-    f.choose(0); f.navigate([item(1)], next)
-    assert.deepEqual(f.values(), [])
-    assert.equal(f.store.values.size, 1)
-    assert.equal(JSON.parse([...f.store.values.values()][0]).scope, next)
-  }
-})
-
-test("live patches restore exact checkboxes and include off-page tuples only once", () => {
-  const f = fixture([item(1)])
-  f.choose(0); f.navigate([item(2)]); f.choose(0)
-  for (let index = 0; index < 3; index++) f.patch([item(2)])
-  assert.deepEqual(f.values(), [item(1).value, item(2).value].sort())
-  assert.equal(f.form.inputs[0].checked, true)
-  assert.equal(f.form.hidden.children.length, 1)
-})
-
-test("clear removes both visible and off-page explicit selections", () => {
-  const f = fixture([item(1)])
-  f.choose(0); f.navigate([item(2)]); f.choose(0); f.clear()
-  assert.deepEqual(f.values(), [])
-  assert.equal(f.form.submit.disabled, true)
-  f.navigate([item(1)])
-  assert.deepEqual(f.values(), [])
-})
-
-test("disabled storage retains a usable current-page-only picker", () => {
-  for (const failing of ["getItem", "setItem"]) {
-    const store = storage()
-    store[failing] = () => { throw new Error("storage disabled") }
-    const f = fixture([item(1)], store)
-    f.choose(0)
-    assert.deepEqual(f.values(), [item(1).value])
-    assert.match(f.form.help.textContent, /current page only/)
-    f.navigate([item(2)]); f.choose(0)
-    assert.deepEqual(f.values(), [item(2).value])
-  }
-})
-
-test("malformed or oversized stored selections cannot populate hidden submissions", () => {
-  const f = fixture([item(1)])
-  f.choose(0)
-  const key = [...f.store.values.keys()][0]
-  for (const bad of ["not-json", "x".repeat(20000), JSON.stringify({scope, items: Array.from({length: 17}, (_, i) => item(i + 1))}),
-    JSON.stringify({scope, items: [{...item(1), text: "Do not store source prose"}]})]) {
-    f.store.values.set(key, bad)
-    assert.deepEqual(fixture([item(2)], f.store).values(), [])
-  }
+test("unavailable storage and oversized snapshots are reported to LiveView", t => {
+  const picker = hook()
+  tabStorage(t, {
+    getItem: () => "x".repeat(10001),
+    setItem: () => { throw Error("disabled") }
+  })
+  picker.restore()
+  assert.deepEqual(picker.calls.pop(), ["restore-selection", {available: true, saved: null}])
+  picker.el.dataset.relearnSaved = "accepted"
+  picker.updated()
+  assert.deepEqual(picker.calls.pop(), ["storage-unavailable", {}])
 })

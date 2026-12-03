@@ -1,6 +1,7 @@
 import {AccountField} from "./account-field.mjs"
 import {Socket} from "./phoenix.mjs"
 import {LiveSocket} from "./phoenix_live_view.esm.js"
+import {RelearnSelection} from "./relearn-selection.mjs"
 import {createReadingStateHook} from "./reading-state.mjs"
 import {createInstructionDraft} from "./instruction-draft.mjs"
 import {createSettingsGuard} from "./settings-draft.mjs"
@@ -57,14 +58,29 @@ const PrivateKeyFile = {
   destroyed() { this.el.removeEventListener("change", this.read) }
 }
 
+// LiveSocket reads storage during construction. Private browsing can reject the
+// getter itself; history and debug flags still have a lifetime on this page.
+function navigationStorage(name) {
+  const memory = new Map()
+  let store
+  try { store = window[name] } catch (_) {}
+  return {
+    getItem(key) { try { if (store) return store.getItem(key) } catch (_) {} return memory.get(key) ?? null },
+    setItem(key, value) { try { if (store) return store.setItem(key, value) } catch (_) { store = null } memory.set(key, value) },
+    removeItem(key) { try { store?.removeItem(key) } catch (_) {} memory.delete(key) }
+  }
+}
+
 const csrfToken = document.querySelector("meta[name=csrf-token]").content
 const liveSocket = new LiveSocket("/live", Socket, {
   // A retained multi-day timeline took 12 seconds to join. Phoenix's default
   // 10 seconds discarded the successful reply and reloaded forever. Bound
   // joins and action acknowledgements without dropping historical evidence.
   timeout: 30_000,
+  sessionStorage: navigationStorage("sessionStorage"),
+  localStorage: navigationStorage("localStorage"),
   params: () => ({_csrf_token: csrfToken, asset_bundle: new URL(import.meta.url).pathname, draft: composerDraft(document)}),
-  hooks: {PreserveReadingState, InstructionDraft, SettingsDraft, PageHelp, AccountField, PrivateKeyFile, ConversationHistory, FilterMenu, ElapsedTime, ScheduleCountdown}
+  hooks: {PreserveReadingState, RelearnSelection, InstructionDraft, SettingsDraft, PageHelp, AccountField, PrivateKeyFile, ConversationHistory, FilterMenu, ElapsedTime, ScheduleCountdown}
 })
 liveSocket.connect()
 // After connect, so LiveView sees a submit first and its own forms stay its own.
