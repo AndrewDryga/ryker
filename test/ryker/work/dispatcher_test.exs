@@ -331,6 +331,34 @@ defmodule Ryker.Work.DispatcherTest do
                {:work_stop_pending, {:work_retry_exhausted, :work_knowledge_context_stale}}}}
   end
 
+  # Two investigations stopped with stale briefings after 37 provider-limited turns.
+  test "quota retries preserve the remaining bounded briefing rebuilds across owners" do
+    command = create_episode!("quota-before-stale", "turn:rerun:#{Ecto.UUID.generate()}")
+    quota = {:work_provider_limited, @now, "rate_limited", "429 Too Many Requests"}
+    stale = :work_knowledge_context_stale
+
+    for failure <- [quota, quota, stale, quota] do
+      config = Keyword.put(options({:error, failure}), :max_attempts, 2)
+      assert {:ok, {:deferred, {:work_rerun_pending, _reason}}} = Dispatcher.run_once(config)
+      assert {:ok, stop} = Custody.claim_next("worker:quota-before-stale", 60, :work)
+
+      {:ok, proof} =
+        Cancellation.absent_receipt(OperationKeys.create(stop.session), nil, nil, nil, nil)
+
+      assert {:ok, _settled} =
+               Custody.settle_cancellation(
+                 command.episode_id,
+                 command.episode_key,
+                 stop.turn.turn_ref,
+                 stop.lease_ref,
+                 proof
+               )
+    end
+
+    assert Dispatcher.run_once(Keyword.put(options({:error, stale}), :max_attempts, 2)) ==
+             {:ok, {:deferred, {:work_stop_pending, {:work_retry_exhausted, stale}}}}
+  end
+
   test "a completed stale answer preserves its proof when its rerun budget is spent" do
     command = create_episode!("stale-completion-loop", "turn:rerun:2:#{Ecto.UUID.generate()}")
     proof = finished!(command)
@@ -493,6 +521,51 @@ defmodule Ryker.Work.DispatcherTest do
 
     assert {:ok, {:deferred, ^reason}} = Dispatcher.run_once(options({:error, reason}))
     assert Ryker.Repo.get_by!(Turn, episode_id: command.episode_id).work_attempt_count == 1
+  end
+
+  # A worker outage exhausted an investigation's attempts before its first submission was delivered.
+  test "waiting for an undelivered submission spends no attempts during its pickup window" do
+    command = create_episode!("pending-worker-pickup")
+    session = Ryker.Repo.get_by!(Ryker.Work.Session, episode_id: command.episode_id)
+    WorkerJob.pin!(session)
+    authorize_and_poll!("pending-worker-pickup")
+
+    assert {:ok, placement} =
+             ControlPlane.place_session(
+               session.id,
+               %{
+                 capability_names: ["controller-tools"],
+                 repository_ref: nil,
+                 workspace_ref: "workspace-main"
+               },
+               60
+             )
+
+    queued =
+      Ryker.Repo.insert!(%Command{
+        placement_id: placement.id,
+        worker_id: placement.worker_id,
+        session_id: session.id,
+        placement_generation: placement.generation,
+        kind: "submit_turn",
+        payload: %{},
+        payload_fingerprint: digest("queued"),
+        idempotency_key: "pickup",
+        status: :queued
+      })
+
+    reason = {:coop_worker_command_timeout, queued.id}
+    assert {:ok, {:deferred, ^reason}} = Dispatcher.run_once(options({:error, reason}))
+    turn = Ryker.Repo.get_by!(Turn, episode_id: command.episode_id)
+    assert turn.work_attempt_count == 0
+
+    Ryker.Repo.update_all(from(c in Command, where: c.id == ^queued.id),
+      set: [inserted_at: DateTime.add(Ryker.Repo.now!(), -11, :minute)]
+    )
+
+    Ryker.Repo.update_all(from(t in Turn, where: t.id == ^turn.id), set: [next_attempt_at: nil])
+    assert {:ok, {:deferred, ^reason}} = Dispatcher.run_once(options({:error, reason}))
+    assert Ryker.Repo.get!(Turn, turn.id).work_attempt_count == 1
   end
 
   # The bundled Coop worker restarted under a running Chat turn (2026-10-10). Coop failed the turn
@@ -698,7 +771,7 @@ defmodule Ryker.Work.DispatcherTest do
              Dispatcher.run_once(options({:error, elapsed}))
 
     turn = Ryker.Repo.get_by!(Turn, episode_id: command.episode_id)
-    next_ref = "turn:rerun:13:#{turn.id}"
+    next_ref = "turn:rerun:quota:13:12:#{turn.id}"
     assert %{"action" => "transfer", "new_turn_ref" => ^next_ref} = turn.cancellation_intent
   end
 

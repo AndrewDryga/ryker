@@ -378,6 +378,7 @@ defmodule Ryker.Fixtures.ControlPlaneOptions do
           "episode:incident" -> @episode_incident_id
           _key -> nil
         end,
+        episode_resolvable?: &(&1 in ["episode:one", "episode:blocked"]),
         episode: fn
           "episode:one", _params ->
             {:ok,

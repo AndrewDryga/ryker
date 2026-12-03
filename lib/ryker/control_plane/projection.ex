@@ -36,6 +36,7 @@ defmodule Ryker.ControlPlane.Projection do
       behaviors: &BehaviorLibrary.list/2,
       channel: &ChannelDetail.fetch/3,
       channels: &ChannelDirectory.list/1,
+      episode_resolvable?: &EpisodeProjection.resolvable?/1,
       episode: &EpisodeProjection.fetch/2,
       request_artifact: &Attachments.fetch_artifact/3,
       request_key: &EpisodeProjection.request_key/1,

@@ -178,7 +178,7 @@ defmodule Ryker.Admission.Dispatcher do
   # The worker may still finish this command or renew its placement. Keep
   # the same operation keys inside those bounded windows.
   defp worker_wait?({:coop_worker_command_timeout, command_id}),
-    do: CoopFleet.ControlPlane.command_running?(command_id)
+    do: CoopFleet.ControlPlane.awaiting_command?(command_id)
 
   defp worker_wait?({:coop_session_replacement_required, session_id, _generation}),
     do: CoopFleet.ControlPlane.awaiting_worker?(session_id)

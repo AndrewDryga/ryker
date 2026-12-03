@@ -102,7 +102,7 @@ defmodule Ryker.Work.Dispatcher do
   # alert's eight (2026-11-03), so a slower one, or two alerts at once on its one worker,
   # would stop the alert unanswered.
   defp worker_away?({:coop_worker_command_timeout, command_id}),
-    do: CoopFleet.ControlPlane.command_running?(command_id)
+    do: CoopFleet.ControlPlane.awaiting_command?(command_id)
 
   defp worker_away?(_reason), do: false
 
@@ -168,7 +168,7 @@ defmodule Ryker.Work.Dispatcher do
          settings
        )
        when code in ["acp_cancelled", "acp_quiet"] do
-    if Custody.rerun?(turn_ref),
+    if Custody.reruns(turn_ref) > 0,
       do: stop_or_defer(claim, reason, settings),
       else: rerun(claim, reason)
   end
@@ -200,13 +200,13 @@ defmodule Ryker.Work.Dispatcher do
          {:work_provider_limited, failed_at, code, detail},
          _settings
        ) do
-    reruns = Custody.reruns(claim.turn.turn_ref)
+    reruns = Custody.quota_reruns(claim.turn.turn_ref)
     wait = Enum.at(@provider_waits, reruns, List.last(@provider_waits))
     reason = {:work_turn_terminal, "failed", code, detail}
 
     case remaining_seconds(failed_at, wait) do
       seconds when seconds > 0 -> wait_for_capacity(claim, reason, seconds)
-      _over -> rerun(claim, reason, reruns + 1)
+      _over -> rerun(claim, reason, reruns + 1, :provider_limited)
     end
   end
 
@@ -304,6 +304,11 @@ defmodule Ryker.Work.Dispatcher do
   end
 
   defp rerun(claim, reason, run \\ 1) do
+    cause = if reason == :work_wait_state_changed, do: :wait_state_changed
+    rerun(claim, reason, run, cause)
+  end
+
+  defp rerun(claim, reason, run, cause) do
     case Custody.request_rerun(
            claim.episode.id,
            claim.episode.key,
@@ -311,7 +316,7 @@ defmodule Ryker.Work.Dispatcher do
            claim.turn.id,
            claim.lease_ref,
            run,
-           if(reason == :work_wait_state_changed, do: :wait_state_changed)
+           cause
          ) do
       {:ok, _request} -> {:ok, {:deferred, {:work_rerun_pending, reason}}}
       {:error, rerun_reason} -> custody_failed(reason, rerun_reason)

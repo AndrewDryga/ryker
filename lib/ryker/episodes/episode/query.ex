@@ -10,6 +10,15 @@ defmodule Ryker.Episodes.Episode.Query do
   def by_id(queryable \\ all(), id),
     do: where(queryable, [episode_kernel_episodes: e], e.id == ^id)
 
+  @doc "Only the ownership fields needed to confirm a request can be closed."
+  def select_close_owner(queryable) do
+    from(e in queryable,
+      left_join: t in Work.Turn,
+      on: e.id == t.episode_id and e.owner_ref == t.turn_ref and e.owner_kind == :turn,
+      select: {struct(e, [:state, :owner_kind, :owner_ref]), struct(t, [:status, :turn_ref])}
+    )
+  end
+
   def by_ids(queryable \\ all(), ids),
     do: where(queryable, [episode_kernel_episodes: e], e.id in ^ids)
 

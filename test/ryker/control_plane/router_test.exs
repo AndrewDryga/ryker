@@ -1216,6 +1216,22 @@ defmodule Ryker.ControlPlane.RouterTest do
            ]
   end
 
+  # Three long investigations exceeded the gateway timeout loading history to confirm a close.
+  test "closing a blocked request can be confirmed without reconstructing its timeline" do
+    config = options()
+
+    projection =
+      config.projection
+      |> Map.put(:episode, fn _, _ -> flunk("closing rebuilt the request timeline") end)
+      |> Map.put(:episode_resolvable?, &(&1 == "episode:one"))
+
+    assert {:ok, %{title: "Close this request as no longer needed?"}} =
+             Router.question("/actions/episode/#{@episode_one}/resolve", %{
+               config
+               | projection: projection
+             })
+  end
+
   test "episode resolution and rating use exact confirmed local actions" do
     for {action, title, received} <- [
           {"resolve", "Close this request as no longer needed?",
