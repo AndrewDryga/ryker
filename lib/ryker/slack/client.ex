@@ -73,6 +73,8 @@ defmodule Ryker.Slack.Client do
   @impl true
   defdelegate read_messages(client, channel_ref, thread_ref, document), to: Messages
 
+  defdelegate read_routing_messages(client, channel_ref, thread_ref, document), to: Messages
+
   # --- files ----------------------------------------------------------------
 
   @impl true

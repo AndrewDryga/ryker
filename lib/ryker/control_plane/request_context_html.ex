@@ -2046,7 +2046,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
     end
   end
 
-  @routing_actions ~w(start_episode continue_episode reply quick_reply react ignore)
+  @routing_actions ~w(start_episode continue_episode reply ask quick_reply react ignore)
 
   defp action_chips(allowed) when is_list(allowed) and allowed != [] do
     choices =
@@ -2075,19 +2075,26 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
   defp action_chips(_allowed), do: []
 
   defp action_hint(action, permitted) do
-    hint =
-      case action do
-        "start_episode" -> "Start new work for this message"
-        "continue_episode" -> "Add this message to earlier work that is still open"
-        "reply" -> "Answer in the conversation without starting work"
-        "quick_reply" -> "Answer briefly itself, without starting work"
-        "react" -> "Only add an emoji reaction"
-        "ignore" -> "Do nothing"
-        other -> human(other)
-      end
-
+    hint = action_description(action)
     if permitted, do: hint, else: hint <> " (not permitted for this message)"
   end
+
+  defp action_description("start_episode"), do: "Start new work for this message"
+
+  defp action_description("continue_episode"),
+    do: "Add this message to earlier work that is still open"
+
+  defp action_description("reply"),
+    do: "Answer in the conversation with a model that can use tools"
+
+  defp action_description("quick_reply"), do: "Answer briefly itself, without starting work"
+
+  defp action_description("ask"),
+    do: "Ask a clarification and keep the request waiting for the answer"
+
+  defp action_description("react"), do: "Only add an emoji reaction"
+  defp action_description("ignore"), do: "Do nothing"
+  defp action_description(other), do: human(other)
 
   defp allowed_rows(values) do
     Enum.reject(
@@ -2105,6 +2112,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
   defp action_label("continue_episode"), do: "Continue work"
   defp action_label("reply"), do: "Reply"
   defp action_label("quick_reply"), do: "Quick reply"
+  defp action_label("ask"), do: "Ask a question"
   defp action_label("react"), do: "React"
   defp action_label("ignore"), do: "Ignore"
   defp action_label(value), do: human(value)
@@ -3901,6 +3909,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
       "</span></header><div class=\"candidate-readable\">",
       candidate_state_warning(state),
       candidate_outcome(item["outcome"]),
+      context_row("Question", item["clarification_question"]),
       candidate_messages(latest, first, item["message_count"]),
       candidate_evidence(item["evidence"]),
       episode_link(href),

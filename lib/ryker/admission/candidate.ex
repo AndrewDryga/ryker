@@ -29,7 +29,8 @@ defmodule Ryker.Admission.Candidate do
     :same_thread,
     :source_owner
   ]
-  defstruct @enforce_keys ++ [source_documents: [], outcome: nil, idle_minutes: 0]
+  defstruct @enforce_keys ++
+              [source_documents: [], outcome: nil, idle_minutes: 0, clarification: nil]
 
   @type t :: %__MODULE__{
           allowed_relations: [:same_work | :history_only],
@@ -71,6 +72,7 @@ defmodule Ryker.Admission.Candidate do
       source_owner: Map.get(attributes, :source_owner, false),
       source_documents: endpoints |> Map.values() |> Enum.map(&source_document/1),
       outcome: Map.get(attributes, :outcome),
+      clarification: Map.get(attributes, :clarification),
       idle_minutes: Map.get(attributes, :idle_minutes, 0)
     }
   end
@@ -90,11 +92,24 @@ defmodule Ryker.Admission.Candidate do
 
   def allowed_relations(%Episodes.Episode{} = episode, context) do
     cond do
-      Map.get(context, :source_owner, false) -> @relations
-      not repository_compatible?(context) -> [:history_only]
-      episode.state in [:working, :waiting_for_input, :waiting_for_event] -> @relations
-      continuable_completion?(episode, context) -> @relations
-      true -> [:history_only]
+      Ryker.Admission.Clarifications.waiting?(episode) and
+          not Ryker.Admission.Clarifications.answerable?(episode, context.input) ->
+        [:history_only]
+
+      Map.get(context, :source_owner, false) ->
+        @relations
+
+      not repository_compatible?(context) ->
+        [:history_only]
+
+      episode.state in [:working, :waiting_for_input, :waiting_for_event] ->
+        @relations
+
+      continuable_completion?(episode, context) ->
+        @relations
+
+      true ->
+        [:history_only]
     end
   end
 
@@ -148,6 +163,7 @@ defmodule Ryker.Admission.Candidate do
       "latest_message" => latest,
       "message_count" => digest["message_count"],
       "outcome" => candidate.outcome,
+      "clarification_question" => candidate.clarification && candidate.clarification["question"],
       "state" => candidate.model_state,
       "title" => digest["title"]
     }
@@ -253,6 +269,7 @@ defmodule Ryker.Admission.Candidate do
       "latest_input" => candidate.latest_input_preview,
       "match" => candidate.match,
       "outcome" => candidate.outcome,
+      "clarification" => candidate.clarification,
       "same_thread" => candidate.same_thread,
       "source_owner" => candidate.source_owner,
       "state" => candidate.model_state
@@ -265,7 +282,8 @@ defmodule Ryker.Admission.Candidate do
     fields =
       ~w(allowed_relations digest episode_id episode_ref first_input idle_minutes latest_input match outcome same_thread source_owner state)
 
-    with true <- Maps.exact_keys?(snapshot, fields),
+    with true <- Maps.exact_keys?(snapshot, fields, ["clarification"]),
+         true <- is_nil(snapshot["clarification"]) or is_map(snapshot["clarification"]),
          true <- snapshot["episode_id"] == episode.id,
          true <- snapshot["episode_ref"] == opaque_ref(episode.id),
          {:ok, relations} <- restore_relations(snapshot["allowed_relations"]),
@@ -289,6 +307,7 @@ defmodule Ryker.Admission.Candidate do
          match: snapshot["match"],
          model_state: snapshot["state"],
          outcome: snapshot["outcome"],
+         clarification: snapshot["clarification"],
          ref: snapshot["episode_ref"],
          same_thread: snapshot["same_thread"],
          source_owner: snapshot["source_owner"]

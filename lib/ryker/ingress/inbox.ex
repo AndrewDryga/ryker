@@ -17,6 +17,7 @@ defmodule Ryker.Ingress.Inbox do
   `subscribe_input/1`).
   """
   alias Ryker.Admission
+  alias Ryker.AdvisoryLock
   alias Ryker.Artifacts
   alias Ryker.Behaviors
   alias Ryker.CanonicalJSON
@@ -286,6 +287,18 @@ defmodule Ryker.Ingress.Inbox do
     end
   end
 
+  @doc "Make parked answers due as soon as their question has a confirmed receipt."
+  def wake_question_answers(opening, now) do
+    ids =
+      opening
+      |> Entry.Query.awaiting_question_receipt()
+      |> Entry.Query.lock_next_free()
+      |> Entry.Query.select_ids()
+      |> Repo.all()
+
+    Repo.update_all(Entry.Query.by_ids(ids), set: [next_attempt_at: now])
+  end
+
   @doc "Who read a message again after a worker failure, on its `:rearmed` transition."
   @spec worker_recovery_ref() :: String.t()
   def worker_recovery_ref, do: @recovered_ref
@@ -520,6 +533,22 @@ defmodule Ryker.Ingress.Inbox do
   defp claim_entry(nil, _worker_ref, _now, _lease_seconds), do: nil
 
   defp claim_entry(entry, worker_ref, now, lease_seconds) do
+    # A receipt wait can release later messages during backoff. Serialize the
+    # actual claims across that clock boundary, then reread eligibility after
+    # the previous claimant commits its lease. Row locks alone cannot see an
+    # uncommitted lease on another message in the same conversation.
+    lane = Atom.to_string(entry.execution_mode)
+    scope = [entry.destination_transport, entry.destination_conversation_ref, lane]
+    lock_ref = "ingress-claim:" <> CanonicalJSON.digest(scope)
+    AdvisoryLock.hold!(lock_ref)
+    eligible = now |> Entry.Query.claimable_at() |> Entry.Query.by_id(entry.id)
+
+    if Repo.exists?(eligible),
+      do: claim_selected_entry(entry, worker_ref, now, lease_seconds),
+      else: nil
+  end
+
+  defp claim_selected_entry(entry, worker_ref, now, lease_seconds) do
     entry = release_transcript_wait(entry, now)
     lease_ref = "ingress-lease:#{Ecto.UUID.generate()}"
 

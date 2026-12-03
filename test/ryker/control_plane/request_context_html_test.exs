@@ -1406,6 +1406,7 @@ defmodule Ryker.ControlPlane.RequestContextHTMLTest do
              {"Start work", ["true"]},
              {"Continue work (not permitted)", ["false"]},
              {"Reply", ["true"]},
+             {"Ask a question (not permitted)", ["false"]},
              {"Quick reply (not permitted)", ["false"]},
              {"React (not permitted)", ["false"]},
              {"Ignore (not permitted)", ["false"]}

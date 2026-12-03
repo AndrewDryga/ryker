@@ -456,6 +456,12 @@ defmodule Ryker.RetentionPolicies do
       why: "one reaction or quick reply routing sent without Work, and its transport receipt"
     },
     %{
+      table: "delivery_routing_question_receipts",
+      class: :kept,
+      why:
+        "scoped content-free platform message identities prevent provider rereads from resurrecting withdrawn question prose after its input and history are pruned; no question, requester or source ancestry is retained"
+    },
+    %{
       table: "emisar_approval_messages",
       class: :cascade,
       why:

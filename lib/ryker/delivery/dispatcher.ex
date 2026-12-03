@@ -26,7 +26,7 @@ defmodule Ryker.Delivery.Dispatcher do
   @type result ::
           {:ok,
            :idle
-           | {:delivered | :held, kind(), String.t()}
+           | {:delivered | :held | :cancelled, kind(), String.t()}
            | {:suppressed, kind(), String.t(), String.t()}
            | {:deferred, kind(), String.t(), term()}
            | {:blocked, kind(), String.t(), term()}}
@@ -88,6 +88,7 @@ defmodule Ryker.Delivery.Dispatcher do
          {:ok, _settled} <- confirm(claim, request, receipt, settings.kind) do
       {:ok, {:delivered, custody.kind, request.ref}}
     else
+      {:error, :routing_question_stale} -> retire_question(claim, custody, settings)
       {:error, reason} -> handle_error(custody, reason, settings)
     end
   end
@@ -109,6 +110,56 @@ defmodule Ryker.Delivery.Dispatcher do
       :not_found -> publish_with_lease(request, custody, settings)
       receipt -> receipt
     end
+  end
+
+  defp retire_question(
+         %{response: %{first_write_started_at: nil}} = claim,
+         _custody,
+         settings
+       ),
+       do: cancel_question(claim, settings.kind)
+
+  defp retire_question(claim, custody, settings) do
+    with {:ok, request} <- RoutingResponseCustody.reconciliation_request(claim.response) do
+      result =
+        LeasedCall.run(
+          fn -> Adapters.reconcile_message(request, settings.adapters) end,
+          custody.renew,
+          settings.lease_seconds,
+          :delivery_publisher_exit
+        )
+
+      settle_reconciled_question(result, claim, request, custody, settings)
+    end
+  end
+
+  defp settle_reconciled_question({:ok, receipt}, claim, request, _custody, _settings) do
+    with {:ok, _settled} <- confirm(claim, request, receipt, :routing),
+         do: {:ok, {:delivered, :routing, request.ref}}
+  end
+
+  defp settle_reconciled_question(
+         :not_found,
+         claim,
+         %{transport: "control_plane"},
+         _custody,
+         _settings
+       ),
+       do: cancel_question(claim, :routing)
+
+  defp settle_reconciled_question(:not_found, _claim, _request, custody, settings) do
+    # A provider read cannot prove a timed-out post never landed. Keep
+    # the uncertainty, and never turn this lookup into a new post.
+    handle_error(custody, {:delivery_uncertain, :routing_question_not_found}, settings)
+  end
+
+  defp settle_reconciled_question({:error, reason}, _claim, _request, custody, settings),
+    do: handle_error(custody, reason, settings)
+
+  defp cancel_question(%{response: response, lease_ref: lease_ref}, :routing) do
+    with {:ok, _cancelled} <-
+           RoutingResponseCustody.cancel_question(response.delivery_ref, lease_ref),
+         do: {:ok, {:cancelled, :routing, response.delivery_ref}}
   end
 
   # The four custodies hold the same lease shape under different names; the

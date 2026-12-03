@@ -56,7 +56,7 @@ defmodule Ryker.Ingress.Inbox.Entry do
     field(:decision_fingerprint, :string)
 
     field(:decision_action, Ecto.Enum,
-      values: [:start_episode, :continue_episode, :reply, :quick_reply, :react, :ignore]
+      values: [:start_episode, :continue_episode, :reply, :ask, :quick_reply, :react, :ignore]
     )
 
     field(:decision_document, CanonicalJSON.Type)

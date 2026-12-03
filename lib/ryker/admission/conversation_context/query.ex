@@ -319,6 +319,11 @@ defmodule Ryker.Admission.ConversationContext.Query do
     )
   end
 
+  @doc "Known routing questions among captured messages; only their existence is reused as context."
+  def clarification_message_refs(entry, refs) do
+    Delivery.RoutingQuestionReceipt.Query.captured_refs(entry, refs)
+  end
+
   defp post_scope(queryable, entry, :thread_reply),
     do: from(post in queryable, where: post.thread_ref == ^entry.destination_thread_ref)
 

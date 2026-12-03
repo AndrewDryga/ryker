@@ -212,6 +212,43 @@ defmodule Ryker.Behaviors.StandingRuleInventoryTest do
     assert Repo.aggregate(StandingRuleInventory, :count) == 1
   end
 
+  # Questions own their waiting request without starting Work; a matching
+  # standing rule must not roll that routing decision back with a missing owner.
+  @tag isolation: "REPEATABLE READ"
+  test "a clarification finalizes matched standing rules with its waiting request" do
+    offers = offer_source!("clarification")
+    _rule = rule!(offers, "fires", filter: %{})
+    input = terraform_input(:user)
+    assert {:ok, %{entry: entry}} = Inbox.record(input)
+    assert StandingRules.observe_input(input, "ingress-input:#{entry.id}") == {:ok, 1}
+
+    assert {:ok, context} =
+             Ryker.Admission.context(Inbox.ref(entry),
+               now: DateTime.add(@now, 1),
+               continuation_window: 1800,
+               history_window: 2_592_000,
+               embedder: nil
+             )
+
+    assert {:ok, decision} =
+             Ryker.Admission.Decision.parse(%{
+               "action" => "ask",
+               "episode_ref" => nil,
+               "relation" => "unrelated",
+               "reason" => "The request needs a service name.",
+               "messages" => ["Which service?"],
+               "reactions" => nil,
+               "repository" => nil,
+               "repository_source" => nil,
+               "work_class" => nil
+             })
+
+    assert {:ok, asked} = Ryker.Admission.commit(context, decision, "ask:#{entry.id}")
+    run = Repo.one!(StandingAssignmentRun)
+    assert run.episode_id == asked.episode.id
+    assert run.decision_action == :ask
+  end
+
   # Every redelivery read the workspace's rules again and wrote an inventory
   # the first delivery had already written (2026-10-04 review).
   test "a redelivered message does not take its rule inventory again" do

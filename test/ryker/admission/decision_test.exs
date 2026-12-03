@@ -2,6 +2,33 @@ defmodule Ryker.Admission.DecisionTest do
   use ExUnit.Case, async: true
   alias Ryker.Admission.Decision
 
+  # Routing already identified the missing service, but asking it cost another
+  # model turn (2026-10-25). A clarification is one tracked question, not a
+  # quick reply that leaves no request waiting for its answer.
+  test "routing may ask one question without choosing execution or a repository" do
+    question =
+      decision_document(
+        action: "ask",
+        messages: ["Which service is restarting?"],
+        work_class: nil
+      )
+
+    assert {:ok, decision} = Decision.parse(question)
+    assert decision.action == :ask
+    assert Decision.document(decision) == question
+
+    for {field, value} <- [
+          {"messages", nil},
+          {"messages", ["First?", "Second?"]},
+          {"work_class", "standard"},
+          {"repository", "another-repo"},
+          {"reactions", ["eyes"]}
+        ] do
+      assert Decision.parse(Map.put(question, field, value)) ==
+               {:error, {:invalid_decision, String.to_existing_atom(field)}}
+    end
+  end
+
   test "parses each supported generic admission action" do
     cases = [
       {decision_document(action: "start_episode", work_class: "standard"), :start_episode},
@@ -277,7 +304,7 @@ defmodule Ryker.Admission.DecisionTest do
              ]
 
     assert schema["properties"]["action"]["enum"] ==
-             ~w(start_episode continue_episode reply quick_reply react ignore)
+             ~w(start_episode continue_episode reply ask quick_reply react ignore)
 
     assert schema["properties"]["relation"]["enum"] ==
              ~w(same_work history_only unrelated)
@@ -289,7 +316,7 @@ defmodule Ryker.Admission.DecisionTest do
              ]
            }
 
-    assert length(schema["oneOf"]) == 9
+    assert length(schema["oneOf"]) == 11
   end
 
   test "routing answers a simple message itself, with the words it sends" do
@@ -598,7 +625,7 @@ defmodule Ryker.Admission.DecisionTest do
   # was about, so a task on any other repository ran against the wrong working
   # copy; the choice is the model's because only the event says which
   # repository it concerns.
-  test "a new episode names which offered repository it changes, and nothing else may" do
+  test "only new work or an unstarted continuation may name an offered repository" do
     chosen =
       decision_document(
         action: "start_episode",
@@ -617,13 +644,6 @@ defmodule Ryker.Admission.DecisionTest do
     # Every other action keeps the repository its work already pinned.
     for document <- [
           decision_document(repository: "billing"),
-          decision_document(
-            action: "continue_episode",
-            episode_ref: "candidate-1",
-            relation: "same_work",
-            repository: "billing",
-            work_class: "standard"
-          ),
           decision_document(action: "ignore", repository: "billing", work_class: nil)
         ] do
       assert Decision.parse(document) == {:error, {:invalid_decision, :repository}}

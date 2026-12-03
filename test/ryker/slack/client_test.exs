@@ -925,8 +925,24 @@ defmodule Ryker.Slack.ClientTest do
         }),
         slack(%{
           "messages" => [
-            %{"text" => "Root", "ts" => "1787832000.000100", "user" => "U123"},
-            %{"text" => "Applied", "ts" => "1787832001.000200", "user" => "U456"}
+            %{
+              "metadata" => %{
+                "event_type" => "ryker_delivery",
+                "event_payload" => %{"id" => "delivery-example"}
+              },
+              "text" => "Root",
+              "ts" => "1787832000.000100",
+              "user" => "U123"
+            },
+            %{
+              "metadata" => %{
+                "event_type" => "another_app",
+                "event_payload" => %{"internal" => true}
+              },
+              "text" => "Applied",
+              "ts" => "1787832001.000200",
+              "user" => "U456"
+            }
           ],
           "response_metadata" => %{"next_cursor" => "next-page"}
         })
@@ -961,7 +977,37 @@ defmodule Ryker.Slack.ClientTest do
     assert history_path =~ "/conversations.replies?"
     assert history_path =~ "channel=C123"
     assert history_path =~ "ts=1787832000.000100"
+    refute history_path =~ "include_all_metadata"
     refute history_path =~ "cursor="
+  end
+
+  test "routing history keeps only the delivery identity used to recognize Ryker questions" do
+    payload = %{
+      "event_type" => "ryker_delivery",
+      "event_payload" => %{"id" => "delivery-example", "extra" => "private"}
+    }
+
+    {:ok, requester} =
+      FakeRequester.start([
+        slack(%{
+          "messages" => [
+            %{"text" => "Question", "metadata" => payload},
+            %{"text" => "Answer", "metadata" => %{"event_type" => "another_app"}}
+          ]
+        })
+      ])
+
+    assert {:ok, %{"messages" => [question, answer]}} =
+             Client.read_routing_messages(client(requester), "C123", nil, %{})
+
+    assert question["metadata"] == %{
+             "event_type" => "ryker_delivery",
+             "event_payload" => %{"id" => "delivery-example"}
+           }
+
+    refute Map.has_key?(answer, "metadata")
+    assert [{:get, path, nil, []}] = FakeRequester.requests(requester)
+    assert path =~ "include_all_metadata=true"
   end
 
   test "lists bounded channel bookmarks and reads one exact file or canvas object" do

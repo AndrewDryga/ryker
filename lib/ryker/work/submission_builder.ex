@@ -6,6 +6,7 @@ defmodule Ryker.Work.SubmissionBuilder do
   its exact prompt and schema bytes from PostgreSQL rather than rebuilding them
   after code or configuration changes.
   """
+  alias Ryker.Admission
   alias Ryker.Artifacts
   alias Ryker.Behaviors
   alias Ryker.CanonicalJSON
@@ -58,6 +59,10 @@ defmodule Ryker.Work.SubmissionBuilder do
       when is_list(options) do
     with :ok <- active_ref_count_fits(episode.active_input_refs),
          snapshot <- input_snapshot(episode),
+         :ok <-
+           active_ref_count_fits(
+             episode.active_input_refs ++ Enum.map(snapshot.required, & &1.dedupe_key)
+           ),
          :ok <- active_inputs_present(snapshot.active, episode.active_input_refs),
          previous <- previous_turn(episode.id, turn.id),
          {:ok, contract} <- Contract.select(episode.execution_mode),
@@ -104,7 +109,7 @@ defmodule Ryker.Work.SubmissionBuilder do
     items = get_in(context, ["inputs", "items"]) || []
     current = Enum.count(items, & &1["current"])
     earlier = length(items) - current
-    offered = length(snapshot.active) + length(snapshot.historical)
+    offered = length(snapshot.active) + length(snapshot.historical) + length(snapshot.required)
 
     %{
       "version" => 1,
@@ -372,7 +377,19 @@ defmodule Ryker.Work.SubmissionBuilder do
       |> put_prior_outcome(previous, episode, session)
       |> Map.merge(metadata)
 
-    fit_inputs(context, snapshot, &input_document(&1, episode, origins, notes))
+    required = Enum.map(snapshot.required, & &1.id)
+
+    context =
+      if previous == nil do
+        case Admission.Clarifications.work_document(episode) do
+          nil -> context
+          question -> Map.put(context, "routing_clarification", question)
+        end
+      else
+        context
+      end
+
+    fit_inputs(context, snapshot, &input_document(&1, episode, origins, notes, &1.id in required))
   end
 
   defp put_prior_outcome(context, nil, %Episodes.Episode{}, %Session{}), do: context
@@ -398,10 +415,12 @@ defmodule Ryker.Work.SubmissionBuilder do
   # each try fitting every note again, so a long conversation over budget
   # encoded the whole briefing once per message per note (2026-10-04 review).
   defp fit_inputs(context, snapshot, document) do
-    %{active: active, historical: historical} = snapshot
+    %{active: active, historical: historical, required: required} = snapshot
 
     documents =
-      (active ++ historical) |> Enum.uniq_by(& &1.id) |> Map.new(&{&1.id, document.(&1)})
+      (active ++ required ++ historical)
+      |> Enum.uniq_by(& &1.id)
+      |> Map.new(&{&1.id, document.(&1)})
 
     bare = Enum.reduce(@optional_notes, context, &without_notes/2)
     measure = &measure_inputs(bare, snapshot, documents, &1)
@@ -433,10 +452,11 @@ defmodule Ryker.Work.SubmissionBuilder do
   # The briefing's size and artifacts with the oldest `dropped` earlier
   # messages left out and no optional notes.
   defp measure_inputs(bare, snapshot, documents, dropped) do
-    %{active: active, historical: historical, total_count: total_count} = snapshot
+    %{active: active, historical: historical, required: required, total_count: total_count} =
+      snapshot
 
     selected =
-      (active ++ Enum.drop(historical, dropped))
+      (active ++ required ++ Enum.drop(historical, dropped))
       |> Enum.uniq_by(& &1.id)
       |> Enum.sort_by(& &1.sequence)
 
@@ -644,17 +664,49 @@ defmodule Ryker.Work.SubmissionBuilder do
         |> Enum.reverse()
       end
 
+    first =
+      visible
+      |> Episodes.Event.Query.ordered_by_sequence()
+      |> Episodes.Event.Query.limit_to(1)
+      |> Repo.peek()
+
+    required = clarification_original(episode, first, visible, active)
+    required_ids = MapSet.new(required, & &1.id)
+
     %{
       active: active,
-      first:
-        visible
-        |> Episodes.Event.Query.ordered_by_sequence()
-        |> Episodes.Event.Query.limit_to(1)
-        |> Repo.peek(),
-      historical: historical,
+      first: first,
+      required: required,
+      historical:
+        historical
+        |> Enum.reject(&MapSet.member?(required_ids, &1.id))
+        |> Enum.take(-max(@maximum_inputs - length(active) - length(required), 0)),
       total_count: Repo.aggregate(visible, :count)
     }
   end
+
+  # The question consumed no Work turn. Its instruction is still unexecuted,
+  # not an optional 1 KiB history preview. Keep its latest admitted revision
+  # whole for the first turn, under ordinary input/source/artifact custody.
+  defp clarification_original(episode, %Episodes.Event{} = first, visible, active) do
+    initial = Repo.peek(Ingress.Inbox.Entry.Query.by_id(episode.id))
+
+    if match?(%Ingress.Inbox.Entry{decision_action: :ask}, initial) and
+         not Repo.exists?(Turn.Query.by_episode_id(episode.id) |> Turn.Query.having_result()) do
+      latest =
+        visible
+        |> Episodes.Event.Query.by_native_input_id(first.payload["native_input_id"])
+        |> Episodes.Event.Query.ordered_by_sequence_desc()
+        |> Episodes.Event.Query.limit_to(1)
+        |> Repo.peek()
+
+      if latest && Enum.all?(active, &(&1.id != latest.id)), do: [latest], else: []
+    else
+      []
+    end
+  end
+
+  defp clarification_original(_episode, _first, _visible, _active), do: []
 
   defp previous_turn(episode_id, turn_id) do
     episode_id
@@ -685,18 +737,18 @@ defmodule Ryker.Work.SubmissionBuilder do
   # Every input says where it came from, so a briefing built from several
   # conversations stays readable and a direct answer can return to the exact
   # place its question was asked.
-  defp input_document(event, episode, origins, notes) do
+  defp input_document(event, episode, origins, notes, required \\ false) do
     command = event.payload
     current = current_input?(event, episode)
     sources = Learning.LearningSources.for_work_input(command["payload"])
-    note = if current, do: Map.get(notes, routing_key(command["payload"]))
+    note = if current or required, do: Map.get(notes, routing_key(command["payload"]))
 
     document =
       %{
         "actor_ref" => command["actor_ref"],
         "origin" => origin_document(Map.get(origins, event.dedupe_key)),
         "content" =>
-          if(current,
+          if(current or required,
             do: command["payload"],
             else: CanonicalJSON.bounded(command["payload"], @input_content_bytes)
           ),
@@ -708,7 +760,7 @@ defmodule Ryker.Work.SubmissionBuilder do
       |> Map.put_new("source_ref", event.dedupe_key)
       |> then(&if(note, do: Map.put(&1, "routing_note", note), else: &1))
 
-    source_linked_input(event, document, sources, not current)
+    source_linked_input(event, document, sources, not (current or required))
   end
 
   # Work that stopped and is resumed by an edit keeps its first message beside
@@ -739,6 +791,8 @@ defmodule Ryker.Work.SubmissionBuilder do
     end)
     |> Map.new()
   end
+
+  defp routing_note(%{"action" => "ask"}), do: %{"decision" => "ask"}
 
   defp routing_note(%{"action" => action, "reason" => reason} = decision)
        when is_binary(action) and is_binary(reason),

@@ -413,6 +413,7 @@ defmodule Ryker.ControlPlane.LabPage do
       |> assign(:stopped, Enum.map(stopped, &routing_failure(&1, assigns.conversation)))
       |> assign(:rows, live)
       |> assign(:typing, rows == [] and message_working?(assigns.message))
+      |> assign(:typing_text, message_progress(assigns.message))
 
     ~H"""
     <article id={@id} class={"lab-chat-message actor-#{@message.actor}"}>
@@ -473,7 +474,7 @@ defmodule Ryker.ControlPlane.LabPage do
         >Inspect this revision</.link>
       </p>
       <p :if={@typing} class="lab-message-progress lab-typing-indicator" role="status">
-        <span class="lab-progress-dot" aria-hidden="true"></span><span class="lab-progress-status">Ryker is working on a reply</span>
+        <span class="lab-progress-dot" aria-hidden="true"></span><span class="lab-progress-status">{@typing_text}</span>
       </p>
     </article>
     """
@@ -587,6 +588,9 @@ defmodule Ryker.ControlPlane.LabPage do
   defp message_state(%{actor: :operator, status: :blocked}), do: "Needs attention"
   defp message_state(%{actor: :operator, execution: %{state: "blocked"}}), do: "Needs attention"
 
+  defp message_state(%{actor: :operator, execution: %{state: "question_blocked"}}),
+    do: "Needs attention"
+
   defp message_state(%{actor: :operator}), do: nil
   defp message_state(%{actor: :integration}), do: nil
   defp message_state(%{status: :delivery_pending}), do: "Sending"
@@ -604,6 +608,20 @@ defmodule Ryker.ControlPlane.LabPage do
        ) do
     path = Paths.query(Paths.action("work", id, "retry"), %{"back" => back(conversation)})
     %{label: "Model work stopped", retry: path, inspect: "/failures"}
+  end
+
+  defp message_failure(
+         %{actor: :operator, execution: %{state: "question_blocked", question_delivery_ref: ref}},
+         conversation
+       ) do
+    failure = %{action: :rearm, kind: "delivery", ref: ref}
+
+    %{
+      label: "Question delivery needs attention",
+      retry:
+        Paths.query(FailureExplanation.action_path(failure), %{"back" => back(conversation)}),
+      inspect: FailureExplanation.path(failure)
+    }
   end
 
   defp message_failure(_message, _conversation), do: nil
@@ -628,7 +646,13 @@ defmodule Ryker.ControlPlane.LabPage do
   end
 
   defp message_working?(%{actor: :operator, execution: %{state: "working"}}), do: true
+  defp message_working?(%{actor: :operator, execution: %{state: "question_sending"}}), do: true
   defp message_working?(_message), do: false
+
+  defp message_progress(%{execution: %{state: "question_sending"}}),
+    do: "Ryker is sending a question"
+
+  defp message_progress(_message), do: "Ryker is working on a reply"
 
   defp progress_by_input(snapshot) do
     snapshot
@@ -681,6 +705,7 @@ defmodule Ryker.ControlPlane.LabPage do
 
   defp directory_status(:working), do: {:busy, "Working"}
   defp directory_status(:attention), do: {:warn, "Needs attention"}
+  defp directory_status(:waiting_for_requester), do: {:warn, "Waiting for an answer"}
   defp directory_status(:waiting_for_you), do: {:warn, "Waiting for you"}
   defp directory_status(:waiting), do: {:busy, "Waiting"}
   defp directory_status(_status), do: {:off, "Replied"}

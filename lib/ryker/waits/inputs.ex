@@ -4,6 +4,7 @@ defmodule Ryker.Waits.Inputs do
   publication feedback. The input keeps its source, time and destination;
   waking an approval never grants it.
   """
+  alias Ryker.Admission
   alias Ryker.Episodes
   alias Ryker.Ingress
   alias Ryker.Publication
@@ -217,8 +218,13 @@ defmodule Ryker.Waits.Inputs do
   @spec resumable?(Episodes.Episode.t(), Ingress.Input.t()) :: boolean()
   def resumable?(%Episodes.Episode{} = episode, %Ingress.Input{} = input) do
     waiting?(episode) and input_after_wait?(episode, input.occurred_at) and
-      (Records.user_resumable_wait?(episode.owner_ref, input) or
-         person_wakes_approval?(input, episode) or Records.matching_side_watch?(episode, input))
+      if Admission.Clarifications.waiting?(episode) do
+        Admission.Clarifications.resumable?(episode, input) or
+          Admission.Clarifications.deletes_original?(episode, input)
+      else
+        Records.user_resumable_wait?(episode.owner_ref, input) or
+          person_wakes_approval?(input, episode) or Records.matching_side_watch?(episode, input)
+      end
   end
 
   def resumable?(_episode, _input), do: false
@@ -247,6 +253,9 @@ defmodule Ryker.Waits.Inputs do
       not waiting?(episode) or not input_after_wait?(episode, input.occurred_at) ->
         {:ok, []}
 
+      Admission.Clarifications.waiting?(episode) ->
+        resume_clarification(episode, input, event, entry)
+
       Records.user_resumable_wait?(episode.owner_ref, input) ->
         answer_and_resume(episode, input, event, entry)
 
@@ -254,6 +263,23 @@ defmodule Ryker.Waits.Inputs do
         resume(episode, input, event)
 
       met != [] and Records.open_event_wait?(episode.id, episode.owner_ref) ->
+        resume(episode, input, event)
+
+      true ->
+        {:ok, []}
+    end
+  end
+
+  defp resume_clarification(episode, input, event, entry) do
+    cond do
+      Admission.Clarifications.deletes_original?(episode, input) ->
+        Admission.Clarifications.cancel_in_transaction(
+          episode,
+          "deleted:#{entry.id}",
+          "The person deleted the request before work began."
+        )
+
+      Admission.Clarifications.resumable?(episode, input) ->
         resume(episode, input, event)
 
       true ->

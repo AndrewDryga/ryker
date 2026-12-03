@@ -326,6 +326,52 @@ defmodule Ryker.Admission.DispatcherTest do
     assert blocked.attempt_count == 8
   end
 
+  test "waiting for question publication preserves the answer without spending its retry budget" do
+    entry = record_input!("Ev-awaiting-question-publication")
+    reason = {:admission_wait, :routing_question_delivery}
+    {:ok, stub} = ExecutorStub.start_link({:fail, reason})
+    input_ref = Inbox.ref(entry)
+
+    for attempt <- 1..10 do
+      at = DateTime.add(@now, attempt * 61, :second)
+
+      assert {:ok, {:deferred, ^input_ref, ^reason}} =
+               Dispatcher.run_once(Keyword.put(options(stub), :now, fn -> at end))
+
+      assert {:ok, waiting} = Inbox.fetch(input_ref)
+      assert waiting.status == :pending
+      assert waiting.attempt_count == 0
+    end
+  end
+
+  test "an answer awaiting publication does not block an unrelated thread in the channel" do
+    answer = record_input!("Ev-question-answer-awaits-publication")
+    reason = {:admission_wait, :routing_question_delivery}
+    {:ok, stub} = ExecutorStub.start_link({:fail, reason})
+    answer_ref = Inbox.ref(answer)
+
+    assert {:ok, {:deferred, ^answer_ref, ^reason}} = Dispatcher.run_once(options(stub))
+
+    unrelated =
+      record_input!("Ev-another-thread",
+        message_ref: "1787832001.000100",
+        thread_ref: "1787832001.000100"
+      )
+
+    ExecutorStub.succeed(stub)
+    assert {:ok, {:decided, execution}} = Dispatcher.run_once(options(stub))
+    assert execution.result.entry.id == unrelated.id
+    assert {:ok, %{status: :pending, attempt_count: 0}} = Inbox.fetch(answer_ref)
+
+    assert Dispatcher.run_once(options(stub)) == {:ok, :idle}
+    later = DateTime.add(@now, 61, :second)
+
+    assert {:ok, {:decided, resumed}} =
+             Dispatcher.run_once(Keyword.put(options(stub), :now, fn -> later end))
+
+    assert resumed.result.entry.id == answer.id
+  end
+
   for {wrapper, field} <- [
         {:admission_generation_spent, :execution_generation},
         {:admission_validation_generation_spent, :validation_generation}

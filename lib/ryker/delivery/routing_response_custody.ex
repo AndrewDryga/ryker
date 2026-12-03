@@ -17,6 +17,7 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
   alias Ryker.Admission
   alias Ryker.CanonicalJSON
   alias Ryker.Delivery.{Request, RoutingResponse}
+  alias Ryker.Delivery.RoutingQuestionReceipt
   alias Ryker.Episodes
   alias Ryker.Ingress
   alias Ryker.Lease
@@ -34,7 +35,7 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
   def enqueue_in_transaction(
         %Ingress.Inbox.Entry{status: :decided, decision_action: action} = entry
       )
-      when action in [:react, :quick_reply] do
+      when action in [:react, :quick_reply, :ask] do
     with :ok <- transaction_open(),
          {:ok, responses} <- decided_responses(entry.decision_document) do
       responses
@@ -60,6 +61,9 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
       document,
       CanonicalJSON.digest(document)
     )
+    |> RoutingResponse.Changeset.question_history(
+      Admission.Clarifications.history_dependencies(entry)
+    )
     |> Repo.insert()
     |> persistence_result(:routing_response)
     |> case do
@@ -82,6 +86,9 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
      Enum.map(messages, &{:message, %{"message" => &1}}) ++
        Enum.map(reactions || [], &reaction/1)}
   end
+
+  defp decided_responses(%{"action" => "ask", "messages" => [question]}),
+    do: {:ok, [{:message, %{"message" => question}}]}
 
   defp decided_responses(_decision), do: {:error, {:invalid_routing_response, :decision}}
 
@@ -130,6 +137,21 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
   # its own in the same place, so it names no source item.
   @spec request(RoutingResponse.t()) :: {:ok, Request.t()} | {:error, term()}
   def request(%RoutingResponse{kind: kind} = response) when kind in [:reaction, :message] do
+    with :ok <- question_current(response) do
+      frozen_request(response)
+    end
+  end
+
+  def request(_response), do: {:error, {:invalid_routing_response, :request}}
+
+  @doc "The exact earlier intent, for read-only reconciliation of a stale attempted question."
+  def reconciliation_request(
+        %RoutingResponse{kind: :message, attempt_count: count, retry_generation: generation} =
+          response
+      )
+      when count > 0 or generation > 0, do: frozen_request(response)
+
+  defp frozen_request(%RoutingResponse{kind: kind} = response) do
     Request.new(%{
       conversation_ref: response.conversation_ref,
       document: response.document,
@@ -137,11 +159,41 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
       ref: response.delivery_ref,
       source_item_ref: if(kind == :reaction, do: response.source_item_ref),
       thread_ref: response.thread_ref,
-      transport: response.transport
+      transport: response.transport,
+      frozen_at: response.inserted_at
     })
   end
 
-  def request(_response), do: {:error, {:invalid_routing_response, :request}}
+  @doc "Retires a fenced obsolete question without claiming it was delivered or offering Retry."
+  def cancel_question(delivery_ref, lease_ref) do
+    mutate_claim(delivery_ref, lease_ref, fn response, _now ->
+      with {:ok, entry} <- Repo.fetch(Ingress.Inbox.Entry.Query.by_id(response.input_id)),
+           true <- entry.decision_action == :ask,
+           true <-
+             is_nil(response.first_write_started_at) or
+               response.transport == "control_plane",
+           :ok <- Admission.Clarifications.retire_in_transaction(entry) do
+        response
+        |> RoutingResponse.Changeset.cancel()
+        |> Repo.update()
+        |> unwrap_or_rollback(:delivery_cancellation)
+      else
+        failure -> Repo.rollback({:delivery_cancellation_failed, failure})
+      end
+    end)
+  end
+
+  defp question_current(response) do
+    case Repo.fetch(Ingress.Inbox.Entry.Query.by_id(response.input_id)) do
+      {:ok, %Ingress.Inbox.Entry{decision_action: :ask} = entry} ->
+        if Admission.Clarifications.delivery_current?(entry),
+          do: :ok,
+          else: {:error, :routing_question_stale}
+
+      _not_a_question ->
+        :ok
+    end
+  end
 
   @doc """
   Extends the current fenced routing response lease without spending another attempt.
@@ -181,7 +233,7 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
       with :ok <- Episodes.ConversationLock.lock(destination),
            {:ok, response} <- leased_response(claimed.delivery_ref, lease, Repo.now!()),
            {:ok, entry} <- Repo.fetch(Ingress.Inbox.Entry.Query.by_id(response.input_id)) do
-        check_revision(response, source_change(entry), action)
+        check_current_source(entry, response, action)
       else
         {:error, reason} -> Repo.rollback(reason)
       end
@@ -191,6 +243,15 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
       {:error, reason} -> {:error, reason}
     end
   end
+
+  defp check_current_source(%{decision_action: :ask} = entry, response, action) do
+    if Admission.Clarifications.delivery_current?(entry),
+      do: check_revision(response, nil, action),
+      else: Repo.rollback(:routing_question_stale)
+  end
+
+  defp check_current_source(entry, response, action),
+    do: check_revision(response, source_change(entry), action)
 
   defp source_change(entry) do
     case Repo.one(Ingress.Inbox.Entry.Query.newest_later_revision(entry)) do
@@ -374,6 +435,15 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
           |> Repo.update()
           |> unwrap_or_rollback(:delivery_claim)
 
+        # Reserve the opaque metadata identity before any platform effect.
+        # A post can land even when neither its caller nor reconciliation has
+        # received the platform timestamp yet.
+        remember_question_identity(
+          claimed,
+          Admission.Clarifications.delivery_identity(claimed.delivery_ref),
+          now
+        )
+
         %{lease_ref: lease_ref, response: claimed}
     end
   end
@@ -424,10 +494,15 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
       {:ok, %RoutingResponse{} = response} ->
         with :ok <- current_lease(response, lease_ref, now),
              :ok <- exact_receipt(response, receipt) do
-          response
-          |> RoutingResponse.Changeset.deliver(receipt, fingerprint, now)
-          |> Repo.update()
-          |> unwrap_or_rollback(:delivery_confirmation)
+          delivered =
+            response
+            |> RoutingResponse.Changeset.deliver(receipt, fingerprint, now)
+            |> Repo.update()
+            |> unwrap_or_rollback(:delivery_confirmation)
+
+          remember_question_identity(delivered, delivered.external_receipt["message_ref"], now)
+          settle_question(delivered, now)
+          delivered
         else
           {:error, reason} -> Repo.rollback(reason)
         end
@@ -435,6 +510,47 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
       {:error, :not_found} ->
         Repo.rollback(:routing_response_not_found)
     end
+  end
+
+  defp settle_question(response, now) do
+    entry = Repo.fetch!(Ingress.Inbox.Entry.Query.by_id(response.input_id))
+
+    if entry.decision_action == :ask do
+      Ingress.Inbox.wake_question_answers(entry, now)
+      retire_stale_question(entry)
+    end
+  end
+
+  defp retire_stale_question(entry) do
+    unless Admission.Clarifications.delivery_current?(entry) do
+      case Admission.Clarifications.retire_in_transaction(entry) do
+        :ok -> :ok
+        error -> Repo.rollback({:delivery_cancellation_failed, error})
+      end
+    end
+  end
+
+  defp remember_question_identity(response, message_ref, now) do
+    entry = Repo.fetch!(Ingress.Inbox.Entry.Query.by_id(response.input_id))
+
+    if entry.decision_action == :ask do
+      Repo.insert_all(
+        RoutingQuestionReceipt,
+        [
+          %{
+            id: Repo.generate_id(),
+            inserted_at: now,
+            transport: response.transport,
+            conversation_ref: response.conversation_ref,
+            message_ref: message_ref
+          }
+        ],
+        on_conflict: :nothing,
+        conflict_target: [:transport, :conversation_ref, :message_ref]
+      )
+    end
+
+    :ok
   end
 
   defp leased_response(delivery_ref, lease_ref, now) do

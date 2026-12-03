@@ -42,6 +42,7 @@ defmodule Ryker.Admission.Context do
                 slack_addressing: nil,
                 custom_instructions: nil,
                 person_asking: nil,
+                personal_source_dependencies: %{},
                 conversation_context: nil,
                 context_manifest: nil,
                 routing_receipt: nil,
@@ -239,6 +240,7 @@ defmodule Ryker.Admission.Context do
       "candidates" => Enum.map(context.candidates, &Candidate.snapshot/1),
       "conversation_episode_count" => context.conversation_episode_count,
       "source_dependencies" => context.source_dependencies,
+      "personal_source_dependencies" => context.personal_source_dependencies,
       "knowledge_omissions" => context.knowledge_omissions
     }
     |> put_batch_inputs(context.batch_inputs)
@@ -287,7 +289,7 @@ defmodule Ryker.Admission.Context do
 
     optional = ~w(
       conversation_observations conversation_knowledge conversation_context context_manifest
-      routing_receipt source_dependencies knowledge_omissions slack_addressing batch_inputs batch_parent
+      routing_receipt source_dependencies personal_source_dependencies knowledge_omissions slack_addressing batch_inputs batch_parent
       custom_instructions person_asking environment repository_choices candidate_messages previous_answer
     )
 
@@ -312,6 +314,9 @@ defmodule Ryker.Admission.Context do
          {:ok, slack_addressing} <- restore_slack_addressing(snapshot, input),
          {:ok, custom_instructions} <- restore_custom_instructions(snapshot, input),
          {:ok, person_asking} <- restore_person_asking(snapshot),
+         personal_sources when is_map(personal_sources) <-
+           Map.get(snapshot, "personal_source_dependencies", %{}),
+         true <- map_size(personal_sources) <= 10_000,
          {:ok, environment} <- restore_environment(snapshot, entry),
          {:ok, repository_choices} <- restore_repository_choices(snapshot),
          {:ok, candidate_messages} <- restore_candidate_messages(snapshot),
@@ -344,6 +349,7 @@ defmodule Ryker.Admission.Context do
          slack_addressing: slack_addressing,
          custom_instructions: custom_instructions,
          person_asking: person_asking,
+         personal_source_dependencies: personal_sources,
          conversation_context: conversation_context,
          context_manifest: context_manifest,
          routing_receipt: routing_receipt,

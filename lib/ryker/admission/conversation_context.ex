@@ -14,6 +14,7 @@ defmodule Ryker.Admission.ConversationContext do
   retention horizon has already reclaimed; the manifest always says which
   happened, and it never claims coverage it does not have.
   """
+  alias Ryker.Admission.Clarifications
   alias Ryker.Admission.ConversationContext
   alias Ryker.CanonicalJSON
   alias Ryker.ConversationRef
@@ -53,12 +54,16 @@ defmodule Ryker.Admission.ConversationContext do
 
     {messages, read_status} = fill(retained, entry, kind, limit, reader)
     root = root_message(entry, kind, messages, reader)
+
+    [current, root | messages] =
+      without_clarification_prose([message_document(entry, :current), root | messages], entry)
+
     reactions = recent_reactions(entry, messages, root)
     messages = Enum.map(messages, &with_reactions(&1, reactions))
     root = with_reactions(root, reactions)
 
     bundle = %{
-      "current" => message_document(entry, :current),
+      "current" => current,
       "messages" => messages,
       "root" => root,
       "thread_summary" => nil
@@ -124,6 +129,44 @@ defmodule Ryker.Admission.ConversationContext do
     case Map.get(reactions, message["source_message_ref"]) do
       nil -> message
       events -> Map.put(message, "ryker_reactions", events)
+    end
+  end
+
+  # A delivery proves the question reached the thread, not that every source
+  # it was derived from is still authorized. Do not silently promote that
+  # generated prose into an independent source in later routing/Work prompts.
+  # Apply this after provider fill too, so rereading Slack cannot restore it.
+  defp without_clarification_prose(messages, entry) do
+    refs =
+      Enum.flat_map(messages, fn message ->
+        Enum.reject([message["source_message_ref"], message["delivery_identity"]], &is_nil/1)
+      end)
+
+    known =
+      entry
+      |> ConversationContext.Query.clarification_message_refs(refs)
+      |> Repo.all()
+      |> MapSet.new()
+
+    Enum.map(messages, &mask_question(&1, known))
+  end
+
+  defp mask_question(nil, _known), do: nil
+
+  defp mask_question(message, known) do
+    recognized? =
+      MapSet.member?(known, message["source_message_ref"]) or
+        MapSet.member?(known, message["delivery_identity"])
+
+    message = Map.delete(message, "delivery_identity")
+
+    if recognized? and Map.has_key?(message, "content") do
+      Map.merge(message, %{
+        "routing_question_marker" => true,
+        "content" => %{"text" => "Ryker asked for clarification before starting work."}
+      })
+    else
+      message
     end
   end
 
@@ -386,6 +429,12 @@ defmodule Ryker.Admission.ConversationContext do
     end
   end
 
+  defp read_routing_messages(Slack.Client, client, channel, thread, query),
+    do: Slack.Client.read_routing_messages(client, channel, thread, query)
+
+  defp read_routing_messages(module, client, channel, thread, query),
+    do: module.read_messages(client, channel, thread, query)
+
   defp read_pages(_read, _cursor, 0, collected), do: {:ok, collected, false}
 
   defp read_pages(read, cursor, pages, collected) do
@@ -393,7 +442,13 @@ defmodule Ryker.Admission.ConversationContext do
       %{"limit" => 100, "latest" => read.entry.source_item_ref, "inclusive" => false}
       |> maybe_cursor(cursor)
 
-    case read.module.read_messages(read.client, read.channel_ref, read.thread_ref, document) do
+    case read_routing_messages(
+           read.module,
+           read.client,
+           read.channel_ref,
+           read.thread_ref,
+           document
+         ) do
       {:ok, %{"messages" => messages} = page} when is_list(messages) ->
         collected =
           (collected ++
@@ -446,6 +501,7 @@ defmodule Ryker.Admission.ConversationContext do
           "occurred_at" => provider_time(ts),
           "revision" => nil,
           "retained" => false,
+          "delivery_identity" => Clarifications.message_identity(message),
           "source_message_ref" => ts,
           "source_read" =>
             Memories.MemorySourceLink.message(
@@ -528,7 +584,7 @@ defmodule Ryker.Admission.ConversationContext do
            ConversationRef.parse_slack(entry.destination_conversation_ref),
          true <- is_nil(root_ref) or before_message?(root_ref, entry),
          {:ok, %{"messages" => [%{"ts" => ts} = message | _]}} <-
-           module.read_messages(client, channel, root_ref, query),
+           read_routing_messages(module, client, channel, root_ref, query),
          true <- is_nil(root_ref) or root_ref == ts,
          true <- before_message?(ts, entry),
          true <- original_at_cutoff?(message, entry.occurred_at) do
@@ -573,6 +629,7 @@ defmodule Ryker.Admission.ConversationContext do
       "occurred_at" => DateTime.to_iso8601(entry.occurred_at),
       "revision" => entry.revision,
       "retained" => origin != :provider,
+      "delivery_identity" => Clarifications.message_identity(entry.content),
       "source_message_ref" => entry.source_item_ref || entry.native_input_id,
       "source_read" =>
         Memories.MemorySourceLink.message(

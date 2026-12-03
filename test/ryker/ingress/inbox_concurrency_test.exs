@@ -17,6 +17,65 @@ defmodule Ryker.Ingress.InboxConcurrencyTest do
   @learned_workspace "TLOCKORDER"
   @learned_channel "CLOCKORDER"
 
+  # A suspended answer may release the channel during its backoff, but once
+  # due, SKIP LOCKED must not let a second worker route past its uncommitted claim.
+  test "a due answer awaiting publication still serializes concurrent routing claims" do
+    Sandbox.unboxed_run(Repo, fn ->
+      refs = Enum.map(1..2, &"Ev-publication-wait-#{&1}-#{Ecto.UUID.generate()}")
+      [answer_ref, later_ref] = refs
+
+      assert {:ok, %{entry: answer}} =
+               Inbox.record(input!(answer_ref, message_ref: unique_message_ref()))
+
+      assert {:ok, %{entry: later}} =
+               Inbox.record(input!(later_ref, message_ref: unique_message_ref()))
+
+      now = Repo.now!()
+      assert {:ok, claim} = Inbox.claim_next("publication-answer", now, 60)
+      assert claim.entry.id == answer.id
+
+      assert {:ok, _} =
+               Inbox.wait(
+                 Inbox.ref(answer),
+                 claim.lease_ref,
+                 now,
+                 1_000,
+                 "routing_question_delivery_wait",
+                 "Question publication is unconfirmed"
+               )
+
+      parent = self()
+
+      blocker =
+        unboxed_task(fn ->
+          Repo.transaction(fn ->
+            assert {:ok, _} =
+                     Repo.fetch(Entry.Query.lock_for_update(Entry.Query.by_id(answer.id)))
+
+            send(parent, :answer_locked)
+
+            receive do
+              :release -> :ok
+            after
+              5_000 -> flunk("answer lock was not released")
+            end
+          end)
+        end)
+
+      try do
+        assert_receive :answer_locked, 5_000
+        due = DateTime.add(now, 2, :second)
+        contender = unboxed_task(fn -> Inbox.claim_next("publication-later", due, 60) end)
+        assert Task.await(contender, 5_000) == {:ok, nil}
+        assert Repo.fetch(Entry.Query.queue_predecessor(later, now)) == {:error, :not_found}
+      after
+        send(blocker.pid, :release)
+        Task.await(blocker, 5_000)
+        delete_inputs!(refs)
+      end
+    end)
+  end
+
   test "simultaneous Slack retries converge on one inbox record" do
     Sandbox.unboxed_run(Repo, fn ->
       event_ref = "Ev-#{Ecto.UUID.generate()}"
@@ -58,6 +117,70 @@ defmodule Ryker.Ingress.InboxConcurrencyTest do
         send(blocker.pid, :release)
         stop_tasks([blocker | contenders])
         delete_inputs!([event_ref])
+      end
+    end)
+  end
+
+  test "receipt backoff expiry cannot create two concurrent routing leases in one conversation" do
+    Sandbox.unboxed_run(Repo, fn ->
+      refs = Enum.map(1..2, &"Ev-publication-boundary-#{&1}-#{Ecto.UUID.generate()}")
+      [answer_ref, later_ref] = refs
+
+      assert {:ok, %{entry: answer}} =
+               Inbox.record(input!(answer_ref, message_ref: unique_message_ref()))
+
+      assert {:ok, %{entry: later}} =
+               Inbox.record(input!(later_ref, message_ref: unique_message_ref()))
+
+      now = Repo.now!()
+      assert {:ok, claim} = Inbox.claim_next("publication-answer", now, 60)
+      assert claim.entry.id == answer.id
+
+      assert {:ok, _} =
+               Inbox.wait(
+                 Inbox.ref(answer),
+                 claim.lease_ref,
+                 now,
+                 1_000,
+                 "routing_question_delivery_wait",
+                 "Question publication is unconfirmed"
+               )
+
+      parent = self()
+
+      blocker =
+        unboxed_task(fn ->
+          Repo.transaction(fn ->
+            assert {:ok, later_claim} = Inbox.claim_next("before-due", now, 60)
+            assert later_claim.entry.id == later.id
+            send(parent, {:later_claimed, backend_pid()})
+
+            receive do
+              :release -> :ok
+            after
+              5_000 -> flunk("later claim was not released")
+            end
+          end)
+        end)
+
+      try do
+        assert_receive {:later_claimed, blocker_backend}, 5_000
+
+        contender =
+          unboxed_task(fn ->
+            send(parent, {:answer_claiming, backend_pid()})
+            Inbox.claim_next("after-due", DateTime.add(now, 2, :second), 60)
+          end)
+
+        assert_receive {:answer_claiming, contender_backend}, 5_000
+        await_finished_or_blocked(contender, contender_backend, blocker_backend)
+        send(blocker.pid, :release)
+        Task.await(blocker, 5_000)
+        assert Task.await(contender, 5_000) == {:ok, nil}
+      after
+        send(blocker.pid, :release)
+        stop_tasks([blocker])
+        delete_inputs!(refs)
       end
     end)
   end

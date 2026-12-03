@@ -447,7 +447,7 @@ incident exists yet and requires a configured operator with workspace access. Th
 the offered title and repository durably, so a restart does not change what the button approves. Repeated clicks are idempotent.
 
 There are no attention scores or thresholds. The admission decision is one of ignore, react,
-quick reply, reply, start work or continue existing work, with its reason, the work it relates to,
+quick reply, ask a clarification, reply, start work or continue existing work, with its reason, the work it relates to,
 and the kind of work (conversational, standard or deep); Ryker validates it before acting on it.
 A quick reply is a short answer routing writes itself for a person in Slack or Chat — "hi",
 "thanks", "are you there?" — sent in the thread without starting work: one to three short messages

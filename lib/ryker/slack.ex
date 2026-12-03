@@ -9,7 +9,8 @@ defmodule Ryker.Slack do
   `Ryker.Slack.ChannelConfigurations`, `Ryker.Slack.AppManifest`), so the
   console never reaches below this one (`Ryker.Checks.WebNoNestedDomainCalls`).
   """
-  alias Ryker.Slack.{AppManifest, ChannelConfigurations, ID, Names, Permalink, TaskCardDetails}
+  alias Ryker.Slack.{AppManifest, ChannelConfigurations, ID, Names}
+  alias Ryker.Slack.{Permalink, TaskCardDetails, Timestamp}
 
   @doc "The app manifest Ryker ships, in YAML, to paste into Slack's Create New App."
   @spec app_manifest() :: String.t()
@@ -18,6 +19,9 @@ defmodule Ryker.Slack do
   @doc "The address that opens Slack's Create New App with that manifest filled in."
   @spec app_manifest_url() :: String.t()
   defdelegate app_manifest_url(), to: AppManifest, as: :create_url
+  @doc "The publication time named by a Slack message id, or `:error` for an invalid id."
+  @spec message_datetime(term()) :: {:ok, DateTime.t()} | :error
+  defdelegate message_datetime(message_ref), to: Timestamp, as: :to_datetime
 
   @doc "A Slack reference's name in `workspace`, or a description of it when no name is known."
   @spec name(String.t(), String.t()) :: String.t()

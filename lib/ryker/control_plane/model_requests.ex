@@ -830,16 +830,21 @@ defmodule Ryker.ControlPlane.ModelRequests do
        ) do
     text = Redactor.artifact(response.document["message"], max_bytes: 12_000)
 
+    at =
+      if entry.decision_action == :ask,
+        do: Delivery.RoutingResponse.timeline_at(response),
+        else: response.delivered_at
+
     %{
       id: "routing-response-#{response.id}",
       kind: :message,
-      at: response.delivered_at,
+      at: at,
       band: :answer,
       message: %{
         id: response.id,
-        title: "Quick reply",
+        title: if(entry.decision_action == :ask, do: "Clarification", else: "Quick reply"),
         actor: "Ryker",
-        at: response.delivered_at,
+        at: at,
         status: "Sent",
         text: text.text,
         available: text.state == :retained,
@@ -849,8 +854,8 @@ defmodule Ryker.ControlPlane.ModelRequests do
     }
   end
 
-  defp routing_answer_entry(_entry, %Delivery.RoutingResponse{} = response, _message),
-    do: event_entry(routing_answer_step(response))
+  defp routing_answer_entry(entry, %Delivery.RoutingResponse{} = response, _message),
+    do: event_entry(routing_answer_step(response, entry.decision_action))
 
   # When routing's decision was saved, from the attempt that made it; the
   # message row's own timestamp moves whenever the row changes again.
@@ -866,12 +871,14 @@ defmodule Ryker.ControlPlane.ModelRequests do
 
   defp event_entry(step), do: %{id: "event-#{step.id}", kind: :event, step: step, at: step.at}
 
-  defp routing_answer_step(response) do
+  defp routing_answer_step(response, action) do
     {state, tone} =
       case response.status do
         :delivered -> {"Sent", :good}
         :pending -> {"Sending", nil}
         :blocked -> {"Stopped", :bad}
+        :cancelled -> {"Cancelled", nil}
+        :superseded -> {"Superseded", nil}
       end
 
     Step.step(
@@ -884,11 +891,15 @@ defmodule Ryker.ControlPlane.ModelRequests do
         stage: "Answer",
         state: state,
         summary: routing_answer_words(response),
-        title: if(response.kind == :message, do: "Quick reply", else: "Reaction"),
+        title: routing_answer_title(action, response.kind),
         tone: tone
       }
     )
   end
+
+  defp routing_answer_title(:ask, _kind), do: "Clarification"
+  defp routing_answer_title(_action, :message), do: "Quick reply"
+  defp routing_answer_title(_action, :reaction), do: "Reaction"
 
   defp routing_answer_words(%Delivery.RoutingResponse{
          kind: :message,

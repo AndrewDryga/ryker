@@ -97,10 +97,19 @@ defmodule Ryker.Slack.Client.Messages do
     end
   end
 
-  def read_messages(client, channel_ref, thread_ref, document) do
+  def read_messages(client, channel_ref, thread_ref, document),
+    do: read_messages(client, channel_ref, thread_ref, document, false)
+
+  def read_routing_messages(client, channel_ref, thread_ref, document),
+    do: read_messages(client, channel_ref, thread_ref, document, true)
+
+  defp read_messages(client, channel_ref, thread_ref, document, routing?) do
     with :ok <- Fields.slack_id(channel_ref),
          :ok <- Fields.optional_message_timestamp(thread_ref),
          {:ok, parameters} <- history_document(document) do
+      parameters =
+        if routing?, do: [{"include_all_metadata", true} | parameters], else: parameters
+
       read_page(client, channel_ref, thread_ref, parameters)
     end
   end
@@ -117,7 +126,10 @@ defmodule Ryker.Slack.Client.Messages do
          {:ok, messages, cursor} <- history(body) do
       result =
         Map.merge(
-          %{"cursor" => cursor, "messages" => messages},
+          %{
+            "cursor" => cursor,
+            "messages" => Enum.map(messages, &history_message(&1, parameters))
+          },
           Map.take(body, ["has_more", "is_limited"])
         )
 
@@ -276,6 +288,27 @@ defmodule Ryker.Slack.Client.Messages do
 
   defp maybe_query_parameter(parameters, _key, nil), do: parameters
   defp maybe_query_parameter(parameters, key, value), do: parameters ++ [{key, value}]
+
+  defp history_message(
+         %{"metadata" => %{"event_type" => "ryker_delivery", "event_payload" => %{"id" => id}}} =
+           message,
+         parameters
+       )
+       when is_binary(id) do
+    if List.keymember?(parameters, "include_all_metadata", 0) do
+      Map.put(message, "metadata", %{
+        "event_type" => "ryker_delivery",
+        "event_payload" => %{"id" => id}
+      })
+    else
+      Map.delete(message, "metadata")
+    end
+  end
+
+  defp history_message(message, _parameters) when is_map(message),
+    do: Map.delete(message, "metadata")
+
+  defp history_message(message, _parameters), do: message
 
   defp source_history_path(channel_ref, nil, parameters),
     do: "/conversations.history?" <> URI.encode_query([{"channel", channel_ref} | parameters])

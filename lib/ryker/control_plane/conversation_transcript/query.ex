@@ -21,13 +21,20 @@ defmodule Ryker.ControlPlane.ConversationTranscript.Query do
       on:
         turn.episode_id == episode.id and turn.turn_ref == episode.owner_ref and
           episode.owner_kind == :turn,
+      left_join: question in Delivery.RoutingResponse,
+      on:
+        question.input_id == episode.id and
+          fragment("? LIKE 'routing-question:%'", episode.owner_ref),
       where: episode.id in ^episode_ids,
       select: %{
         id: episode.id,
         active_input_refs: episode.active_input_refs,
+        question_delivery_ref: question.delivery_ref,
         state:
           fragment(
-            "CASE WHEN ? = 'blocked' THEN 'blocked' ELSE ?::text END",
+            "CASE WHEN ? = 'blocked' THEN 'question_blocked' WHEN ? = 'pending' THEN 'question_sending' WHEN ? = 'blocked' THEN 'blocked' ELSE ?::text END",
+            question.status,
+            question.status,
             turn.status,
             episode.state
           )

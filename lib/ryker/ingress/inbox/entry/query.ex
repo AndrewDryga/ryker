@@ -200,7 +200,7 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
   or one whose routing lease is still live.
   """
   def queue_predecessor(entry, now) do
-    from(other in pending(),
+    from(other in pending_predecessors(now),
       where: other.id != ^entry.id,
       where:
         other.destination_transport == ^entry.destination_transport and
@@ -240,8 +240,8 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
   # An earlier pending input of the claimed one's lane, or one whose routing
   # lease is still live at `now`.
   defp conversation_predecessor(now) do
-    from(other in Entry,
-      where: other.status == :pending and other.id != parent_as(:ingress_inbox_entries).id,
+    from(other in pending_predecessors(now),
+      where: other.id != parent_as(:ingress_inbox_entries).id,
       where:
         other.destination_transport == parent_as(:ingress_inbox_entries).destination_transport and
           other.destination_conversation_ref ==
@@ -253,6 +253,19 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
              other.id < parent_as(:ingress_inbox_entries).id) or
           (not is_nil(other.lease_ref) and other.lease_expires_at > ^now),
       select: 1
+    )
+  end
+
+  defp pending_predecessors(now) do
+    # Only a future, unleased receipt wait releases its channel. A due answer
+    # is a predecessor even before its next claim commits; otherwise a second
+    # claimer could SKIP LOCKED past it and route the conversation concurrently.
+    where(
+      pending(),
+      [ingress_inbox_entries: e],
+      is_nil(e.last_error_code) or e.last_error_code != "routing_question_delivery_wait" or
+        is_nil(e.next_attempt_at) or e.next_attempt_at <= ^now or
+        (not is_nil(e.lease_ref) and e.lease_expires_at > ^now)
     )
   end
 
@@ -540,6 +553,20 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
       e.episode_id == ^episode_id and e.inserted_at <= ^until
     )
     |> order_by([ingress_inbox_entries: e], asc: e.inserted_at, asc: e.id)
+  end
+
+  @doc "Parked answers whose saved routing candidates include the newly delivered question."
+  def awaiting_question_receipt(opening) do
+    candidate = %{"candidates" => [%{"episode_id" => opening.id}]}
+
+    from(e in others_in_thread(opening),
+      where:
+        e.status == :pending and is_nil(e.lease_ref) and
+          e.last_error_code == "routing_question_delivery_wait" and
+          e.source_kind == ^opening.source_kind and e.source_ref == ^opening.source_ref and
+          e.actor_ref == ^opening.actor_ref and
+          fragment("?::jsonb @> ?", e.admission_context, type(^candidate, :map))
+    )
   end
 
   @doc "The other messages of `entry`'s thread, in its execution mode."

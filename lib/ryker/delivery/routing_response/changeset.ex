@@ -50,6 +50,9 @@ defmodule Ryker.Delivery.RoutingResponse.Changeset do
     |> response_constraints()
   end
 
+  def question_history(changeset, nil), do: changeset
+  def question_history(changeset, history), do: put_change(changeset, :question_history, history)
+
   @spec claim(RoutingResponse.t(), map()) :: Ecto.Changeset.t()
   def claim(%RoutingResponse{} = response, attributes) do
     response
@@ -163,6 +166,21 @@ defmodule Ryker.Delivery.RoutingResponse.Changeset do
     |> validate_number(:attempt_count, equal_to: 0)
     |> validate_number(:retry_generation, greater_than: 0)
     |> response_constraints()
+  end
+
+  @doc false
+  def cancel(%RoutingResponse{} = response) do
+    attributes = %{
+      status: :cancelled,
+      lease_ref: nil,
+      lease_owner: nil,
+      lease_expires_at: nil,
+      next_attempt_at: nil,
+      last_error_code: nil,
+      last_error_detail: nil
+    }
+
+    response |> cast(attributes, Map.keys(attributes)) |> response_constraints()
   end
 
   @spec deliver(RoutingResponse.t(), map(), String.t(), DateTime.t()) :: Ecto.Changeset.t()

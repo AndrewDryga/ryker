@@ -49,6 +49,30 @@ defmodule Ryker.Slack.Publisher do
     publish_message(request, Map.put(binding, :before_message_write, before_write))
   end
 
+  @impl Ryker.Delivery.MessagePublisher
+  def reconcile_message(%Delivery.Request{kind: :message, artifacts: []} = request, binding) do
+    with {:ok, target} <- Target.parse(request),
+         :ok <- destination_allowed(binding, target),
+         {:ok, api, client} <- client(binding, target.workspace_ref) do
+      case find_message(api, client, request, target) do
+        {:ok, message_ref} ->
+          Work.DeliveryReceipt.new(
+            request.ref,
+            request.transport,
+            request.conversation_ref,
+            request.thread_ref,
+            message_ref
+          )
+
+        :not_found ->
+          :not_found
+
+        {:error, reason} ->
+          {:error, {:delivery_reconciliation_failed, reason}}
+      end
+    end
+  end
+
   defp materialize_mentions(
          %Delivery.Request{document: %{"emisar_approval_statuses" => _}} = request,
          _binding
