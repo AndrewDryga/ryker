@@ -42,4 +42,18 @@ defmodule Ryker.Learning.LearningRun do
   end
 
   @type t :: %__MODULE__{}
+
+  @doc "The failure the worker proved, including rate limits recorded under a generic provider error."
+  @spec failure_code(map()) :: String.t() | nil
+  def failure_code(%{
+        error_code: "learning_provider_failed",
+        stop_receipt: %{
+          "kind" => "terminal_turn",
+          "state" => "failed",
+          "failure" => %{"state" => "failed", "error_code" => "rate_limited"}
+        }
+      }),
+      do: "learning_provider_limited"
+
+  def failure_code(%{error_code: code}), do: code
 end

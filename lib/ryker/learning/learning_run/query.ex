@@ -143,6 +143,14 @@ defmodule Ryker.Learning.LearningRun.Query do
   end
 
   @doc "What a batch's page shows of each attempt."
+  def select_failure(queryable) do
+    select(
+      queryable,
+      [conversation_learning_runs: r],
+      struct(r, [:error_code, :stop_receipt, :remote_stopped_at])
+    )
+  end
+
   def select_attempts(queryable) do
     select(queryable, [conversation_learning_runs: r], %{
       id: r.id,

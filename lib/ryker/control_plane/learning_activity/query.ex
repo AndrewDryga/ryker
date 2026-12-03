@@ -80,13 +80,13 @@ defmodule Ryker.ControlPlane.LearningActivity.Query do
     )
   end
 
-  @doc "The error of each of `batch_ids`' latest failed attempt, as `{batch_id, error_code}`."
+  @doc "The error of each of `batch_ids`' latest failed attempt, including its retained stop proof."
   def latest_errors(batch_ids) do
     from(r in Learning.LearningRun,
       where: r.batch_id in ^batch_ids and not is_nil(r.error_code),
       distinct: r.batch_id,
       order_by: [asc: r.batch_id, desc: r.inserted_at, desc: r.id],
-      select: {r.batch_id, r.error_code}
+      select: {r.batch_id, struct(r, [:error_code, :stop_receipt])}
     )
   end
 end

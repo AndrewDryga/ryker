@@ -117,6 +117,7 @@ defmodule Ryker.Learning.Batches do
     Repo.transaction(fn ->
       batch = owned!(claim)
 
+      {reason, quota_retry} = release_reason(batch, reason)
       terminal = terminal_release?(batch, reason)
       code = release_code(batch, reason)
 
@@ -133,10 +134,35 @@ defmodule Ryker.Learning.Batches do
         status: if(terminal, do: :deferred, else: :queued),
         error_code: code,
         # The failing conversation rests; unrelated conversations remain eligible.
-        next_attempt_at: DateTime.add(Repo.now!(), if(terminal, do: 3600, else: delay_seconds)),
+        next_attempt_at:
+          quota_retry || DateTime.add(Repo.now!(), if(terminal, do: 3600, else: delay_seconds)),
         completed_at: if(terminal, do: Repo.now!())
       )
     end)
+  end
+
+  defp release_reason(batch, :learning_provider_failed) do
+    case quota_retry_at(batch.id) do
+      nil -> {:learning_provider_failed, nil}
+      retry_at -> {:learning_provider_limited, retry_at}
+    end
+  end
+
+  defp release_reason(_batch, reason), do: {reason, nil}
+
+  @doc "The earliest retry after a confirmed provider throttle on the previous attempt."
+  @spec quota_retry_at(Ecto.UUID.t()) :: DateTime.t() | nil
+  def quota_retry_at(batch_id) do
+    run =
+      batch_id
+      |> LearningRun.Query.latest_current()
+      |> LearningRun.Query.select_failure()
+      |> Repo.one()
+
+    if run && run.remote_stopped_at &&
+         LearningRun.failure_code(run) == "learning_provider_limited" do
+      DateTime.add(run.remote_stopped_at, 10, :minute)
+    end
   end
 
   # Causes another start would meet again, so they stop the batch at once.
@@ -153,6 +179,8 @@ defmodule Ryker.Learning.Batches do
   # A cause that stops the batch by itself keeps its name even when it also
   # spent the last start: "every start was used" would hide it and invite one
   # more start that meets the same cause.
+  defp release_code(_batch, :learning_provider_limited), do: "learning_provider_limited"
+
   defp release_code(batch, reason) do
     if batch.start_count >= batch.start_limit and reason not in @stopping_reasons,
       do: "learning_retry_exhausted",
@@ -387,7 +415,7 @@ defmodule Ryker.Learning.Batches do
         policy_digest: settings.policy_digest,
         start_limit: batch.start_count + 1,
         budget_version: batch.budget_version + 1,
-        next_attempt_at: nil,
+        next_attempt_at: quota_retry_at(batch.id),
         completed_at: nil,
         error_code: nil
       )
