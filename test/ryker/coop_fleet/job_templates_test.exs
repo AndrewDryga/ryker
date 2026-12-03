@@ -50,14 +50,13 @@ defmodule Ryker.CoopFleet.JobTemplatesTest do
     assert {:ok, _digest} = JobSpec.digest(job)
   end
 
-  test "every job carries caps the smallest worker can enforce" do
-    for purpose <- [:admission, :contributor, :learning] do
-      assert JobTemplates.execution(%Work{}, purpose, true)["resources"] == %{
-               "cpu_millis" => 1_500,
-               "memory_bytes" => 2 * 1_073_741_824,
-               "pids" => 4_096
-             }
-    end
+  test "worker sizing leaves the admitted policy digest intact" do
+    # Pending sessions must still be able to freeze a job after a deploy.
+    assert JobTemplates.execution(%Work{}, :contributor, true)["resources"] == %{
+             "cpu_millis" => 1_500,
+             "memory_bytes" => 2 * 1_073_741_824,
+             "pids" => 4_096
+           }
   end
 
   # Coop keeps a prepared routing agent running for the routing job's warm

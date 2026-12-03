@@ -66,6 +66,17 @@ defmodule Ryker.ControlPlane.LiveUpdatesTest do
     assert MapSet.difference(heard, announced) == MapSet.new()
   end
 
+  test "ordinary Activity does not re-read the page for accounting-only changes" do
+    usage = {Ryker.Accounting, :subscribe_usage, []}
+    refute usage in WorkbenchLive.page_subscriptions("/activity", %{}, nil)
+
+    assert usage in WorkbenchLive.page_subscriptions(
+             "/activity",
+             %{"usage_model" => "gpt-5.6-sol"},
+             nil
+           )
+  end
+
   test "nothing re-reads an open page on a timer" do
     source = File.read!(Path.join(@root, "lib/ryker/control_plane/workbench_live.ex"))
 

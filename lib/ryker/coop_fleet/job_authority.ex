@@ -600,6 +600,7 @@ defmodule Ryker.CoopFleet.JobAuthority do
   defp document(session, work, purpose, source, companions) do
     work
     |> JobTemplates.execution(purpose, not is_nil(source))
+    |> Map.put("resources", JobTemplates.resources(not is_nil(source)))
     |> with_operator_input(session)
     |> Map.merge(%{
       "version" => 2,

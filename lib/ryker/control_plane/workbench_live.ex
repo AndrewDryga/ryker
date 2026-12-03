@@ -60,6 +60,8 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   # A burst of announcements (a turn finishing writes a dozen rows) redraws a
   # page once, this long after the first of them.
   @reload_debounce_ms 100
+  @slow_reload_ms 500
+  @max_reload_recovery_ms 10_000
   # People Choose people shows at a time; Show more adds as many again.
   @slack_people_page 50
 
@@ -125,6 +127,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
        connected: connected?(socket),
        unavailable: false,
        reload_scheduled?: false,
+       reload_not_before: nil,
        refresh_failures: 0,
        subscriptions: [],
        observed_at: nil,
@@ -378,8 +381,8 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     end
   end
 
-  defp page_subscriptions_at(segments, _params, _draft_id) when segments in [[], ["activity"]],
-    do: ActivityPage.subscriptions()
+  defp page_subscriptions_at(segments, params, _draft_id) when segments in [[], ["activity"]],
+    do: ActivityPage.subscriptions(params)
 
   defp page_subscriptions_at(["timeline", _id], params, _draft_id),
     do: EpisodeProjection.subscriptions(params["id"])
@@ -424,9 +427,18 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     if socket.assigns.reload_scheduled? do
       socket
     else
-      Process.send_after(self(), :reload_page, delay)
-      assign(socket, :reload_scheduled?, true)
+      arm_reload(socket, max(delay, reload_wait(socket)))
     end
+  end
+
+  defp arm_reload(socket, delay) do
+    Process.send_after(self(), :reload_page, delay)
+    assign(socket, :reload_scheduled?, true)
+  end
+
+  defp reload_wait(socket) do
+    now = System.monotonic_time(:millisecond)
+    max((socket.assigns[:reload_not_before] || now) - now, 0)
   end
 
   defp reload_drained(socket), do: assign(socket, :reload_scheduled?, false)
@@ -452,8 +464,19 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   # A page that could not be read is read afresh, the way Try again reads it.
   # Merged into what the failed read left, Activity came back empty behind
   # "N new or reordered items" after a database blip.
-  def handle_info(:reload_page, socket),
-    do: {:noreply, socket |> reload_drained() |> refresh(socket.assigns.unavailable)}
+  def handle_info(:reload_page, socket) do
+    # Navigation or an explicit refresh may finish after this timer was armed.
+    wait = reload_wait(socket)
+
+    socket =
+      if socket.assigns.reload_scheduled? and wait > 0 do
+        arm_reload(socket, wait)
+      else
+        socket |> reload_drained() |> refresh(socket.assigns.unavailable)
+      end
+
+    {:noreply, socket}
+  end
 
   def handle_info({:settings_editor_saved, view}, socket) do
     {:noreply, assign(socket, settings: {:ok, view}, settings_error: nil)}
@@ -1703,9 +1726,23 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   # Every read of a page is measured: its queries and time (`PageCost`). Its
   # parts share one read of what they all ask for (`PageRead`).
   defp refresh(socket, reset \\ false) do
-    PageCost.measure(socket.assigns.path, connected?(socket), fn ->
-      PageRead.run(fn -> read_shell_and_page(socket, reset) end)
-    end)
+    started = System.monotonic_time(:millisecond)
+
+    refreshed =
+      PageCost.measure(socket.assigns.path, connected?(socket), fn ->
+        PageRead.run(fn -> read_shell_and_page(socket, reset) end)
+      end)
+
+    finished = System.monotonic_time(:millisecond)
+    elapsed = finished - started
+
+    # Give a slow projection time to process navigation and coalesce changes
+    # before starting another full read. Explicit navigation and refresh still
+    # run immediately. Expensive pages cannot spend every cycle reloading.
+    recovery =
+      if elapsed >= @slow_reload_ms, do: min(2 * elapsed, @max_reload_recovery_ms), else: 0
+
+    assign(refreshed, :reload_not_before, finished + recovery)
   end
 
   # The setup count is read first because what the shell listens to depends on

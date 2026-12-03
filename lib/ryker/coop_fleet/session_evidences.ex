@@ -70,9 +70,9 @@ defmodule Ryker.CoopFleet.SessionEvidences do
       {:error, :not_found} ->
         {:error, :work_session_not_found}
 
-      {:ok, %Work.Session{coop_session_id: remote}} when remote != nil ->
+      {:ok, %Work.Session{coop_session_id: remote} = session} when remote != nil ->
         if remote == evidence["session_id"] do
-          upsert(session_id, evidence, worker_id, generation)
+          upsert(session, evidence, worker_id, generation)
         else
           {:error, {:coop_session_evidence_session_conflict, evidence["session_id"]}}
         end
@@ -85,14 +85,13 @@ defmodule Ryker.CoopFleet.SessionEvidences do
     end
   end
 
-  defp upsert(session_id, evidence, worker_id, generation) do
-    session = Repo.fetch!(Work.Session.Query.by_id(session_id))
+  defp upsert(session, evidence, worker_id, generation) do
     fingerprint = Document.content_fingerprint(evidence)
     captured_at = captured_at(evidence)
 
     attributes = %{
       id: Repo.generate_id(),
-      session_id: session_id,
+      session_id: session.id,
       episode_id: session.episode_id,
       coop_session_id: evidence["session_id"],
       worker_id: worker_id,
@@ -111,36 +110,20 @@ defmodule Ryker.CoopFleet.SessionEvidences do
 
     attributes
     |> SessionEvidence.Changeset.insert()
-    # A savepoint, because the losing side of the race has to keep its
-    # transaction usable: it still has to find the row that beat it and count
-    # its own observation against it.
-    |> Repo.insert(mode: :savepoint)
+    |> Repo.insert(
+      conflict_target: [:session_id, :content_fingerprint],
+      on_conflict: SessionEvidence.Query.observe_again(),
+      returning: true
+    )
     |> case do
-      {:ok, stored} ->
+      {:ok, %SessionEvidence{capture_count: 1} = stored} ->
         {:ok, %{evidence: stored, recorded: :inserted}}
 
+      {:ok, stored} ->
+        {:ok, %{evidence: stored, recorded: :unchanged}}
+
       {:error, %Changeset{errors: errors}} ->
-        if Keyword.has_key?(errors, :session_id) do
-          observe_again(session_id, fingerprint, captured_at)
-        else
-          {:error, {:coop_session_evidence_store, errors}}
-        end
-    end
-  end
-
-  # The same state observed again. Its first capture keeps its time, because that
-  # is when the session actually reached this state; only the latest observation
-  # and the count move. A capture whose clock runs backwards never rewinds them.
-  defp observe_again(session_id, fingerprint, captured_at) do
-    {count, rows} =
-      Repo.update_all(
-        SessionEvidence.Query.observed_again(session_id, fingerprint, captured_at),
-        []
-      )
-
-    case {count, rows} do
-      {1, [stored]} -> {:ok, %{evidence: stored, recorded: :unchanged}}
-      _missing -> {:error, {:coop_session_evidence_store, :conflict}}
+        {:error, {:coop_session_evidence_store, errors}}
     end
   end
 
