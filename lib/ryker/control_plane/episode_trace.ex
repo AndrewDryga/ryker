@@ -593,16 +593,13 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
 
   defp maybe_action(actions, false, _label, _href, _tone), do: actions
 
-  defp resolvable?(%Episodes.Episode{state: state}, _turn)
-       when state in [:waiting_for_input, :waiting_for_event],
-       do: true
+  @doc "A waiting request or the currently blocked Work owner can be closed."
+  @spec resolvable?(Episodes.Episode.t(), Work.Turn.t() | nil) :: boolean()
+  def resolvable?(%Episodes.Episode{state: state, owner_kind: kind}, _turn)
+      when state in [:waiting_for_input, :waiting_for_event] and kind in [:input, :event],
+      do: true
 
-  defp resolvable?(%Episodes.Episode{state: :working, owner_kind: :turn}, %Work.Turn{
-         status: :blocked
-       }),
-       do: true
-
-  defp resolvable?(_episode, _turn), do: false
+  def resolvable?(episode, turn), do: current_blocked_turn?(episode, turn)
 
   defp next_action(%Episodes.Episode{state: :waiting_for_input}, _turn), do: "operator input"
   defp next_action(%Episodes.Episode{state: :waiting_for_event}, _turn), do: "external event"

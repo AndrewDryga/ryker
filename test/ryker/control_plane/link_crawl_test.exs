@@ -108,6 +108,7 @@ defmodule Ryker.ControlPlane.LinkCrawlTest do
       Projection.callbacks()
       |> Map.merge(Map.drop(fixture.projection, [:lab_conversation, :lab_index, :lab_artifact]))
       |> Map.merge(%{
+        episode_resolvable?: fn _ref -> EpisodeProjection.resolvable?(episode.key) end,
         episode: fn _ref, params -> EpisodeProjection.fetch(episode.key, params) end,
         model_timeline: fn _ref, params -> ModelRequests.timeline(episode.key, params) end,
         # A request link names the fixture's stand-in ids or the real episode's id.

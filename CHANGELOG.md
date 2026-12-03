@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.4
+
+- Provider rate limits preserve the attempts available to rebuild a stale briefing. A submission waiting for a worker to pick it up keeps its retry allowance for ten minutes.
+- Closing a long investigation checks its current owner without loading its history.
+
 ## 0.10.3
 
 - Background jobs check available CPU and memory before reserving a worker. Learning can start on a partially occupied worker when it has enough capacity.
