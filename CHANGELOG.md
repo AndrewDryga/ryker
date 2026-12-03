@@ -4,6 +4,7 @@
 
 - Before accepting a writable task's answer, Ryker checks whether its untracked files fit a working-copy checkpoint. The same turn can move generated files out of the copy and finish saving its result.
 - Work on a drained worker keeps its retry allowance until that worker resumes, even if its placement expires during maintenance.
+- Cleanup reclaims clean copies of the exact head already published by another session of the same request.
 
 ## 0.11.8
 

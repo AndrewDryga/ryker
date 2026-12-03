@@ -556,6 +556,83 @@ defmodule Ryker.Retention.DispatcherTest do
     assert {:ok, {:executed, %{phase: :discarded}}} = run(api, "cleanup:published:discard")
   end
 
+  test "restored copies of an already published head are eligible before the next scheduled check" do
+    # Three copies from two requests stayed on workers after Ryker removed the
+    # sibling sessions that published their exact clean heads.
+    %{episode: episode, publication: publication} =
+      PublicationFixture.published!("published-sibling")
+
+    {_count, nil} =
+      Repo.update_all(
+        from(record in Ryker.Records.Record,
+          where: record.episode_id == ^episode.id and record.status == :open
+        ),
+        set: [status: :dismissed]
+      )
+
+    original = Repo.get!(Session, publication.session_id)
+    head = publication.review_document["source_head"]
+    files = workspace(%{"head" => head, "dirty" => false, "unmerged" => true})
+
+    {:ok, original_api} =
+      FakeAPI.start_link(sessions: [remote_session(original)], workspace: files)
+
+    assert {:ok, {:executed, %{phase: :closed}}} = run(original_api, "cleanup:original:close")
+    assert {:ok, {:executed, %{phase: :planned}}} = run(original_api, "cleanup:original:plan")
+
+    assert {:ok, {:executed, %{phase: :discarded}}} =
+             run(original_api, "cleanup:original:discard")
+
+    sibling =
+      original
+      |> Map.take([:episode_id, :repository_ref, :repository_source, :policy, :policy_digest])
+      |> Map.merge(%{
+        id: Ecto.UUID.generate(),
+        external_ref: original.external_ref <> ":restored",
+        generation: original.generation + 1
+      })
+      |> Session.Changeset.insert()
+      |> Repo.insert!()
+      |> WorkerJob.pin!()
+      |> Ecto.Changeset.change(coop_session_id: original.coop_session_id <> ":restored")
+      |> Repo.update!()
+
+    {:ok, sibling_api} = FakeAPI.start_link(sessions: [remote_session(sibling)], workspace: files)
+    assert {:ok, {:executed, %{phase: :closed}}} = run(sibling_api, "cleanup:sibling:close")
+    assert {:ok, {:executed, %{phase: :retained}}} = run(sibling_api, "cleanup:sibling:inspect")
+    retained = Repo.get!(Session, sibling.id)
+    assert DateTime.after?(retained.cleanup_next_attempt_at, Repo.now!())
+
+    assert retained.updated_at == cleanup_eligible_at(sibling.id)
+
+    Repo.update_all(from(s in Session, where: s.id == ^sibling.id),
+      set: [updated_at: DateTime.add(publication.published_at, -3_600, :second)]
+    )
+
+    assert publication.published_at == cleanup_eligible_at(sibling.id)
+
+    # A commit that appeared after the inspection does not inherit the original's proof.
+    FakeAPI.set_workspace(
+      sibling_api,
+      sibling.coop_session_id,
+      Map.put(files, "head", String.duplicate("e", 40))
+    )
+
+    assert {:ok, {:executed, %{phase: :retained}}} = run(sibling_api, "cleanup:sibling:changed")
+    refute Enum.any?(FakeAPI.calls(sibling_api), &match?({:discard, _, _}, &1))
+    assert run(sibling_api, "cleanup:sibling:preserved") == {:ok, :idle}
+
+    FakeAPI.set_workspace(sibling_api, sibling.coop_session_id, files)
+    make_recheck_due!(sibling.id)
+
+    assert {:ok, {:executed, %{phase: :retained}}} =
+             run(sibling_api, "cleanup:sibling:inspect-again")
+
+    assert {:ok, {:executed, %{phase: :planned}}} = run(sibling_api, "cleanup:sibling:replan")
+    assert Repo.get!(Session, sibling.id).discard_plan_unchanged_head == head
+    assert {:ok, {:executed, %{phase: :discarded}}} = run(sibling_api, "cleanup:sibling:discard")
+  end
+
   test "crossed remote authority blocks without deleting another session" do
     session = terminal_session!("crossed")
 
@@ -1086,6 +1163,15 @@ defmodule Ryker.Retention.DispatcherTest do
 
     assert claimed_id == session.id,
            "the dispatcher reached session #{claimed_id}, not #{session.id} created by this case"
+  end
+
+  defp cleanup_eligible_at(session_id) do
+    Repo.now!()
+    |> Ryker.Retention.Cleanup.Query.eligible()
+    |> Session.Query.by_id(session_id)
+    |> Ryker.Retention.Cleanup.Query.select_oldest_eligible_at()
+    |> Repo.one()
+    |> Ryker.UTCDateTime.to_utc()
   end
 
   defp terminal_session!(suffix) do

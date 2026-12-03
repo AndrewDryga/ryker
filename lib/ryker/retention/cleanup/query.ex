@@ -53,7 +53,7 @@ defmodule Ryker.Retention.Cleanup.Query do
           WHEN ? = 'retained' THEN COALESCE(
             LEAST(?, (SELECT min(published.published_at) FROM episode_publications AS published
               WHERE published.session_id = ? AND published.status = 'published'
-              AND published.published_at > ?)),
+              AND published.published_at > ?), ?),
             ?
           )
           ELSE ?
@@ -80,6 +80,7 @@ defmodule Ryker.Retention.Cleanup.Query do
         unquote(session).cleanup_next_attempt_at,
         unquote(session).id,
         unquote(session).updated_at,
+        subquery(published_sibling_available_at()),
         unquote(session).updated_at,
         unquote(session).updated_at
       )
@@ -571,9 +572,64 @@ defmodule Ryker.Retention.Cleanup.Query do
     )
   end
 
+  @doc "The exact inspected head already published by another session of the same request."
+  def select_published_sibling_head(queryable) do
+    from([episode_work_sessions: session] in queryable,
+      where: exists(subquery(published_sibling())),
+      select: fragment("?::jsonb #>> '{workspace,head}'", session.discard_plan)
+    )
+  end
+
+  defp published_sibling do
+    from(publication in Publication.Publication,
+      where: publication.status == :published and not is_nil(publication.published_at),
+      where: publication.session_id != parent_as(:episode_work_sessions).id,
+      where: publication.episode_id == parent_as(:episode_work_sessions).episode_id,
+      where: publication.repository == parent_as(:episode_work_sessions).repository_ref,
+      where:
+        fragment(
+          """
+          (?::jsonb ->> 'source_head') = (?::jsonb #>> '{workspace,head}') AND
+          (?::jsonb #> '{workspace,dirty}') = 'false'::jsonb AND
+          (?::jsonb #> '{workspace,running}') = 'false'::jsonb
+          """,
+          publication.review_document,
+          parent_as(:episode_work_sessions).discard_plan,
+          parent_as(:episode_work_sessions).discard_plan,
+          parent_as(:episode_work_sessions).discard_plan
+        )
+    )
+  end
+
+  defp published_sibling_available_at do
+    from(publication in published_sibling(),
+      select:
+        min(
+          fragment(
+            "GREATEST(?, ?)",
+            publication.published_at,
+            parent_as(:episode_work_sessions).updated_at
+          )
+        )
+    )
+  end
+
   # Recheck clean work after Git advances, and dirty work after it becomes
   # clean. Unmerged copies saved before scheduled rechecks are due immediately.
   defp retained_status_filter(now) do
+    unmerged = unmerged_recheck(now)
+
+    dynamic(
+      [episode_work_sessions: session],
+      session.cleanup_status == :retained and
+        ((session.retained_reason == "unpublished_unmerged" and ^unmerged) or
+           (session.retained_reason == "dirty" and
+              not is_nil(session.cleanup_next_attempt_at) and
+              session.cleanup_next_attempt_at <= ^now))
+    )
+  end
+
+  defp unmerged_recheck(now) do
     new_publication =
       from(publication in Publication.Publication,
         where: publication.status == :published,
@@ -584,27 +640,22 @@ defmodule Ryker.Retention.Cleanup.Query do
 
     dynamic(
       [episode_work_sessions: session],
-      session.cleanup_status == :retained and
-        ((session.retained_reason == "unpublished_unmerged" and
-            (is_nil(session.cleanup_next_attempt_at) or session.cleanup_next_attempt_at <= ^now or
-               exists(subquery(new_publication)) or
-               fragment(
-                 """
-                 (?::jsonb -> 'repository_read_only') = 'true'::jsonb AND
-                 (?::jsonb #>> '{workspace,head}') =
-                   (?::jsonb #>> '{source,binding,selected_commit}') AND
-                 (?::jsonb #> '{workspace,dirty}') = 'false'::jsonb AND
-                 (?::jsonb #> '{workspace,running}') = 'false'::jsonb
-                 """,
-                 session.worker_job_document,
-                 session.discard_plan,
-                 session.worker_job_document,
-                 session.discard_plan,
-                 session.discard_plan
-               ))) or
-           (session.retained_reason == "dirty" and
-              not is_nil(session.cleanup_next_attempt_at) and
-              session.cleanup_next_attempt_at <= ^now))
+      is_nil(session.cleanup_next_attempt_at) or session.cleanup_next_attempt_at <= ^now or
+        exists(subquery(new_publication)) or exists(subquery(published_sibling())) or
+        fragment(
+          """
+          (?::jsonb -> 'repository_read_only') = 'true'::jsonb AND
+          (?::jsonb #>> '{workspace,head}') =
+            (?::jsonb #>> '{source,binding,selected_commit}') AND
+          (?::jsonb #> '{workspace,dirty}') = 'false'::jsonb AND
+          (?::jsonb #> '{workspace,running}') = 'false'::jsonb
+          """,
+          session.worker_job_document,
+          session.discard_plan,
+          session.worker_job_document,
+          session.discard_plan,
+          session.discard_plan
+        )
     )
   end
 end
