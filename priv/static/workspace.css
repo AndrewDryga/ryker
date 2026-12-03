@@ -1383,6 +1383,9 @@
 .ryker-app .context-field .context-fields > .context-field { grid-template-columns:minmax(0,1fr); gap:0; }
 .context-items { list-style:none; padding:0; margin:0; }
 .context-items > li + li { margin-top:8px; padding-top:8px; border-top:1px solid var(--ryker-stroke); }
+.prompt-emoji-names { display:flex; flex-wrap:wrap; gap:4px 8px; list-style:none; margin:0 0 12px; padding:0; color:var(--ryker-text); font:13px/20px var(--ryker-font-mono); }
+.prompt-emoji-names > li { max-width:100%; min-width:0; padding:0 5px; border-radius:4px; background:var(--ryker-surface-sunken); overflow-wrap:anywhere; }
+.prompt-emoji-names code { font-size:inherit; }
 .ui-fact-help { display:block; margin-top:2px; color:var(--ryker-text-secondary); font-size:13px; line-height:20px; }
 .ui-facts .fact-links { display:grid; gap:6px; margin:0; padding:0; list-style:none; }
 .ui-facts .fact-links > li { display:block; margin:0; padding:0; border:0; }

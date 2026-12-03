@@ -291,6 +291,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
     "Source messages",
     "How the message reached Ryker",
     "Earlier messages",
+    "Custom emoji",
     "Channel summary",
     "Thread summary",
     "Reactions to replies",
@@ -1172,6 +1173,13 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
         history when history in ~w(messages root) ->
           earlier_part(field_path(path, key), value)
 
+        "custom_emoji" ->
+          prompt_part(
+            field_path(path, key),
+            {"Custom emoji", "conversation", "conversation"},
+            value
+          )
+
         _unknown ->
           other_part(field_path(path, key), value)
       end
@@ -1413,10 +1421,51 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
         )
       else
         []
-      end
+      end,
+      emoji_catalog_source(bundle["custom_emoji"], bundle_path, disclosure)
     ]
     |> Enum.reject(&(&1 == []))
   end
+
+  defp emoji_catalog_source(catalog, bundle_path, disclosure) do
+    if blank?(catalog) do
+      []
+    else
+      count =
+        case catalog do
+          %{"names" => names} when is_list(names) ->
+            %{label: count(length(names), "name"), known?: true}
+
+          _other ->
+            nil
+        end
+
+      deferred_source(
+        "custom_emoji",
+        bundle_path <> ".custom_emoji",
+        catalog,
+        {"Custom emoji", "conversation", nil, nil},
+        fn -> emoji_catalog_body(catalog) end,
+        disclosure,
+        count: count
+      )
+    end
+  end
+
+  defp emoji_catalog_body(%{"names" => [_ | _] = names} = catalog) do
+    if Enum.all?(names, &is_binary/1) do
+      [
+        "<ul class=\"prompt-emoji-names\" role=\"list\">",
+        Enum.map(names, &["<li><code>", escape(&1), "</code></li>"]),
+        "</ul>",
+        fields(Map.delete(catalog, "names"), 0)
+      ]
+    else
+      fields(catalog, 0)
+    end
+  end
+
+  defp emoji_catalog_body(catalog), do: fields(catalog, 0)
 
   # Summaries are saved documents about the conversation, not its messages.
   # Until 2026-09-28 routing also captured a summary of the whole channel,
@@ -3376,7 +3425,7 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
     do: length(messages) >= 8
 
   defp fold_source?(key, value)
-       when key in ~w(continuity records conversation_observations conversation_knowledge),
+       when key in ~w(continuity records conversation_observations conversation_knowledge custom_emoji),
        do: :erlang.external_size(value) > 4096
 
   defp fold_source?(_key, _value), do: false
