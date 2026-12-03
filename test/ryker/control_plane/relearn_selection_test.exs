@@ -119,6 +119,112 @@ defmodule Ryker.ControlPlane.RelearnSelectionTest do
     refute message =~ "frozen attempt"
   end
 
+  test "the limit and the submitted tuples include choices on other pages, even on an empty search" do
+    initial = preview()
+    entries = for _ <- 1..17, do: %{hd(initial.entries) | input_id: Ecto.UUID.generate()}
+    first = %{initial | entries: Enum.take(entries, 16)}
+    socket = picker(first) |> restore(nil)
+    socket = Enum.reduce(first.entries, socket, &toggle/2)
+    assert length(socket.assigns.items) == 16
+
+    last = %{initial | page: 2, entries: [List.last(entries)]}
+    socket = picker(last, socket)
+    html = panel_html(socket)
+    assert html =~ "16 on other pages"
+
+    assert html
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query("input[type=hidden][name='sources[]']")
+           |> Enum.count() == 16
+
+    assert html =~ ~r/<input[^>]*type="checkbox"[^>]*disabled/
+    assert toggle(hd(last.entries), socket).assigns.items == socket.assigns.items
+
+    empty = picker(%{last | entries: [], q: "no results"}, socket)
+    assert panel_html(empty) =~ "16 on other pages"
+    assert {:noreply, cleared} = RelearnPanel.handle_event("clear-selection", %{}, empty)
+    assert cleared.assigns.items == []
+    assert all_unchecked?(picker(first, cleared))
+  end
+
+  test "restoring the tab checks scope, canonical tuple identity and revision before use" do
+    initial = preview()
+    entry = hd(initial.entries)
+    socket = picker(initial)
+    item = %{"id" => entry.input_id, "value" => RelearnPanel.source_value(entry)}
+    saved = &Jason.encode!(%{scope: socket.assigns.id, items: &1})
+    restored = restore(socket, saved.([item]))
+    assert restored.assigns.items == [item]
+    refute all_unchecked?(restored)
+    changed = picker(%{initial | entries: [%{entry | revision: entry.revision + 1}]}, restored)
+    assert changed.assigns.items == []
+    assert panel_html(changed) =~ "A selected message changed"
+    assert all_unchecked?(changed)
+
+    for raw <- [
+          saved.([Map.put(item, "id", Ecto.UUID.generate())]),
+          saved.([Map.put(item, "value", "bad")]),
+          saved.([Map.put(item, "text", "never kept")]),
+          saved.([item, item]),
+          saved.(List.duplicate(item, 17)),
+          Jason.encode!(%{scope: "different budget", items: [item]}),
+          Jason.encode!(%{scope: socket.assigns.id, items: [item], extra: 1}),
+          "{bad",
+          String.duplicate("a", 10_001)
+        ] do
+      assert restore(socket, raw).assigns.items == []
+    end
+  end
+
+  test "losing browser storage keeps current page choices usable and drops off-page choices" do
+    initial = preview()
+    [entry] = initial.entries
+    other = %{entry | input_id: Ecto.UUID.generate()}
+    socket = picker(%{initial | entries: [entry, other]}) |> restore(nil)
+    socket = picker(initial, toggle(entry, toggle(other, socket)))
+    assert {:noreply, local} = RelearnPanel.handle_event("storage-unavailable", %{}, socket)
+    assert [%{"id" => kept}] = local.assigns.items
+    assert kept == entry.input_id
+    assert panel_html(local) =~ "Browser storage is unavailable"
+    assert picker(%{initial | entries: [other]}, local).assigns.items == []
+  end
+
+  defp picker(preview, socket \\ %Phoenix.LiveView.Socket{}) do
+    panel = RelearnPanel.prepare(preview, String.duplicate("s", 32))
+    {:ok, socket} = RelearnPanel.update(%{id: panel.scope, panel: panel}, socket)
+
+    socket
+  end
+
+  defp restore(socket, raw) do
+    {:noreply, socket} =
+      RelearnPanel.handle_event(
+        "restore-selection",
+        %{"available" => true, "saved" => raw},
+        socket
+      )
+
+    socket
+  end
+
+  defp toggle(entry, socket) do
+    {:noreply, socket} =
+      RelearnPanel.handle_event(
+        "select-source",
+        %{"id" => entry.input_id, "tuple" => RelearnPanel.source_value(entry), "checked" => true},
+        socket
+      )
+
+    socket
+  end
+
+  defp panel_html(socket) do
+    socket.assigns |> RelearnPanel.render() |> Safe.to_iodata() |> IO.iodata_to_binary()
+  end
+
+  defp all_unchecked?(socket),
+    do: not (panel_html(socket) =~ ~r/<input[^>]*type="checkbox"[^>]*checked/)
+
   defp preview do
     input =
       "testdata/learning/retained-haproxy-lifecycle.json"
@@ -161,8 +267,7 @@ defmodule Ryker.ControlPlane.RelearnSelectionTest do
   defp render(preview) do
     RelearnPanel.render(%{
       __changed__: nil,
-      preview: preview,
-      csrf_secret: String.duplicate("s", 32)
+      panel: RelearnPanel.prepare(preview, String.duplicate("s", 32))
     })
     |> Safe.to_iodata()
     |> IO.iodata_to_binary()

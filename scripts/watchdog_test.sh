@@ -78,56 +78,11 @@ check "a child that ignores its deadline is stopped" "bounded" \
 # rewrite, and every answer carries the version another file names.
 fake="$work/fake"
 mkdir -p "$fake" "$work/bin"
-cat >"$work/server.py" <<'PY'
-import http.server, os, socket, sys
-
-base = sys.argv[1]
-host = sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1"
-port_file = sys.argv[3] if len(sys.argv) > 3 else "port"
-
-def read(name, default=""):
-    try:
-        with open(os.path.join(base, name)) as handle:
-            return handle.read()
-    except FileNotFoundError:
-        return default
-
-class Handler(http.server.BaseHTTPRequestHandler):
-    def respond(self, code, body):
-        data = body.encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "text/plain")
-        self.send_header("Content-Length", str(len(data)))
-        version = read("version").strip()
-        if version:
-            self.send_header("x-ryker-version", version)
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self):
-        if self.path == "/readyz":
-            self.respond(int(read("readyz.code", "200")), read("readyz.body", "ready\n"))
-        elif self.path == "/metrics":
-            self.respond(200, read("metrics"))
-        else:
-            self.respond(404, "not found\n")
-
-    def log_message(self, *args):
-        pass
-
-class Server(http.server.ThreadingHTTPServer):
-    address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
-
-server = Server((host, 0), Handler)
-with open(os.path.join(base, port_file), "w") as handle:
-    handle.write(str(server.server_address[1]))
-server.serve_forever()
-PY
-python3 "$work/server.py" "$fake" &
+node "$root/test/fixtures/compose-console.mjs" "$fake" &
 server_pid=$!
 # The one other address Ryker lets the console be published on is IPv6
 # loopback; a host without one skips the check that needs it.
-python3 "$work/server.py" "$fake" ::1 port6 2>/dev/null &
+node "$root/test/fixtures/compose-console.mjs" "$fake" ::1 port6 2>/dev/null &
 server6_pid=$!
 for _ in $(seq 1 50); do [[ -s $fake/port && -s $fake/port6 ]] && break; sleep 0.1; done
 port=$(cat "$fake/port")
@@ -372,7 +327,7 @@ check "nothing to watch still fails every run" "exit=1" "$again"
 # 2026-10-14. Only its readiness is public there, so that is what is asked.
 remote="$work/remote"
 mkdir -p "$remote"
-python3 "$work/server.py" "$remote" &
+node "$root/test/fixtures/compose-console.mjs" "$remote" &
 remote_pid=$!
 for _ in $(seq 1 50); do [[ -s $remote/port ]] && break; sleep 0.1; done
 remote_origin="http://127.0.0.1:$(cat "$remote/port")"

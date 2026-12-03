@@ -151,7 +151,7 @@ run's allowed kinds and remaining budget. Lower-confidence ideas can become inve
 Settings and tool proposals earn the same evidence and verification bar as code changes.
 
 Use `decide/select` for this run, including carried-over work, then
-`scripts/tasks.py --run RUN --lease LEASE` from this skill to reconcile ready Ryker tasks into
+`scripts/flywheel.sh tasks --run RUN --lease LEASE` from the checkout to reconcile ready Ryker tasks into
 Coop. Repeated selection in the same run is idempotent. The current invocation's scope and
 limits apply to continuation; do not broaden them because an older run selected a task.
 It recovers an interrupted creation by its finding and cycle markers. Use

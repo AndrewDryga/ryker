@@ -247,23 +247,7 @@ defmodule Ryker.ControlPlane.Pages do
     request = if checking?, do: Map.put(params, :checking_summary_history, true), else: params
     view = options.projection.learned.(request)
 
-    body =
-      LearnedPage.html(view, Map.get(options, :csrf_secret), Map.get(options, :relearn_error))
-
-    case LearnedPage.heading(view) do
-      nil ->
-        page = ok("Learned", ConfigurationGuide.description(:learned), body)
-
-        if checking? and Enum.any?(view.items, &(&1[:recall_warning] == :checking)),
-          do: Map.put(page, :summary_directory, view),
-          else: page
-
-      :not_found ->
-        not_found("Topic")
-
-      heading ->
-        sub_page(heading, body)
-    end
+    learned_page(view, options, checking?)
   end
 
   # Background learning keeps its worker sessions in the same custody as
@@ -501,6 +485,33 @@ defmodule Ryker.ControlPlane.Pages do
   def subscriptions(["failures" | _failure], _params), do: FailuresPage.subscriptions()
   def subscriptions(["working-copies"], _params), do: WorkingCopiesPage.subscriptions()
   def subscriptions(_segments, _params), do: []
+
+  defp learned_page(view, options, checking?) do
+    body = fn -> LearnedPage.html(view, options[:csrf_secret], options[:relearn_error]) end
+
+    case LearnedPage.heading(view) do
+      nil ->
+        page = ok("Learned", ConfigurationGuide.description(:learned), body.())
+
+        if checking? and Enum.any?(view.items, &(&1[:recall_warning] == :checking)),
+          do: Map.put(page, :summary_directory, view),
+          else: page
+
+      :not_found ->
+        not_found("Topic")
+
+      heading when is_map_key(view, :rebuild) and is_map(view.rebuild) ->
+        topic = %{
+          view
+          | rebuild: Ryker.ControlPlane.RelearnPanel.prepare(view.rebuild, options[:csrf_secret])
+        }
+
+        heading |> sub_page("") |> Map.put(:learned_topic, topic)
+
+      heading ->
+        sub_page(heading, body.())
+    end
+  end
 
   defp settings(%{projection: %{settings: settings}}), do: settings.()
   defp settings(_options), do: {:error, :unavailable}

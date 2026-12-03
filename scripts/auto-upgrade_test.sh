@@ -40,28 +40,8 @@ refute() {
 
 # A stand-in console: /readyz answers with the code and version files name.
 mkdir -p "$work/console"
-cat >"$work/server.py" <<'PY'
-import http.server, os, sys
-base = sys.argv[1]
-def read(name, default):
-    try:
-        with open(os.path.join(base, name)) as handle:
-            return handle.read().strip()
-    except FileNotFoundError:
-        return default
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(int(read("code", "200")))
-        self.send_header("x-ryker-version", read("version", "old"))
-        self.end_headers()
-        self.wfile.write(b"ready\n")
-    def log_message(self, *args):
-        pass
-server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-open(os.path.join(base, "port"), "w").write(str(server.server_address[1]))
-server.serve_forever()
-PY
-python3 "$work/server.py" "$work/console" &
+printf 'old\n' >"$work/console/version"
+node "$root/test/fixtures/compose-console.mjs" "$work/console" &
 server_pid=$!
 for _ in $(seq 1 50); do [[ -s $work/console/port ]] && break; sleep 0.1; done
 
@@ -191,12 +171,12 @@ pin_old
 push "does not migrate"
 unmigrated=$(s rev-parse HEAD)
 touch "$work/upgrade.fail"
-printf '503' >"$work/console/code"
+printf '503' >"$work/console/readyz.code"
 upgrade
 refute "a failed migration never restores data automatically" "compose.sh restore" "$(cat "$work/calls")"
 check "the stopped release names explicit recovery" "deploy a fixed release or restore a manual backup" "$(cat "$work/out")"
 check "and puts the checkout back too" "$before" "$(head_of)"
-rm "$work/upgrade.fail" "$work/console/code"
+rm "$work/upgrade.fail" "$work/console/readyz.code"
 retry_seconds=0 upgrade
 check "a commit whose upgrade stopped the release is not tried again, even after the half hour" "" "$(cat "$work/calls")"
 check "and the checkout stays where it was" "$before" "$(head_of)"
@@ -282,7 +262,8 @@ check "and keeps its new pin" "RYKER_VERSION=new" "$(cat "$work/state/compose.en
 check "and reports the running release and failed checks" "new is running, but deployment checks failed; source and pin kept" "$(cat "$work/out")"
 check "its pending worker upgrade remains retryable" "yes" "$([[ -f $work/upgrades/worker-behind ]] && echo yes || echo no)"
 refute "no database is restored after acceptance fails" "compose.sh restore" "$(cat "$work/calls")"
-rm "$work/acceptance.fail" "$work/console/version"
+rm "$work/acceptance.fail"
+printf 'old\n' >"$work/console/version"
 
 last=$(head_of)
 s reset -q --hard HEAD~1

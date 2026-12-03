@@ -35,7 +35,7 @@ A local inventory's completion does not establish that every underlying trace su
 ## Sentry and historical metrics
 
 Prefer connected tools when they supply full date-scoped pagination and relevant detail.
-Otherwise `scripts/collect.py` supports Sentry issues and Prometheus range queries. It reads
+Otherwise `scripts/flywheel.sh collect` supports Sentry issues and Prometheus range queries. It reads
 one page and prints the `page` value for `stage`; it never writes the ledger itself.
 
 Keep configuration under ignored `.ryker/flywheel/sources.json`, permissions 0600. These are
@@ -68,7 +68,7 @@ query change gets a new source key or explicit backfill, not an inherited waterm
 Write that source's `progress` object from the run to a private `window.json`, then:
 
 ```sh
-python3 -B .agent/skills/flywheel/scripts/collect.py \
+scripts/flywheel.sh collect \
   --config .ryker/flywheel/sources.json --source sentry-project-v1 \
   --window .ryker/flywheel/window.json
 ```

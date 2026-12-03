@@ -43,7 +43,7 @@ page. The stable keyset cursor handles equal timestamps. Local collection select
 last modification/recording time, not a reconstructed historical snapshot. Open relevant traces
 before judging; the inventory intentionally contains no source text, prompt bodies or credentials.
 
-For an external source, supply a page from the connector or `scripts/collect.py`:
+For an external source, supply a page from the connector or `scripts/flywheel.sh collect`:
 
 ```json
 {"action":"stage","source":"logs","page":{"records":[{"ref":"stable-source-id","version":"source-version-or-content-digest","data":{"count":3}}],"cursor":null,"next_cursor":null,"complete":true,"query":"Exact period, scope, source retention and any sampling"},"run_id":"UUID","lease_ref":"LEASE-UUID"}
@@ -88,7 +88,7 @@ and the run/lease. These records are operator actions; historical evidence canno
 |---|---|
 | `select` | Grants execution for this run. Suggest requires `approved:true`, representing the user's actual choice. Auto checks allowed kinds and budget. Ryker → ready; user/both → waiting_user. Reselect carried ready/in_progress work under current limits without changing its state. Same-run retries are idempotent. Regression selection starts a new task cycle. |
 | `user_done` | Note contains the user's completion or observed proof. User → verified action; both → ready for Ryker. |
-| `link` | `task_id` from the actual Coop queue. `scripts/tasks.py` reconciles creation and supplies this. |
+| `link` | `task_id` from the actual Coop queue. `scripts/flywheel.sh tasks` reconciles creation and supplies this. |
 | `start` | Ready → in_progress (or resume in_progress). Claim the linked Coop task first. Link/start/ship require selection in this run. |
 | `ship` | `version` (deployed version or applied settings revision), future `followup_at` in UTC; note contains verification. In_progress → shipped, outcome still unknown. |
 | `defer` | Optional future `revisit_at`; omit it for no reminder. |
@@ -103,7 +103,7 @@ dismissed and verified. User-only tasks never enter Coop. Run this after selecti
 any interruption during task creation:
 
 ```sh
-python3 -B .agent/skills/flywheel/scripts/tasks.py --run RUN_UUID --lease LEASE_UUID
+scripts/flywheel.sh tasks --run RUN_UUID --lease LEASE_UUID
 ```
 
 It calls Coop with argument arrays, validates the lease before writing, uses a local lock,

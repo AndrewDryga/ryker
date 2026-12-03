@@ -85,6 +85,11 @@ defmodule Ryker.ControlPlane.LearnedPage do
   end
 
   def render(assigns) do
+    assigns =
+      assigns
+      |> assign_new(:live_picker, fn -> false end)
+      |> assign_new(:csrf_secret, fn -> nil end)
+
     ~H"""
     <div class="memory-view memory-learned">
       <.sources :if={@view.kind == "sources"} view={@view} />
@@ -93,6 +98,7 @@ defmodule Ryker.ControlPlane.LearnedPage do
         view={@view}
         csrf_secret={@csrf_secret}
         relearn_error={@relearn_error}
+        live_picker={@live_picker}
       />
       <.topics :if={@view.kind == "knowledge" and is_nil(@view.selected)} view={@view} />
       <.summary :if={@view.kind == "context" and not is_nil(@view.selected)} view={@view} />
@@ -234,12 +240,20 @@ defmodule Ryker.ControlPlane.LearnedPage do
         </div>
         <Kit.facts id="topic-facts" facts={topic_page_facts(@item)} />
       </article>
-      <RelearnPanel.render
-        :if={@view.rebuild}
-        preview={@view.rebuild}
-        csrf_secret={@csrf_secret}
-        error={@relearn_error}
-      />
+      <%= if @view.rebuild do %>
+        <.live_component
+          :if={@live_picker}
+          module={RelearnPanel}
+          id={@view.rebuild.scope}
+          panel={@view.rebuild}
+          error={@relearn_error}
+        />
+        <RelearnPanel.render
+          :if={!@live_picker}
+          panel={RelearnPanel.prepare(@view.rebuild, @csrf_secret)}
+          error={@relearn_error}
+        />
+      <% end %>
       <section :if={@view.history != []} id="history" class="memory-section">
         <Kit.section_head
           title="Update history"

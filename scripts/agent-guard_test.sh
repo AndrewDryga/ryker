@@ -13,7 +13,7 @@ failures=0
 
 decide() {
   local status=0
-  python3 -I -c 'import json, sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}}))' "$1" |
+  node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash", tool_input:{command:process.argv[1]}}))' -- "$1" |
     "$root/scripts/agent-guard.sh" >/dev/null 2>&1 || status=$?
   if [[ $status == 2 ]]; then echo refused; else echo allowed; fi
 }
@@ -57,6 +57,13 @@ expect allowed 'docker exec -u coop ryker-ryker-coop-1 coop credentials codex'
 expect allowed 'scripts/compose.sh replay-show abc'
 expect allowed 'scripts/compose.sh replay abc'
 expect allowed 'make quick'
+
+# An unreadable tool event must be reported, just as a refused command is.
+for event in 'malformed' '{"tool_input":{"command":17}}'; do
+  rc=0
+  printf '%s' "$event" | "$root/scripts/agent-guard.sh" >/dev/null 2>&1 || rc=$?
+  if [[ $rc != 2 ]]; then echo 'FAIL unreadable hook event was accepted'; failures=$((failures + 1)); fi
+done
 
 if ((failures > 0)); then
   echo "agent-guard_test: $failures failure(s)"

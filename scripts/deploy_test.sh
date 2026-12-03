@@ -71,59 +71,11 @@ old_version="0.1.0-g$(printf 'a%.0s' $(seq 1 40))"
 # Docker "started".
 fake="$work/fake"
 mkdir -p "$fake" "$work/bin"
-cat >"$work/server.py" <<'PY'
-import http.server, os, socket, sys
-
-base = sys.argv[1]
-host = sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1"
-port_file = sys.argv[3] if len(sys.argv) > 3 else "port"
-
-def read(name, default=""):
-    try:
-        with open(os.path.join(base, name)) as handle:
-            return handle.read()
-    except FileNotFoundError:
-        return default
-
-class Handler(http.server.BaseHTTPRequestHandler):
-    def respond(self, code, body):
-        data = body.encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "text/plain")
-        self.send_header("Content-Length", str(len(data)))
-        version = read("version").strip()
-        if version:
-            self.send_header("x-ryker-version", version)
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self):
-        if self.path == "/healthz":
-            self.respond(200, "ok\n")
-        elif self.path == "/readyz":
-            if read("worker.drained"):
-                self.respond(503, "not ready: no_eligible_workers\n")
-            else:
-                self.respond(int(read("readyz.code", "200")), read("readyz.body", "ready\n"))
-        else:
-            self.respond(404, "not found\n")
-
-    def log_message(self, *args):
-        pass
-
-class Server(http.server.ThreadingHTTPServer):
-    address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
-
-server = Server((host, 0), Handler)
-with open(os.path.join(base, port_file), "w") as handle:
-    handle.write(str(server.server_address[1]))
-server.serve_forever()
-PY
-python3 "$work/server.py" "$fake" &
+node "$root/test/fixtures/compose-console.mjs" "$fake" &
 server_pid=$!
 # The one other address Ryker lets the console be published on is IPv6
 # loopback; a host without one skips the checks that need it.
-python3 "$work/server.py" "$fake" ::1 port6 2>/dev/null &
+node "$root/test/fixtures/compose-console.mjs" "$fake" ::1 port6 2>/dev/null &
 server6_pid=$!
 for _ in $(seq 1 50); do [[ -s $fake/port && -s $fake/port6 ]] && break; sleep 0.1; done
 port=$(cat "$fake/port")
@@ -615,17 +567,18 @@ check "lifecycle backup is owner-only" "600" "$(mode "$backup")"
 mkdir -p "$work/roundtrip"
 tar -xzf "$backup" -C "$work/roundtrip" worker-state.tar.gz
 tar -xzf "$work/roundtrip/worker-state.tar.gz" -C "$work/roundtrip"
-python3 - "$work/roundtrip" <<'PY'
-import os, pathlib, sys
-root = pathlib.Path(sys.argv[1]) / 'coop'
-marker = root / 'sessions/job-sources/example/repository-forks/work/.coop-fork-generation'
-anchor = root / '.local/state/coop/forks/example/generation.anchor'
-assert marker.exists(), 'backup omitted the authoritative working-copy marker'
-assert os.path.samefile(marker, anchor), 'restore split the generation hardlink'
-assert marker.stat().st_nlink == 2, 'restored identity is not its private two-link pair'
-assert (marker.parent / 'dirty.txt').read_text() == 'uncommitted work\n'
-assert (root / 'sessions/job-sources/example/repository/source.txt').read_text() == 'pinned source\n'
-PY
+node --input-type=module - "$work/roundtrip" <<'JS'
+import assert from "node:assert/strict"
+import {readFileSync, statSync} from "node:fs"
+import {join} from "node:path"
+const root = join(process.argv[2], "coop")
+const fork = join(root, "sessions/job-sources/example/repository-forks/work")
+const marker = statSync(join(fork, ".coop-fork-generation"), {bigint: true})
+const anchor = statSync(join(root, ".local/state/coop/forks/example/generation.anchor"), {bigint: true})
+assert.deepEqual([marker.dev, marker.ino, marker.nlink], [anchor.dev, anchor.ino, 2n])
+assert.equal(readFileSync(join(fork, "dirty.txt"), "utf8"), "uncommitted work\n")
+assert.equal(readFileSync(join(root, "sessions/job-sources/example/repository/source.txt"), "utf8"), "pinned source\n")
+JS
 check "a real archive round trip preserves generation identity and dirty work" 0 "$?"
 
 # Kept outside the backups directory, which each seed clears.
@@ -638,16 +591,22 @@ printf 'new receipt\n' >"$fake/volumes/ryker-coop/post-backup-receipt"
 printf 'new dirty work\n' >"$fake/volumes/coop/sessions/post-backup-work"
 out=$(cd "$repo" && sh scripts/compose.sh restore "$backup" 2>&1; echo "exit=$?")
 check "full restore succeeds over newer worker state" "exit=0" "$out"
-python3 - "$fake/volumes" <<'PY'
-import pathlib, sys
-root = pathlib.Path(sys.argv[1])
-for directory, relative, content in [('coop', 'sessions/post-backup-work', 'new dirty work\n'),
-                                      ('ryker-coop', 'post-backup-receipt', 'new receipt\n')]:
-    active = root / directory
-    assert not (active / relative).exists(), 'restored custody contains newer state'
-    held = list(active.glob('.restore-held.*/' + relative))
-    assert len(held) == 1 and held[0].read_text() == content, 'replaced state was not retained for rescue'
-PY
+node --input-type=module - "$fake/volumes" <<'JS'
+import assert from "node:assert/strict"
+import {existsSync, readdirSync, readFileSync} from "node:fs"
+import {join} from "node:path"
+for (const [directory, relative, content] of [
+  ["coop", "sessions/post-backup-work", "new dirty work\n"],
+  ["ryker-coop", "post-backup-receipt", "new receipt\n"]
+]) {
+  const active = join(process.argv[2], directory)
+  assert.equal(existsSync(join(active, relative)), false)
+  const held = readdirSync(active).filter(name => name.startsWith(".restore-held."))
+    .map(name => join(active, name, relative)).filter(path => existsSync(path))
+  assert.equal(held.length, 1)
+  assert.equal(readFileSync(held[0], "utf8"), content)
+}
+JS
 check "restore keeps newer state separately from active restored custody" 0 "$?"
 
 # Controller rollback must not rewind a worker that was never upgraded.

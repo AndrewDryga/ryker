@@ -173,6 +173,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
        fleet: nil,
        activity: nil,
        summary_directory: nil,
+       learned_topic: nil,
        filter_menu: nil,
        filter_search: %{},
        filter_values: nil,
@@ -217,6 +218,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
          if(location.query, do: location.path <> "?" <> location.query, else: location.path),
        params: text_params(params),
        summary_directory: nil,
+       learned_topic: nil,
        filter_menu: nil,
        disclosed: navigation_disclosures(socket, location.path),
        native: :loading,
@@ -2767,6 +2769,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
       native: nil,
       page_status: page.status,
       body: page.body,
+      learned_topic: page[:learned_topic],
       repository: Map.get(page, :repository),
       page_title: page.title,
       page_description: page.description,
@@ -3325,6 +3328,12 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
                 />
               </:settings>
             </RepositoriesPage.detail>
+            <LearnedPage.render
+              :if={@learned_topic}
+              view={@learned_topic}
+              relearn_error={@relearn_error}
+              live_picker
+            />
             {Phoenix.HTML.raw(@body)}
             <Kit.form_card
               :if={
