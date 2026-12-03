@@ -6,6 +6,14 @@
 - The console coalesces background changes after a costly refresh. Activity refreshes for accounting changes when a usage filter is active.
 - Repeated Coop session evidence updates its observation count and latest timestamp in one PostgreSQL write.
 
+## 0.11.6
+
+- Worker VMs accept a guest memory setting. The guest trims unused disk blocks on startup and through Debian's trim timer so the backing filesystem can reclaim them.
+
+## 0.11.5
+
+- The prompt inspector shows custom emoji in a collapsed row with a count. Open it to see the names in a compact, wrapping list.
+
 ## 0.11.4
 
 - Untagged replies in Slack threads Ryker has joined can recover earlier requests from the thread. A conversational follow-up can resolve a pending clarification without choosing a repository.

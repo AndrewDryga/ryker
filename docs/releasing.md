@@ -174,7 +174,10 @@ covers loss of the worker between saved checkpoints.
 
 Set `WORKER_ID` to a stable lowercase DNS label, `DATA_GIB` to the virtual disk size in GiB,
 and `RYKER_WORKER_CONTROLLER` to the controller's HTTPS origin. To grow an existing guest, expand
-the backing filesystem first, increase `DATA_GIB`, then restart its worker. The launcher keeps
+the backing filesystem first, increase `DATA_GIB`, then restart its worker.
+`GUEST_MEMORY_MIB` defaults to 8192. Increase the container's memory allowance
+along with the guest, leaving room for QEMU. The guest's trim timer returns
+unused disk blocks to the backing filesystem. The launcher keeps
 larger disks at their existing size if an older setting is restored. The guest firewall permits
 private traffic to the addresses and TCP port of that origin. Copy the controller's public fleet
 CA to `/var/lib/coop/worker-ca.pem` inside the guest and put its one-time enrollment token at
