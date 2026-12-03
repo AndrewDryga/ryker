@@ -814,7 +814,8 @@ defmodule Ryker.Work.ValidatorTest do
       {Jason.encode!(%{valid | "message" => " "}), "message must"},
       {Jason.encode!(%{valid | "decision_reason" => "hidden"}), "provide message"},
       {Jason.encode!(%{valid | "outcome" => nil}), "outcome must"},
-      {Jason.encode!(put_in(valid, ["outcome", "state"], "blocked")), "outcome.state"},
+      {Jason.encode!(put_in(valid, ["outcome", "state"], "unknown")), "outcome.state"},
+      {Jason.encode!(put_in(valid, ["outcome", "state"], "blocked")), "required blocked"},
       {Jason.encode!(put_in(valid, ["outcome", "record_refs"], ["bad ref"])),
        "outcome.record_refs"},
       {Jason.encode!(put_in(valid, ["outcome", "artifact_refs"], ["bad ref"])),
@@ -1307,6 +1308,125 @@ defmodule Ryker.Work.ValidatorTest do
       %{"artifact_refs" => [], "record_refs" => [], "state" => "complete"},
       overrides
     )
+  end
+
+  test "a repository can retain an unavailable required check without manufacturing a source event" do
+    # The exporter invented a future Slack instruction to keep its committed work
+    # open. A real capability failure also needs a disposition that cannot publish.
+    ref = "record:goal_state:verification"
+
+    goal = %{
+      "id" => "checks",
+      "requested_outcome" => "Verify the candidate",
+      "state" => "blocked",
+      "blocked_ref" => ref
+    }
+
+    records = %{ref => %{"kind" => "goal_state", "continuation" => nil}}
+
+    final =
+      candidate(
+        empty_outcome(%{"state" => "blocked", "record_refs" => [ref]}),
+        "The required check cannot run on this worker."
+      )
+
+    validation =
+      context(
+        open_required_goals: [goal],
+        records: records,
+        workspace: Map.put(workspace_changes(staged: 1, committed: 0), "bound_task", true)
+      )
+
+    assert {:accept, %{result: result}} = Validator.validate(final, validation, @now)
+    assert result.delivery_document["outcome"]["state"] == "blocked"
+
+    assert result.continuation == %{
+             "kind" => "wait",
+             "wait_kind" => "event",
+             "wait_ref" => ref,
+             "deadline_at" => nil
+           }
+
+    assert {:reject, _} = Validator.validate(final, %{validation | "workspace" => nil}, @now)
+
+    # A repository named by a plan alone has no working copy that the host can checkpoint.
+    assert {:reject, _} =
+             Validator.validate(
+               final,
+               update_in(validation["workspace"], &Map.delete(&1, "bound_task")),
+               @now
+             )
+
+    other = %{
+      "id" => "lint",
+      "requested_outcome" => "Run the independent checks",
+      "state" => "ready"
+    }
+
+    assert {:reject, _} =
+             Validator.validate(
+               final,
+               %{validation | "open_required_goals" => [goal, other]},
+               @now
+             )
+
+    dependent = Map.put(other, "blocked_by_dependency", true)
+
+    assert {:accept, _} =
+             Validator.validate(
+               final,
+               %{validation | "open_required_goals" => [goal, dependent]},
+               @now
+             )
+
+    for wait_kind <- ["input_request", "emisar_approval", "event_wait"] do
+      wait_ref = "record:pending"
+
+      wait =
+        record(wait_kind, %{
+          "kind" => "wait",
+          "wait_kind" => if(wait_kind == "input_request", do: "input", else: "event"),
+          "deadline_at" => nil,
+          "wait_ref" => wait_ref
+        })
+
+      pending = put_in(validation, ["records", wait_ref], wait)
+      assert {:reject, _} = Validator.validate(final, pending, @now)
+
+      with_wait =
+        final
+        |> Jason.decode!()
+        |> put_in(["outcome", "record_refs"], [ref, wait_ref])
+        |> Jason.encode!()
+
+      assert {:reject, _} = Validator.validate(with_wait, pending, @now)
+    end
+
+    silent =
+      final
+      |> Jason.decode!()
+      |> Map.merge(%{
+        "delivery" => "none",
+        "message" => nil,
+        "decision_reason" => "Cannot run the check."
+      })
+      |> Jason.encode!()
+
+    assert {:reject, errors} = Validator.validate(silent, validation, @now)
+    assert Enum.any?(errors, &String.contains?(&1, "visible reply"))
+
+    assert {:reject, _} =
+             Validator.validate(final, %{validation | "open_required_goals" => []}, @now)
+
+    assert {:reject, _} =
+             Validator.validate(
+               final,
+               %{
+                 validation
+                 | "open_required_goals" => [%{goal | "blocked_ref" => "record:goal_state:newer"}]
+               },
+               @now
+             )
   end
 
   # A goal was accepted with an outcome of up to 500 characters, as the tool
