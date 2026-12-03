@@ -515,8 +515,15 @@ defmodule Ryker.ControlPlane.ConversationProjection do
   defp next_action(%Episodes.Episode{state: :waiting_for_input}, _turn_status, _coop_turn_id),
     do: "operator_input"
 
-  defp next_action(%Episodes.Episode{state: :waiting_for_event}, _turn_status, _coop_turn_id),
-    do: "external_event"
+  defp next_action(
+         %Episodes.Episode{state: :waiting_for_event} = episode,
+         _turn_status,
+         _coop_turn_id
+       ) do
+    if Episodes.Episode.verification_blocked?(episode),
+      do: "verification_blocked",
+      else: "external_event"
+  end
 
   defp next_action(%Episodes.Episode{owner_kind: :delivery}, _turn_status, _coop_turn_id),
     do: "deliver_result"

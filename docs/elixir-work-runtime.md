@@ -584,8 +584,12 @@ The model returns one small JSON document:
 ```
 
 `delivery` is `reply` or `none`. Silence requires a short audited `decision_reason`; a direct human
-request cannot silently disappear. `state` is `complete`, `waiting_for_input`, or
-`waiting_for_event`. A waiting result names every open wait its task holds, and one of them owns the
+request cannot silently disappear. A repository task with an unavailable required check can
+return `blocked` with the record from its latest blocked goal update. The host checkpoints the
+working copy, retains the open goal and delivers the reason. It schedules no check and opens
+no publication offer. A newly admitted human follow-up can resume the same work.
+The other outcomes are `complete`, `waiting_for_input` and `waiting_for_event`.
+A waiting result names every open wait its task holds, and one of them owns the
 task's wait: the question for `waiting_for_input`, otherwise the timed wait that falls due first,
 else the approval that expires first. Approvals and event-only watches ride beside a question;
 approvals, later timed waits and event-only watches ride beside a timed owner. A wait whose deadline

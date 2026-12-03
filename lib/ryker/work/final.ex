@@ -15,7 +15,7 @@ defmodule Ryker.Work.Final do
   alias Ryker.Reference
 
   @deliveries [:reply, :none]
-  @states [:complete, :waiting_for_input, :waiting_for_event]
+  @states [:complete, :waiting_for_input, :waiting_for_event, :blocked]
   @fields ~w(decision_reason delivery message outcome)
   @title_length 80
   @title_pattern "^[^\\n\\r\\x00]*[^\\s\\x00][^\\n\\r\\x00]*$"
@@ -31,7 +31,7 @@ defmodule Ryker.Work.Final do
           delivery: :reply | :none,
           message: String.t() | nil,
           record_refs: [String.t()],
-          state: :complete | :waiting_for_input | :waiting_for_event,
+          state: :complete | :waiting_for_input | :waiting_for_event | :blocked,
           settled_inputs: [map()],
           title: String.t() | nil
         }
@@ -255,10 +255,16 @@ defmodule Ryker.Work.Final do
 
   defp state_delivery(:none, %{state: :waiting_for_input, record_refs: [_ | _]}), do: :ok
 
+  defp state_delivery(:none, %{state: :blocked}),
+    do: {:error, {:invalid_work_final, :blocked_requires_visible_reply}}
+
   defp state_delivery(:none, _outcome),
     do: {:error, {:invalid_work_final, :state_requires_visible_reply}}
 
   defp state_delivery(:reply, %{state: :complete}), do: :ok
+
+  defp state_delivery(:reply, %{state: :blocked, record_refs: []}),
+    do: {:error, {:invalid_work_final, :blocked_goal_required}}
 
   defp state_delivery(:reply, %{record_refs: [_first | _rest]}), do: :ok
 

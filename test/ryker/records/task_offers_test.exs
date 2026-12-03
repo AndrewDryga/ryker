@@ -424,7 +424,7 @@ defmodule Ryker.Records.TaskOffersTest do
 
     stored = Repo.get!(TaskCard, card.id)
     assert stored.card_fingerprint =~ ~r/\A[0-9a-f]{64}\z/
-    assert task["ui_revision"] == 8
+    assert task["ui_revision"] == 9
     assert stored.card_ui_revision == task["ui_revision"]
 
     assert Enum.map(task["stages"], &{&1["stage"], &1["state"]}) == [
@@ -509,6 +509,9 @@ defmodule Ryker.Records.TaskOffersTest do
     waiting_task = waiting_projection.document["task_card"]
     assert waiting_task["status"] == "waiting_for_input"
     assert waiting_task["action_needed"] =~ "Which environment"
+    assert {:ok, question_message} = Renderer.render(waiting_projection.document)
+    assert question_message["text"] =~ "Action needed"
+    assert inspect(question_message["blocks"]) =~ "Which environment"
     refute "stop" in waiting_task["controls"]
 
     event_wait = confirmed_card!("event-wait")
@@ -526,7 +529,7 @@ defmodule Ryker.Records.TaskOffersTest do
 
     assert {:ok, event_projection} = TaskCardProjection.build(event_wait.card)
     assert event_projection.document["task_card"]["status"] == "waiting_for_event"
-    assert event_projection.document["task_card"]["action_needed"] =~ "external verification"
+    assert is_nil(event_projection.document["task_card"]["action_needed"])
 
     complete = confirmed_card!("complete")
 
@@ -1116,6 +1119,49 @@ defmodule Ryker.Records.TaskOffersTest do
                "verification" => "Verify every production allocation is healthy."
              })
 
+    assert {:ok, _later_watch} =
+             Records.create(Records.token(claim.turn), "other-event-wait", "event_wait", %{
+               "deadline_at" => DateTime.to_iso8601(deadline),
+               "event_matcher" => %{"deployment" => "other"},
+               "kind" => "deployment_health",
+               "verification" => "Check another deployment."
+             })
+
+    # Older active waits must survive a full page of newer progress records.
+    {:ok, progress} =
+      Records.create(Records.token(claim.turn), "recent-progress", "progress", %{
+        "phase" => "verifying",
+        "summary" => "Running the checks."
+      })
+
+    attrs =
+      Map.take(progress, [
+        :episode_id,
+        :turn_id,
+        :kind,
+        :status,
+        :payload,
+        :payload_fingerprint,
+        :inserted_at,
+        :updated_at
+      ])
+
+    rows =
+      for n <- 1..64 do
+        Map.merge(attrs, %{
+          id: Repo.generate_id(),
+          operation_id: "more-progress-#{n}",
+          ref: "record:progress:#{n}"
+        })
+      end
+
+    assert {64, _} = Repo.insert_all(Record, rows)
+
+    refute Enum.any?(
+             Records.retained_records(event_wait.episode.id),
+             &(&1["ref"] == wait_record.ref)
+           )
+
     assert {:ok, _waiting} =
              Episodes.apply(
                EpisodeFixtures.start_wait(%{
@@ -1128,7 +1174,20 @@ defmodule Ryker.Records.TaskOffersTest do
              )
 
     assert {:ok, projection} = TaskCardProjection.build(event_wait.card)
-    assert projection.document["task_card"]["action_needed"] =~ "production allocation"
+    # The exporter card labeled a check Ryker owned as a person's "Action needed".
+    assert is_nil(projection.document["task_card"]["action_needed"])
+    assert {:ok, message} = Renderer.render(projection.document)
+
+    for surface <- [message["text"], inspect(message["blocks"])] do
+      assert surface =~ "production allocation"
+      refute surface =~ "Action needed"
+      refute surface =~ "another deployment"
+    end
+
+    source = Repo.get!(Record, event_wait.card.record_id)
+    assert {:ok, chat} = Ryker.Delivery.ChatCard.project(source)
+    assert {"Verification", "Verify every production allocation is healthy."} in chat.details
+    refute List.keymember?(chat.details, "Action needed", 0)
 
     stopping = confirmed_card!("stopping")
     assert {:ok, stopping_claim} = Custody.claim_next("task-card:stopping", 60, :work)
@@ -1349,6 +1408,115 @@ defmodule Ryker.Records.TaskOffersTest do
       retry_base_seconds: 1,
       worker_ref: "task-card-test"
     }
+  end
+
+  test "a blocked candidate keeps its goal and can resume on an ordinary human update" do
+    # A required exporter check with no active runner was presented as a watched
+    # event requiring the requester to type a specific instruction.
+    fixture = confirmed_card!("unavailable-check")
+    {:ok, claim} = Custody.claim_next("task-card:unavailable", 60, :work)
+    assert KnowledgeSnapshot.expose(claim, []) == :ok
+    token = Records.token(claim.turn)
+
+    goal = %{
+      "authority" => "read_only",
+      "id" => "verify",
+      "kind" => "check",
+      "required" => true,
+      "stage" => "self_review",
+      "requested_outcome" => "Verify the candidate",
+      "completion_contract" => "The full check passes on the candidate.",
+      "prerequisite_goal_ids" => [],
+      "read_only_repositories" => [],
+      "writable_repository" => nil
+    }
+
+    for {id, parent, prerequisites} <- [
+          {"checks", nil, []},
+          {"verify", "checks", []},
+          {"publish", nil, ["checks"]},
+          {"lint", nil, []}
+        ] do
+      attrs = goal |> Map.merge(%{"id" => id, "prerequisite_goal_ids" => prerequisites})
+      attrs = if parent, do: Map.put(attrs, "parent_goal_id", parent), else: attrs
+      assert {:ok, _} = Records.create(token, "plan-#{id}", "goal", attrs)
+    end
+
+    detail = "The candidate's full type check exhausted the available memory."
+
+    {:ok, blocked} =
+      Records.create(token, "blocked-verification", "goal_state", %{
+        "state" => "blocked",
+        "goal_id" => "verify",
+        "detail" => detail
+      })
+
+    goals = Map.new(Records.open_required_goals(fixture.episode.id), &{&1["id"], &1})
+    assert goals["verify"]["blocked_ref"] == blocked.ref
+    assert goals["checks"]["blocked_by_dependency"] && goals["publish"]["blocked_by_dependency"]
+    refute goals["lint"]["blocked_by_dependency"]
+
+    {:ok, _} =
+      Episodes.apply(
+        EpisodeFixtures.start_wait(%{
+          episode_key: fixture.episode.key,
+          expected_turn_ref: fixture.episode.owner_ref,
+          kind: :event,
+          wait_ref: blocked.ref
+        })
+      )
+
+    episode = Repo.get!(Episodes.Episode, fixture.episode.id)
+    assert episode.owner_deadline_at == nil
+    assert {:ok, _} = Ryker.Waits.EventSubscriptions.reconcile()
+    refute Repo.get_by(Ryker.Waits.EventSubscription, episode_id: episode.id)
+
+    delivered = %{
+      claim.turn
+      | delivered_at: @now,
+        delivery_document: %{"outcome" => %{"state" => "blocked", "record_refs" => [blocked.ref]}},
+        continuation: %{
+          "kind" => "wait",
+          "wait_kind" => "event",
+          "wait_ref" => blocked.ref,
+          "deadline_at" => nil
+        }
+    }
+
+    assert Ryker.Slack.Monitoring.snapshot(delivered) == :not_found
+
+    assert {:ok, projection} = TaskCardProjection.build(fixture.card)
+    task = projection.document["task_card"]
+    assert task["status"] == "blocked"
+    assert task["verification"] == detail
+    assert task["action_needed"] == nil
+    assert {:ok, message} = Renderer.render(projection.document)
+    assert inspect(message["blocks"]) =~ "Verification blocked"
+    refute inspect(message["blocks"]) =~ "Action needed"
+    source = Repo.get!(Record, fixture.card.record_id)
+    assert {:ok, chat} = Ryker.Delivery.ChatCard.project(source)
+    assert {"Verification blocked", detail} in chat.details
+    {:ok, page} = EpisodeProjection.fetch(fixture.episode.key)
+    assert page.trace.stopped.headline == "Verification blocked"
+    assert page.episode.next_action == "verification blocked"
+
+    {:ok, human} =
+      Ryker.Slack.Input.new(%{
+        actor: %{kind: :user, ref: "U123"},
+        channel_ref: "C456",
+        content: %{"text" => "The larger runner is available."},
+        event_kind: :message,
+        event_ref: "Ev-worker-available",
+        message_ref: "1787832100.000100",
+        occurred_at: DateTime.add(episode.updated_at, 1),
+        revision: 1,
+        thread_ref: "1787832000.000100",
+        workspace_ref: "T123"
+      })
+
+    assert Ryker.Waits.Inputs.resumable?(episode, human)
+    refute Ryker.Waits.Inputs.resumable?(episode, %{human | actor: %{kind: :bot, ref: "B123"}})
+    refute Repo.get_by(Record, episode_id: episode.id, kind: "publication_offer")
   end
 
   defp confirmed_card!(suffix) do

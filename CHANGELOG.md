@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.6
+
+- Ryker retries interrupted repository checks and verifies the candidate revision. It keeps unavailable required checks open with the saved working copy. Task cards distinguish verification from decisions that need a person.
+
 ## 0.10.5
 
 - Learning recognizes a confirmed provider rate limit and saves the reason. Automatic and operator-granted retries wait ten minutes after the refusal and keep the configured model-start budget.

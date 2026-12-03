@@ -213,6 +213,9 @@ defmodule Ryker.Slack.Monitoring do
   end
 
   @doc "Builds a receipt without reading prompts, tool output, or model decision reasons."
+  def snapshot(%Work.Turn{delivery_document: %{"outcome" => %{"state" => "blocked"}}}),
+    do: :not_found
+
   def snapshot(%Work.Turn{delivered_at: %DateTime{}, operational_pruned_at: nil} = turn) do
     with %{"kind" => "wait", "wait_kind" => "event", "wait_ref" => ref} <- turn.continuation,
          true <- ref in (get_in(turn.delivery_document || %{}, ["outcome", "record_refs"]) || []),

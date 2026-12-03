@@ -7,6 +7,7 @@ defmodule Ryker.Slack.TaskCardProjection do
   """
   alias Ryker.CanonicalJSON
   alias Ryker.ConversationRef
+  alias Ryker.Emisar
   alias Ryker.Episodes
   alias Ryker.GitHub
   alias Ryker.Publication
@@ -19,7 +20,7 @@ defmodule Ryker.Slack.TaskCardProjection do
   alias Ryker.Wording
   alias Ryker.Work
 
-  @ui_revision 8
+  @ui_revision 9
   @publication_conflicts ~w(publication_branch_already_exists publication_branch_changed publication_existing_pull_request_changed publication_pull_request_mismatch)
   # Why a refused grant stopped the draft, in words: the card said "needs operator attention:
   # `publication_authorization_revoked`" (2026-09-30). The recovery is on the card itself.
@@ -165,7 +166,7 @@ defmodule Ryker.Slack.TaskCardProjection do
       turn: turn,
       session: session,
       publication: publication,
-      records: records,
+      wait: wait,
       publication_offer: publication_offer
     } = snapshot
 
@@ -181,7 +182,7 @@ defmodule Ryker.Slack.TaskCardProjection do
     projection = %{
       "action_needed" =>
         held_work(snapshot.workspace_hold, publication) || fix_line(fix, :stopped) ||
-          action_needed(episode, turn, records, attention) ||
+          action_needed(episode, turn, wait, attention) ||
           unstarted_review(episode, publication, offer),
       "controls" =>
         controls(record, episode, turn, session, publication, snapshot.workspace_hold),
@@ -201,8 +202,9 @@ defmodule Ryker.Slack.TaskCardProjection do
           turn: turn,
           workspace_hold: snapshot.workspace_hold
         }),
-      "question_url" => question_url(episode),
-      "status" => status(episode, turn, attention, offer),
+      "question_url" => question_url(wait),
+      "verification" => verification(wait),
+      "status" => wait_status(status(episode, turn, attention, offer), wait),
       "summary" => summary(record, progress),
       "task_ref" => task_ref,
       "title" => record.payload["title"],
@@ -232,12 +234,24 @@ defmodule Ryker.Slack.TaskCardProjection do
       publication: publication,
       followup: followup(publication),
       records: Records.retained_records(episode.id),
+      wait: active_wait(episode),
       publication_offer: latest_publication_offer(episode.id),
       goal_records: Records.goal_records(episode.id),
       progress_records: progress_records(episode.id),
       workspace_hold: Work.Recovery.workspace_hold(turn)
     }
   end
+
+  defp active_wait(%Episodes.Episode{state: state, owner_ref: ref, id: id})
+       when state in [:waiting_for_input, :waiting_for_event] do
+    id
+    |> Records.Record.Query.by_episode_id()
+    |> Records.Record.Query.by_ref(ref)
+    |> Records.Record.Query.open_or_question()
+    |> Repo.peek()
+  end
+
+  defp active_wait(_episode), do: nil
 
   defp followup(nil), do: nil
 
@@ -346,7 +360,8 @@ defmodule Ryker.Slack.TaskCardProjection do
   end
 
   defp snapshot_documents(snapshot) do
-    (snapshot.records ++
+    (Enum.map(List.wrap(snapshot.wait), &Records.Record.document/1) ++
+       snapshot.records ++
        Enum.map(snapshot.goal_records ++ snapshot.progress_records, &Records.Record.document/1) ++
        Enum.reject([snapshot.publication_offer], &is_nil/1))
     |> Enum.uniq_by(& &1["ref"])
@@ -705,11 +720,35 @@ defmodule Ryker.Slack.TaskCardProjection do
        when is_binary(code) and code not in @in_flight,
        do: attention("Making the draft pull request stopped and needs a person")
 
-  defp action_needed(%Episodes.Episode{state: :waiting_for_input}, _turn, records, _publication),
-    do: wait_summary(records, "input_request", "An operator response is required.")
+  defp action_needed(
+         %Episodes.Episode{state: :waiting_for_input},
+         _turn,
+         %Records.Record{kind: "input_request", payload: payload},
+         _publication
+       ) do
+    Fields.cut(payload["question"], 500)
+  end
 
-  defp action_needed(%Episodes.Episode{state: :waiting_for_event}, _turn, records, _publication),
-    do: wait_summary(records, "event_wait", "The task is waiting for external verification.")
+  defp action_needed(%Episodes.Episode{state: :waiting_for_input}, _turn, _wait, _publication),
+    do: "An operator response is required."
+
+  defp action_needed(
+         _episode,
+         _turn,
+         %Records.Record{kind: "emisar_approval"} = wait,
+         _publication
+       ) do
+    case Repo.peek(Emisar.Approval.Query.by_record_id(wait.id)) do
+      %Emisar.Approval{remote_status: "pending_approval"} ->
+        Fields.cut(
+          "Review #{wait.payload["action_id"]} in Emisar using the approval link in the reply.",
+          500
+        )
+
+      _observed ->
+        nil
+    end
+  end
 
   defp action_needed(_episode, %Work.Turn{status: :blocked} = turn, _records, _publication) do
     turn
@@ -721,46 +760,44 @@ defmodule Ryker.Slack.TaskCardProjection do
 
   defp action_needed(_episode, _turn, _records, _publication), do: nil
 
+  defp verification(%Records.Record{kind: "event_wait", payload: payload}),
+    do: Fields.cut(payload["verification"], 500)
+
+  defp verification(%Records.Record{
+         kind: "goal_state",
+         payload: %{"state" => "blocked"} = payload
+       }),
+       do: Fields.cut(payload["detail"], 500)
+
+  defp verification(_wait), do: nil
+
+  defp wait_status(_status, %Records.Record{
+         kind: "goal_state",
+         payload: %{"state" => "blocked"}
+       }),
+       do: "blocked"
+
+  defp wait_status(status, _wait), do: status
+
   # A card that says an operator response is required could not point at the
   # question: a Slack message link needs the workspace origin, and the host
   # stored every other part of it. With the origin unset this stays nil and the
   # card describes the question instead of linking nowhere.
-  defp question_url(%Episodes.Episode{state: :waiting_for_input} = episode) do
-    with {:ok, %Records.Record{turn_id: turn_id}} when not is_nil(turn_id) <-
-           fetch_open_question(episode.id),
-         %Work.Turn{
-           external_receipt:
-             %{"conversation_ref" => conversation, "message_ref" => message} = receipt
-         } <-
-           Repo.peek(Work.Turn.Query.by_id(turn_id)) do
-      Names.conversation_message_url(conversation, message, receipt["thread_ref"])
-    else
-      _unbuildable -> nil
+  defp question_url(%Records.Record{kind: "input_request", turn_id: turn_id})
+       when not is_nil(turn_id) do
+    case Repo.peek(Work.Turn.Query.by_id(turn_id)) do
+      %Work.Turn{
+        external_receipt:
+          %{"conversation_ref" => conversation, "message_ref" => message} = receipt
+      } ->
+        Names.conversation_message_url(conversation, message, receipt["thread_ref"])
+
+      _unbuilt ->
+        nil
     end
   end
 
-  defp question_url(_episode), do: nil
-
-  defp fetch_open_question(episode_id) do
-    episode_id
-    |> Records.Record.Query.by_episode_id()
-    |> Records.Record.Query.by_kind("input_request")
-    |> Records.Record.Query.open()
-    |> Records.Record.Query.ordered_by_sequence_desc()
-    |> Records.Record.Query.limit_to(1)
-    |> Repo.fetch()
-  end
-
-  defp wait_summary(records, kind, fallback) do
-    records
-    |> Enum.reverse()
-    |> Enum.find(&(&1["kind"] == kind))
-    |> case do
-      %{"payload" => %{"question" => question}} -> Fields.cut(question, 500)
-      %{"payload" => %{"verification" => verification}} -> Fields.cut(verification, 500)
-      _missing -> fallback
-    end
-  end
+  defp question_url(_wait), do: nil
 
   defp summary(record, progress) do
     case List.last(progress) do

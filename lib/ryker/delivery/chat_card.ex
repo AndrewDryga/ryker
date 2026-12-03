@@ -601,6 +601,10 @@ defmodule Ryker.Delivery.ChatCard do
       []
       |> optional_detail("Repository", task["repository"])
       |> optional_detail("Pull request", discarded(task["publication"]))
+      |> optional_detail(
+        if(task["status"] == "blocked", do: "Verification blocked", else: "Verification"),
+        task["verification"]
+      )
       |> optional_detail(next_label(task["status"]), task["action_needed"])
 
     card = %{
