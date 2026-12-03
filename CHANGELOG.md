@@ -3,6 +3,7 @@
 ## 0.11.9
 
 - Before accepting a writable task's answer, Ryker checks whether its untracked files fit a working-copy checkpoint. The same turn can move generated files out of the copy and finish saving its result.
+- Work on a drained worker keeps its retry allowance until that worker resumes, even if its placement expires during maintenance.
 
 ## 0.11.8
 
