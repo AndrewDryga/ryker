@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.18
+
+- Ryker skips cross-links into Slack threads with unanswered queued requests. The related answer can go out in its own thread while the queued request continues.
+
 ## 0.11.17
 
 - Failed routing, worker and delivery attempts keep the check that stopped them. The operator timeline shows which briefing check failed and, when available, the affected source and revisions.

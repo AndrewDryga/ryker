@@ -705,6 +705,7 @@ defmodule Ryker.Work.Custody.Delivery do
         %Turn{selected_input_refs: [_, _ | _] = refs} = turn
       ) do
     target = Map.take(delivery_target(episode, turn), ~w(conversation_ref thread_ref transport))
+    excluded = [target | queued_question_places(episode.id, episode.queued_input_refs -- refs)]
 
     episode.id
     |> Episodes.Origin.Query.by_episode_id()
@@ -713,11 +714,24 @@ defmodule Ryker.Work.Custody.Delivery do
     |> Repo.all()
     |> Enum.map(&place/1)
     |> Enum.uniq()
-    |> Enum.filter(&(&1["transport"] == target["transport"] and &1 != target))
+    |> Enum.filter(&(&1["transport"] == target["transport"] and &1 not in excluded))
     |> Enum.take(10)
   end
 
   def also_answered(_episode, _turn), do: []
+
+  # A notice in that thread would tell a person their question was answered
+  # when the current turn only covered something earlier in the same thread.
+  defp queued_question_places(_episode_id, []), do: []
+
+  defp queued_question_places(episode_id, refs) do
+    episode_id
+    |> Episodes.Origin.Query.by_episode_id()
+    |> Episodes.Origin.Query.by_input_refs(refs)
+    |> Episodes.Origin.Query.from_people()
+    |> Repo.all()
+    |> Enum.map(&place/1)
+  end
 
   defp place(origin),
     do: %{

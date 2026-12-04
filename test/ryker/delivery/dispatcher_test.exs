@@ -291,6 +291,44 @@ defmodule Ryker.Delivery.DispatcherTest do
     assert Repo.get!(Turn, accepted.turn.id).status == :settled
   end
 
+  test "a cross-thread answer leaves an unanswered queued request alone" do
+    # Two related firewall alerts were answered in the newer thread. The original
+    # thread got an "answered" link while the human's deep dive was still queued,
+    # then got the same notice when that question really was answered.
+    accepted = delivery_pending!("queued-deep-dive", also_question_from: "slack:T123:C456")
+
+    followup =
+      EpisodeFixtures.admit_input(%{
+        actor_ref: "slack:user:UASKER",
+        destination: %{
+          transport: "slack",
+          conversation_ref: "slack:T123:C456",
+          thread_ref: "1787832000.000100"
+        },
+        episode_id: accepted.episode.id,
+        episode_key: accepted.episode.key,
+        native_input_id: "slack:event:deep-dive",
+        occurred_at: DateTime.add(@now, 120, :second),
+        payload: %{"text" => "Do a deep dive, find the root cause"},
+        turn_ref: "unused:deep-dive"
+      })
+
+    assert {:ok, queued} = Episodes.apply(followup)
+    queued_ref = Command.dedupe_key(followup)
+    assert queued_ref in queued.episode.queued_input_refs
+    refute queued_ref in accepted.turn.selected_input_refs
+
+    {:ok, publisher} = Agent.start_link(fn -> %{calls: [], responses: []} end)
+
+    assert {:ok, {:delivered, :message, _delivery_ref}} =
+             Dispatcher.run_once(dispatcher_options(:message, publisher))
+
+    assert [{:message, request}] = Agent.get(publisher, &Enum.reverse(&1.calls))
+    assert request.thread_ref == "1787832500.000100"
+    assert request.also_answered == []
+    assert queued_ref in Repo.get!(Episodes.Episode, accepted.episode.id).active_input_refs
+  end
+
   test "a cited Slack task offer keeps independent custody after the prose is delivered" do
     task =
       TaskOffer.payload(%{
