@@ -808,6 +808,12 @@ defmodule Ryker.Retention.Data do
     horizon: :operational_data_seconds
   }
 
+  @slack_stop_notices %{
+    table: "slack_session_stop_notices",
+    age: "inserted_at",
+    horizon: :operational_data_seconds
+  }
+
   @finished_model_permits %{
     table: "coop_model_permits",
     where: "state = 'released'",
@@ -852,6 +858,7 @@ defmodule Ryker.Retention.Data do
     _admission_artifacts = execute_count(@prune_admission_artifacts)
     _local_routing_comparisons = execute_count(@prune_local_routing_comparisons)
     _status_receipts = prune_aged(@finished_status_receipts, settings)
+    _slack_stop_notices = prune_aged(@slack_stop_notices, settings)
     operational_turns = execute_count(@prune_operational_turns, [@terminal_turn_states, cutoff])
     %{rows: weekly_review_ids} = Repo.query!(@prune_weekly_review_bodies, [cutoff])
     :ok = WeeklyReport.revoke_transport_in_transaction(List.flatten(weekly_review_ids))

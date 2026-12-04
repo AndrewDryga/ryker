@@ -15,7 +15,8 @@ defmodule Ryker.Delivery.PlatformAction do
         :post_slack_message,
         :post_slack_update,
         :set_github_reaction,
-        :github_blocked_notice
+        :github_blocked_notice,
+        :slack_stop_notice
       ]
     )
 

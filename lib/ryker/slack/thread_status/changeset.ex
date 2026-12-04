@@ -20,6 +20,7 @@ defmodule Ryker.Slack.ThreadStatus.Changeset do
     :phase,
     :origin_kind,
     :origin_id,
+    :origin_turn_ref,
     :status,
     :thread_ref,
     :workspace_ref

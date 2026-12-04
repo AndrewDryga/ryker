@@ -811,7 +811,28 @@ defmodule Ryker.Work.Custody.Delivery do
 
   def bind_task_destination(_episode, %Turn{} = turn), do: {:ok, turn}
 
-  @doc "Queues a terminal worker failure for the person whose PR comment this turn was answering."
+  @doc "Queues a host notice when a native Slack Stop or GitHub worker failure settles."
+  def notify_blocked_request(
+        %Episodes.Episode{execution_mode: :live, destination_transport: "slack"} = episode,
+        %Turn{
+          status: :blocked,
+          last_error_code: "operator_stop",
+          cancellation_intent: %{"cancel_ref" => ref, "stop" => %{"source" => "slack_session"}}
+        } = turn
+      ) do
+    with {:ok, request} <-
+           Delivery.HostNote.request(%Delivery.HostNote{
+             transport: "slack",
+             conversation_ref: episode.destination_conversation_ref,
+             thread_ref: episode.destination_thread_ref,
+             execution_mode: :live,
+             ref: ref,
+             message: "Stopped this run."
+           }) do
+      Delivery.PlatformActionCustody.enqueue_slack_stop_notice_in_transaction(turn, request)
+    end
+  end
+
   def notify_blocked_request(
         %Episodes.Episode{
           execution_mode: :live,

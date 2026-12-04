@@ -262,7 +262,9 @@ defmodule Ryker.Slack.ThreadStatusProjection do
       [
         Map.merge(candidate(key, phase, status, priority), %{
           origin_kind: "episode",
-          origin_id: episode.id
+          origin_id: episode.id,
+          origin_turn_ref:
+            if(phase == :working and episode.owner_kind == :turn, do: episode.owner_ref)
         })
       ]
     else

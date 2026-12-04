@@ -9,8 +9,12 @@ defmodule Ryker.Slack do
   `Ryker.Slack.ChannelConfigurations`, `Ryker.Slack.AppManifest`), so the
   console never reaches below this one (`Ryker.Checks.WebNoNestedDomainCalls`).
   """
-  alias Ryker.Slack.{AppManifest, ChannelConfigurations, ID, Names}
+  alias Ryker.Slack.{AppManifest, CapabilityTools, ChannelConfigurations, ID, Names}
   alias Ryker.Slack.{Permalink, TaskCardDetails, Timestamp}
+
+  @doc "Whether a Slack Work turn has an available workspace-search grant."
+  @spec search_available?(term()) :: boolean()
+  defdelegate search_available?(binding), to: CapabilityTools
 
   @doc "The app manifest Ryker ships, in YAML, to paste into Slack's Create New App."
   @spec app_manifest() :: String.t()

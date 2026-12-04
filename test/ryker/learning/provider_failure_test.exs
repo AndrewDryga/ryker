@@ -135,7 +135,9 @@ defmodule Ryker.Learning.ProviderFailureTest do
            "the live retry must receive the retained contract-failure correction"
 
     assert feedback["code"] == "output_contract_failed"
-    assert feedback["instruction"] =~ "required JSON shape"
+    assert feedback["instruction"] =~ "one JSON object matching the attached schema"
+    assert feedback["instruction"] =~ "exact offered IDs in source_input_ids"
+    assert feedback["instruction"] =~ "empty updates list"
     assert first.error_code == "output_contract_failed"
     assert first.stop_receipt["state"] == "failed"
     assert first.stop_receipt["id"] == first.coop_turn_id

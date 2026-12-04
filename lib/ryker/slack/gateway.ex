@@ -21,8 +21,9 @@ defmodule Ryker.Slack.Gateway do
   alias Ryker.Backoff
   alias Ryker.Ingress
   alias Ryker.Options
-  alias Ryker.Slack.{Command, Event, HomeEvent, HomeInteraction, HomeSubmission, Interaction}
-  alias Ryker.Slack.{MembershipTransition, ReactionEvent, Shortcut}
+  alias Ryker.Slack.{Command, Event, HomeEvent, HomeInteraction, HomeSubmission}
+  alias Ryker.Slack.{Interaction, MembershipTransition, ReactionEvent}
+  alias Ryker.Slack.{SessionStopEvent, SessionStops, Shortcut}
   require Logger
 
   @member_ttl_ms 5 * 60 * 1_000
@@ -157,6 +158,25 @@ defmodule Ryker.Slack.Gateway do
   end
 
   @spec handle_envelope(map(), map()) :: outcome()
+  def handle_envelope(
+        %{"type" => "events_api", "payload" => %{"event" => %{"type" => "agent_session_stopped"}}} =
+          envelope,
+        settings
+      ) do
+    case SessionStopEvent.from_socket(envelope, settings.identity) do
+      {:ok, event} ->
+        operators = get_in(settings, [:interaction_options, :operators])
+
+        case SessionStops.stop(event, operators) do
+          {:ok, outcome} -> {:ack, {:native_stop, outcome}}
+          {:error, reason} -> {:retry, reason}
+        end
+
+      :ignore ->
+        {:ack, {:ignored, :invalid_native_stop}}
+    end
+  end
+
   def handle_envelope(%{"type" => "events_api"} = envelope, settings) do
     case HomeEvent.from_socket(envelope, settings.identity) do
       {:ok, event} ->

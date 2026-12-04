@@ -1108,7 +1108,7 @@ defmodule Ryker.CoopFleet.ClientTest do
 
     assert create_payload["external_ref"] == workspace_task["offer_ref"]
 
-    assert_receive {:fleet_command, ^replacement, "ensure_workspace", payload, _ensure_key, _}
+    assert_receive {:fleet_command, ^replacement, "ensure_workspace", payload, ensure_key, _}
 
     assert payload["checkpoint"] == %{
              "byte_size" => byte_size(bundle),
@@ -1118,6 +1118,86 @@ defmodule Ryker.CoopFleet.ClientTest do
              "source_session_ref" => source.id,
              "transfer_id" => transfer_id
            }
+
+    # VA1 exhausted eight attempts on one lost restore response. The worker
+    # kept its uncertain result, while Ryker kept polling only session creation.
+    uncertain =
+      command!(replacement, "restore-reply-lost",
+        kind: "ensure_workspace",
+        payload: payload,
+        key: ensure_key
+      )
+
+    uncertain =
+      complete_command!(uncertain, :uncertain, nil, %{
+        "code" => "transport_uncertain",
+        "detail" => "timeout awaiting response headers"
+      })
+
+    restored = %{
+      "id" => "remote-resource",
+      "revision" => 2,
+      "state" => "open",
+      "workspace_task" => workspace_task
+    }
+
+    operation = %{
+      "id" => "operation:restore",
+      "method" => "RestoreWorkspaceCheckpoint",
+      "resource_id" => restored["id"],
+      "resource_type" => "session",
+      "state" => "succeeded"
+    }
+
+    Process.put(
+      :coop_fleet_ensure_workspace_result,
+      {:error, {:coop_unavailable, "timeout awaiting response headers"}}
+    )
+
+    Process.put(:coop_fleet_get_session_result, restored)
+    Process.put(:coop_fleet_reconcile_result, operation)
+
+    assert Client.create_session(
+             client,
+             key,
+             @policy,
+             workspace_task["offer_ref"],
+             replacement.repository_source
+           ) == {:ok, %{"operation" => operation, "session" => restored}}
+
+    assert_received {:fleet_command, ^replacement, "reconcile_operation",
+                     %{"operation_key" => restore_key}, _, _}
+
+    assert restore_key == uncertain.operation_key
+    refute_received {:fleet_command, ^replacement, "ensure_workspace", _, _, _}
+
+    Process.put(
+      :coop_fleet_reconcile_result,
+      {:error, {:coop_error, 404, "operation_not_found", "not recorded"}}
+    )
+
+    assert {:error, _reason} =
+             Client.create_session(
+               client,
+               key,
+               @policy,
+               workspace_task["offer_ref"],
+               replacement.repository_source
+             )
+
+    refute_received {:fleet_command, ^replacement, "ensure_workspace", _, _, _}
+
+    Process.put(:coop_fleet_reconcile_result, %{operation | "resource_id" => "remote-other"})
+
+    assert Client.create_session(
+             client,
+             key,
+             @policy,
+             workspace_task["offer_ref"],
+             replacement.repository_source
+           ) == {:error, {:coop_protocol_error, :workspace_restore_identity}}
+
+    refute_received {:fleet_command, ^replacement, "ensure_workspace", _, _, _}
 
     # A checkpoint taken from another source can never seed this generation.
     # Rotation copies the selector verbatim, so a mismatch is tampering or a

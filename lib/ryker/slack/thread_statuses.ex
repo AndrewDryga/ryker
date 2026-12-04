@@ -97,7 +97,8 @@ defmodule Ryker.Slack.ThreadStatuses do
       status: "",
       thread_ref: status.thread_ref,
       origin_kind: status.origin_kind,
-      origin_id: status.origin_id
+      origin_id: status.origin_id,
+      origin_turn_ref: status.origin_turn_ref
     })
   end
 
@@ -259,7 +260,8 @@ defmodule Ryker.Slack.ThreadStatuses do
   defp reconcile_existing!(status, target, now, minimum_interval_ms, refresh_interval_ms) do
     changed =
       status.phase != target.phase or status.desired_text != target.status or
-        status.origin_kind != target[:origin_kind] or status.origin_id != target[:origin_id]
+        status.origin_kind != target[:origin_kind] or status.origin_id != target[:origin_id] or
+        status.origin_turn_ref != target[:origin_turn_ref]
 
     refresh = refresh_due?(status, now, refresh_interval_ms)
 
@@ -269,6 +271,7 @@ defmodule Ryker.Slack.ThreadStatuses do
         desired_text: target.status,
         origin_kind: target[:origin_kind],
         origin_id: target[:origin_id],
+        origin_turn_ref: target[:origin_turn_ref],
         generation: status.generation + 1,
         last_error_code: nil,
         last_error_detail: nil,
@@ -309,6 +312,7 @@ defmodule Ryker.Slack.ThreadStatuses do
       desired_text: target.status,
       origin_kind: target[:origin_kind],
       origin_id: target[:origin_id],
+      origin_turn_ref: target[:origin_turn_ref],
       generation: 1,
       id: Repo.generate_id(),
       phase: target.phase,

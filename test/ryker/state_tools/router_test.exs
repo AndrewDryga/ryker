@@ -213,7 +213,8 @@ defmodule Ryker.StateTools.RouterTest do
       |> get_in(["result", "tools"])
       |> Enum.map(& &1["name"])
 
-    assert "search_slack" in platform_names
+    # VA1 recorded 109 unavailable searches across 106 turns in two weeks.
+    refute "search_slack" in platform_names
     refute "post_slack_message" in platform_names
 
     hidden_action =

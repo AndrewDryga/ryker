@@ -1268,7 +1268,7 @@ defmodule Ryker.Work.SubmissionBuilderTest do
     refute "validate_final" in names
   end
 
-  test "an observe-only briefing advertises readers but no platform effects" do
+  test "an observe-only Slack briefing offers available readers" do
     claim =
       claim_episode_payload!("shadow-platform-tools", %{"text" => "Inspect without acting."},
         execution_mode: :shadow
@@ -1287,12 +1287,11 @@ defmodule Ryker.Work.SubmissionBuilderTest do
 
     assert submission["context"]["source_and_action_tools"] == [
              "list_slack_channels",
-             "search_slack",
              "read_slack_source"
            ]
   end
 
-  test "the frozen briefing names the exact connected platform capability tools" do
+  test "the frozen Slack briefing omits search without a live grant" do
     claim = claim_episode!("platform-tools", "Find the earlier deploy and summarize it here.")
 
     assert {:ok, submission} =
@@ -1308,7 +1307,6 @@ defmodule Ryker.Work.SubmissionBuilderTest do
 
     assert submission["context"]["source_and_action_tools"] == [
              "list_slack_channels",
-             "search_slack",
              "read_slack_source",
              "set_slack_reaction",
              "post_slack_message"

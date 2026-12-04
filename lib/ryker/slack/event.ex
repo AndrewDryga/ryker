@@ -139,7 +139,21 @@ defmodule Ryker.Slack.Event do
 
   defp event_details(_event), do: :ignore
 
-  defp edit_details(message, event) do
+  # Slack republishes the human's root message whenever the agent session
+  # changes. Admitting that hidden edit makes the status write itself a new
+  # request. Only discard updates confined to session metadata.
+  defp edit_details(message, %{"hidden" => true, "previous_message" => %{} = previous} = event) do
+    fields = ["agent_session", "subscribed"]
+    session_changed = message["agent_session"] != previous["agent_session"]
+
+    if session_changed and Map.drop(message, fields) == Map.drop(previous, fields),
+      do: :ignore,
+      else: message_edit(message, event)
+  end
+
+  defp edit_details(message, event), do: message_edit(message, event)
+
+  defp message_edit(message, event) do
     edited_at = edited_at(message)
     changed_at = event["event_ts"] || event["ts"] || edited_at
 

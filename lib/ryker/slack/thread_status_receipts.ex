@@ -5,7 +5,7 @@ defmodule Ryker.Slack.ThreadStatusReceipts do
   alias Ryker.Repo
   alias Ryker.Slack.{ThreadStatuses, ThreadStatusReceipt}
 
-  def record(status, result) do
+  def record(status, result, sent_at \\ DateTime.utc_now()) do
     %ThreadStatusReceipt{
       workspace_ref: status.workspace_ref,
       channel_ref: status.channel_ref,
@@ -14,8 +14,10 @@ defmodule Ryker.Slack.ThreadStatusReceipts do
       lease_ref: status.lease_ref,
       origin_kind: status.origin_kind,
       origin_id: status.origin_id,
+      origin_turn_ref: status.origin_turn_ref,
       phase: Atom.to_string(status.phase),
-      text: status.desired_text,
+      text: if(status.desired_text == "", do: "", else: "is working"),
+      sent_at: sent_at,
       acknowledged_at: if(result == :ok, do: DateTime.utc_now()),
       error:
         if(result != :ok, do: InspectionRedactor.artifact(inspect(result), max_bytes: 1_000).text)
@@ -37,7 +39,7 @@ defmodule Ryker.Slack.ThreadStatusReceipts do
     |> ThreadStatusReceipt.Query.limit_to(500)
     |> Repo.all()
     |> Enum.reverse()
-    |> Enum.chunk_by(&{&1.text, &1.error, &1.origin_kind, &1.origin_id})
+    |> Enum.chunk_by(&{&1.text, &1.error, &1.origin_kind, &1.origin_id, &1.origin_turn_ref})
     |> Enum.map(&hd/1)
   end
 end

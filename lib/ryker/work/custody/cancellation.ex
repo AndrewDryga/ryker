@@ -166,14 +166,14 @@ defmodule Ryker.Work.Custody.Cancellation do
   def reruns(turn_ref) when is_binary(turn_ref), do: 0
 
   @doc false
-  @spec request_stop(Ecto.UUID.t(), String.t(), String.t(), String.t(), String.t()) ::
+  @spec request_stop(Ecto.UUID.t(), String.t(), String.t(), String.t(), String.t(), map() | nil) ::
           {:ok, map()} | {:error, term()}
-  def request_stop(episode_id, episode_key, turn_ref, stop_ref, reason) do
+  def request_stop(episode_id, episode_key, turn_ref, stop_ref, reason, stop \\ nil) do
     with {:ok, episode_id} <- uuid(episode_id, :episode_id),
          :ok <- reference(episode_key, :episode_key),
          :ok <- reference(turn_ref, :turn_ref),
          :ok <- reference(stop_ref, :stop_ref),
-         {:ok, intent} <- WorkCancellation.new_stop(stop_ref, reason) do
+         {:ok, intent} <- WorkCancellation.new_stop(stop_ref, reason, stop) do
       request_cancellation(episode_id, episode_key, turn_ref, intent)
     end
   end

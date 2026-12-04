@@ -10,6 +10,24 @@ defmodule Ryker.Slack.ThreadStatus.Query do
   def by_workspace(queryable \\ all(), workspace_ref),
     do: where(queryable, [slack_thread_statuses: s], s.workspace_ref == ^workspace_ref)
 
+  def by_thread(queryable \\ all(), workspace_ref, channel_ref, thread_ref) do
+    where(
+      queryable,
+      [slack_thread_statuses: s],
+      s.workspace_ref == ^workspace_ref and s.channel_ref == ^channel_ref and
+        s.thread_ref == ^thread_ref
+    )
+  end
+
+  def active_write_at(queryable, at) do
+    where(
+      queryable,
+      [slack_thread_statuses: s],
+      s.status == :pending and not is_nil(s.lease_ref) and s.updated_at <= ^at and
+        s.lease_expires_at > fragment("statement_timestamp()")
+    )
+  end
+
   @doc """
   When `workspace_ref`'s statuses fall due after `since`, as `[next_attempt_at,
   lease_expires_at, delivered_at]`: a pending write's retry or lease, and the

@@ -48,13 +48,20 @@ defmodule Ryker.Delivery.PlatformActionCustody do
   @numbered_tools Map.keys(@numbered)
 
   @doc "Queues the host's PR blocker reply under the durable identity of the admitted comment."
-  def enqueue_blocked_notice_in_transaction(turn, %Request{} = request) do
+  def enqueue_blocked_notice_in_transaction(turn, %Request{transport: "github"} = request),
+    do: enqueue_host_notice(turn, request, :github_blocked_notice)
+
+  @doc "Queues confirmation of a settled native Slack Stop."
+  def enqueue_slack_stop_notice_in_transaction(turn, %Request{transport: "slack"} = request),
+    do: enqueue_host_notice(turn, request, :slack_stop_notice)
+
+  defp enqueue_host_notice(turn, request, tool) do
     # The owning turn is locked. A retry can replace that turn while answering the same input.
     ref = request.ref
 
     unless Repo.exists?(PlatformAction.Query.by_action_ref(ref)) do
       attributes = %{
-        tool: :github_blocked_notice,
+        tool: tool,
         host_slot: ref,
         kind: :message,
         transport: request.transport,

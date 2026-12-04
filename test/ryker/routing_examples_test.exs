@@ -273,7 +273,8 @@ defmodule Ryker.RoutingExamplesTest do
                }
              ] = example.rejected_answers
 
-      assert correction =~ "episode_ref is not one of the opaque candidate references"
+      assert correction =~ "Copy the exact episode_ref of a matching candidate"
+      assert correction =~ "set episode_ref to null and relation to unrelated"
 
       assert [line] = lines()
       document = Jason.decode!(line)

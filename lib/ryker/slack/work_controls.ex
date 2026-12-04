@@ -48,13 +48,20 @@ defmodule Ryker.Slack.WorkControls do
     with {:ok, attributes} <- attributes(attributes, @control_fields),
          {:ok, resolved} <- WorkTarget.resolve(attributes.work_ref, attributes.target),
          {:ok, turn_ref} <- stoppable_turn(resolved.episode),
+         name = Names.person_for_audit(resolved.workspace_ref, attributes.actor_ref).name,
          {:ok, result} <-
            Work.Custody.request_stop(
              resolved.episode.id,
              resolved.episode.key,
              turn_ref,
              attributes.request_ref,
-             stopped_sentence(resolved, attributes.actor_ref)
+             stopped_sentence(name),
+             %{
+               "actor_ref" => attributes.actor_ref,
+               "display_name" => name,
+               "occurred_at" => DateTime.to_iso8601(attributes.occurred_at),
+               "source" => "slack_card"
+             }
            ) do
       {:ok,
        %{
@@ -69,9 +76,8 @@ defmodule Ryker.Slack.WorkControls do
   # Andrew approved the mock 2026-10-12). It said "The operator stopped the
   # current run" under a warning sign, as if something had broken; a Slack card
   # is read by the whole channel, so it names the person rather than "You".
-  defp stopped_sentence(resolved, actor_ref) do
-    Names.person(resolved.workspace_ref, actor_ref).name <>
-      " stopped this run. Run it again to continue where it left off, or close the task."
+  defp stopped_sentence(name) do
+    name <> " stopped this run. Run it again to continue where it left off, or close the task."
   end
 
   @doc """

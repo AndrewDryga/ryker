@@ -347,6 +347,41 @@ defmodule Ryker.Slack.EventTest do
              Event.from_socket(events_api(actual_edit), identity())
   end
 
+  test "changing a Slack agent session does not reissue the root mention" do
+    # Slack acknowledged an active-to-processing transition, then delivered a
+    # hidden edit of the human's root. Routing that edit restarted the request.
+    previous = %{
+      "type" => "message",
+      "user" => "U123",
+      "ts" => "1787832001.000200",
+      "text" => "<@U-BOT> Read the public instructions."
+    }
+
+    session = %{
+      "agent_bot_user_ids" => ["U-BOT"],
+      "agent_statuses" => %{"U-BOT" => "processing"},
+      "date_status_processing_expire" => 1_787_835_602,
+      "status" => "processing"
+    }
+
+    event = %{
+      "type" => "message",
+      "subtype" => "message_changed",
+      "hidden" => true,
+      "channel" => "C456",
+      "event_ts" => "1787832002.213500",
+      "message" => Map.merge(previous, %{"agent_session" => session, "subscribed" => false}),
+      "previous_message" => previous
+    }
+
+    assert Event.from_socket(events_api(event), identity()) == :ignore
+
+    actual_edit = put_in(event, ["message", "text"], "<@U-BOT> Read the setup guide instead.")
+
+    assert {:ok, %{audience: :mention, input: %{event_kind: :edit}}} =
+             Event.from_socket(events_api(actual_edit), identity())
+  end
+
   defp own_card_message do
     "testdata/slack/card-lab-own-message.json"
     |> File.read!()

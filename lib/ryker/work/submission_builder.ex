@@ -53,7 +53,7 @@ defmodule Ryker.Work.SubmissionBuilder do
           episode: %Episodes.Episode{} = episode,
           session: %Session{} = session,
           turn: %Turn{} = turn
-        },
+        } = claim,
         options
       )
       when is_list(options) do
@@ -69,7 +69,7 @@ defmodule Ryker.Work.SubmissionBuilder do
          :ok <- Contract.authorize_continuation(contract, previous, session),
          records <- Records.model_records(episode, session),
          {:ok, metadata} <-
-           context_metadata(episode, session, snapshot.active, contract.mode, options),
+           context_metadata(claim, snapshot.active, contract.mode, options),
          skills =
            if("read_skill" in metadata["controller_tools"],
              do: Settings.enabled_skills(session.environment_ref),
@@ -176,9 +176,9 @@ defmodule Ryker.Work.SubmissionBuilder do
     }
   end
 
-  defp context_metadata(episode, session, active, mode, options) do
+  defp context_metadata(%{episode: episode, session: session} = claim, active, mode, options) do
     with {:ok, state_tools} <- state_tool_names(episode, options),
-         {:ok, platform_tools} <- platform_tool_names(episode, active, mode, options),
+         {:ok, platform_tools} <- platform_tool_names(claim, active, mode, options),
          {:ok, workspace} <- workspace(options) do
       # Capture required fields once so history fitting reserves their exact bytes.
       metadata = %{
@@ -264,16 +264,21 @@ defmodule Ryker.Work.SubmissionBuilder do
 
   # The platform tools Work was assembled with (`Ryker.Runtime.Assembly`), as
   # the state tools offer them to this turn (`Ryker.StateTools.Router`).
-  defp platform_tool_names(episode, active, mode, options) do
+  defp platform_tool_names(%{episode: episode} = claim, active, mode, options) do
     case PlatformTools.names(Keyword.get(options, :platform_tools)) do
       {:ok, names} ->
         reactions = StateTools.ToolVisibility.reaction_transports(active)
 
         {:ok,
-         Enum.filter(
-           names,
-           &StateTools.ToolVisibility.visible?(&1, episode.destination_transport, mode, reactions)
-         )}
+         Enum.filter(names, fn name ->
+           StateTools.ToolVisibility.visible?(
+             name,
+             episode.destination_transport,
+             mode,
+             reactions
+           ) and
+             StateTools.ToolVisibility.discoverable?(name, claim)
+         end)}
 
       :error ->
         {:error, {:invalid_work_submission_builder, :platform_tools}}
