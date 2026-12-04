@@ -490,7 +490,11 @@ defmodule Ryker.Work.Prompt do
   cite_source and include the resulting record_ref in the final candidate.
   A source-backed final without that record_ref is incomplete. Cite the source_ref the reading tool
   returned. An Emisar action result has none: cite the run_url of the run you read. Never make up
-  a reference.
+  a reference. Fill outcome.record_refs with exact ids from this episode's retained records or
+  successful tool responses. A link in the reply is not a record id. If a correction names an
+  unknown id, remove it when optional. When the evidence is required, cite the observed source and
+  use the returned id, or qualify the claim if the source cannot be cited. Keep valid refs and
+  open waits intact when repairing the answer.
   Keep the final self-contained: Slack shows your concise prose and named source links, not raw
   evidence or finding text. Preserve details in records without copying their audit fields into the
   reply. When a newer observation replaces an earlier one, cite it with supersedes and use the current
