@@ -17,9 +17,21 @@ defmodule Ryker.Slack.CapabilityTools do
   """
   alias Ryker.{Adapter, Options, Rescued}
   alias Ryker.Delivery
+  alias Ryker.Slack.{ActionTokens, ChannelConfigurations, ID, Mentions, SourceAudits, SourceRef}
   alias Ryker.Slack.CapabilityTools.{Actions, Arguments, Authority, ChannelListing, Search}
   alias Ryker.Slack.CapabilityTools.SourceReader
-  alias Ryker.Slack.{ChannelConfigurations, ID, Mentions, SourceAudits, SourceRef}
+  alias Ryker.Work
+
+  @doc "Whether the current Slack turn has an available workspace-search grant."
+  @spec search_available?(term()) :: boolean()
+  def search_available?(%{turn: %Work.Turn{id: turn_id}} = binding) do
+    case Authority.current_event_ref(binding) do
+      {:ok, event_ref} -> ActionTokens.available?(ActionTokens, event_ref, turn_id)
+      {:error, _reason} -> false
+    end
+  end
+
+  def search_available?(_binding), do: false
 
   @spec list(map() | keyword()) :: [map()]
   def list(options) do

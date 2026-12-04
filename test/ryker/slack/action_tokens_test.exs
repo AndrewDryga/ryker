@@ -66,6 +66,35 @@ defmodule Ryker.Slack.ActionTokensTest do
              {:error, :slack_action_token_unavailable}
   end
 
+  test "discovering a Slack search grant preserves its owner, budget and expiry" do
+    clock = start_supervised!({Agent, fn -> 1_000 end})
+
+    tokens =
+      start_supervised!({
+        ActionTokens,
+        clock: fn -> Agent.get(clock, & &1) end, name: nil, ttl_ms: 60_000
+      })
+
+    refute ActionTokens.available?(tokens, "Ev-1", "turn-1")
+    assert ActionTokens.remember(tokens, "Ev-1", "xact-secret") == :ok
+    assert ActionTokens.available?(tokens, "Ev-1", "turn-2")
+
+    for _call <- 1..3 do
+      assert ActionTokens.available?(tokens, "Ev-1", "turn-1")
+      assert ActionTokens.checkout(tokens, "Ev-1", "turn-1") == {:ok, "xact-secret"}
+      refute ActionTokens.available?(tokens, "Ev-1", "turn-2")
+    end
+
+    refute ActionTokens.available?(tokens, "Ev-1", "turn-1")
+    assert ActionTokens.remember(tokens, "Ev-2", "xact-other") == :ok
+    assert ActionTokens.available?(tokens, "Ev-2", "turn-1")
+    Agent.update(clock, &(&1 + 60_001))
+    refute ActionTokens.available?(tokens, "Ev-2", "turn-1")
+
+    assert ActionTokens.checkout(tokens, "Ev-2", "turn-1") ==
+             {:error, :slack_action_token_unavailable}
+  end
+
   test "reconciles exact event retries and rejects crossed token identity" do
     tokens = start_supervised!({ActionTokens, name: nil})
 
