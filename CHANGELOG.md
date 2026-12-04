@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.10
+
+- Comments from contributors with repository write access reach Ryker on its open GitHub pull requests, even after the original task has finished.
+
 ## 0.11.9
 
 - Before accepting a writable task's answer, Ryker checks whether its untracked files fit a working-copy checkpoint. The same turn can move generated files out of the copy and finish saving its result.

@@ -56,6 +56,29 @@ defmodule Ryker.GitHub.Engagement do
 
   def explicit_request?(_input, _binding, _bot_login), do: false
 
+  # GitHub signs the PR author and state in the issue object. A comment on
+  # the App's own open PR addresses it even after publication tracking ends.
+  defp addressed_reply(
+         %{
+           actor: %{kind: :user},
+           content: %{
+             "event_name" => "issue_comment",
+             "payload" => %{
+               "action" => action,
+               "issue" => %{
+                 "pull_request" => %{},
+                 "state" => "open",
+                 "user" => %{"id" => id, "type" => "Bot"}
+               }
+             }
+           }
+         },
+         %Binding{ryker_actor_id: id},
+         _review_reply
+       )
+       when action in ["created", "edited"],
+       do: {:yes, :reply}
+
   defp addressed_reply(
          %{
            content: %{

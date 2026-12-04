@@ -194,6 +194,58 @@ defmodule Ryker.GitHub.RouterTest do
     assert Repo.aggregate(Ryker.Ingress.Inbox.Entry, :count) == 0
   end
 
+  # Two open App-authored PRs missed a question and a request after their original work ended.
+  # Both were top-level comments with no mention (2026-12-03, identities pseudonymized).
+  test "authorized comments on Ryker's open PR reach admission without an active task" do
+    for {id, body} <- [{9_101, "Why we need this?"}, {9_102, "Rebase it"}] do
+      payload = own_pull_comment(id, body)
+      delivery_ref = "published-pull-comment-#{id}"
+
+      response = request(Jason.encode!(payload), delivery_ref: delivery_ref)
+
+      assert response.status == 202, inspect(Jason.decode!(response.resp_body))
+
+      entry = Repo.get_by!(Inbox.Entry, source_item_ref: "github:issue_comment:#{id}")
+      assert entry.destination_thread_ref == "github:github-main:pull:42"
+      assert entry.engagement_receipt == %{"reason" => "reply"}
+      assert entry.content["payload"]["comment"]["body"] == body
+
+      duplicate = request(Jason.encode!(payload), delivery_ref: delivery_ref)
+      assert Jason.decode!(duplicate.resp_body)["status"] == "duplicate"
+    end
+
+    assert Repo.aggregate(Inbox.Entry, :count) == 2
+  end
+
+  test "ordinary comments stay quiet outside an open PR from this App and still require Write" do
+    payload = own_pull_comment(9_101, "Why we need this?")
+
+    for {ignored, index} <-
+          [
+            update_in(payload["issue"], &Map.delete(&1, "pull_request")),
+            put_in(payload["issue"]["state"], "closed"),
+            put_in(payload["issue"]["user"]["id"], 98),
+            put_in(payload["issue"]["user"]["type"], "User"),
+            put_in(payload["sender"]["type"], "Bot"),
+            put_in(payload["action"], "deleted")
+          ]
+          |> Enum.with_index() do
+      response = request(Jason.encode!(ignored), delivery_ref: "ambient-comment-#{index}")
+      assert response.status == 200
+      assert Jason.decode!(response.resp_body)["reason"] == "no_request_or_rule"
+    end
+
+    denied =
+      request(Jason.encode!(payload),
+        delivery_ref: "unauthorized-published-pull-comment",
+        repository_access: fn _, _ -> {:error, :actor_not_authorized} end
+      )
+
+    assert denied.status == 200
+    assert Jason.decode!(denied.resp_body)["reason"] == "repository_write_access_required"
+    assert Repo.aggregate(Inbox.Entry, :count) == 0
+  end
+
   # A user replied "Make a new PR to fix that" to Ryker's completed inline
   # review. No mention meant the request was silently ignored (2026-11-06).
   test "a verified reply to Ryker's review is a request after its review has finished" do
@@ -2012,6 +2064,14 @@ defmodule Ryker.GitHub.RouterTest do
       "repository" => %{"full_name" => "octo/example", "id" => 99},
       "sender" => %{"id" => 7, "login" => "octocat", "type" => "User"}
     }
+  end
+
+  defp own_pull_comment(id, body) do
+    payload()
+    |> put_in(["comment", "id"], id)
+    |> put_in(["comment", "body"], body)
+    |> put_in(["issue", "state"], "open")
+    |> put_in(["issue", "user"], %{"id" => 99, "type" => "Bot"})
   end
 
   defp review_request_payload do

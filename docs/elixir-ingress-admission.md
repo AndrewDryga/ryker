@@ -178,6 +178,10 @@ retain their root review-comment thread. GitHub issue and review comments expose
 supported reaction names: `+1`, `-1`, `laugh`, `confused`, `heart`, `hooray`, `rocket`, and `eyes`.
 Deleted comments and top-level review submissions do not advertise a reaction operation.
 
+An authorized human can comment on an open pull request authored by the bound Ryker App without
+mentioning it, even after Ryker stops tracking the original task. The signed webhook identifies the
+pull request's author. These comments use ordinary admission and grant no publication authority.
+
 Supported issue and pull-request lifecycle actions normalize as generic `event` inputs with stable
 issue or pull identities across revisions. A lifecycle event for a pull request already published by
 Ryker remains publication-owned; an unmatched pull request and every issue lifecycle event use
