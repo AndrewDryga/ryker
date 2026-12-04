@@ -417,16 +417,39 @@ defmodule Ryker.Publication.Publication.Query do
   whatever update of it is in review: at most two, so a caller can tell one
   from several.
   """
-  def by_open_pull_request(repository, number) do
+  def for_review_feedback(repository, number, allow_expired?) do
     from(p in all(),
       join: f in Followup,
+      as: :feedback_followup,
       on: f.publication_id == p.id and f.episode_id == p.episode_id,
       where:
         p.status != :discarded and p.github_repository == ^repository and
-          p.pull_request_number == ^number and f.pr_state == :open,
+          p.pull_request_number == ^number,
       order_by: [asc: p.id],
       limit: 2,
       select: p
+    )
+    |> where(^review_feedback_state(allow_expired?))
+  end
+
+  defp review_feedback_state(false) do
+    dynamic([feedback_followup: f], f.pr_state == :open)
+  end
+
+  defp review_feedback_state(true) do
+    retained =
+      from(e in Episodes.Episode,
+        where:
+          e.id == parent_as(:episode_publications).episode_id and e.state != :cancelled and
+            is_nil(e.history_pruned_at),
+        select: 1
+      )
+
+    dynamic(
+      [episode_publications: p, feedback_followup: f],
+      f.pr_state == :open or
+        (f.pr_state == :expired and p.status == :published and is_nil(p.expected_remote_head_sha) and
+           exists(subquery(retained)))
     )
   end
 

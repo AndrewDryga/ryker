@@ -1,5 +1,7 @@
 defmodule Ryker.GitHub.LabelWorkerTest do
   use Ryker.DataCase, async: true
+  alias Ryker.Episodes
+  alias Ryker.Episodes.Command.AdmitInput
   alias Ryker.Fixtures.Publication, as: PublicationFixture
   alias Ryker.GitHub.{Client, Labels, LabelWorker}
   alias Ryker.Ingress.{Inbox, Input}
@@ -29,6 +31,23 @@ defmodule Ryker.GitHub.LabelWorkerTest do
              {:post, "/repos/octo/example/issues/42/labels", _, _},
              {:delete, "/repos/octo/example/issues/42/labels/ryker%3Aworking", nil, _}
            ] = GitHubRequester.requests(requester)
+  end
+
+  test "the working label survives a PR comment handing off to its linked task" do
+    # The comment reply settled while the authorized rebase was still working.
+    # The task's PR already has a destination before it owns a publication.
+    entry = pending_request!()
+    source = label_episode!("comment:42", entry)
+    task = label_episode!("task-offer:42", entry, source.id)
+    ignore!(entry)
+    settle_label_episode!(source)
+
+    binding = delivery_binding(nil)
+    assert Labels.active_pulls("github-main", binding) == MapSet.new([42])
+    assert Labels.active_pulls("github-main", %{binding | repository_id: 100}) == MapSet.new()
+
+    settle_label_episode!(task)
+    assert Labels.active_pulls("github-main", binding) == MapSet.new()
   end
 
   test "restart discovers and clears a working label left on a closed or finished PR" do
@@ -176,6 +195,39 @@ defmodule Ryker.GitHub.LabelWorkerTest do
       decision_ref: "decision:#{entry.id}",
       decision_fingerprint: String.duplicate("a", 64),
       decision_document: %{}
+    )
+    |> Repo.update!()
+  end
+
+  defp label_episode!(key, entry, linked_id \\ nil) do
+    {:ok, %{episode: episode}} =
+      Episodes.apply(%AdmitInput{
+        actor_ref: entry.actor_ref,
+        destination: %{
+          transport: "github",
+          conversation_ref: entry.destination_conversation_ref,
+          thread_ref: entry.destination_thread_ref
+        },
+        episode_id: Ecto.UUID.generate(),
+        episode_key: key,
+        linked_episode_id: linked_id,
+        native_input_id: key,
+        occurred_at: Repo.now!(),
+        payload: %{},
+        revision: 1,
+        turn_ref: "turn:#{key}"
+      })
+
+    episode
+  end
+
+  defp settle_label_episode!(episode) do
+    episode
+    |> Ecto.Changeset.change(
+      state: :complete,
+      owner_kind: nil,
+      owner_ref: nil,
+      active_input_refs: []
     )
     |> Repo.update!()
   end

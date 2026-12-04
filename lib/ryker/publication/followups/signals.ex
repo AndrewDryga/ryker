@@ -181,7 +181,7 @@ defmodule Ryker.Publication.Followups.Signals do
     do: {:error, {:invalid_publication_review_feedback, :source}}
 
   defp observe_github_feedback_locked(input, repository, pull_request_number) do
-    matches = github_feedback_publications(repository, pull_request_number)
+    matches = github_feedback_publications(input, repository, pull_request_number)
 
     case matches do
       [] ->
@@ -230,12 +230,27 @@ defmodule Ryker.Publication.Followups.Signals do
   # The pull request stays the task's through every update of it: a comment made while a newer
   # change is in review or publishing still reaches the task (Andrew, 2026-09-30: a comment on
   # PR #2 was filed as noise while its update was pending). Polling alone waits for the update.
-  defp github_feedback_publications(repository, pull_request_number) do
+  defp github_feedback_publications(input, repository, pull_request_number) do
     repository
-    |> Publication.Query.by_open_pull_request(pull_request_number)
+    |> Publication.Query.for_review_feedback(pull_request_number, human_open_comment?(input))
     |> Publication.Query.lock_for_update()
     |> Repo.all()
   end
+
+  # The tracking deadline ends automatic polling. An authenticated person's
+  # comment on a still-open PR can wake the retained task on its published head.
+  defp human_open_comment?(%Ingress.Input{
+         actor: %{kind: :user},
+         event_kind: kind,
+         content: %{
+           "event_name" => "issue_comment",
+           "payload" => %{"issue" => %{"state" => "open"}}
+         }
+       })
+       when kind in [:message, :edit, :delete],
+       do: true
+
+  defp human_open_comment?(_input), do: false
 
   defp record_github_feedback(input, publication) do
     # The publication lock serializes equivalent deliveries. Preserve the first

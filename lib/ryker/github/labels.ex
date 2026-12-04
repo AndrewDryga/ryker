@@ -4,16 +4,17 @@ defmodule Ryker.GitHub.Labels do
   alias Ryker.Repo
 
   def active_pulls(name, binding) do
+    now = Repo.now!()
+
     threads =
       Repo.all(CommentActivity.Query.pending_threads(name, binding.repository_id)) ++
-        Repo.all(CommentActivity.Query.active_threads(name, binding.repository_id))
+        Repo.all(CommentActivity.Query.active_threads(name, binding.repository_id)) ++
+        Repo.all(PullRequestActivity.Query.active_task_threads(name, binding.repository_id, now))
 
     requested = Enum.flat_map(threads, &pull_number(&1, name))
 
     owned =
-      Repo.all(
-        PullRequestActivity.Query.active_publications(binding.repository_full_name, Repo.now!())
-      )
+      Repo.all(PullRequestActivity.Query.active_publications(binding.repository_full_name, now))
 
     repairing = Repo.all(CIRepair.Query.active_pulls(name, binding.repository_id))
     MapSet.new(requested ++ owned ++ repairing)
