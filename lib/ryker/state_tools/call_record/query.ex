@@ -46,7 +46,9 @@ defmodule Ryker.StateTools.CallRecord.Query do
       where: c.answered_at <= candidate.recorded_at,
       where:
         fragment("?->>'status'", c.github_review) in ["approve", "request_changes"] or
-          fragment("? @> ?", c.github_review, type(^dismissed, :map))
+          fragment("? @> ?", c.github_review, type(^dismissed, :map)) or
+          (fragment("?->>'status'", c.github_review) == "dismissed" and
+             not is_nil(fragment("?->>'review_id'", c.github_review)))
     )
   end
 

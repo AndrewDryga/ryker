@@ -9,7 +9,7 @@ defmodule Ryker.GitHub.Client.PullRequests do
   exactly when it merged.
   """
   alias Ryker.GitHub
-  alias Ryker.GitHub.Client.{Checks, Fields, Transport}
+  alias Ryker.GitHub.Client.{Checks, Comments, Fields, Transport}
   alias Ryker.GitObject
   alias Ryker.UTCDateTime
 
@@ -93,22 +93,36 @@ defmodule Ryker.GitHub.Client.PullRequests do
     end
   end
 
-  def submit_review(client, repository, number, head, {:approve_or_withdraw, id}, body, []) do
-    case submit_review(client, repository, number, head, "APPROVE", body, []) do
+  def submit_review(client, repository, number, head, event, body, comments) do
+    with :ok <- Fields.target(repository, number),
+         :ok <- Fields.sha(head),
+         :ok <- Fields.text(body),
+         :ok <- Fields.positive_id(client.ryker_actor_id) do
+      # One Ryker writer per installation. Serialize posts and withdrawals
+      # across Work turns without holding a database connection during HTTP.
+      lock = {{__MODULE__, client.ryker_actor_id, String.downcase(repository), number}, self()}
+
+      submit = fn -> submit_locked(client, repository, number, head, event, body, comments) end
+
+      case :global.trans(lock, submit, [node()], 5) do
+        :aborted -> {:error, {:github_action_unavailable, :review_busy}}
+        result -> result
+      end
+    end
+  end
+
+  defp submit_locked(client, repository, number, head, {:approve_or_withdraw, id}, body, []) do
+    case submit_locked(client, repository, number, head, "APPROVE", body, []) do
       {:error, {:github_api_error, status, _}} when status in [403, 422] ->
-        submit_review(client, repository, number, head, {:withdraw, id}, body, [])
+        submit_locked(client, repository, number, head, {:withdraw, id}, body, [])
 
       result ->
         result
     end
   end
 
-  def submit_review(client, repository, number, head, {:withdraw, id}, body, []) do
-    with :ok <- Fields.target(repository, number),
-         :ok <- Fields.sha(head),
-         :ok <- Fields.text(body),
-         :ok <- Fields.positive_id(id),
-         :ok <- Fields.positive_id(client.ryker_actor_id),
+  defp submit_locked(client, repository, number, head, {:withdraw, id}, body, []) do
+    with :ok <- Fields.positive_id(id),
          path = "/repos/#{repository}/pulls/#{number}/reviews/#{id}",
          {:ok, review} <- Transport.request(client, :get, path, nil),
          {:ok, previous} <- own_change_request(review, client.ryker_actor_id, id, head),
@@ -127,16 +141,34 @@ defmodule Ryker.GitHub.Client.PullRequests do
     end
   end
 
-  def submit_review(client, repository, number, head_sha, event, body, comments) do
-    with :ok <- Fields.target(repository, number),
-         :ok <- Fields.sha(head_sha),
-         true <- event in ~w(COMMENT REQUEST_CHANGES APPROVE),
-         :ok <- Fields.text(body),
-         {:ok, comments} <- review_comments(comments),
-         {:ok, pull_response} <-
+  defp submit_locked(client, repository, number, head, event, body, comments)
+       when event in ~w(COMMENT REQUEST_CHANGES APPROVE) do
+    with {:ok, comments} <- review_comments(comments),
+         existing when existing == :not_found or elem(existing, 0) == :ok <-
+           Comments.find_native_review(client, repository, number, head),
+         {:ok, pull} <-
            Transport.request(client, :get, "/repos/#{repository}/pulls/#{number}", nil),
-         :ok <- current_pull_head(pull_response, head_sha),
-         {:ok, response} <-
+         :ok <- current_pull_head(pull, head) do
+      case reusable_verdict(existing, String.downcase(event)) do
+        :not_found -> post_review(client, repository, number, head, event, body, comments)
+        reused -> reused
+      end
+    end
+  end
+
+  defp submit_locked(_client, _repository, _number, _head, _event, _body, _comments),
+    do: {:error, {:invalid_github_api_request, :review_event}}
+
+  defp reusable_verdict({:ok, %{"status" => status} = review}, event)
+       when status in ["dismissed", event] or event == "comment",
+       do: {:ok, review}
+
+  defp reusable_verdict(_review, _event), do: :not_found
+
+  defp post_review(client, repository, number, head_sha, event, body, comments) do
+    body = body <> "\n\n" <> Comments.native_review_marker()
+
+    with {:ok, response} <-
            Transport.request(client, :post, "/repos/#{repository}/pulls/#{number}/reviews", %{
              "body" => body,
              "comments" => comments,
@@ -170,9 +202,6 @@ defmodule Ryker.GitHub.Client.PullRequests do
         other ->
           Transport.error(other)
       end
-    else
-      false -> {:error, {:invalid_github_api_request, :review_event}}
-      {:error, reason} -> {:error, reason}
     end
   end
 

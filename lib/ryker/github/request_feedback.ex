@@ -1,7 +1,6 @@
 defmodule Ryker.GitHub.RequestFeedback do
   @moduledoc "Fixed acknowledgments at the authenticated request's own GitHub discussion."
   alias Ryker.CanonicalJSON
-  alias Ryker.Delivery
   alias Ryker.GitHub.{Client, InertText, Publisher, Target}
 
   def deliver(binding, input, outcome, client, api \\ Client) do
@@ -9,41 +8,21 @@ defmodule Ryker.GitHub.RequestFeedback do
       "github-request:" <>
         CanonicalJSON.digest([binding.name, input.native_input_id, input.revision])
 
-    with {:ok, request} <-
-           Delivery.Request.new(%{
-             conversation_ref: input.destination.conversation_ref,
-             thread_ref: input.destination.thread_ref,
-             document: %{"message" => message(outcome)},
-             kind: :message,
-             ref: ref,
-             source_item_ref: nil,
-             transport: "github"
-           }),
-         {:ok, target} <- Target.parse(request),
-         true <- target.binding == binding.name and target.repository_id == binding.repository_id,
-         :ok <-
-           post(
-             api,
-             client,
-             binding.repository_full_name,
-             target.thread,
-             Publisher.marker(ref),
-             message(outcome)
-           ) do
-      consume_label(outcome, api, client, binding.repository_full_name, target.thread.number)
+    with {:ok, target} <-
+           Target.destination(input.destination.conversation_ref, input.destination.thread_ref),
+         true <- target.binding == binding.name and target.repository_id == binding.repository_id do
+      respond(outcome, api, client, binding.repository_full_name, target.thread, ref)
     else
       false -> {:error, :github_feedback_target_mismatch}
       {:error, reason} -> {:error, reason}
     end
   end
 
-  defp consume_label(:review_requested, api, client, repository, number),
-    do: api.remove_pull_label(client, repository, number, "ryker:review")
+  defp respond(:review_requested, api, client, repository, thread, _ref),
+    do: api.remove_pull_label(client, repository, thread.number, "ryker:review")
 
-  defp consume_label(_outcome, _api, _client, _repository, _number), do: :ok
-
-  defp message(:review_requested),
-    do: "Review request accepted. I’ll review this pull request and post my findings."
+  defp respond(outcome, api, client, repository, thread, ref),
+    do: post(api, client, repository, thread, Publisher.marker(ref), message(outcome))
 
   defp message({:denied, :maintain}) do
     "I couldn’t accept this confirmation. A repository Maintainer or Admin needs to post the confirmation command."

@@ -5,20 +5,20 @@ defmodule Ryker.GitHub.Target do
 
   @spec parse(Delivery.Request.t()) :: {:ok, map()} | {:error, term()}
   def parse(%Delivery.Request{transport: "github"} = request) do
-    with {:ok, binding, repository_id} <- conversation(request.conversation_ref),
-         {:ok, thread} <- thread(request.thread_ref, binding),
+    with {:ok, target} <- destination(request.conversation_ref, request.thread_ref),
          {:ok, source_item} <- source_item(request) do
-      {:ok,
-       %{
-         binding: binding,
-         repository_id: repository_id,
-         source_item: source_item,
-         thread: thread
-       }}
+      {:ok, Map.put(target, :source_item, source_item)}
     end
   end
 
   def parse(_request), do: {:error, {:invalid_github_delivery_target, :transport}}
+
+  def destination(conversation_ref, thread_ref) do
+    with {:ok, binding, repository_id} <- conversation(conversation_ref),
+         {:ok, thread} <- thread(thread_ref, binding) do
+      {:ok, %{binding: binding, repository_id: repository_id, thread: thread}}
+    end
+  end
 
   defp conversation(value) do
     with ["github", binding, "repository", repository_id] <- String.split(value, ":", parts: 4),

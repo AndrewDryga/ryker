@@ -304,10 +304,11 @@ and no repair merges the PR. Missing GitHub access or an incomplete label read s
 
 Ryker creates two standard labels in connected repositories where the App can review:
 
-- `ryker:review`: add it to an open PR to request a review. Ryker acknowledges the
-  request and removes the label after acceptance. Add it again for another pass.
-  The sender needs the same Write access as a comment request; Triage access to
-  apply labels does not authorize Ryker work.
+- `ryker:review` requests a review of an open PR's current commit. Ryker consumes
+  the label silently and uses `ryker:working` while it reviews. A push that triggers
+  an automatic re-review and a label on the same commit share one review. Use the
+  Failures page to retry a failed review. The sender needs Write access to request
+  a review.
 - `ryker:working`: Ryker manages this label while a PR request is queued or being
   handled. It also covers automatic CI corrections and review follow-ups on PRs
   Ryker publishes. It clears when the work finishes, fails, or waits for input.

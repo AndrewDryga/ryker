@@ -471,23 +471,32 @@ defmodule Ryker.GitHub.Router do
         record_engaged(conn, review, binding, options, {:yes, :review_request})
 
       :none ->
-        record_engaged(
-          conn,
-          input,
-          binding,
-          options,
-          Engagement.reason(input, binding, options.bot_login, options.review_reply)
-        )
+        engagement = Engagement.reason(input, binding, options.bot_login, options.review_reply)
+        record_review_reply(conn, input, binding, options, engagement)
 
       {:error, reason} ->
         route_record_error(conn, reason)
     end
   end
 
+  defp record_review_reply(conn, input, binding, options, {:yes, :reply} = engagement) do
+    case GitHub.ReviewFollowup.reply_request(input, binding, options.outstanding_review) do
+      {:ok, review} -> record_engaged(conn, review, binding, options, {:yes, :review_request})
+      :none -> record_engaged(conn, input, binding, options, engagement)
+      {:error, reason} -> route_record_error(conn, reason)
+    end
+  end
+
+  defp record_review_reply(conn, input, binding, options, engagement),
+    do: record_engaged(conn, input, binding, options, engagement)
+
   defp record_engaged(conn, input, binding, options, engagement) do
     with {:yes, reason} <- engagement,
          :ok <- authorize_engagement(reason, input, binding, options) do
-      case Ingress.Inbox.record(input,
+      {review_input, coalesced?} = GitHub.ReviewFollowup.coalesce(input, reason)
+
+      case Ingress.Inbox.record(review_input,
+             one_input_per_revision: coalesced?,
              engagement_receipt: %{"reason" => Atom.to_string(reason)},
              revision_ties: :receipt_order,
              work_profile: Engagement.work_profile(reason, input, binding, options.bot_login)

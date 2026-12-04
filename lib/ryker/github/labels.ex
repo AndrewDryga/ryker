@@ -38,8 +38,7 @@ defmodule Ryker.GitHub.Labels do
       %{
         name: "ryker:review",
         color: "D4E8DF",
-        description:
-          "Ask Ryker to review this PR. Removed after acceptance; add again for another review."
+        description: "Ask Ryker to review the current commit. Removed after acceptance."
       },
       %{
         name: "ryker:working",

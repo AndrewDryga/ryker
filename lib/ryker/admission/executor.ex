@@ -134,11 +134,12 @@ defmodule Ryker.Admission.Executor do
          input_entry: %Ingress.Inbox.Entry{
            source_kind: "github",
            engagement_receipt: %{"reason" => "review_request"},
-           content: %{"event_name" => "pull_request"} = content,
+           content: %{"event_name" => event_name} = content,
            repository_ref: repository_ref
          },
          repository_choices: choices
-       }) do
+       })
+       when event_name in ["pull_request", "pull_request_review_comment"] do
     review =
       decision(
         :start_episode,

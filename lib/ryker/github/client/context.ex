@@ -230,6 +230,7 @@ defmodule Ryker.GitHub.Client.Context do
          "body_truncated" => truncated,
          "id" => id,
          "kind" => "pull_request_review",
+         "commit_id" => if(GitObject.id?(item["commit_id"]), do: item["commit_id"]),
          "state" => String.downcase(state),
          "submitted_at" => submitted_at,
          "url" => url

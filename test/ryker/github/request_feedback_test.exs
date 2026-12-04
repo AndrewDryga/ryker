@@ -68,9 +68,9 @@ defmodule Ryker.GitHub.RequestFeedbackTest do
     end
   end
 
-  test "a lost review acknowledgment is recovered before consuming the request label" do
+  test "a review label is consumed without posting an acknowledgment comment" do
     {binding, input} = request()
-    {:ok, requester} = GitHubRequester.start([response(200, []), {:error, :timeout}])
+    {:ok, requester} = GitHubRequester.start([response(200, [%{"name" => "bug"}])])
 
     {:ok, client} =
       Client.new(
@@ -79,30 +79,10 @@ defmodule Ryker.GitHub.RequestFeedbackTest do
         ryker_actor_id: binding.ryker_actor_id
       )
 
-    assert {:error, _} = RequestFeedback.deliver(binding, input, :review_requested, client)
-    assert [_, {:post, _, %{"body" => body}, _}] = GitHubRequester.requests(requester)
+    assert RequestFeedback.deliver(binding, input, :review_requested, client) == :ok
 
-    {:ok, retry_requester} =
-      GitHubRequester.start([
-        response(200, [
-          %{"id" => 701, "body" => body, "user" => %{"id" => binding.ryker_actor_id}}
-        ]),
-        response(200, [%{"name" => "bug"}])
-      ])
-
-    {:ok, retry_client} =
-      Client.new(
-        http: retry_requester,
-        requester: GitHubRequester,
-        ryker_actor_id: binding.ryker_actor_id
-      )
-
-    assert RequestFeedback.deliver(binding, input, :review_requested, retry_client) == :ok
-
-    assert [
-             {:get, _, nil, _},
-             {:delete, "/repos/octo/example/issues/42/labels/ryker%3Areview", nil, _}
-           ] = GitHubRequester.requests(retry_requester)
+    assert [{:delete, "/repos/octo/example/issues/42/labels/ryker%3Areview", nil, _}] =
+             GitHubRequester.requests(requester)
   end
 
   defp request do

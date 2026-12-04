@@ -188,6 +188,7 @@ defmodule Ryker.GitHub.ClientTest do
         response(200, [
           %{
             "body" => "Review summary",
+            "commit_id" => String.duplicate("a", 40),
             "html_url" => "https://github.com/octo/example/pull/42#pullrequestreview-1",
             "id" => 7_001,
             "state" => "COMMENTED",
@@ -243,7 +244,9 @@ defmodule Ryker.GitHub.ClientTest do
     assert {:ok, %{"items" => [%{"body" => "Issue discussion"}]}} =
              Client.read_context(client, %{base | section: "issue_comments"})
 
-    assert {:ok, %{"items" => [%{"state" => "commented"}]}} =
+    head = String.duplicate("a", 40)
+
+    assert {:ok, %{"items" => [%{"state" => "commented", "commit_id" => ^head}]}} =
              Client.read_context(client, %{base | section: "reviews"})
 
     assert {:ok, %{"items" => [%{"body" => "Exact thread reply", "id" => 8_002}]}} =
@@ -1205,6 +1208,7 @@ defmodule Ryker.GitHub.ClientTest do
 
     {:ok, requester} =
       FakeRequester.start([
+        response(200, []),
         response(200, %{"head" => %{"sha" => current}}),
         response(201, %{
           "html_url" => "https://github.com/octo/example/pull/42#pullrequestreview-77",
@@ -1212,6 +1216,7 @@ defmodule Ryker.GitHub.ClientTest do
           "commit_id" => current,
           "id" => 77
         }),
+        response(200, []),
         response(200, %{"head" => %{"sha" => current}})
       ])
 
@@ -1230,6 +1235,142 @@ defmodule Ryker.GitHub.ClientTest do
 
     assert Client.submit_review(github, "octo/example", 42, stale, "COMMENT", "Done.", []) ==
              {:error, {:github_action_unavailable, :stale_head}}
+  end
+
+  # The last head of one review cycle received the same native objection three
+  # times. Another review turn must reuse the App's published review receipt.
+  test "an already reviewed head returns the App's verdict without posting again" do
+    head = String.duplicate("f", 40)
+    url = "https://github.com/octo/example/pull/42#pullrequestreview-77"
+
+    earlier = %{
+      "html_url" => url,
+      "state" => "CHANGES_REQUESTED",
+      "commit_id" => head,
+      "id" => 77,
+      "user" => %{"id" => 30, "type" => "Bot"}
+    }
+
+    {:ok, requester} =
+      FakeRequester.start([
+        response(200, [earlier]),
+        response(200, %{"head" => %{"sha" => head}})
+      ])
+
+    assert {:ok, %{"commit_id" => ^head, "review_id" => 77, "status" => "request_changes"}} =
+             Client.submit_review(
+               client(requester),
+               "octo/example",
+               42,
+               head,
+               "REQUEST_CHANGES",
+               "One remaining finding.",
+               []
+             )
+
+    assert Enum.all?(FakeRequester.requests(requester), &(elem(&1, 0) == :get))
+  end
+
+  test "overlapping turns recover a lost review response without a second post" do
+    head = String.duplicate("d", 40)
+    pull = %{"head" => %{"sha" => head}}
+
+    accepted = %{
+      "html_url" => "https://github.com/octo/example/pull/42#pullrequestreview-77",
+      "state" => "CHANGES_REQUESTED",
+      "commit_id" => head,
+      "id" => 77,
+      "user" => %{"id" => 30, "type" => "Bot"}
+    }
+
+    {:ok, requester} =
+      FakeRequester.start([
+        response(200, []),
+        response(200, pull),
+        {:error, :timeout},
+        response(200, [accepted]),
+        response(200, pull)
+      ])
+
+    github = client(requester)
+
+    submit = fn ->
+      Client.submit_review(
+        github,
+        "octo/example",
+        42,
+        head,
+        "REQUEST_CHANGES",
+        "Remaining finding.",
+        []
+      )
+    end
+
+    results = Task.await_many([Task.async(submit), Task.async(submit)])
+
+    assert {:error, :timeout} in results
+
+    assert Enum.any?(results, &match?({:ok, %{"review_id" => 77, "reused" => true}}, &1))
+    assert Enum.count(FakeRequester.requests(requester), &(elem(&1, 0) == :post)) == 1
+  end
+
+  test "a comment cannot replace a later decision and a dismissal stays honored" do
+    head = String.duplicate("e", 40)
+    url = "https://github.com/octo/example/pull/42#pullrequestreview-77"
+
+    earlier = %{
+      "html_url" => url,
+      "state" => "COMMENTED",
+      "body" => "Summary.\n\n<!-- ryker-native-review -->",
+      "commit_id" => head,
+      "id" => 77,
+      "user" => %{"id" => 30, "type" => "Bot"}
+    }
+
+    approval = %{earlier | "state" => "APPROVED", "id" => 81}
+
+    quoted_marker = %{
+      earlier
+      | "id" => 82,
+        "body" => "Quoted text: <!-- ryker-native-review -->\n\n<!-- ryker-delivery:example -->"
+    }
+
+    pull = %{"head" => %{"sha" => head}}
+
+    {:ok, requester} =
+      FakeRequester.start([
+        response(200, [earlier]),
+        response(200, pull),
+        response(201, approval),
+        response(200, [earlier, %{approval | "state" => "DISMISSED"}, quoted_marker]),
+        response(200, pull)
+      ])
+
+    github = client(requester)
+
+    assert {:ok, %{"review_id" => 81, "status" => "approve"}} =
+             Client.submit_review(
+               github,
+               "octo/example",
+               42,
+               head,
+               {:approve_or_withdraw, 67},
+               "Verified.",
+               []
+             )
+
+    assert {:ok, %{"review_id" => 81, "status" => "dismissed", "reused" => true}} =
+             Client.submit_review(
+               github,
+               "octo/example",
+               42,
+               head,
+               "REQUEST_CHANGES",
+               "Repeated objection.",
+               []
+             )
+
+    assert Enum.count(FakeRequester.requests(requester), &(elem(&1, 0) == :post)) == 1
   end
 
   # A COMMENT on a repaired PR left the bot's old request blocking merge.
@@ -1304,7 +1445,7 @@ defmodule Ryker.GitHub.ClientTest do
     }
 
     submit = fn replies ->
-      {:ok, requester} = FakeRequester.start([response(200, pull) | replies])
+      {:ok, requester} = FakeRequester.start([response(200, []), response(200, pull) | replies])
 
       {Client.submit_review(
          client(requester),
@@ -1318,11 +1459,11 @@ defmodule Ryker.GitHub.ClientTest do
     end
 
     assert {{:ok, %{"status" => "approve", "commit_id" => ^head}},
-            [_, {:post, _, %{"commit_id" => ^head, "event" => "APPROVE"}, _}]} =
+            [_, _, {:post, _, %{"commit_id" => ^head, "event" => "APPROVE"}, _}]} =
              submit.([response(200, approved)])
 
     assert {{:ok, %{"status" => "dismissed", "dismissed_review_id" => 77}},
-            [_, _, _, _, {:put, _, _, _}]} =
+            [_, _, _, _, _, {:put, _, _, _}]} =
              submit.([
                response(422, %{}),
                response(200, prior),
@@ -1330,7 +1471,7 @@ defmodule Ryker.GitHub.ClientTest do
                response(200, %{prior | "state" => "DISMISSED"})
              ])
 
-    assert {{:error, :review_dismissal_forbidden}, [_, _, _, _, {:put, _, _, _}]} =
+    assert {{:error, :review_dismissal_forbidden}, [_, _, _, _, _, {:put, _, _, _}]} =
              submit.([
                response(403, %{}),
                response(200, prior),
@@ -1338,7 +1479,7 @@ defmodule Ryker.GitHub.ClientTest do
                response(403, %{})
              ])
 
-    assert {{:error, {:github_protocol_error, :review_verdict}}, [_, _]} =
+    assert {{:error, {:github_protocol_error, :review_verdict}}, [_, _, _]} =
              submit.([response(200, %{approved | "state" => "COMMENTED"})])
   end
 

@@ -12,6 +12,7 @@ defmodule Ryker.GitHub.Client.Comments do
 
   @maximum_pages 100
   @page_size 100
+  @native_review_marker "<!-- ryker-native-review -->"
 
   # --- issue comments -------------------------------------------------------
 
@@ -68,6 +69,79 @@ defmodule Ryker.GitHub.Client.Comments do
       )
     end
   end
+
+  def native_review_marker, do: @native_review_marker
+
+  def find_native_review(client, repository, number, head) do
+    path = fn page ->
+      "/repos/#{repository}/pulls/#{number}/reviews?per_page=#{@page_size}&page=#{page}"
+    end
+
+    latest_native_review(
+      client,
+      path,
+      &native_review_match(&1, head, client.ryker_actor_id),
+      1,
+      :not_found
+    )
+  end
+
+  defp latest_native_review(client, path, matcher, page, previous) do
+    with {:ok, response} <- Transport.request(client, :get, path.(page), nil),
+         {:ok, reviews} <- comments(response),
+         latest when latest == :not_found or elem(latest, 0) == :ok <-
+           find_comment(Enum.reverse(reviews), matcher) do
+      latest = if latest == :not_found, do: previous, else: latest
+
+      cond do
+        length(reviews) < @page_size -> latest
+        page < @maximum_pages -> latest_native_review(client, path, matcher, page + 1, latest)
+        true -> {:error, {:github_reconciliation_incomplete, @maximum_pages * @page_size}}
+      end
+    end
+  end
+
+  @native_verdicts %{
+    "APPROVED" => "approve",
+    "CHANGES_REQUESTED" => "request_changes",
+    "DISMISSED" => "dismissed"
+  }
+
+  defp native_review_match(
+         %{"state" => state, "commit_id" => head, "user" => %{"id" => actor, "type" => "Bot"}} =
+           review,
+         head,
+         actor
+       )
+       when is_map_key(@native_verdicts, state),
+       do: native_review(review, Map.fetch!(@native_verdicts, state))
+
+  defp native_review_match(
+         %{
+           "state" => "COMMENTED",
+           "body" => body,
+           "commit_id" => head,
+           "user" => %{"id" => actor, "type" => "Bot"}
+         } = review,
+         head,
+         actor
+       )
+       when is_binary(body) do
+    if String.ends_with?(body, "\n\n" <> @native_review_marker),
+      do: native_review(review, "comment"),
+      else: :not_found
+  end
+
+  defp native_review_match(%{}, _head, _actor), do: :not_found
+  defp native_review_match(_, _head, _actor), do: {:error, {:github_protocol_error, :pull_review}}
+
+  defp native_review(%{"id" => id, "html_url" => url, "commit_id" => head}, status)
+       when is_integer(id) and id > 0 and is_binary(url) do
+    {:ok,
+     %{"commit_id" => head, "review_id" => id, "status" => status, "url" => url, "reused" => true}}
+  end
+
+  defp native_review(_review, _status), do: {:error, {:github_protocol_error, :review_verdict}}
 
   def create_pull_review(client, repository, number, body) do
     with :ok <- Fields.target(repository, number),

@@ -85,15 +85,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
              GitHub.Input.review_requested?("pull_request", content["payload"], binding),
          true <- "review" in binding.action_grants and GitObject.id?(head),
          {:ok, id} when is_integer(id) <- lookup.(binding, number, head) do
-      request =
-        "Re-review PR ##{number} at #{head} against your earlier change request #{id} and the updated diff. Post one PR-level verdict with submit_github_review. If ready, use accept_fixes with review_id #{id}. If blockers remain, request_changes. Distinguish code findings from pending or failed CI."
-
-      input = %{
-        input
-        | content: Map.merge(content, %{"request" => request, "prior_review_id" => id})
-      }
-
-      {:ok, identify(input, action, number, head, id)}
+      {:ok, with_request(input, number, head, id)}
     else
       {:error, reason} -> {:error, reason}
       _none -> :none
@@ -102,18 +94,69 @@ defmodule Ryker.GitHub.ReviewFollowup do
 
   def request(_input, _binding, _lookup), do: :none
 
-  defp identify(input, "synchronize", number, head, id) do
-    identity = CanonicalJSON.digest([input.destination.conversation_ref, number, head, id])
-
-    %{
-      input
-      | native_input_id: "github-item:" <> identity,
-        event_ref: "github-review-followup:" <> identity,
-        source_item_ref: "github:review_followup:" <> identity
-    }
+  @doc "A routine fix report in the App's own thread can join the review of that commit."
+  def reply_request(
+        %{
+          content: %{
+            "event_name" => "pull_request_review_comment",
+            "payload" => %{
+              "action" => "created",
+              "comment" => %{"body" => body},
+              "pull_request" => %{
+                "state" => "open",
+                "number" => number,
+                "head" => %{"sha" => head}
+              }
+            }
+          }
+        } = input,
+        binding,
+        lookup
+      )
+      when is_binary(body) do
+    with true <- "review" in binding.action_grants and GitObject.id?(head),
+         [commit] <-
+           Regex.run(~r/\AFixed in ([0-9a-f]{7,40})(?:[.\s]|\z)/i, body, capture: :all_but_first),
+         true <- String.starts_with?(head, String.downcase(commit)),
+         false <- String.contains?(body, ["?", "@"]),
+         {:ok, id} when is_integer(id) <- lookup.(binding, number, head) do
+      target = %{input.destination | thread_ref: "github:#{binding.name}:pull:#{number}"}
+      {:ok, with_request(%{input | destination: target}, number, head, id)}
+    else
+      {:error, reason} -> {:error, reason}
+      _other -> :none
+    end
   end
 
-  defp identify(input, _explicit, _, _, _), do: input
+  def reply_request(_input, _binding, _lookup), do: :none
+
+  defp with_request(input, number, head, id) do
+    request =
+      "Re-review PR ##{number} at #{head} against your earlier change request #{id} and the updated diff. Post one PR-level verdict with submit_github_review. If ready, use accept_fixes with review_id #{id}. If blockers remain, request_changes. Distinguish code findings from pending or failed CI."
+
+    %{input | content: Map.merge(input.content, %{"request" => request, "prior_review_id" => id})}
+  end
+
+  @doc "Groups authorized requests for the same PR revision while preserving their event identity."
+  def coalesce(
+        %{
+          content: %{
+            "payload" => %{"pull_request" => %{"number" => number, "head" => %{"sha" => head}}}
+          }
+        } = input,
+        :review_request
+      ) do
+    if GitObject.id?(head) do
+      identity = CanonicalJSON.digest([input.destination.conversation_ref, number, head])
+
+      {%{input | event_kind: :event, native_input_id: "github-review:" <> identity, revision: 1},
+       true}
+    else
+      {input, false}
+    end
+  end
+
+  def coalesce(input, _reason), do: {input, false}
 
   @doc "A follow-up completes only with a native decision on its frozen PR revision."
   def before_complete(

@@ -554,6 +554,61 @@ defmodule Ryker.GitHub.RouterTest do
     assert {:reject, [_]} = Ryker.GitHub.ReviewFollowup.before_complete(work, :complete)
   end
 
+  # On one PR, a push and re-applied review label led to two verdicts on the
+  # same revision. The label must still be consumed when the push wins.
+  test "push, label and a fix report share one review per revision in any arrival order" do
+    for {digit, first_action} <- [{"b", "synchronize"}, {"c", "labeled"}, {"d", "fix_report"}] do
+      head = String.duplicate(digit, 40)
+
+      label = put_in(review_label_payload(), ["pull_request", "head"], %{"sha" => head})
+      push = label |> Map.delete("label") |> Map.put("action", "synchronize")
+
+      fix_report =
+        review_comment_payload()
+        |> put_in(
+          ["comment", "body"],
+          "Fixed in #{String.slice(head, 0, 9)}. The regression test failed before the fix."
+        )
+        |> put_in(["comment", "in_reply_to_id"], 7_004)
+        |> put_in(["pull_request", "head"], %{"sha" => head})
+        |> put_in(["pull_request", "state"], "open")
+
+      inputs = [
+        {"synchronize", "pull_request", push},
+        {"labeled", "pull_request", label},
+        {"fix_report", "pull_request_review_comment", fix_report}
+      ]
+
+      responses =
+        for {action, event_name, payload} <- Enum.sort_by(inputs, &(elem(&1, 0) != first_action)) do
+          conn =
+            request(Jason.encode!(payload),
+              delivery_ref: "review-cycle-#{digit}-#{action}",
+              event_name: event_name,
+              review_reply: fn _, _ -> {:ok, true} end,
+              outstanding_review: fn _, 42, ^head -> {:ok, 77} end,
+              request_feedback: fn _, _, outcome ->
+                send(self(), {:review_feedback, outcome})
+                :ok
+              end
+            )
+
+          assert conn.status == 202
+          Jason.decode!(conn.resp_body)
+        end
+
+      assert [first, second, third] = responses
+      assert first["status"] == "recorded"
+      assert second["status"] == "duplicate"
+      assert third["status"] == "duplicate"
+      assert second["input_ref"] == first["input_ref"]
+      assert third["input_ref"] == first["input_ref"]
+      assert_received {:review_feedback, :review_requested}
+    end
+
+    assert Repo.aggregate(Inbox.Entry, :count) == 3
+  end
+
   # Native review requests carried no mention and were silently ignored. Treat the
   # selected bot as the target, while retaining the sender's repository authority.
   test "a review request addressed to Ryker starts once without a textual mention" do
