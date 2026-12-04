@@ -121,7 +121,7 @@ defmodule Ryker.StateTools.ErrorCode do
   # `temporarily_unavailable`, so the model retried the same call; three checks
   # of one reply failed that way on 2026-09-26.
   def code(:state_record_not_found) do
-    "invalid_arguments: outcome.record_refs names a record this work did not create. Use only the refs your tools returned, or leave record_refs empty. Nothing was accepted."
+    "invalid_arguments: outcome.record_refs contains an unknown record for this episode. Remove the unknown ref and keep valid refs, including open waits. Use an existing supporting ref or cite_source for an observed fact and use the returned record_ref. Nothing was accepted."
   end
 
   def code(:not_configured), do: "not_configured"

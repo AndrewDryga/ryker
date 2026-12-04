@@ -31,18 +31,17 @@ defmodule Ryker.Learning do
   # A sixteen-topic response can exceed 32 KiB even within every field limit.
   # Keep a bounded receipt large enough for Unicode and JSON escaping as well.
   @max_result 524_288
-  @contract_feedback "The previous result did not match the output contract. Return the required JSON shape, " <>
-                       "use only offered source input IDs, and return each subject once."
+  @contract_feedback "The previous result did not match the output contract. Return one JSON object matching the attached schema. " <>
+                       "Use exact offered IDs in source_input_ids, include each subject once, and use an empty updates list if the messages support no update."
   @retry_instructions %{
     "knowledge_anchor_not_sourced" =>
       "An anchor was not present in the selected message content or offered target's anchors. " <>
-        "Use complete URLs or standalone identifiers from those locations, not URL fragments, " <>
-        "sender or routing metadata; " <>
-        "return [] when no useful anchor is available.",
+        "Replace it with a complete URL or standalone identifier found there. " <>
+        "Set that update's anchors to [] if it has no useful supported anchor. Keep the supported updates.",
     "learning_match_required" =>
       "A proposed create matched an existing subject. The required alternatives are now offered. " <>
-        "Update the matching subject using its exact reference/version, or use an unused key only " <>
-        "for a genuinely distinct subject. Defer if the distinction cannot be established.",
+        "Use action update with the matching target_ref and expected_version. " <>
+        "Use action create with an unused topic_key for a distinct subject, or action defer if the distinction is unclear.",
     "knowledge_target_unavailable" =>
       "A subject in the previous answer lost its supporting sources. Leave out the unavailable subject. " <>
         "Keep distinct subjects supported by the current messages, or return no updates.",

@@ -950,15 +950,15 @@ defmodule Ryker.Admission.Executor do
   end
 
   defp violation({:admission_rejected, :action_not_allowed, details}) do
-    "The action is unavailable for this source. Choose one of the supplied allowed_actions. Submitted: #{inspect(details[:submitted])}."
+    "action #{inspect(details[:submitted])} is unavailable for this source. Choose an action from allowed_actions and set its dependent fields to match the response schema."
   end
 
   defp violation({:admission_rejected, :unknown_candidate}) do
-    "episode_ref is not one of the opaque candidate references supplied in this prompt."
+    "episode_ref does not match a supplied candidate. Copy the exact episode_ref of a matching candidate and use one of its allowed relations. If no candidate fits, set episode_ref to null and relation to unrelated, then choose an allowed action for new work or a standalone reply."
   end
 
   defp violation({:admission_rejected, :relation_not_allowed, details}) do
-    "The selected relation is unavailable for that candidate. Allowed: #{inspect(details[:allowed])}; submitted: #{inspect(details[:submitted])}."
+    "relation #{inspect(details[:submitted])} is unavailable for the selected episode_ref. Use one of #{inspect(details[:allowed])} only if it fits the message. Otherwise choose another supplied candidate or use episode_ref null with relation unrelated."
   end
 
   defp violation({:admission_rejected, :source_item_owner, details}) do
@@ -986,7 +986,9 @@ defmodule Ryker.Admission.Executor do
   end
 
   defp violation({:admission_rejected, :repository_not_allowed, details}) do
-    "repository is not one of this environment's repositories. Allowed: #{inspect(details[:allowed])}; submitted: #{inspect(details[:submitted])}."
+    offered = Enum.take(details[:allowed], 3)
+
+    "repository #{inspect(details[:submitted])} is unavailable. Copy the exact matching reference from repository_choices. Offered choices include #{inspect(offered)}. If more than one fits and the choice matters, ask which repository to use."
   end
 
   defp violation({:admission_rejected, :repository_not_available}) do
@@ -1010,14 +1012,16 @@ defmodule Ryker.Admission.Executor do
   end
 
   defp violation({:invalid_decision, field}) do
-    "The decision field #{field} does not satisfy the attached response schema."
+    "Fix #{field} using the attached response schema for the selected action. Return the full routing decision with every required field."
   end
 
   defp violation({:invalid_candidate, :json_object}) do
     "Return exactly one JSON object matching the attached response schema."
   end
 
-  defp violation(reason), do: "The host rejected this decision: #{inspect(reason)}"
+  defp violation(_reason) do
+    "Ryker could not use this routing decision. Check the action against allowed_actions, copy any supplied candidate or repository references exactly, and return one JSON object matching the response schema."
+  end
 
   # The decision is saved before the session closes, so the person waits for
   # neither the close nor its bookkeeping: validating, closing and saving took

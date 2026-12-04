@@ -95,8 +95,9 @@ defmodule Ryker.RepositoryKnowledge.Prompt do
 
   @retry """
   The previous answer for this repository did not match the output contract, or named nothing Ryker
-  could find in the repository. Return exactly the seven fields, and name only paths that exist at
-  this commit and commands written in the file you cite.
+  could find in the repository. Return one JSON object with purpose, components, build_test_run,
+  deploy_release, conventions, where_to_look, and open_questions. Keep paths and commands you
+  confirmed at this commit. Use empty lists for unsupported sections and put material gaps in open_questions.
   """
 
   @doc "The contract version every knowledge turn is submitted under."

@@ -88,7 +88,8 @@ defmodule Ryker.Improvement.Prompt do
   When evidence is missing, say so in what_went_wrong and lower confidence rather than guessing.
   """
 
-  @correction "Return exactly the five fields, each with a value from its own list where it has one."
+  @correction "Return one JSON object with category, step, what_went_wrong, expected, and confidence. " <>
+                "Choose category, step, and confidence from the attached schema. If evidence is missing, use unclear and explain the gap in what_went_wrong."
 
   @retry """
   The previous answer to this request did not match the output contract. #{@correction}

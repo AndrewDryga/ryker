@@ -654,6 +654,27 @@ defmodule Ryker.Work.ValidatorTest do
     {:ok, now, 0} = DateTime.from_iso8601(fixture["now"])
     candidate = Jason.encode!(fixture["candidate"])
 
+    # The 2026-12-04 rollout report reused a nonexistent evidence ID in all
+    # three candidates. The repair must tell the model how to replace it while
+    # keeping the valid wait that owns the follow-up.
+    invalid_ref = "record:evidence:0e4dummy"
+
+    invalid_candidate =
+      update_in(fixture["candidate"], ["outcome", "record_refs"], &[invalid_ref | &1])
+      |> Jason.encode!()
+
+    assert {:reject, [correction]} =
+             Validator.validate(
+               invalid_candidate,
+               context(records: records, visible_reply_required: false),
+               now
+             )
+
+    assert correction =~ invalid_ref
+    assert correction =~ "cite_source"
+    assert correction =~ "returned record_ref"
+    assert correction =~ "Keep valid refs"
+
     assert {:accept, accepted} =
              Validator.validate(
                candidate,
@@ -1235,11 +1256,11 @@ defmodule Ryker.Work.ValidatorTest do
       {empty_outcome(%{
          "record_refs" => ["record:source"],
          "state" => "waiting_for_input"
-       }), "no input wait was referenced"},
+       }), "include the existing question's ref"},
       {empty_outcome(%{
          "record_refs" => ["record:source"],
          "state" => "waiting_for_event"
-       }), "no event wait was referenced"},
+       }), "include the existing wait ref"},
       {empty_outcome(%{
          "record_refs" => ["record:input:1", "record:input:2"],
          "state" => "waiting_for_input"

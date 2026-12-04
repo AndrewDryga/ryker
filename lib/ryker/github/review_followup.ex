@@ -197,7 +197,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
 
       {:reject,
        [
-         "Submit a native PR verdict on #{head}. Use #{action} if ready, or request_changes for remaining blockers. A comment alone cannot settle this review. If the revision changed or GitHub refused the action, report what happened and use a waiting outcome for the outstanding decision."
+         "Ryker needs a recorded native verdict for PR ##{number} at #{head}. Use submit_github_review with #{action} if ready or request_changes for remaining blockers. If the head changed or GitHub refused the action, report the blocker and keep a durable wait for the outstanding decision."
        ]}
     end
   end

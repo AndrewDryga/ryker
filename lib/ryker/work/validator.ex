@@ -161,7 +161,7 @@ defmodule Ryker.Work.Validator do
       |> String.byte_slice(0, 3_000)
 
     [
-      "Do not complete while required goals remain open: #{summary}. Continue independent work. Wait for an actual pending result or decision. If required checks on a bound repository task cannot run, report the blocker with outcome.state blocked and its current goal_state ref. Use update_goal to close goals only when their recorded disposition is accurate."
+      "Do not complete while required goals remain open: #{summary}. Continue independent work and use update_goal when a check is settled. For a pending result, keep its wait ref and the matching waiting state. If required checks on a bound repository task cannot run, report the blocker with outcome.state blocked and its current goal_state ref."
       | violations
     ]
   end
@@ -370,7 +370,7 @@ defmodule Ryker.Work.Validator do
         accumulated
       else
         [
-          "Remove outcome.record_refs entry #{inspect(ref)} or create that durable record first; no record with that host-issued reference exists in this episode."
+          "outcome.record_refs has unknown ref #{inspect(ref)} for this episode. Remove it if optional. Keep valid refs and open waits. For needed evidence, reuse a supporting ref or call cite_source if offered and use its returned record_ref. Qualify or remove unsupported claims."
           | accumulated
         ]
       end
@@ -393,7 +393,7 @@ defmodule Ryker.Work.Validator do
         "Replace outcome.artifact_refs entry #{inspect(ref)} with the host-issued reference #{inspect(id)}; the generated file exists under that exact reference."
 
       _missing_or_ambiguous ->
-        "Remove outcome.artifact_refs entry #{inspect(ref)} or create that artifact first; no deliverable artifact with that host-issued reference exists in this episode."
+        "outcome.artifact_refs contains #{inspect(ref)}, which does not identify a deliverable artifact from this episode. Use the exact ref for the intended generated file. If it is missing, generate it with an available tool or remove the entry and explain what could be delivered."
     end
   end
 
@@ -444,7 +444,7 @@ defmodule Ryker.Work.Validator do
          %{artifact_delivery_supported: false}
        ) do
     [
-      "Remove outcome.artifact_refs from this response: the bound destination cannot deliver generated artifact bytes. Describe the result in the message instead."
+      "Set outcome.artifact_refs to [] because the bound destination cannot deliver generated files. Describe the result and the delivery limit in the message."
       | violations
     ]
   end
@@ -539,7 +539,7 @@ defmodule Ryker.Work.Validator do
 
       {:complete, [_first | _rest]} ->
         [
-          "Set outcome.state to the matching waiting state or omit the wait record; complete cannot reference a pending durable wait."
+          "Keep the pending durable wait in outcome.record_refs and change outcome.state to waiting_for_input for a question or waiting_for_event for a timer, event, or approval. complete cannot reference a pending durable wait."
           | violations
         ]
 
@@ -551,13 +551,13 @@ defmodule Ryker.Work.Validator do
 
       {:waiting_for_input, []} ->
         [
-          "outcome.state waiting_for_input requires exactly one referenced durable input wait created with request_input; no input wait was referenced."
+          "No input wait was referenced. For waiting_for_input, include the existing question's ref or use request_input and include its returned record_ref."
           | violations
         ]
 
       {:waiting_for_event, []} ->
         [
-          "outcome.state waiting_for_event requires exactly one referenced durable event wait created with wait_for or record_emisar_approval; no event wait was referenced."
+          "No event wait was referenced. For waiting_for_event, include the existing wait ref or use wait_for or record_emisar_approval and include the returned record_ref. Choose complete if the work is finished."
           | violations
         ]
 
