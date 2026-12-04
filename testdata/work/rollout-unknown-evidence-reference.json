@@ -1,0 +1,18 @@
+{
+  "decision_reason": null,
+  "delivery": "reply",
+  "message": "Two development inbox requests returned 502 while the old gateway restarted. The errors didn’t recur in the first post-apply sample. The configuration applied successfully. The replacement gateway and both engines passed readiness with zero restarts.\n\nI’ll recheck readiness, API errors, and the scheduled jobs 30 minutes after apply.",
+  "outcome": {
+    "state": "waiting_for_event",
+    "record_refs": [
+      "record:event_wait:1",
+      "record:goal_state:2",
+      "record:goal_state:3",
+      "record:goal_state:4",
+      "record:finding:5",
+      "record:evidence:0e4dummy"
+    ],
+    "artifact_refs": []
+  },
+  "title": "Development rollout verification"
+}
