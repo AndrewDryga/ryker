@@ -48,7 +48,7 @@ defmodule Ryker.Slack.WorkControls do
     with {:ok, attributes} <- attributes(attributes, @control_fields),
          {:ok, resolved} <- WorkTarget.resolve(attributes.work_ref, attributes.target),
          {:ok, turn_ref} <- stoppable_turn(resolved.episode),
-         name = Names.person(resolved.workspace_ref, attributes.actor_ref).name,
+         name = Names.person_for_audit(resolved.workspace_ref, attributes.actor_ref).name,
          {:ok, result} <-
            Work.Custody.request_stop(
              resolved.episode.id,

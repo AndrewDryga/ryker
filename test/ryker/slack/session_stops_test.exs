@@ -20,9 +20,12 @@ defmodule Ryker.Slack.SessionStopsTest do
     start_supervised!(
       {Names,
        workspace: @workspace,
-       known: [{"U456", "Review operator"}, {"U123", "Work requester"}],
+       known: [{"U123", "Work requester"}],
        interval: 60_000,
-       fetch: fn _ref -> {:error, :unavailable} end}
+       fetch: fn
+         "U456" -> {:ok, "Review operator"}
+         _ref -> {:error, :unavailable}
+       end}
     )
 
     destination = destination()
