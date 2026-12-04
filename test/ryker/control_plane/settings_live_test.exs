@@ -364,13 +364,13 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
 
     assert has_element?(
              view,
-             "#environment-report-form input[name='report[weekly_report_enabled]']"
+             "#environment-report-core input[name='report[weekly_report_enabled]']"
            )
 
-    assert has_element?(view, "#weekly-report-channel")
+    assert has_element?(view, "#environment-report-core-channel")
     refute has_element?(view, "#weekly-report-text")
 
-    view |> element("#preview-weekly-report") |> render_click()
+    view |> element("#environment-report-core a", "Preview") |> render_click()
     assert_patch(view, "/settings/report?environment=core&preview=week")
 
     text = view |> element("#weekly-report-text") |> render() |> LazyHTML.from_fragment()
@@ -456,17 +456,54 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
 
     {:ok, view, _html} = open("/settings/report")
 
-    refute has_element?(view, "#weekly-report-channel option[value='COLD']")
+    refute has_element?(view, "#environment-report-core-channel option[value='COLD']")
 
     refute has_element?(
              view,
-             "#environment-report-form input[name='report[weekly_report_channel_ref]']"
+             "#environment-report-core input[name='report[weekly_report_channel_ref]']"
            )
 
     assert has_element?(
              view,
-             "#weekly-report-channel option[value='CREPORT']"
+             "#environment-report-core-channel option[value='CREPORT']"
            )
+  end
+
+  test "saving a weekly report row updates only that environment while another preview is open" do
+    snapshot =
+      initialize!() |> WeeklyReports.environment!("core") |> WeeklyReports.environment!("labs")
+
+    {:ok, snapshot} =
+      Settings.save_slack(
+        %{
+          enabled: true,
+          workspace_ref: "T0123456789",
+          bot_ref: "A0123456789",
+          bot_user_ref: "U0123456789",
+          operators: ["U1111111111"]
+        },
+        snapshot.installation.revision,
+        @actor
+      )
+
+    joined!("CREPORT", nil)
+    WeeklyReports.save_destination!(snapshot, "core", "CREPORT", false)
+
+    {:ok, view, _html} = open("/settings/report?environment=core&preview=week")
+
+    view
+    |> form("#environment-report-labs",
+      report: %{weekly_report_enabled: "true", weekly_report_channel_ref: "CREPORT"}
+    )
+    |> render_submit()
+
+    assert has_element?(view, "#environment-report-labs-feedback", "Report settings saved.")
+    refute has_element?(view, "#environment-report-core-feedback")
+    assert has_element?(view, "#weekly-report-preview h2", "Preview · Core")
+
+    saved = Settings.fetch!()
+    assert Settings.environment(saved, "labs").weekly_report_enabled
+    refute Settings.environment(saved, "core").weekly_report_enabled
   end
 
   test "the sidebar leads back into setup until every required step is done" do
