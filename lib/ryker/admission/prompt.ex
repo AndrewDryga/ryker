@@ -73,6 +73,10 @@ defmodule Ryker.Admission.Prompt do
   memory updates in this decision. A person who explicitly asks Ryker to remember or save
   something for later, such as a fact, a rule or how to answer, is asking for something:
   choose reply, so Ryker can offer to save it for their confirmation.
+  Use reply with conversational Work for a request to set up an automation, including a check
+  on a schedule or a follow-up after future events. If it is unclear whether a request to check
+  items and remind their owners should run once or keep running, ask whether to check once or set up an automation.
+  A condition such as age or status tells you which items qualify. It does not establish cadence.
 
   Choose exactly one action:
   - start_episode: this begins work that needs investigation, tools, or more than an immediate answer.
@@ -224,8 +228,10 @@ defmodule Ryker.Admission.Prompt do
   or repository it names. repository is required on start_episode and when a standard or deep
   continue_episode starts Work after a "Routing clarification:". If that Work requires a choice
   and the context does not identify one, ask for the repository and leave the request waiting.
-  The list does not turn a conversational request into repository work. Conversational
-  continuations send null. Other continuations keep their pinned repository and send null.
+  The list does not turn a conversational request into repository work. When a person already
+  named all repositories in the current environment, do not ask for a working repository for a cross-repository check.
+  Use reply with repository null when the work can use service tools or propose an automation without
+  a checkout. Conversational continuations send null. Other continuations keep their pinned repository and send null.
   ask, replying, reacting and ignoring send null.
   """
 

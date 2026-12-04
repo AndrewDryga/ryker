@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.13
+
+- An unrelated request with unavailable context no longer prevents Ryker from sending a clarification.
+- For reminder requests, Ryker distinguishes a one-time check from an automation and asks about the cadence when it is unclear.
+
 ## 0.11.12
 
 - Authorized comments on an open Ryker pull request can resume its original task after automatic tracking expires.

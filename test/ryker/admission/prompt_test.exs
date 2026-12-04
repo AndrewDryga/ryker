@@ -6,6 +6,26 @@ defmodule Ryker.Admission.PromptTest do
   alias Ryker.Ingress.Input
   alias Ryker.Slack.Input, as: SlackInput
 
+  test "a reminder across configured repositories clarifies cadence without selecting a checkout" do
+    context = lean_context!()
+
+    context = %{
+      context
+      | input: %{
+          context.input
+          | content: %{
+              "text" => "Check every open PR in our repos and remind the owner after 10 days."
+            }
+        },
+        repository_choices: [%{"ref" => "lantern"}, %{"ref" => "prism"}]
+    }
+
+    instructions = context |> Prompt.build() |> Map.fetch!("instructions")
+
+    assert instructions =~ "ask whether to check once or set up an automation"
+    assert instructions =~ "do not ask for a working repository for a cross-repository check"
+  end
+
   test "an explicit human follow-up can establish the same ongoing problem across conversations" do
     # Both lanes split a production outage from its ten-minute-later human
     # follow-up: the prompt treated the shared hostname as the only evidence.
