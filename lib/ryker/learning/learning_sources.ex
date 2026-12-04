@@ -342,11 +342,13 @@ defmodule Ryker.Learning.LearningSources do
            context.input_entry.repository_ref
          ) do
       {:ok, scope} ->
+        recovering_question? = recovering_question?(context.input_entry)
+
         candidates =
-          Enum.reject(context.candidates, fn candidate ->
-            sources = candidate_sources(candidate)
-            is_list(sources) and not valid?(sources, scope)
-          end)
+          Enum.filter(
+            context.candidates,
+            &candidate_sources_current?(&1, scope, recovering_question?)
+          )
 
         offered_ids = Enum.map(candidates, & &1.episode.id)
 
@@ -365,6 +367,27 @@ defmodule Ryker.Learning.LearningSources do
         Repo.rollback({:admission_rejected, :context_stale})
     end
   end
+
+  defp candidate_sources_current?(candidate, scope, recovering_question?) do
+    case candidate_sources(candidate) do
+      nil -> not recovering_question? or candidate.source_owner
+      sources -> valid?(sources, scope)
+    end
+  end
+
+  # Rebuild a question's briefing without earlier work that cannot name its
+  # sources. Keep an exact source owner selectable so edits cannot be rerouted.
+  defp recovering_question?(%Ingress.Inbox.Entry{id: id, execution_generation: generation})
+       when generation > 1 do
+    id
+    |> Ingress.InputCustodyTransition.Query.by_input_id()
+    |> Ingress.InputCustodyTransition.Query.retry_scheduled_for(
+      "clarification_context_unavailable"
+    )
+    |> Repo.exists?()
+  end
+
+  defp recovering_question?(_entry), do: false
 
   defp fit(context, nil), do: %{context | source_dependencies: nil}
 

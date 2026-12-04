@@ -1029,6 +1029,7 @@ defmodule Ryker.Admission do
              {:ok, decided} <- persist_decision(entry, decision, decision_ref, episode),
              :ok <- keep_sentiment(context, decision, decided),
              :ok <- Learning.Observations.record_excerpt_in_transaction(decided),
+             :ok <- Clarifications.verify_enqueued(decided),
              :ok <-
                finalize_assignment_runs(entry, decision, decision_ref, episode, :decided) do
           {:ok, %{entry: decided, episode: episode, status: :applied, transitions: transitions}}
