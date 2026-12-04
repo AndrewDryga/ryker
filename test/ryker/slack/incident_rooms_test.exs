@@ -2968,8 +2968,8 @@ defmodule Ryker.Slack.IncidentRoomsTest do
   end
 
   defp proactive_investigation!(location) do
-    fixture = delivered_offer!(:app)
     Ryker.Fixtures.ChannelEnvironments.environment!("production", %{repositories: ["ryker"]})
+    fixture = delivered_offer!(:app)
     configuration = save_channel_configuration!(:automatic)
 
     configuration =

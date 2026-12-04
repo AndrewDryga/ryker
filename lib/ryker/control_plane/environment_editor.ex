@@ -375,6 +375,9 @@ defmodule Ryker.ControlPlane.EnvironmentEditor do
   defp refused({:display_name, :taken}),
     do: "Another environment already has this name. Choose a different one."
 
+  defp refused({:ref, :retained_history}),
+    do: "This name is still tied to saved work or reports. Choose a different name."
+
   defp refused({:display_name, _length}), do: "Use a name of 80 characters or fewer."
   defp refused({:description, _length}), do: "Keep the description to 500 characters or fewer."
 

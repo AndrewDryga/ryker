@@ -1211,14 +1211,15 @@ bge-m3.
 ## Weekly report
 
 Settings › Weekly report shows the shared day, time and zone for this installation. Each Work
-environment starts off. Invite Ryker to a Slack channel, select it for the environment, then turn on
-the report. An upgrade keeps the old schedule and sent records. Enable the environments that
-should post. Pending reports that combined environments are held after the upgrade.
+environment starts off. Invite Ryker to a Slack channel, then choose the channel, tick the box,
+and save in that environment's row. An upgrade keeps the old schedule and sent records. Enable
+the environments that should post. Pending reports that combined environments are held after the
+upgrade.
 
-Choose an environment to preview its last seven days. **Send test report** uses that environment's
-saved Slack channel, even if scheduled reports are off. The test appears in Slack as a preview and
-leaves the week's scheduled delivery available. A disconnected or unjoined channel cannot receive
-a report.
+Use **Preview** in an environment's row to see its last seven days. **Send test report** uses that
+environment's saved Slack channel, even if scheduled reports are off. The test appears in Slack
+as a preview and leaves the week's scheduled delivery available. A disconnected or unjoined
+channel cannot receive a report.
 
 The digest uses the environment saved on the input or the work that produced each result, even if
 a Slack channel is later reassigned. It includes the week's pull requests, message and reply
