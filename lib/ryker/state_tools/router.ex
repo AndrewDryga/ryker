@@ -237,7 +237,7 @@ defmodule Ryker.StateTools.Router do
         with :ok <- authorize_write(Work.Contract.fixed_tool_allowed?(:shadow, name), options),
              do: Tools.call(name, arguments, options)
 
-      Enum.any?(visible_additional_tools(options), &(&1["name"] == name)) ->
+      Enum.any?(transport_additional_tools(options), &(&1["name"] == name)) ->
         # Records.token/1 is a public turn locator, not a signing key. Platform
         # readers receive the same host-owned cursor secret as fixed memory tools.
         binding =
@@ -297,7 +297,7 @@ defmodule Ryker.StateTools.Router do
 
   defp visible_emisar_tools(catalog, options) do
     taken =
-      MapSet.new(Tools.list(options) ++ visible_additional_tools(options), & &1["name"])
+      MapSet.new(Tools.list(options) ++ transport_additional_tools(options), & &1["name"])
 
     observe_only? = shadow?(options.binding)
 
@@ -387,6 +387,12 @@ defmodule Ryker.StateTools.Router do
     do: callback.(name, arguments)
 
   defp visible_additional_tools(options) do
+    options
+    |> transport_additional_tools()
+    |> Enum.filter(&ToolVisibility.discoverable?(&1["name"], options.binding))
+  end
+
+  defp transport_additional_tools(options) do
     {transport, mode, reactions} =
       case options.binding do
         %{episode: %{destination_transport: value, execution_mode: mode} = episode}

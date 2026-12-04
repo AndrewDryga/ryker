@@ -43,6 +43,20 @@ defmodule Ryker.Slack.ActionTokens do
     end
   end
 
+  @doc "Whether this turn can check out the event grant without consuming a search."
+  @spec available?(GenServer.server(), String.t(), String.t()) :: boolean()
+  def available?(server, event_ref, turn_ref) do
+    with :ok <- reference(event_ref),
+         :ok <- reference(turn_ref),
+         pid when is_pid(pid) <- GenServer.whereis(server) do
+      GenServer.call(pid, {:available, event_ref, turn_ref})
+    else
+      _unavailable -> false
+    end
+  catch
+    :exit, {:noproc, _call} -> false
+  end
+
   @doc false
   @spec options!(keyword() | map()) :: map()
   def options!(options) do
@@ -91,26 +105,23 @@ defmodule Ryker.Slack.ActionTokens do
     end
   end
 
+  def handle_call({:available, event_ref, turn_ref}, _from, state) do
+    entry = Map.get(state.entries, event_ref)
+    {:reply, match?({:ok, _entry}, eligible(entry, turn_ref, state.clock.())), state}
+  end
+
   def handle_call({:checkout, event_ref, turn_ref}, _from, state) do
-    now = state.clock.()
-
-    case Map.get(state.entries, event_ref) do
-      %{expires_at: expires_at} when expires_at <= now ->
-        {:reply, {:error, :slack_action_token_unavailable},
-         update_in(state.entries, &Map.delete(&1, event_ref))}
-
-      %{turn_ref: owner} when not is_nil(owner) and owner != turn_ref ->
-        {:reply, {:error, :slack_action_token_not_authorized}, state}
-
-      %{calls: calls} when calls >= @maximum_calls ->
-        {:reply, {:error, :slack_search_budget_exhausted}, state}
-
-      %{} = entry ->
+    case eligible(Map.get(state.entries, event_ref), turn_ref, state.clock.()) do
+      {:ok, entry} ->
         claimed = %{entry | calls: entry.calls + 1, turn_ref: turn_ref}
         {:reply, {:ok, entry.token}, put_in(state, [:entries, event_ref], claimed)}
 
-      nil ->
-        {:reply, {:error, :slack_action_token_unavailable}, state}
+      {:error, :slack_action_token_unavailable} ->
+        {:reply, {:error, :slack_action_token_unavailable},
+         update_in(state.entries, &Map.delete(&1, event_ref))}
+
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
     end
   end
 
@@ -124,6 +135,19 @@ defmodule Ryker.Slack.ActionTokens do
         {:noreply, state}
     end
   end
+
+  defp eligible(nil, _turn_ref, _now), do: {:error, :slack_action_token_unavailable}
+
+  defp eligible(%{expires_at: expires_at}, _turn_ref, now) when expires_at <= now,
+    do: {:error, :slack_action_token_unavailable}
+
+  defp eligible(%{turn_ref: owner}, turn_ref, _now) when not is_nil(owner) and owner != turn_ref,
+    do: {:error, :slack_action_token_not_authorized}
+
+  defp eligible(%{calls: calls}, _turn_ref, _now) when calls >= @maximum_calls,
+    do: {:error, :slack_search_budget_exhausted}
+
+  defp eligible(entry, _turn_ref, _now), do: {:ok, entry}
 
   defp reference(value),
     do: if(Reference.valid?(value), do: :ok, else: {:error, :invalid_slack_action_token})

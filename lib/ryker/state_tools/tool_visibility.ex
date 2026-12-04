@@ -1,6 +1,7 @@
 defmodule Ryker.StateTools.ToolVisibility do
   @moduledoc false
   alias Ryker.Episodes
+  alias Ryker.Slack
   alias Ryker.Work
 
   @tool_transports %{
@@ -50,6 +51,13 @@ defmodule Ryker.StateTools.ToolVisibility do
   end
 
   def visible?(_name, _destination_transport, _mode, _reaction_transports), do: false
+
+  @doc "Whether an otherwise visible platform tool should be advertised to this turn."
+  @spec discoverable?(String.t(), term()) :: boolean()
+  def discoverable?("search_slack", %{episode: %{destination_transport: "slack"}} = binding),
+    do: Slack.search_available?(binding)
+
+  def discoverable?(_name, _binding), do: true
 
   @doc "Where the inputs among `events` that take a reaction came from."
   @spec reaction_transports([Episodes.Event.t()]) :: [String.t()]
