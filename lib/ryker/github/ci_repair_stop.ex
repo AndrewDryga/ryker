@@ -39,13 +39,12 @@ defmodule Ryker.GitHub.CIRepairStop do
   defp stop_episode(id, repair) do
     case Repo.fetch(Episodes.Episode.Query.by_id(id)) do
       {:ok, %{state: :working, owner_kind: :turn} = episode} ->
-        case Work.Custody.request_stop(
-               id,
-               episode.key,
-               episode.owner_ref,
-               "ci-repair-stop:#{repair.current_round_id}:#{id}",
-               "Automatic CI repair is no longer authorized for this PR. The saved work is retained."
-             ) do
+        ref = "ci-repair-stop:#{repair.current_round_id}:#{id}"
+
+        reason =
+          "Automatic CI repair is no longer authorized for this PR. The saved work is retained."
+
+        case stop_work(repair.status, episode, ref, reason) do
           {:ok, _stopped} -> :ok
           {:error, reason} -> {:error, reason}
         end
@@ -53,5 +52,15 @@ defmodule Ryker.GitHub.CIRepairStop do
       _quiescent ->
         :ok
     end
+  end
+
+  # Passing checks or a closed pull request end the original repair. An
+  # operator opt-out still parks the round under the existing stop behavior.
+  defp stop_work(status, episode, ref, reason) when status in ["checks_passing", "closed"] do
+    Work.Custody.request_cancel(episode.id, episode.key, episode.owner_ref, ref, reason)
+  end
+
+  defp stop_work(_status, episode, ref, reason) do
+    Work.Custody.request_stop(episode.id, episode.key, episode.owner_ref, ref, reason)
   end
 end

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.11
+
+- Cleanup retires unused quarantined routing records while keeping worker files and history.
+- Automatic CI repair closes its task when checks pass or the pull request closes.
+
 ## 0.11.10
 
 - Comments from contributors with repository write access reach Ryker on its open GitHub pull requests, even after the original task has finished.

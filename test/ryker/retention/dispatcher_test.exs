@@ -2,6 +2,7 @@ defmodule Ryker.Retention.DispatcherTest do
   use Ryker.DataCase, async: true
   import Ryker.TestHelpers, only: [digest: 1]
   import Ecto.Query
+  alias Ryker.Admission.ReadySessions
   alias Ryker.CanonicalJSON
   alias Ryker.CoopFleet.Placement
   alias Ryker.Episodes
@@ -15,6 +16,67 @@ defmodule Ryker.Retention.DispatcherTest do
   alias Ryker.Work.Session
 
   @now ~U[2026-08-29 10:00:00.000000Z]
+
+  # Two never-claimed routing sessions stayed in Failures after Coop quarantined them.
+  # The worker still held their files. Lose the retirement response once to verify custody.
+  test "an unused quarantined routing session retires its record even after a lost reply" do
+    assert {:ok, session} =
+             ReadySessions.reserve(%{name: "routing", digest: digest("routing")}, 1)
+
+    session = WorkerJob.pin!(session)
+    assert {:ok, session} = ReadySessions.retire(session, "remote:#{session.id}")
+
+    remote =
+      Map.merge(remote_session(session), %{
+        "activity" => "parked",
+        "queued_turn_count" => 0,
+        "queued_prompt_bytes" => 0
+      })
+
+    {:ok, api} =
+      FakeAPI.start_link(
+        sessions: [remote],
+        quarantined_sessions: [session.coop_session_id],
+        lose_every: 3
+      )
+
+    assert {:ok, {:executed, %{phase: :closed}}} = run(api, "cleanup:quarantine:close")
+    assert {:ok, {:deferred, _}} = run(api, "cleanup:quarantine:plan")
+    assert FakeAPI.remote_session(api, session.coop_session_id)["state"] == "discarded"
+    make_due!(session.id)
+
+    assert {:ok, {:executed, %{phase: :retained, session: saved}}} =
+             run(api, "cleanup:quarantine:resume")
+
+    assert saved.retained_reason == "quarantined_copy"
+    assert saved.cleanup_receipt["kind"] == "quarantined_copy_retained"
+    assert is_nil(saved.discarded_at)
+    assert [first, second] = Enum.filter(FakeAPI.calls(api), &match?({:retire, _, _}, &1))
+    assert first == second
+    refute Enum.any?(FakeAPI.calls(api), &match?({:discard, _, _}, &1))
+    assert run(api, "cleanup:quarantine:done") == {:ok, :idle}
+  end
+
+  test "a quarantined session with a request stays available for operator recovery" do
+    session = terminal_session!("quarantined-request")
+
+    remote =
+      Map.merge(remote_session(session), %{
+        "activity" => "parked",
+        "queued_turn_count" => 0,
+        "queued_prompt_bytes" => 0
+      })
+
+    {:ok, api} =
+      FakeAPI.start_link(sessions: [remote], quarantined_sessions: [session.coop_session_id])
+
+    assert {:ok, {:executed, %{phase: :closed}}} = run(api, "cleanup:owned:close")
+
+    assert {:ok, {:blocked, {:coop_error, 409, "invalid_session_state", _}}} =
+             run(api, "cleanup:owned:plan")
+
+    refute Enum.any?(FakeAPI.calls(api), &match?({:retire, _, _}, &1))
+  end
 
   test "clean terminal work closes, plans, and discards one exact Coop session" do
     session = terminal_session!("clean")

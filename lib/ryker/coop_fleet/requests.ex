@@ -11,6 +11,13 @@ defmodule Ryker.CoopFleet.Requests do
     _error in [ArgumentError, FunctionClauseError, KeyError] -> {:error, :invalid_coop_request}
   end
 
+  def retire_quarantined(coop_session_id, revision) do
+    request("POST", session_path(%{"coop_session_id" => coop_session_id}) <> "/discard", %{
+      "retire_quarantined" => true,
+      "expected_revision" => revision
+    })
+  end
+
   defp request_for("api_request", request, _placement), do: {:ok, request}
 
   defp request_for(

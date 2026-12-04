@@ -13,6 +13,7 @@ defmodule Ryker.Retention.Executor do
   alias Ryker.Work
 
   @session_states ~w(open exhausted closed discarded)
+  @quarantine_refusal "session is quarantined; retire its record with a retire_quarantined discard"
   # Statuses that say the worker was not reached (`Ryker.Retention.Dispatcher` waits them out).
   @unreached [429, 502, 503, 504]
 
@@ -123,6 +124,14 @@ defmodule Ryker.Retention.Executor do
       close_from_state(remote["state"], session, lease_ref, remote, settings)
     end
   end
+
+  defp execute(
+         :plan_pending,
+         %{retained_reason: "quarantine_recovery_pending"} = session,
+         lease_ref,
+         settings
+       ),
+       do: retire_quarantined(session, lease_ref, settings)
 
   defp execute(:plan_pending, session, lease_ref, settings) do
     with {:ok, remote} <- fetch_session(session, settings) do
@@ -359,11 +368,97 @@ defmodule Ryker.Retention.Executor do
       frozen
       |> plan_remote(lease_ref, settings)
       |> ask_again_if_cut_off(fn -> plan_again(frozen, lease_ref, revision, settings) end)
+      |> recover_quarantined_pool(frozen, lease_ref, remote, settings)
     end
   end
 
   defp plan_from_state(_state, _session, _lease_ref, _remote, _settings),
     do: {:error, {:coop_protocol_error, :discard_plan_session_state}}
+
+  # The exact planning refusal identifies quarantine. Only a retired routing
+  # session with no source, request, active turn or queued input can be retired here.
+  defp recover_quarantined_pool(
+         {:error, {:coop_error, 409, "invalid_session_state", @quarantine_refusal}} = refusal,
+         %Work.Session{} = session,
+         lease_ref,
+         %{
+           "revision" => revision,
+           "activity" => "parked",
+           "queued_turn_count" => 0,
+           "queued_prompt_bytes" => 0
+         } = remote,
+         settings
+       ) do
+    if remote["active_turn_id"] in [nil, ""] and remote["workspace"] in [nil, ""] and
+         Work.Session.unused_admission_pool?(session) and
+         function_exported?(settings.api, :retire_quarantined_session, 4) do
+      with {:ok, frozen} <- Custody.begin_quarantine_retirement(session.id, lease_ref, revision) do
+        retire_quarantined(frozen, lease_ref, settings)
+      end
+    else
+      refusal
+    end
+  end
+
+  defp recover_quarantined_pool(result, _session, _lease_ref, _remote, _settings), do: result
+
+  # Replay the frozen retirement even if the remote session now reads as
+  # discarded. A record retirement is never proof that its files were removed.
+  defp retire_quarantined(session, lease_ref, settings) do
+    key = Custody.quarantine_key(session)
+    revision = session.discard_plan_expected_revision
+
+    response =
+      api_call(fn ->
+        settings.api.retire_quarantined_session(
+          settings.client,
+          session.coop_session_id,
+          key,
+          revision
+        )
+      end)
+
+    case response do
+      {:ok, response} ->
+        confirm_quarantine_retirement(response, session, lease_ref, key, revision)
+
+      {:error, {:coop_error, 409, "revision_conflict", _detail} = reason} ->
+        handle_plan_error(reason, session, lease_ref)
+
+      {:error, {:coop_session_replacement_required, _, _} = reason} ->
+        with {:ok, _advanced} <-
+               Custody.renew_quarantine_key(
+                 session.id,
+                 lease_ref,
+                 session.discard_plan_generation
+               ) do
+          {:error, {:retention_generation_spent, :plan, reason}}
+        end
+
+      {:error, {:coop_error, 404, "session_not_found", _detail}} ->
+        {:error, {:coop_protocol_error, :quarantine_retirement_receipt}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp confirm_quarantine_retirement(response, session, lease_ref, key, revision) do
+    with {:ok, %{"revision" => returned}} when returned == revision + 1 <-
+           mutation_session(response, "Discard", session, ["discarded"]),
+         {:ok, stored} <- Custody.settle_quarantine_retirement(session.id, lease_ref, key) do
+      {:ok, %{phase: :retained, session: stored}}
+    else
+      {:error, {:coop_protocol_error, reason}} ->
+        {:error, {:coop_mutation_response_unresolved, :quarantine, reason}}
+
+      {:ok, _wrong_revision} ->
+        {:error, {:coop_mutation_response_unresolved, :quarantine, :session_revision}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
 
   defp plan_again(frozen, lease_ref, revision, settings) do
     with {:ok, advanced} <-

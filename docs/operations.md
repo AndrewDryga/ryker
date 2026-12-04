@@ -1269,6 +1269,10 @@ traffic. A completed pass is an analysis receipt, not a claim that all its propo
 
 ### Retiring a quarantined worker record
 
+Cleanup automatically retires a quarantined routing pool record after verifying that it was
+never assigned a request, has no workspace, and is idle. Ryker records that the worker kept
+the copy and its history. Retry cleanup on an older failure to apply the same check.
+
 A quarantined record is not a deleted working copy. The local host operator can
 retire an episode-owned read-only record through `Ryker.Release.quarantine/2`,
 or a retired, unused Work or routing pool record with no message or model-run owner.

@@ -351,68 +351,84 @@ defmodule Ryker.GitHub.CIRepairsTest do
     assert Repo.aggregate(Work.Session, :count) == sessions
   end
 
-  test "an admitted policy request starts an exact existing-PR task and opt-out stops its work" do
-    {:ok, _repair} = CIRepairs.nudge(runtime_binding(), 12, @head)
-    first = evaluate!(snapshot(@head))
-    entry = Repo.get!(Ingress.Inbox.Entry, first.round.entry_id)
-    source = Ryker.Fixtures.Corrections.from_entry!(entry)
+  # A recovered plan left an obsolete repair in Failures with a manual Stop
+  # label after every check passed and the PR merged (2026-12-04).
+  for signal <- [:skip, :passing, :closed] do
+    test "an existing-PR repair reaches the right outcome when CI reports #{signal}" do
+      {:ok, _repair} = CIRepairs.nudge(runtime_binding(), 12, @head)
+      first = evaluate!(snapshot(@head))
+      entry = Repo.get!(Ingress.Inbox.Entry, first.round.entry_id)
+      source = Ryker.Fixtures.Corrections.from_entry!(entry)
 
-    policy = %{
-      name: "widget-contributor",
-      digest: String.duplicate("d", 64),
-      repository_ref: "widget"
-    }
+      policy = %{
+        name: "widget-contributor",
+        digest: String.duplicate("d", 64),
+        repository_ref: "widget"
+      }
 
-    options = %{
-      configuration: GitHub.TaskAccess.authority_configuration(Settings.fetch!()),
-      bindings: %{
-        "widget-app" => %{
-          binding: Config.get_env(:github).server.bindings["widget-app"],
-          repository: "widget",
-          policy: policy
-        }
-      },
-      repository_access: fn _, _ ->
-        flunk("A repository-policy grant must not impersonate a GitHub user")
+      options = %{
+        configuration: GitHub.TaskAccess.authority_configuration(Settings.fetch!()),
+        bindings: %{
+          "widget-app" => %{
+            binding: Config.get_env(:github).server.bindings["widget-app"],
+            repository: "widget",
+            policy: policy
+          }
+        },
+        repository_access: fn _, _ ->
+          flunk("A repository-policy grant must not impersonate a GitHub user")
+        end
+      }
+
+      authorize = fn
+        {:policy, request}, repository -> GitHub.TaskAccess.policy(request, repository, options)
+        request, repository -> GitHub.TaskAccess.authorize(request, repository, options)
       end
-    }
 
-    authorize = fn
-      {:policy, request}, repository -> GitHub.TaskAccess.policy(request, repository, options)
-      request, repository -> GitHub.TaskAccess.authorize(request, repository, options)
+      payload =
+        Ryker.Fixtures.TaskOffer.payload(%{
+          "repository" => "widget",
+          "instruction_ref" => source.arguments["source_event_ref"],
+          "prompt" => "Replace the whole application"
+        })
+
+      assert {:ok, started} =
+               Ryker.Records.TaskOffers.start(source.binding, payload, authorize, nil)
+
+      record = Repo.get_by!(Ryker.Records.Record, ref: started["record_ref"])
+      session = Repo.get_by!(Work.Session, episode_id: record.confirmed_episode_id)
+      assert session.repository_source == %{"kind" => "commit", "sha" => @head}
+      assert session.publication_target["authorization"]["round_id"] == first.round.id
+      assert session.workspace_task["prompt"] =~ "Reproduce the failure"
+      refute session.workspace_task["prompt"] =~ "Replace the whole application"
+      {:ok, _released} = delivered!(first)
+      {:ok, _repair} = CIRepairs.nudge(runtime_binding(), 12, @head)
+
+      pull =
+        case unquote(signal) do
+          :skip -> Map.put(snapshot(@head), "labels", ["ryker:no-ci-fix"])
+          :passing -> put_in(snapshot(@head)["checks"]["state"], "passing")
+          :closed -> snapshot(@head) |> Map.put("state", "closed") |> Map.put("merged", true)
+        end
+
+      stopped = evaluate!(pull)
+      assert GitHub.CIRepairStop.request(stopped) == :ok
+      assert Repo.get!(Work.Session, session.id).workspace_task == session.workspace_task
+
+      if unquote(signal) == :skip do
+        turn = Repo.get_by!(Work.Turn, episode_id: record.confirmed_episode_id)
+        assert turn.status == :blocked
+        assert turn.cancellation_intent["action"] == "block"
+        {:ok, _released} = delivered!(stopped)
+        assert {:ok, _repair} = CIRepairs.nudge(runtime_binding(), 12, @head, true)
+        restarted = evaluate!(snapshot(@head))
+        assert restarted.round.ordinal == 2
+        assert restarted.round.id != first.round.id
+        assert Repo.get!(CIRepairRound, first.round.id).outcome["status"] == "stopped"
+      else
+        assert Repo.get!(Ryker.Episodes.Episode, record.confirmed_episode_id).state == :cancelled
+      end
     end
-
-    payload =
-      Ryker.Fixtures.TaskOffer.payload(%{
-        "repository" => "widget",
-        "instruction_ref" => source.arguments["source_event_ref"],
-        "prompt" => "Replace the whole application"
-      })
-
-    assert {:ok, started} =
-             Ryker.Records.TaskOffers.start(source.binding, payload, authorize, nil)
-
-    record = Repo.get_by!(Ryker.Records.Record, ref: started["record_ref"])
-    session = Repo.get_by!(Work.Session, episode_id: record.confirmed_episode_id)
-    assert session.repository_source == %{"kind" => "commit", "sha" => @head}
-    assert session.publication_target["authorization"]["round_id"] == first.round.id
-    assert session.workspace_task["prompt"] =~ "Reproduce the failure"
-    refute session.workspace_task["prompt"] =~ "Replace the whole application"
-    {:ok, _released} = delivered!(first)
-    {:ok, _repair} = CIRepairs.nudge(runtime_binding(), 12, @head)
-    stopped = evaluate!(Map.put(snapshot(@head), "labels", ["ryker:no-ci-fix"]))
-    assert GitHub.CIRepairStop.request(stopped) == :ok
-    turn = Repo.get_by!(Work.Turn, episode_id: record.confirmed_episode_id)
-    assert turn.status == :blocked
-    assert turn.cancellation_intent["action"] == "block"
-    assert Repo.get!(Work.Session, session.id).workspace_task == session.workspace_task
-
-    {:ok, _released} = delivered!(stopped)
-    assert {:ok, _repair} = CIRepairs.nudge(runtime_binding(), 12, @head, true)
-    restarted = evaluate!(snapshot(@head))
-    assert restarted.round.ordinal == 2
-    assert restarted.round.id != first.round.id
-    assert Repo.get!(CIRepairRound, first.round.id).outcome["status"] == "stopped"
   end
 
   test "duplicate failure signals and a restart keep one active repair and its exact head" do

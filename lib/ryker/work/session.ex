@@ -195,6 +195,19 @@ defmodule Ryker.Work.Session do
 
   def coop_task_ref(%__MODULE__{external_ref: external_ref}), do: external_ref
 
+  @doc "A retired routing pool session that never had a request or workspace."
+  def unused_admission_pool?(%__MODULE__{
+        execution_kind: :admission,
+        ready_state: :retired,
+        admission_input_id: nil,
+        episode_id: nil,
+        repository_ref: nil,
+        workspace_task: nil
+      }),
+      do: true
+
+  def unused_admission_pool?(_session), do: false
+
   @doc "Whether two retained session rows name the same episode's native transcript."
   def same_identity?(%__MODULE__{id: id, episode_id: episode_id}, %__MODULE__{
         id: id,
