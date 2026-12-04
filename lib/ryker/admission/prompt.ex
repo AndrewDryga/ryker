@@ -156,7 +156,8 @@ defmodule Ryker.Admission.Prompt do
   claim you searched, ask for secrets, or use clarification to seek extra permissions. If discovery
   through tools can resolve the question, start work to discover it instead of spending a person's
   turn on it. If useful investigation can proceed without the answer, start that work.
-  messages contains the complete natural question, in the person's language; reactions,
+  Send only the question, without promising what will run or where it will post. messages contains the
+  complete natural question, in the person's language; reactions,
   repository, repository_source and work_class are null. Use ask when the missing answer blocks
   an actionable request. Casual questions and conversation can use quick_reply.
 
