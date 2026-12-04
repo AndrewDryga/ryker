@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.15
+
+- Ryker reconciles a lost checkpoint restore reply before resuming saved work.
+- Slack Work sees search only when the current turn can use it.
+- An unchanged GitHub commit keeps one authoritative Ryker review verdict.
+- Slack's native Stop button can stop the displayed Ryker run after the app subscribes to the event.
+
 ## 0.11.14
 
 - Ryker checks that it can deliver a clarification before waiting for an answer. When earlier work has lost its source receipts, Ryker retries the original request with fresh context.
