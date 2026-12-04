@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.12
+
+- Authorized comments on an open Ryker pull request can resume its original task after automatic tracking expires.
+- The `ryker:working` label follows a linked task through review and publication.
+
 ## 0.11.11
 
 - Cleanup retires unused quarantined routing records while keeping worker files and history.
