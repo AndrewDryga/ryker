@@ -425,7 +425,7 @@ defmodule Ryker.Learning.LearningSources do
   end
 
   defp candidate_sources(candidate) do
-    inputs = Enum.map(candidate.source_documents, &for_work_input/1)
+    inputs = Enum.map(candidate.source_documents, &admitted_input_sources/1)
     merge([document_sources(candidate.clarification) | inputs])
   end
 
@@ -490,58 +490,57 @@ defmodule Ryker.Learning.LearningSources do
   end
 
   @doc "Resolve raw Work ingress before its content is shortened for a briefing."
-  def for_work_input(%{"event_kind" => "delete", "source" => %{}}), do: nil
+  def for_work_input(payload), do: payload |> admitted_input_sources() |> unexpired_sources()
+
+  defp admitted_input_sources(%{"event_kind" => "delete", "source" => %{}}), do: nil
 
   # These source type/ref pairs are authored only by host producers. The shipped
   # Slack, GitHub and webhook adapters fix their own outer source kinds; content
   # nested inside their envelopes can never select this no-ingress path.
-  def for_work_input(%{
-        "source" => %{"kind" => "system", "ref" => ref},
-        "actor" => %{"kind" => "system"},
-        "native_input_id" => native,
-        "revision" => revision,
-        "content" => content
-      })
-      when ref in @system_source_refs and
-             is_binary(native) and native != "" and is_integer(revision) and revision > 0 and
-             is_map(content),
-      do: []
+  defp admitted_input_sources(%{
+         "source" => %{"kind" => "system", "ref" => ref},
+         "actor" => %{"kind" => "system"},
+         "native_input_id" => native,
+         "revision" => revision,
+         "content" => content
+       })
+       when ref in @system_source_refs and
+              is_binary(native) and native != "" and is_integer(revision) and revision > 0 and
+              is_map(content),
+       do: []
 
-  def for_work_input(%{
-        "source" => %{"kind" => "schedule", "ref" => "schedule:" <> id},
-        "actor" => %{"kind" => "system", "ref" => "schedule"},
-        "native_input_id" => native,
-        "revision" => revision,
-        "content" => content
-      })
-      when is_binary(native) and native != "" and is_integer(revision) and revision > 0 and
-             is_map(content) do
+  defp admitted_input_sources(%{
+         "source" => %{"kind" => "schedule", "ref" => "schedule:" <> id},
+         "actor" => %{"kind" => "system", "ref" => "schedule"},
+         "native_input_id" => native,
+         "revision" => revision,
+         "content" => content
+       })
+       when is_binary(native) and native != "" and is_integer(revision) and revision > 0 and
+              is_map(content) do
     if Ecto.UUID.cast(id) == {:ok, id}, do: []
   end
 
-  def for_work_input(payload) when is_map(payload) do
+  defp admitted_input_sources(payload) when is_map(payload) do
     if Enum.any?(
          ~w(source native_input_id source_capabilities occurred_at_source),
          &Map.has_key?(payload, &1)
        ) do
-      unexpired_input_sources(payload)
+      input_sources(payload)
     else
       # Kernel-originated schedules and tasks need not originate in ingress.
       []
     end
   end
 
-  def for_work_input(_), do: nil
+  defp admitted_input_sources(_), do: nil
 
-  defp unexpired_input_sources(payload) do
-    payload |> input_sources() |> unexpired_sources()
-  end
+  defp unexpired_sources(nil), do: nil
+  defp unexpired_sources([]), do: []
 
   defp unexpired_sources(sources) do
     cutoff = horizon_cutoff()
-
-    if is_list(sources) and Enum.all?(sources, &unexpired?(&1["retained_at"], cutoff)),
-      do: sources
+    if Enum.all?(sources, &unexpired?(&1["retained_at"], cutoff)), do: sources
   end
 
   @doc "An authenticated deletion discloses its current receipt and event pointer, never its body."
