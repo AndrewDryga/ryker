@@ -169,6 +169,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
        settings_form: nil,
        weekly_environment: nil,
        weekly_preview: nil,
+       weekly_report_save: nil,
        weekly_sent: nil,
        carried_notice: nil,
        carried_reveal: nil,
@@ -263,6 +264,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
        setup_reveal: socket.assigns.carried_reveal,
        carried_reveal: nil,
        settings_confirm: nil,
+       weekly_report_save: nil,
        weekly_sent: nil,
        action_question: nil,
        relearn_error: nil,
@@ -862,42 +864,49 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     end
   end
 
-  def handle_event("save-environment-report", %{"report" => params}, socket)
-      when is_map(params) do
-    selected = socket.assigns.weekly_environment
+  def handle_event(
+        "save-environment-report",
+        %{"report" => %{"environment" => ref} = params},
+        %{assigns: %{settings_section: :report, settings: {:ok, view}}} = socket
+      )
+      when is_binary(ref) do
+    attributes = Map.take(params, ["weekly_report_enabled", "weekly_report_channel_ref"])
 
     result =
-      with %Settings.Environment{ref: ref} <- selected,
-           true <- params["environment"] == ref,
+      with %Settings.Environment{} <- Settings.environment(view.snapshot, ref),
            revision_text when is_binary(revision_text) <- params["revision"],
            {revision, ""} <- Integer.parse(revision_text) do
-        attributes = Map.take(params, ["weekly_report_enabled", "weekly_report_channel_ref"])
         Settings.save_environment_report(ref, attributes, revision, actor(socket))
       else
         _not_selected -> {:error, :invalid_report_settings}
       end
 
     case result do
-      {:ok, snapshot} ->
-        environment = Settings.environment(snapshot, selected.ref)
-
+      {:ok, _snapshot} ->
         {:noreply,
          socket
          |> refresh_settings()
-         |> assign(weekly_environment: environment, weekly_sent: {:ok, "Report settings saved."})}
+         |> report_save_feedback(ref, :success, "Report settings saved.", %{})}
 
       {:error, {:settings_conflict, _snapshot}} ->
         {:noreply,
          socket
          |> refresh_settings()
-         |> assign(
-           weekly_sent: {:error, "Settings changed. Review the latest values and try again."}
+         |> report_save_feedback(
+           ref,
+           :error,
+           "Settings changed. Review the latest values and try again.",
+           %{}
          )}
 
       {:error, _invalid} ->
         {:noreply,
-         assign(socket,
-           weekly_sent: {:error, "Choose a joined Slack channel before enabling a report."}
+         report_save_feedback(
+           socket,
+           ref,
+           :error,
+           "Choose a joined Slack channel before enabling a report.",
+           attributes
          )}
     end
   end
@@ -2621,6 +2630,10 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
 
   defp environment_refused(socket, _environment, reason), do: failed(socket, reason)
 
+  defp report_save_feedback(socket, ref, tone, message, draft) do
+    assign(socket, weekly_report_save: %{ref: ref, tone: tone, message: message, draft: draft})
+  end
+
   defp refresh_settings(socket) do
     settings = SettingsView.fetch()
 
@@ -3327,6 +3340,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
             form={@settings_form}
             params={@params}
             report_environment={@weekly_environment}
+            report_save={@weekly_report_save}
             preview={@weekly_preview}
             preview_sent={@weekly_sent}
             access={@access}
