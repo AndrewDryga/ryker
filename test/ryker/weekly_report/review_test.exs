@@ -3,7 +3,7 @@ defmodule Ryker.WeeklyReport.ReviewTest do
   import Ecto.Query
   alias Ryker.Accounting.Execution
   alias Ryker.{Crypto, Repo, RoutingExamples, Settings, WeeklyReport}
-  alias Ryker.Fixtures.Answers
+  alias Ryker.Fixtures.{Answers, WeeklyReports}
   alias Ryker.Retention.Cleanup
   alias Ryker.Slack.ChannelMembership
   alias Ryker.TestSupport.FakeCoopAPI
@@ -72,26 +72,20 @@ defmodule Ryker.WeeklyReport.ReviewTest do
     })
 
     period = %{
-      week: %{from: DateTime.add(now, -7, :day), to: DateTime.add(now, 1), timezone: "Etc/UTC"},
+      week: %{
+        from: DateTime.add(now, -7, :day),
+        to: DateTime.add(now, 1),
+        timezone: "Etc/UTC",
+        environment_ref: "core"
+      },
       conversation_ref: @destination,
       saved_at: DateTime.add(now, -8, :day),
       deadline_at: DateTime.add(now, 300)
     }
 
-    {:ok, _} =
-      Settings.save_report(
-        %{
-          weekly_self_report_enabled: true,
-          channel_ref: "CREPORT",
-          weekday: 1,
-          local_time: ~T[09:00:00],
-          timezone: "Etc/UTC"
-        },
-        settings.installation.revision,
-        @actor
-      )
-
-    Repo.update_all(Settings.Report, set: [saved_at: period.saved_at])
+    settings = WeeklyReports.environment!(settings, "core")
+    WeeklyReports.save_destination!(settings, "core", "CREPORT", true)
+    Repo.update_all(Settings.Environment, set: [weekly_report_saved_at: period.saved_at])
     %{now: now, period: period}
   end
 
@@ -100,6 +94,17 @@ defmodule Ryker.WeeklyReport.ReviewTest do
     public = answer!("CPUBLIC", false, false, @answer, now, "1793100000.000100")
     answer!("CPRIVATE", true, false, "PRIVATE SOURCE MUST NOT ENTER", now, "1793100010.000100")
     answer!("CSHARED", false, true, "SHARED SOURCE MUST NOT ENTER", now, "1793100020.000100")
+
+    answer!(
+      "COTHERENV",
+      false,
+      false,
+      "OTHER ENVIRONMENT MUST NOT ENTER",
+      now,
+      "1793100060.000100",
+      "operations"
+    )
+
     settings = settings(nil)
     assert {:ok, review} = ReviewCustody.prepare(period, settings)
     assert [%{"id" => id, "text" => @answer, "url" => url}] = review.manifest["evidence"]
@@ -176,6 +181,7 @@ defmodule Ryker.WeeklyReport.ReviewTest do
 
     {:ok, report} =
       Custody.enqueue(%{
+        environment_ref: "core",
         week: Date.beginning_of_week(DateTime.to_date(now)),
         due_at: now,
         period_start: period.week.from,
@@ -324,7 +330,7 @@ defmodule Ryker.WeeklyReport.ReviewTest do
     {:ok, claim} = ReviewCustody.claim("review-test", 300)
     {:ok, review} = ReviewCustody.begin_execution(claim)
     {:ok, frozen} = ReviewCustody.freeze_submit(claim, review.id, 1)
-    Repo.update_all(Settings.Report, set: [weekly_self_report_enabled: false])
+    Repo.update_all(Settings.Environment, set: [weekly_report_enabled: false])
 
     assert ReviewCustody.with_submission(frozen, settings(nil), fn ->
              flunk("disabled review submitted")
@@ -345,6 +351,7 @@ defmodule Ryker.WeeklyReport.ReviewTest do
     end)
 
     assert Custody.enqueue(%{
+             environment_ref: "core",
              week: Date.beginning_of_week(DateTime.to_date(now)),
              due_at: now,
              period_start: period.week.from,
@@ -364,6 +371,7 @@ defmodule Ryker.WeeklyReport.ReviewTest do
 
     {:ok, report} =
       Custody.enqueue(%{
+        environment_ref: "core",
         week: Date.beginning_of_week(DateTime.to_date(now)),
         due_at: now,
         period_start: period.week.from,
@@ -434,7 +442,7 @@ defmodule Ryker.WeeklyReport.ReviewTest do
     |> Repo.update!()
   end
 
-  defp answer!(channel, private, shared, text, now, ts) do
+  defp answer!(channel, private, shared, text, now, ts, environment \\ "core") do
     Repo.insert!(%ChannelMembership{
       workspace_ref: @workspace,
       channel_ref: channel,
@@ -450,7 +458,8 @@ defmodule Ryker.WeeklyReport.ReviewTest do
         workspace: @workspace,
         channel: channel,
         ts: ts,
-        text: "Check infrastructure health"
+        text: "Check infrastructure health",
+        work_profile: WeeklyReports.profile(environment)
       )
 
     Answers.work_reply!(entry, text, String.replace(ts, "000100", "000200"), now)

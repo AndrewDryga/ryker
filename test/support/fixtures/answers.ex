@@ -56,7 +56,7 @@ defmodule Ryker.Fixtures.Answers do
                workspace_ref: Keyword.fetch!(options, :workspace)
              })
 
-    assert {:ok, %{entry: entry}} = Inbox.record(input)
+    assert {:ok, %{entry: entry}} = Inbox.record(input, work_profile: options[:work_profile])
     entry
   end
 
@@ -205,7 +205,12 @@ defmodule Ryker.Fixtures.Answers do
              )
 
     decide!(entry, "start_episode", id)
-    assert {:ok, _session} = WorkSessions.pin_episode(id, "answers", String.duplicate("a", 64))
+
+    assert {:ok, _session} =
+             WorkSessions.pin_episode(id, "answers", String.duplicate("a", 64),
+               environment_ref: entry.work_profile && entry.work_profile["environment_ref"]
+             )
+
     assert {:ok, claim} = Custody.claim_next(owner, 60, :work)
     assert claim.episode.id == id
 

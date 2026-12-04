@@ -5,6 +5,7 @@ defmodule Ryker.WeeklyReport.Report.Changeset do
   """
   use Ryker, :changeset
   alias Ryker.Lease
+  alias Ryker.Settings
   alias Ryker.WeeklyReport.Report
 
   @fields [
@@ -12,7 +13,9 @@ defmodule Ryker.WeeklyReport.Report.Changeset do
     :delivery_ref,
     :document,
     :due_at,
+    :environment_ref,
     :id,
+    :named_source_conversation_refs,
     :period_start,
     :preview,
     :review_id,
@@ -25,7 +28,8 @@ defmodule Ryker.WeeklyReport.Report.Changeset do
   def insert(attributes) do
     %Report{}
     |> cast(attributes, @fields)
-    |> validate_required(@fields -- [:review_id])
+    |> validate_required(@fields -- [:named_source_conversation_refs, :review_id])
+    |> validate_format(:environment_ref, Settings.Environment.ref_pattern())
     |> report_constraints()
   end
 
@@ -62,7 +66,7 @@ defmodule Ryker.WeeklyReport.Report.Changeset do
 
   defp report_constraints(changeset) do
     changeset
-    |> unique_constraint(:week)
+    |> unique_constraint([:environment_ref, :week], error_key: :week)
     |> unique_constraint(:delivery_ref)
     |> check_constraint(:week, name: :weekly_report_identity_valid)
     |> check_constraint(:document, name: :weekly_report_document_valid)

@@ -43,6 +43,10 @@ defmodule Ryker.Settings.Environment do
     field(:emisar_connection_ref, :string)
     field(:is_default, :boolean, default: false)
     field(:parallel_goal_limit, :integer, default: 3)
+    field(:weekly_report_enabled, :boolean, default: false)
+    field(:weekly_report_workspace_ref, :string)
+    field(:weekly_report_channel_ref, :string)
+    field(:weekly_report_saved_at, :utc_datetime_usec)
     # The repositories a save writes, the default first: [{ref, access}].
     field(:repository_rows, {:array, :any}, virtual: true)
 

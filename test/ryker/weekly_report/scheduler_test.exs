@@ -11,6 +11,7 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
   import Ryker.TestHelpers, only: [eventually: 1, eventually: 2]
   alias Ryker.ControlPlane.{FailureExplanation, FailureProjection}
   alias Ryker.Delivery.{Adapters, Dispatcher}
+  alias Ryker.Fixtures.WeeklyReports
   alias Ryker.Operator.Delivery, as: DeliveryOperator
   alias Ryker.Settings
   alias Ryker.Settings.Edit
@@ -73,7 +74,7 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     assert reports() == []
 
     # Monday 09:00:30 local: this week's report, covering the week before.
-    assert {:ok, {:queued, report, ~U[2026-10-12 07:00:00.000000Z]}} =
+    assert {:ok, {:queued, [report], ~U[2026-10-12 07:00:00.000000Z]}} =
              run_once(~U[2026-10-05 07:00:30Z])
 
     assert report.week == ~D[2026-10-05]
@@ -81,11 +82,11 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     assert report.period_start == ~U[2026-09-28 07:00:00.000000Z]
     assert report.timezone == "Test/Plus2"
     assert report.conversation_ref == "slack:#{@workspace}:#{@channel}"
-    assert report.delivery_ref == "weekly-report:2026-10-05"
+    assert report.delivery_ref == "weekly-report:core:2026-10-05"
     assert report.status == :pending
 
     assert report.document["message"] =~
-             "Hey everyone 👋 Here's my weekly report for 28 Sep – 5 Oct.\n"
+             "Hey everyone 👋 Here's my weekly report for 28 Sep – 5 Oct in Core.\n"
 
     refute report.preview
 
@@ -97,8 +98,56 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     assert Enum.map(reports(), & &1.week) == [~D[2026-10-05]]
 
     # Next Monday is next week's report.
-    assert {:ok, {:queued, %{week: ~D[2026-10-12]}, _next}} = run_once(~U[2026-10-12 07:00:05Z])
+    assert {:ok, {:queued, [%{week: ~D[2026-10-12]}], _next}} = run_once(~U[2026-10-12 07:00:05Z])
     assert Enum.map(reports(), & &1.week) == [~D[2026-10-05], ~D[2026-10-12]]
+  end
+
+  test "environments post independently and a channel edit cannot retarget a frozen report" do
+    settings = connect!(%{weekday: 1, local_time: ~T[09:00:00]})
+    settings = WeeklyReports.environment!(settings, "operations")
+    settings = WeeklyReports.environment!(settings, "quiet")
+    WeeklyReports.joined!(@workspace, "COPS")
+    WeeklyReports.joined!(@workspace, "CNEW")
+    settings = WeeklyReports.save_destination!(settings, "operations", "COPS", true)
+    WeeklyReports.save_destination!(settings, "quiet", "COPS", false)
+    last_saved!(~U[2026-09-30 10:00:00.000000Z])
+
+    now = ~U[2026-10-05 09:00:01Z]
+    review_settings = %{policy: "ryker-weekly-review", policy_digest: String.duplicate("a", 64)}
+
+    assert {:ok, {:waiting, ~U[2026-10-05 09:05:00.000000Z]}} =
+             WeeklyReport.run_once(now: now, review_settings: review_settings)
+
+    reviews = Repo.all(Ryker.WeeklyReport.Review)
+    assert Enum.sort(Enum.map(reviews, & &1.environment_ref)) == ["core", "operations"]
+
+    assert {:ok, {:queued, queued, _next}} = run_once(DateTime.add(now, 300))
+    by_environment = Map.new(queued, &{&1.environment_ref, &1})
+    assert map_size(by_environment) == 2
+
+    WeeklyReports.save_destination!(Settings.fetch!(), "core", "CNEW", true)
+
+    assert Repo.get!(Report, by_environment["core"].id).conversation_ref ==
+             "slack:#{@workspace}:#{@channel}"
+
+    assert Repo.get!(Report, by_environment["operations"].id).conversation_ref ==
+             "slack:#{@workspace}:COPS"
+
+    agent =
+      start_supervised!(
+        {Agent,
+         fn -> %{calls: [], responses: [{:error, {:slack_api_error, "not_in_channel"}}]} end}
+      )
+
+    assert {:ok, {:blocked, :report, blocked_ref, _reason}} = deliver(agent)
+    assert {:ok, {:delivered, :report, sent_ref}} = deliver(agent)
+    refute blocked_ref == sent_ref
+
+    assert {:ok, _} = Ryker.WeeklyReport.Custody.retry(blocked_ref)
+    assert {:ok, {:delivered, :report, ^blocked_ref}} = deliver(agent)
+    assert deliver(agent) == {:ok, :idle}
+    assert {:ok, {:waiting, _next}} = run_once(DateTime.add(now, 301))
+    assert length(reports()) == 2
   end
 
   # An unavailable review added an empty status disclaimer to the weekly Slack
@@ -112,11 +161,11 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     assert reports() == []
     assert Repo.aggregate(Ryker.WeeklyReport.Review, :count) == 1
 
-    assert {:ok, {:queued, report, _}} =
+    assert {:ok, {:queued, [report], _}} =
              WeeklyReport.run_once(Keyword.put(options, :now, ~U[2026-10-05 09:05:00Z]))
 
     assert report.document["message"] == """
-           Hey everyone 👋 Here's my weekly report for 28 Sep – 5 Oct.
+           Hey everyone 👋 Here's my weekly report for 28 Sep – 5 Oct in Core.
 
            It was a quiet week: nobody asked me for anything.\
            """
@@ -141,7 +190,7 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
 
     assert reports() == []
 
-    assert {:ok, {:queued, %{week: ~D[2026-10-12]}, _next}} = run_once(~U[2026-10-12 09:00:01Z])
+    assert {:ok, {:queued, [%{week: ~D[2026-10-12]}], _next}} = run_once(~U[2026-10-12 09:00:01Z])
   end
 
   # The save the report waits from was read from the settings audit, which the
@@ -171,7 +220,7 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
              WeeklyReport.run_once(now: ~U[2026-10-06 12:00:00Z])
 
     # The clocks go back on 25 October, so the next Monday's 09:00 is 07:00 UTC.
-    assert {:ok, {:queued, %{due_at: due_at}, _next}} =
+    assert {:ok, {:queued, [%{due_at: due_at}], _next}} =
              WeeklyReport.run_once(now: ~U[2026-10-26 07:00:30Z])
 
     assert DateTime.compare(due_at, ~U[2026-10-26 07:00:00Z]) == :eq
@@ -181,7 +230,7 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     connect!(%{weekday: 1, local_time: ~T[09:00:00]})
     last_saved!(~U[2026-09-01 00:00:00.000000Z])
 
-    assert {:ok, {:queued, report, _next}} = run_once(~U[2026-11-04 12:00:00Z])
+    assert {:ok, {:queued, [report], _next}} = run_once(~U[2026-11-04 12:00:00Z])
     assert report.week == ~D[2026-11-02]
     assert report.period_start == ~U[2026-10-26 09:00:00.000000Z]
     assert {:ok, {:waiting, _next}} = run_once(~U[2026-11-04 12:00:01Z])
@@ -193,8 +242,9 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     last_saved!(~U[2026-09-01 00:00:00.000000Z])
 
     assert {:ok, off} =
-             Settings.save_report(
-               %{weekly_self_report_enabled: false, channel_ref: nil},
+             Settings.save_environment_report(
+               "core",
+               %{weekly_report_enabled: false, weekly_report_channel_ref: nil},
                settings.installation.revision,
                @actor
              )
@@ -209,8 +259,9 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
 
     # On, but Slack was disconnected since: nothing can post it.
     assert {:ok, on} =
-             Settings.save_report(
-               %{weekly_self_report_enabled: true, channel_ref: @channel},
+             Settings.save_environment_report(
+               "core",
+               %{weekly_report_enabled: true, weekly_report_channel_ref: @channel},
                off.installation.revision,
                @actor
              )
@@ -228,14 +279,14 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
   test "the week's report posts through the delivery lane once, and a post Slack refuses waits on Failures with Post it again" do
     connect!(%{weekday: 1, local_time: ~T[09:00:00]})
     last_saved!(~U[2026-09-01 00:00:00.000000Z])
-    assert {:ok, {:queued, report, _next}} = run_once(~U[2026-10-05 09:00:01Z])
+    assert {:ok, {:queued, [report], _next}} = run_once(~U[2026-10-05 09:00:01Z])
 
     agent = start_supervised!({Agent, fn -> %{calls: [], responses: []} end})
 
-    assert deliver(agent) == {:ok, {:delivered, :report, "weekly-report:2026-10-05"}}
+    assert deliver(agent) == {:ok, {:delivered, :report, "weekly-report:core:2026-10-05"}}
     assert [request] = Agent.get(agent, & &1.calls)
     assert request.kind == :message
-    assert request.ref == "weekly-report:2026-10-05"
+    assert request.ref == "weekly-report:core:2026-10-05"
     assert request.conversation_ref == "slack:#{@workspace}:#{@channel}"
     assert request.thread_ref == nil
     assert request.document == %{"message" => report.document["message"]}
@@ -257,7 +308,7 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     assert length(Agent.get(agent, & &1.calls)) == 1
 
     # Next week Slack refuses: Ryker is not in the channel any more.
-    assert {:ok, {:queued, refused, _next}} = run_once(~U[2026-10-12 09:00:01Z])
+    assert {:ok, {:queued, [refused], _next}} = run_once(~U[2026-10-12 09:00:01Z])
 
     Agent.update(agent, fn state ->
       %{state | responses: [{:error, {:slack_api_error, "not_in_channel"}}]}
@@ -265,13 +316,13 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
 
     assert deliver(agent) ==
              {:ok,
-              {:blocked, :report, "weekly-report:2026-10-12",
+              {:blocked, :report, "weekly-report:core:2026-10-12",
                {:slack_api_error, "not_in_channel"}}}
 
     assert Repo.get!(Report, refused.id).status == :blocked
 
     assert {:ok, failures} = FailureProjection.list(%{})
-    assert [row] = Enum.filter(failures, &(&1.ref == "weekly-report:2026-10-12"))
+    assert [row] = Enum.filter(failures, &(&1.ref == "weekly-report:core:2026-10-12"))
     assert row.kind == "delivery"
     assert row.destination == "slack:#{@workspace}:#{@channel}"
 
@@ -282,9 +333,9 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
 
     # Post it again sends the same words to the same channel.
     assert {:ok, %{status: :pending, retry_generation: 1}} =
-             DeliveryOperator.rearm("weekly-report:2026-10-12")
+             DeliveryOperator.rearm("weekly-report:core:2026-10-12")
 
-    assert deliver(agent) == {:ok, {:delivered, :report, "weekly-report:2026-10-12"}}
+    assert deliver(agent) == {:ok, {:delivered, :report, "weekly-report:core:2026-10-12"}}
     assert List.last(Agent.get(agent, & &1.calls)).document == refused.document
   end
 
@@ -299,8 +350,9 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
 
     # The report need not be on: a preview is how a person sees it first.
     assert {:ok, _off} =
-             Settings.save_report(
-               %{weekly_self_report_enabled: false},
+             Settings.save_environment_report(
+               "core",
+               %{weekly_report_enabled: false},
                settings.installation.revision,
                @actor
              )
@@ -314,7 +366,7 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     assert preview.conversation_ref == "slack:#{@workspace}:#{@channel}"
 
     assert preview.document["message"] =~
-             "Hey everyone 👋 Here's a preview of my weekly report for 30 Sep – 7 Oct.\n"
+             "Hey everyone 👋 Here's a preview of my weekly report for 30 Sep – 7 Oct in Core.\n"
 
     # Each preview is its own post.
     assert {:ok, again} = send_preview(~U[2026-10-07 12:05:00Z])
@@ -339,20 +391,50 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     %{installation: %{revision: revision}} = Settings.fetch!()
 
     assert {:ok, _on} =
-             Settings.save_report(%{weekly_self_report_enabled: true}, revision, @actor)
+             Settings.save_environment_report(
+               "core",
+               %{weekly_report_enabled: true},
+               revision,
+               @actor
+             )
 
     last_saved!(~U[2026-09-01 00:00:00.000000Z])
 
-    assert {:ok, {:queued, %{week: ~D[2026-10-05], preview: false}, _next}} =
+    assert {:ok, {:queued, [%{week: ~D[2026-10-05], preview: false}], _next}} =
              run_once(~U[2026-10-07 12:10:00Z])
+  end
+
+  test "a queued report cannot send if its Slack destination becomes shared" do
+    connect!(%{})
+    last_saved!(~U[2026-09-30 10:00:00.000000Z])
+    assert {:ok, {:queued, [queued], _}} = run_once(~U[2026-10-05 09:00:01Z])
+
+    @workspace
+    |> Ryker.Slack.ChannelMembership.Query.by_channel(@channel)
+    |> Repo.update_all(set: [external_shared: true])
+
+    assert Ryker.WeeklyReport.Custody.request(queued) ==
+             {:error, :weekly_report_destination_unavailable}
+
+    assert send_preview(~U[2026-10-07 12:00:00Z]) == {:error, :no_channel}
+  end
+
+  test "a stale test button cannot send to another saved channel" do
+    settings = connect!(%{})
+    WeeklyReports.joined!(@workspace, "CNEW")
+    WeeklyReports.save_destination!(settings, "core", "CNEW", false)
+
+    assert send_preview(~U[2026-10-07 12:00:00Z]) == {:error, :report_destination_changed}
+    assert reports() == []
   end
 
   test "a preview needs the report's channel and Slack connected" do
     settings = connect!(%{weekday: 1, local_time: ~T[09:00:00]})
 
     assert {:ok, _none} =
-             Settings.save_report(
-               %{weekly_self_report_enabled: false, channel_ref: nil},
+             Settings.save_environment_report(
+               "core",
+               %{weekly_report_enabled: false, weekly_report_channel_ref: nil},
                settings.installation.revision,
                @actor
              )
@@ -369,7 +451,7 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
   test "the report's search for an earlier copy starts when the week's report was frozen" do
     connect!(%{weekday: 1, local_time: ~T[09:00:00]})
     last_saved!(~U[2026-09-01 00:00:00.000000Z])
-    assert {:ok, {:queued, report, _next}} = run_once(~U[2026-10-05 09:00:01Z])
+    assert {:ok, {:queued, [report], _next}} = run_once(~U[2026-10-05 09:00:01Z])
 
     slack = start_supervised!({FakeSlackAPI, render: true})
 
@@ -386,13 +468,13 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
              adapters: adapters,
              kind: :report,
              worker_ref: "delivery:weekly-report-test"
-           ) == {:ok, {:delivered, :report, "weekly-report:2026-10-05"}}
+           ) == {:ok, {:delivered, :report, "weekly-report:core:2026-10-05"}}
 
     oldest = report.inserted_at |> DateTime.add(-3_600) |> DateTime.to_unix()
     state = FakeSlackAPI.state(slack)
     assert state.searched_since == ["#{oldest}.000000"]
 
-    assert [%{channel: @channel, thread: nil, delivery_ref: "weekly-report:2026-10-05"}] =
+    assert [%{channel: @channel, thread: nil, delivery_ref: "weekly-report:core:2026-10-05"}] =
              state.posts
   end
 
@@ -427,8 +509,12 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
 
   defp run_once(now), do: WeeklyReport.run_once(now: now, time_zone_database: TimeZones)
 
-  defp send_preview(now),
-    do: WeeklyReport.send_preview(now: now, time_zone_database: TimeZones)
+  defp send_preview(now) do
+    WeeklyReport.send_preview("core", "slack:#{@workspace}:#{@channel}",
+      now: now,
+      time_zone_database: TimeZones
+    )
+  end
 
   defp deliver(agent) do
     {:ok, adapters} =
@@ -465,19 +551,18 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
         @actor
       )
 
-    {:ok, settings} =
-      Settings.save_report(
-        Map.merge(%{weekly_self_report_enabled: true, channel_ref: @channel}, schedule),
-        settings.installation.revision,
-        @actor
-      )
-
-    settings
+    settings = WeeklyReports.environment!(settings, "core")
+    WeeklyReports.joined!(@workspace, @channel)
+    {:ok, settings} = Settings.save_report(schedule, settings.installation.revision, @actor)
+    WeeklyReports.save_destination!(settings, "core", @channel, true)
   end
 
   # The release refuses any zone but UTC when the report is saved; these
   # tests hand the schedule a database that knows others.
   defp zone!(zone), do: Repo.update_all(Settings.Report, set: [timezone: zone])
 
-  defp last_saved!(at), do: Repo.update_all(Ryker.Settings.Report, set: [saved_at: at])
+  defp last_saved!(at) do
+    Repo.update_all(Settings.Report, set: [saved_at: at])
+    Repo.update_all(Settings.Environment, set: [weekly_report_saved_at: at])
+  end
 end

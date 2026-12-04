@@ -115,7 +115,7 @@ defmodule Ryker.Fixtures.ControlPlaneOptions do
           send(parent, {:rated_episode, ref, rating})
           {:ok, %{key: ref}}
         end,
-        send_weekly_report_preview: fn ->
+        send_weekly_report_preview: fn _environment, _destination ->
           send(parent, :sent_weekly_report_preview)
           {:ok, %{}}
         end,

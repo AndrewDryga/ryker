@@ -2516,15 +2516,34 @@ a.entity-icon:hover { box-shadow:inset 0 0 0 1px var(--ryker-stroke-strong); }
 .environment-repository > span { display:flex; align-items:center; min-height:48px; border-bottom:1px solid color-mix(in srgb, var(--ryker-text) 7%, transparent); }
 .environment-repository-name { gap:10px; min-width:0; }
 .environment-repository-name > input, .environment-repository-default > input { flex:none; width:18px; height:18px; margin:0; accent-color:var(--ryker-accent); cursor:pointer; }
-.environment-repository-name > label { min-width:0; font-size:15px; line-height:22px; font-weight:500; color:var(--ryker-text); overflow-wrap:anywhere; cursor:pointer; }
+.environment-repository-name > label, .weekly-report-row > .environment-repository-name { min-width:0; font-size:15px; line-height:22px; font-weight:500; color:var(--ryker-text); overflow-wrap:anywhere; cursor:pointer; }
 .environment-repository[data-chosen=false] .environment-repository-name > label { color:var(--ryker-text-secondary); font-weight:400; }
 .environment-repository-default { justify-content:center; }
-.settings-field .environment-repository-access select { min-height:34px; padding-top:5px; padding-bottom:5px; font-size:14px; line-height:21px; }
+.settings-field .environment-repository-access select, .weekly-report-row.settings-field > select { min-height:34px; padding-top:5px; padding-bottom:5px; font-size:14px; line-height:21px; }
 .settings-field .environment-repository-access select:disabled { color:var(--ryker-text-secondary); background-color:var(--ryker-surface-sunken); opacity:1; }
 @media (max-width:600px) {
   .environment-repositories { grid-template-columns:minmax(0,1fr) minmax(100px, 36%) 52px; }
   .environment-repository[data-chosen=false] > .environment-repository-name { grid-column:1 / -1; }
   .environment-repository[data-chosen=false] > :not(.environment-repository-name) { display:none; }
+}
+.weekly-report-environments { display:grid; grid-template-columns:minmax(0,1fr) minmax(150px, 220px) max-content; column-gap:16px; margin-top:12px; }
+.weekly-report-row { display:grid; grid-column:1 / -1; grid-template-columns:subgrid; align-items:center; row-gap:4px; min-height:48px; border-bottom:1px solid color-mix(in srgb, var(--ryker-text) 7%, transparent); }
+.weekly-report-columns { min-height:28px; padding-bottom:4px; border-color:var(--ryker-stroke); font-size:13px; line-height:18px; font-weight:600; color:var(--ryker-text-secondary); }
+.weekly-report-row > .environment-repository-name, .weekly-report-row-actions { display:flex; align-items:center; }
+.weekly-report-row > .environment-repository-name { min-height:44px; }
+.weekly-report-row > select { min-width:0; }
+.weekly-report-row-actions { gap:4px; justify-content:flex-end; }
+.weekly-report-row-actions .ui-button[aria-current=true] { color:var(--ryker-text); background:var(--ryker-hover-bg); }
+.weekly-report-row > .form-feedback { grid-column:1 / -1; margin:0 0 8px; }
+.weekly-report-row:last-child { border-bottom:0; }
+@media (max-width:800px) {
+  .weekly-report-environments { grid-template-columns:minmax(0, 1fr) max-content; column-gap:8px; }
+  .weekly-report-row { padding:6px 0 8px; }
+  .weekly-report-columns { display:none; }
+  .weekly-report-row > .environment-repository-name { grid-column:1 / -1; min-height:36px; }
+}
+@media (max-width:420px) {
+  .weekly-report-row > select, .weekly-report-row-actions { grid-column:1 / -1; }
 }
 /* A channel's settings change in place (Andrew, 2026-09-27): a compact
    select, a quiet note and the saved mark on one line, the label beside it

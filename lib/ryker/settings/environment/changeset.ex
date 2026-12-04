@@ -12,6 +12,8 @@ defmodule Ryker.Settings.Environment.Changeset do
   use Ryker, :changeset
   alias Ryker.Settings.{Environment, Validation}
 
+  @report_fields [:weekly_report_enabled, :weekly_report_channel_ref]
+
   @fields ~w(ref display_name description emisar_connection_ref is_default parallel_goal_limit enabled_skills repositories access)a
   # A save's repositories and their access become rows (`repository_rows`);
   # neither is a column to cast.
@@ -32,6 +34,51 @@ defmodule Ryker.Settings.Environment.Changeset do
   @impl true
   def update(%Environment{} = environment, attributes, snapshot),
     do: changeset(environment, attributes, snapshot)
+
+  def weekly_report_fields, do: @report_fields
+
+  def update_weekly_report(environment, attributes, workspace, joined?) do
+    changeset =
+      environment
+      |> cast(attributes, @report_fields)
+      |> validate_required([:weekly_report_enabled])
+      |> validate_format(:weekly_report_channel_ref, ~r/\A[CG][A-Z0-9]+\z/)
+
+    channel = get_field(changeset, :weekly_report_channel_ref)
+    enabled = get_field(changeset, :weekly_report_enabled)
+
+    cond do
+      is_nil(channel) ->
+        clear_report_destination(changeset)
+
+      joined? ->
+        save_report_workspace(changeset, workspace)
+
+      not enabled and channel == environment.weekly_report_channel_ref ->
+        save_report_workspace(changeset, environment.weekly_report_workspace_ref)
+
+      true ->
+        add_error(changeset, :weekly_report_channel_ref, "choose a joined Slack channel",
+          validation: :not_joined
+        )
+    end
+  end
+
+  defp clear_report_destination(changeset) do
+    if get_field(changeset, :weekly_report_enabled) do
+      add_error(changeset, :weekly_report_channel_ref, "is required", validation: :required)
+    else
+      save_report_workspace(changeset, nil)
+    end
+  end
+
+  defp save_report_workspace(changeset, workspace) do
+    changeset = put_change(changeset, :weekly_report_workspace_ref, workspace)
+
+    if changeset.changes == %{},
+      do: changeset,
+      else: put_change(changeset, :weekly_report_saved_at, DateTime.utc_now())
+  end
 
   defp changeset(current, attributes, snapshot) do
     {repositories, attributes} = Map.pop(attributes, :repositories)

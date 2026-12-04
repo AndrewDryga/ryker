@@ -1,157 +1,97 @@
 defmodule Ryker.Settings.ReportTest do
-  # The weekly self report is the one setting that posts on its own, unattended,
-  # every week. Every refusal here exists so an installation cannot save a
-  # recurrence that nothing can deliver: no channel, no Slack connection, a day
-  # outside the week or a zone the release cannot resolve.
   use Ryker.DataCase, async: false
+  alias Ryker.Fixtures.{Answers, WeeklyReports}
   alias Ryker.Settings
 
   @actor "control-plane:local"
+  @workspace "T123"
+  @channel "C123"
 
   setup do
     {:ok, snapshot} = Settings.initialize(@actor)
-    %{revision: snapshot.installation.revision}
+    snapshot = WeeklyReports.environment!(snapshot, "core")
+    %{snapshot: WeeklyReports.environment!(snapshot, "operations")}
   end
 
-  test "a new installation starts with the weekly report off and nowhere to post it" do
-    assert {:ok, snapshot} = Settings.fetch()
-    refute snapshot.report.weekly_self_report_enabled
-    assert snapshot.report.channel_ref == nil
+  test "the shared schedule exists and each environment starts off", %{snapshot: snapshot} do
     assert snapshot.report.weekday == 1
     assert snapshot.report.local_time == ~T[09:00:00]
     assert snapshot.report.timezone == "Etc/UTC"
+
+    assert Enum.all?(snapshot.environments, fn environment ->
+             not environment.weekly_report_enabled and
+               is_nil(environment.weekly_report_channel_ref)
+           end)
   end
 
-  test "the weekly report cannot be enabled without a channel to post it in", %{
-    revision: revision
-  } do
-    assert {:error, {:invalid_settings, errors}} =
-             Settings.save_report(%{weekly_self_report_enabled: true}, revision, @actor)
+  test "a report cannot be enabled without Slack and a joined channel", %{snapshot: snapshot} do
+    assert save(snapshot, "core", %{weekly_report_enabled: true}) ==
+             {:error, {:invalid_settings, [weekly_report_channel_ref: :required]}}
 
-    assert {:channel_ref, :required_to_enable} in errors
-    refute Settings.fetch!().report.weekly_self_report_enabled
+    destination = %{weekly_report_enabled: true, weekly_report_channel_ref: @channel}
+    not_joined = {:error, {:invalid_settings, [weekly_report_channel_ref: :not_joined]}}
+    assert save(snapshot, "core", destination) == not_joined
+
+    snapshot = connect_slack!(snapshot)
+    assert save(snapshot, "core", destination) == not_joined
   end
 
-  test "the weekly report cannot be enabled while Slack is disconnected", %{revision: revision} do
-    # A report enabled against a disconnected workspace looks scheduled and
-    # posts nothing; the save is refused instead of quietly becoming inert.
-    assert {:error, {:invalid_settings, errors}} =
-             Settings.save_report(
-               %{weekly_self_report_enabled: true, channel_ref: "C0123456789"},
-               revision,
-               @actor
-             )
+  test "a saved report only changes the selected environment", %{snapshot: snapshot} do
+    snapshot = connect_slack!(snapshot)
+    WeeklyReports.joined!(@workspace, @channel)
 
-    assert {:weekly_self_report_enabled, :slack_required} in errors
-    refute Settings.fetch!().report.weekly_self_report_enabled
+    saved = WeeklyReports.save_destination!(snapshot, "core", @channel, true)
+    core = Settings.environment(saved, "core")
+    operations = Settings.environment(saved, "operations")
+
+    assert core.weekly_report_enabled
+    assert core.weekly_report_workspace_ref == @workspace
+    assert core.weekly_report_channel_ref == @channel
+    assert core.weekly_report_saved_at
+    refute operations.weekly_report_enabled
+    assert operations.weekly_report_channel_ref == nil
+    assert saved.report == snapshot.report
+
+    assert {:ok, off} = save(saved, "core", %{weekly_report_enabled: false})
+    refute Settings.environment(off, "core").weekly_report_enabled
+    assert Settings.environment(off, "core").weekly_report_channel_ref == @channel
   end
 
-  test "a connected workspace lets the report be scheduled on a chosen day and local time", %{
-    revision: revision
-  } do
-    revision = connect_slack!(revision)
-
+  test "changing the schedule preserves off destinations", %{snapshot: snapshot} do
     assert {:ok, saved} =
              Settings.save_report(
-               %{
-                 weekly_self_report_enabled: true,
-                 channel_ref: "C0123456789",
-                 weekday: 5,
-                 local_time: ~T[16:30:00],
-                 timezone: "Etc/UTC"
-               },
-               revision,
+               %{weekday: 5, local_time: ~T[16:30:00], timezone: "Etc/UTC"},
+               snapshot.installation.revision,
                @actor
              )
 
-    assert saved.report.weekly_self_report_enabled
-    assert saved.report.channel_ref == "C0123456789"
     assert saved.report.weekday == 5
     assert saved.report.local_time == ~T[16:30:00]
-    assert saved.installation.revision == revision + 1
+    assert saved.environments == snapshot.environments
+    assert saved.installation.revision == snapshot.installation.revision + 1
   end
 
-  test "a day outside the week is refused rather than wrapped into one", %{revision: revision} do
-    revision = connect_slack!(revision)
-
-    for weekday <- [0, 8] do
+  test "unknown days and time zones cannot become send times", %{snapshot: snapshot} do
+    for {attributes, error} <- [
+          {%{weekday: 0}, {:weekday, :inclusion}},
+          {%{weekday: 8}, {:weekday, :inclusion}},
+          {%{timezone: "Mars/Olympus"}, {:timezone, :timezone}},
+          {%{timezone: "europe/berlin"}, {:timezone, :timezone}}
+        ] do
       assert {:error, {:invalid_settings, errors}} =
-               Settings.save_report(
-                 %{
-                   weekly_self_report_enabled: true,
-                   channel_ref: "C0123456789",
-                   weekday: weekday
-                 },
-                 revision,
-                 @actor
-               )
+               Settings.save_report(attributes, snapshot.installation.revision, @actor)
 
-      assert {:weekday, :inclusion} in errors
+      assert error in errors
     end
 
-    assert Settings.fetch!().report.weekday == 1
+    assert Settings.fetch!().report == snapshot.report
   end
 
-  test "a time zone the release cannot resolve is refused before the post depends on it", %{
-    revision: revision
+  test "the schedule cannot be cleared and legacy destination writes are rejected", %{
+    snapshot: snapshot
   } do
-    # The post follows a local time, so a zone nobody can resolve is a weekly
-    # send nothing can compute. The release reads the IANA zones (`Tz`).
-    revision = connect_slack!(revision)
+    revision = snapshot.installation.revision
 
-    for zone <- ["Mars/Olympus", "europe/berlin"] do
-      assert {:error, {:invalid_settings, errors}} =
-               Settings.save_report(
-                 %{
-                   weekly_self_report_enabled: true,
-                   channel_ref: "C0123456789",
-                   timezone: zone
-                 },
-                 revision,
-                 @actor
-               )
-
-      assert {:timezone, :timezone} in errors
-    end
-
-    assert Settings.fetch!().report.timezone == "Etc/UTC"
-  end
-
-  test "a channel that is not a Slack ID is refused rather than posted to", %{revision: revision} do
-    revision = connect_slack!(revision)
-
-    assert {:error, {:invalid_settings, errors}} =
-             Settings.save_report(
-               %{weekly_self_report_enabled: true, channel_ref: "#engineering"},
-               revision,
-               @actor
-             )
-
-    assert {:channel_ref, :format} in errors
-    assert Settings.fetch!().report.channel_ref == nil
-  end
-
-  test "a report left off may still carry the schedule it would use once enabled", %{
-    revision: revision
-  } do
-    # Turning it off must not force an operator to throw away the day and time
-    # they picked, and must not demand a channel for a post nobody sends.
-    assert {:ok, saved} =
-             Settings.save_report(
-               %{weekly_self_report_enabled: false, weekday: 3, local_time: ~T[07:15:00]},
-               revision,
-               @actor
-             )
-
-    refute saved.report.weekly_self_report_enabled
-    assert saved.report.channel_ref == nil
-    assert saved.report.weekday == 3
-    assert saved.report.local_time == ~T[07:15:00]
-  end
-
-  test "the report cannot be blanked into a recurrence with no day, time or zone", %{
-    revision: revision
-  } do
     assert {:error, {:invalid_settings, errors}} =
              Settings.save_report(
                %{weekday: nil, local_time: nil, timezone: nil},
@@ -159,32 +99,49 @@ defmodule Ryker.Settings.ReportTest do
                @actor
              )
 
-    assert {:weekday, :required} in errors
-    assert {:local_time, :required} in errors
-    assert {:timezone, :required} in errors
-  end
+    assert Enum.sort(errors) == [local_time: :required, timezone: :required, weekday: :required]
 
-  test "a field the report does not own is refused by name", %{revision: revision} do
-    assert Settings.save_report(%{"channel" => "C0123456789"}, revision, @actor) ==
+    assert Settings.save_report(%{"channel" => @channel}, revision, @actor) ==
              {:error, {:invalid_settings, [{"channel", :unknown}]}}
   end
 
-  defp connect_slack!(revision) do
-    {:ok, _repository} = Settings.put_repository(%{ref: "ryker"}, revision, @actor)
+  test "a deleted environment's ref cannot be reused while its work is retained",
+       %{snapshot: snapshot} do
+    Answers.slack_message!(
+      workspace: @workspace,
+      channel: @channel,
+      text: "Read the service README.",
+      ts: "1790200088.000100",
+      work_profile: WeeklyReports.profile("core")
+    )
 
-    {:ok, saved} =
-      Settings.save_slack(
-        %{
-          enabled: true,
-          workspace_ref: "T0123456789",
-          bot_ref: "A0123456789",
-          bot_user_ref: "U0123456789",
-          operators: ["U1111111111"]
-        },
-        revision + 1,
-        @actor
-      )
+    assert {:ok, removed} =
+             Settings.delete_environment("core", snapshot.installation.revision, @actor)
 
-    saved.installation.revision
+    assert Settings.put_environment(
+             %{ref: "core", display_name: "Different work"},
+             removed.installation.revision,
+             @actor
+           ) == {:error, {:invalid_settings, [ref: :retained_history]}}
+  end
+
+  defp save(snapshot, ref, attributes),
+    do: Settings.save_environment_report(ref, attributes, snapshot.installation.revision, @actor)
+
+  defp connect_slack!(snapshot) do
+    assert {:ok, saved} =
+             Settings.save_slack(
+               %{
+                 enabled: true,
+                 workspace_ref: @workspace,
+                 bot_ref: "B123",
+                 bot_user_ref: "U123",
+                 operators: ["U456"]
+               },
+               snapshot.installation.revision,
+               @actor
+             )
+
+    saved
   end
 end

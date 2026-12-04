@@ -406,8 +406,13 @@ defmodule Ryker.ControlPlane.FailureProjection do
   # than an episode; its input id is what finds the conversation and source it
   # answered. A weekly report belongs to neither and names its channel.
   defp delivery_item(item) do
+    action =
+      if item.error_code in ["weekly_report_unscoped", "weekly_review_source_revoked"],
+        do: nil,
+        else: :rearm
+
     %{
-      action: :rearm,
+      action: action,
       attempt_count: item.attempt_count,
       destination: Map.get(item, :destination),
       detail: Operator.FailureDetail.project(item.error_detail),
@@ -435,6 +440,7 @@ defmodule Ryker.ControlPlane.FailureProjection do
       cause: Work.FailureCause.cause(entry.last_error_detail),
       destination: failure_destination(entry),
       episode_id: entry.episode_id,
+      input_id: entry.id,
       kind: "admission",
       ref: Ingress.Inbox.ref(entry),
       source: "#{entry.source_kind}:#{entry.source_ref} · #{entry.event_ref}",

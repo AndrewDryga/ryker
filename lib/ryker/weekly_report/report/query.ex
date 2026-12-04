@@ -8,12 +8,21 @@ defmodule Ryker.WeeklyReport.Report.Query do
   def by_review_ids(queryable \\ all(), ids),
     do: where(queryable, [weekly_reports: r], r.review_id in ^ids)
 
+  def by_named_source(queryable \\ all(), conversation) do
+    where(queryable, [weekly_reports: r], ^conversation in r.named_source_conversation_refs)
+  end
+
   def by_delivery_ref(queryable \\ all(), delivery_ref),
     do: where(queryable, [weekly_reports: r], r.delivery_ref == ^delivery_ref)
 
   @doc "The report of the week that starts on `week`; a preview is not it."
-  def by_week(week),
-    do: where(all(), [weekly_reports: r], r.week == ^week and not r.preview)
+  def by_week(queryable \\ all(), environment_ref, week) do
+    where(
+      queryable,
+      [weekly_reports: r],
+      r.environment_ref == ^environment_ref and r.week == ^week and not r.preview
+    )
+  end
 
   def by_status(queryable \\ all(), status),
     do: where(queryable, [weekly_reports: r], r.status == ^status)

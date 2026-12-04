@@ -31,7 +31,6 @@ defmodule Ryker.ControlPlane.SettingsEditor do
   use Phoenix.LiveComponent
   alias Ryker.ControlPlane.{Components, FormDraft, Integrations, Kit, Paths, SettingsRows}
   alias Ryker.ControlPlane.{SettingsSections, SettingsView, ShortTime}
-  alias Ryker.ConversationRef
   alias Ryker.Settings
   alias Ryker.Slack
   alias Ryker.Wording
@@ -1741,40 +1740,6 @@ defmodule Ryker.ControlPlane.SettingsEditor do
           "Where this source posts, as it was saved. Choose A Slack channel above to post in " <>
             "a channel instead."
         )
-  end
-
-  # The weekly report's channel is chosen the same way, by name, from the
-  # channels Ryker is in. A text box asked for "the channel's ID from Slack,
-  # under its name's details" (2026-09-28). The report keeps a bare channel
-  # ID, so the choices do too.
-  defp adapt(%{key: :report}, %{name: :channel_ref} = field, view, draft) do
-    channels =
-      for {ref, name} <- SettingsSections.options(%{options: :slack_channels}, view),
-          {:ok, _workspace, channel} <- [ConversationRef.parse_slack(ref)],
-          do: {channel, name}
-
-    chosen = Map.get(draft, "channel_ref") || ""
-
-    saved =
-      if chosen == "" or List.keymember?(channels, chosen, 0),
-        do: [],
-        else: [{chosen, chosen}]
-
-    field
-    |> Map.delete(:placeholder)
-    |> Map.merge(%{
-      kind: :select,
-      label: "Slack channel",
-      options: channels ++ saved,
-      prompt: "Choose a channel",
-      help:
-        if channels == [] do
-          "Ryker is not in any Slack channel yet. Invite it to one with /invite, then " <>
-            "choose it here."
-        else
-          "One of the Slack channels Ryker is in."
-        end
-    })
   end
 
   defp adapt(_section, %{options: :work_presets, name: name} = field, view, draft) do

@@ -129,7 +129,7 @@ defmodule Ryker.ControlPlane.Actions do
       delete_settings_item: &SettingsCommands.delete_item(&1, &2, &3, Actor.of(&4)),
       preview_retention: &SettingsCommands.preview_retention/2,
       preview_webhook: &SettingsCommands.preview_webhook/2,
-      send_weekly_report_preview: fn -> WeeklyReport.send_preview() end,
+      send_weekly_report_preview: &WeeklyReport.send_preview/2,
       set_schedule_status: &Schedules.set_status/3,
       view_lab_task_record: lab_task_record_view(work_view_options)
     }

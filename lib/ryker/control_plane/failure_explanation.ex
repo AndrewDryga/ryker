@@ -1601,6 +1601,12 @@ defmodule Ryker.ControlPlane.FailureExplanation do
     "slack_incident_room_inactive" =>
       {"The incident room it posts to is archived, or Ryker was removed from it.", :fix_first,
        "It fails until the room is active and Ryker is in it again."},
+    "weekly_report_unscoped" =>
+      {"This report was queued before reports were assigned to Work environments.", :unknown,
+       "Choose which environments should post under Settings › Weekly report."},
+    "weekly_review_source_revoked" =>
+      {"The report included source evidence that is no longer available.", :unknown,
+       "Ryker keeps the history without sending the withdrawn content."},
     "slack_workspace_not_configured" => {"Slack is not set up for this workspace.", :auth, nil},
     "delivery_adapter_not_configured" => {"Slack is not set up for this workspace.", :auth, nil}
   }

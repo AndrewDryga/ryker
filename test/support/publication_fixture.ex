@@ -101,7 +101,8 @@ defmodule Ryker.Fixtures.Publication do
         repository,
         thread_ref,
         conversation_ref,
-        Keyword.get(options, :workspace_task, false)
+        Keyword.get(options, :workspace_task, false),
+        Keyword.get(options, :environment_ref)
       )
 
     {:ok, _goal} =
@@ -342,7 +343,14 @@ defmodule Ryker.Fixtures.Publication do
     %{episode: claim.episode, publication: published, receipt: receipt}
   end
 
-  defp claim_episode!(suffix, repository, thread_ref, conversation_ref, workspace_task?) do
+  defp claim_episode!(
+         suffix,
+         repository,
+         thread_ref,
+         conversation_ref,
+         workspace_task?,
+         environment_ref
+       ) do
     id = Ecto.UUID.generate()
 
     {:ok, _transition} =
@@ -364,7 +372,8 @@ defmodule Ryker.Fixtures.Publication do
 
     {:ok, session} =
       WorkSessions.pin_episode(id, "work-contributor", String.duplicate("a", 64),
-        repository_ref: repository
+        repository_ref: repository,
+        environment_ref: environment_ref
       )
 
     # With `workspace_task: true`, the session works in a workspace task as a confirmed code

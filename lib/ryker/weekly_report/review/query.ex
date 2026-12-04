@@ -12,11 +12,12 @@ defmodule Ryker.WeeklyReport.Review.Query do
   def by_identity(queryable \\ all(), identity),
     do: where(queryable, [weekly_report_reviews: r], r.identity == ^identity)
 
-  def by_period(queryable \\ all(), from, until, destination) do
+  def by_period(queryable \\ all(), from, until, destination, environment_ref) do
     where(
       queryable,
       [weekly_report_reviews: r],
-      r.period_start == ^from and r.period_end == ^until and r.conversation_ref == ^destination
+      r.period_start == ^from and r.period_end == ^until and r.conversation_ref == ^destination and
+        r.environment_ref == ^environment_ref
     )
   end
 
@@ -35,12 +36,15 @@ defmodule Ryker.WeeklyReport.Review.Query do
 
   # Only the text already delivered to a public channel enters the review. A
   # joined private input on the same episode cannot supply any other field.
-  def delivered_evidence(from, until, conversations, maximum) do
+  def delivered_evidence(from, until, conversations, environment_ref, maximum) do
     from(turn in Work.Turn,
       as: :episode_work_turns,
       join: episode in Episodes.Episode,
       as: :episode_kernel_episodes,
       on: episode.id == turn.episode_id,
+      join: session in Work.Session,
+      as: :episode_work_sessions,
+      on: session.id == turn.session_id and session.environment_ref == ^environment_ref,
       where: episode.execution_mode == :live and is_nil(episode.history_pruned_at),
       where: turn.status == :settled and is_nil(turn.operational_pruned_at),
       where: turn.delivered_at >= ^from and turn.delivered_at < ^until,

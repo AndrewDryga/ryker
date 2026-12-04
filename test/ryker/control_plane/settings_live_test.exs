@@ -8,7 +8,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
   alias Ryker.Accounting.Execution
   alias Ryker.ControlPlane.{Actions, Endpoint, Projection, SettingsPage, SettingsView, SetupPage}
   alias Ryker.{Credentials, IntegrationSetup}
-  alias Ryker.Fixtures.Answers
+  alias Ryker.Fixtures.{Answers, WeeklyReports}
   alias Ryker.QueryWork
   alias Ryker.Settings
   alias Ryker.Settings.{Installation, PricingRate}
@@ -345,11 +345,12 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
   # preview has to be the report's own words, and asking for it must neither
   # post nor record a week as sent.
   test "the Weekly report page previews this week's report in the page and posts nothing" do
-    initialize!()
+    initialize!() |> WeeklyReports.environment!("core")
 
     asked =
       Answers.slack_message!(
         workspace: "TPREVIEW",
+        work_profile: WeeklyReports.profile("core"),
         channel: "CPREVIEW",
         text: "Is staging healthy?",
         ts: "1790700001.000100"
@@ -360,12 +361,17 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     {:ok, view, html} = open("/settings/report")
     document = LazyHTML.from_document(html)
     assert LazyHTML.query(document, "main h1") |> LazyHTML.text() == "Weekly report"
-    assert has_element?(view, "#settings-report form input[name='weekly_self_report_enabled']")
-    assert has_element?(view, "#settings-report form select[name='channel_ref']")
+
+    assert has_element?(
+             view,
+             "#environment-report-core input[name='report[weekly_report_enabled]']"
+           )
+
+    assert has_element?(view, "#environment-report-core-channel")
     refute has_element?(view, "#weekly-report-text")
 
-    view |> element("#preview-weekly-report") |> render_click()
-    assert_patch(view, "/settings/report?preview=week")
+    view |> element("#environment-report-core a", "Preview") |> render_click()
+    assert_patch(view, "/settings/report?environment=core&preview=week")
 
     text = view |> element("#weekly-report-text") |> render() |> LazyHTML.from_fragment()
     words = LazyHTML.text(text)
@@ -376,16 +382,16 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
 
     # With no channel chosen there is nowhere to send it yet.
     refute has_element?(view, "#send-weekly-report-preview")
-    assert has_element?(view, "#weekly-report-preview", "Choose the report's channel above")
+    assert has_element?(view, "#weekly-report-preview", "Save a joined Slack channel")
 
     # Nothing was posted, queued or recorded as sent.
     assert Repo.aggregate(Ryker.WeeklyReport.Report, :count) == 0
 
     # The preview is a link, so a reload shows it again.
-    {:ok, reloaded, _html} = open("/settings/report?preview=week")
+    {:ok, reloaded, _html} = open("/settings/report?environment=core&preview=week")
     assert has_element?(reloaded, "#weekly-report-text", "handled 1 message")
 
-    reloaded |> element("#weekly-report-preview a", "Hide the preview") |> render_click()
+    reloaded |> element("#weekly-report-preview a", "Hide preview") |> render_click()
     refute has_element?(reloaded, "#weekly-report-text")
   end
 
@@ -393,7 +399,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
   # as a preview?" Reading the words in the console is not seeing what the
   # channel gets.
   test "the preview can be sent to the report's channel now, marked as a preview, without turning the report on" do
-    snapshot = initialize!()
+    snapshot = initialize!() |> WeeklyReports.environment!("core")
 
     {:ok, snapshot} =
       Settings.save_slack(
@@ -410,20 +416,19 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
 
     joined!("CREPORT", nil)
 
-    {:ok, _snapshot} =
-      Settings.save_report(%{channel_ref: "CREPORT"}, snapshot.installation.revision, @actor)
+    WeeklyReports.save_destination!(snapshot, "core", "CREPORT", false)
 
-    {:ok, view, _html} = open("/settings/report?preview=week")
-    assert has_element?(view, "#send-weekly-report-preview", "Send to")
+    {:ok, view, _html} = open("/settings/report?environment=core&preview=week")
+    assert has_element?(view, "#send-weekly-report-preview", "Send test report to")
 
     view |> element("#send-weekly-report-preview") |> render_click()
-    assert has_element?(view, "#weekly-report-sent", "Sent.")
+    assert has_element?(view, "#weekly-report-sent", "Test report queued.")
 
     assert [report] = Repo.all(Ryker.WeeklyReport.Report)
     assert report.preview
     assert report.conversation_ref == "slack:T0123456789:CREPORT"
     assert report.document["message"] =~ "Here's a preview of my weekly report"
-    refute Settings.fetch!().report.weekly_self_report_enabled
+    refute Settings.environment(Settings.fetch!(), "core").weekly_report_enabled
   end
 
   # The report asked for "the channel's ID from Slack, under its name's
@@ -431,17 +436,74 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
   # the channels Ryker is in, as a webhook source's channel is, and one saved
   # before Ryker left it stays on offer.
   test "the weekly report's channel is chosen from the channels Ryker is in" do
-    initialize!()
+    initial = initialize!() |> WeeklyReports.environment!("core")
+
+    assert {:ok, _connected} =
+             Settings.save_slack(
+               %{
+                 enabled: true,
+                 workspace_ref: "T0123456789",
+                 bot_ref: "A0123456789",
+                 bot_user_ref: "U0123456789",
+                 operators: ["U1111111111"]
+               },
+               initial.installation.revision,
+               @actor
+             )
+
     joined!("CREPORT", nil)
+    WeeklyReports.joined!("TOLD", "COLD")
 
     {:ok, view, _html} = open("/settings/report")
 
-    refute has_element?(view, "#settings-report form input[name='channel_ref']")
+    refute has_element?(view, "#environment-report-core-channel option[value='COLD']")
+
+    refute has_element?(
+             view,
+             "#environment-report-core input[name='report[weekly_report_channel_ref]']"
+           )
 
     assert has_element?(
              view,
-             "#settings-report form select[name='channel_ref'] option[value='CREPORT']"
+             "#environment-report-core-channel option[value='CREPORT']"
            )
+  end
+
+  test "saving a weekly report row updates only that environment while another preview is open" do
+    snapshot =
+      initialize!() |> WeeklyReports.environment!("core") |> WeeklyReports.environment!("labs")
+
+    {:ok, snapshot} =
+      Settings.save_slack(
+        %{
+          enabled: true,
+          workspace_ref: "T0123456789",
+          bot_ref: "A0123456789",
+          bot_user_ref: "U0123456789",
+          operators: ["U1111111111"]
+        },
+        snapshot.installation.revision,
+        @actor
+      )
+
+    joined!("CREPORT", nil)
+    WeeklyReports.save_destination!(snapshot, "core", "CREPORT", false)
+
+    {:ok, view, _html} = open("/settings/report?environment=core&preview=week")
+
+    view
+    |> form("#environment-report-labs",
+      report: %{weekly_report_enabled: "true", weekly_report_channel_ref: "CREPORT"}
+    )
+    |> render_submit()
+
+    assert has_element?(view, "#environment-report-labs-feedback", "Report settings saved.")
+    refute has_element?(view, "#environment-report-core-feedback")
+    assert has_element?(view, "#weekly-report-preview h2", "Preview · Core")
+
+    saved = Settings.fetch!()
+    assert Settings.environment(saved, "labs").weekly_report_enabled
+    refute Settings.environment(saved, "core").weekly_report_enabled
   end
 
   test "the sidebar leads back into setup until every required step is done" do

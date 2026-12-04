@@ -48,6 +48,24 @@ defmodule Ryker.Feedback.Signal.Query do
     )
   end
 
+  def by_saved_environment(queryable, environment_ref) do
+    episodes =
+      environment_ref
+      |> Episodes.Episode.Query.by_saved_environment()
+      |> Episodes.Episode.Query.select_ids()
+
+    queryable
+    |> join(:left, [answer_feedback: s], input in Ingress.Inbox.Entry,
+      on: input.id == s.input_id,
+      as: :ingress_inbox_entries
+    )
+    |> where(
+      [answer_feedback: s, ingress_inbox_entries: i],
+      fragment("?::jsonb->>'environment_ref'", i.work_profile) == ^environment_ref or
+        (is_nil(s.input_id) and s.episode_id in subquery(episodes))
+    )
+  end
+
   def occurred_between(queryable \\ all(), from, to) do
     where(
       queryable,

@@ -86,6 +86,9 @@ defmodule Ryker.ControlPlane.SettingsPage do
 
   attr(:params, :map, default: %{}, doc: "The page's query, for pages that search")
 
+  attr(:report_environment, :any, default: nil)
+  attr(:report_save, :map, default: nil)
+
   attr(:preview, :any,
     default: nil,
     doc: "The weekly report a send now would post (`Ryker.WeeklyReport.preview/1`), when asked"
@@ -323,10 +326,12 @@ defmodule Ryker.ControlPlane.SettingsPage do
           <RunningSystem.card {@running_system} />
         </div>
         <.access :if={@section == :access and @access} access={@access} viewer={@viewer} />
-        <.weekly_preview
+        <.weekly_environments
           :if={@section == :report}
+          view={@view}
+          selected={@report_environment}
           preview={@preview}
-          channel={report_channel(@view)}
+          save={@report_save}
           sent={@preview_sent}
         />
       <% end %>
@@ -450,73 +455,182 @@ defmodule Ryker.ControlPlane.SettingsPage do
   defp used(session, %{session_id: id}, _now) when id == session.id, do: "This browser"
   defp used(session, _viewer, now), do: "Last used " <> ShortTime.text(session.last_seen_at, now)
 
-  # Weekly report preview ------------------------------------------------------
+  # Weekly reports ------------------------------------------------------------
 
-  attr(:preview, :any, required: true)
-  attr(:channel, :string, default: nil, doc: "The report's channel by name, when it can post")
+  attr(:view, :map, required: true)
+  attr(:selected, :any, required: true)
+  attr(:preview, :any, default: nil)
+  attr(:save, :map, default: nil)
   attr(:sent, :any, default: nil)
 
-  # What a report sent now would say, in the words the channel would get,
-  # rendered as the page renders any Slack message. Asking for it posts
-  # nothing and records nothing; it is a link, so it reads the same on a
-  # reload. Sending it posts it to the channel now, titled as a preview
-  # (Andrew, 2026-09-28: "why not to send real report to configured channel
-  # as a preview?").
-  defp weekly_preview(assigns) do
+  defp weekly_environments(assigns) do
+    channels = SettingsSections.weekly_report_channels(assigns.view)
+    assigns = assign(assigns, :channels, channels)
+
     ~H"""
+    <Kit.section_card id="weekly-report-environments" title="Work environments">
+      <p :if={@view.snapshot.environments == []}>Create a Work environment to set up a report.</p>
+      <div :if={@view.snapshot.environments != []} class="weekly-report-environments">
+        <div class="weekly-report-row weekly-report-columns" aria-hidden="true">
+          <span>Send weekly reports</span>
+          <span>Slack channel</span>
+        </div>
+        <.weekly_environment_row
+          :for={environment <- @view.snapshot.environments}
+          environment={environment}
+          revision={@view.snapshot.installation.revision}
+          channels={@channels}
+          save={@save}
+          previewing={@preview && @selected == environment}
+        />
+      </div>
+    </Kit.section_card>
     <Kit.section_card
+      :if={@preview && @selected}
       id="weekly-report-preview"
-      title="Preview"
-      lede="What a report sent now would say, from the seven days before now. Nothing is posted until you send it."
+      title={"Preview · " <> @selected.display_name}
     >
       <:actions>
-        <.link
-          :if={is_nil(@preview)}
-          id="preview-weekly-report"
-          patch="/settings/report?preview=week"
-          class="ui-button secondary"
-        >
-          Preview this week's report
-        </.link>
         <button
-          :if={@preview && @channel}
+          :if={available_channel(@selected, @view, @channels)}
           id="send-weekly-report-preview"
           type="button"
           class="ui-button secondary"
           phx-click="send-weekly-report-preview"
+          phx-value-destination={preview_destination(@selected)}
           phx-disable-with="Sending…"
         >
-          Send to {@channel}
+          Send test report to {available_channel(@selected, @view, @channels)}
         </button>
-        <.link :if={@preview} patch="/settings/report" class="ui-button quiet">
-          Hide the preview
-        </.link>
+        <.link patch={report_path(@selected, false)} class="ui-button quiet">Hide preview</.link>
       </:actions>
+      <p
+        :if={is_nil(available_channel(@selected, @view, @channels))}
+        class="settings-lede"
+      >
+        Save a joined Slack channel to send a test report.
+      </p>
       <Components.form_feedback
         :if={@sent}
         id="weekly-report-sent"
         message={elem(@sent, 1)}
         tone={if(elem(@sent, 0) == :ok, do: :success, else: :error)}
       />
-      <p :if={@preview && is_nil(@channel)} class="settings-lede">
-        Choose the report's channel above to send a preview there.
-      </p>
-      <div :if={@preview} id="weekly-report-text" class="markdown-preview weekly-report-preview">
+      <div id="weekly-report-text" class="markdown-preview weekly-report-preview">
         {SlackMarkdown.html(@preview.text)}
       </div>
     </Kit.section_card>
     """
   end
 
-  # The report's channel by name, while Slack is connected: where a preview
-  # would go.
-  defp report_channel(%{snapshot: %{report: %{channel_ref: channel}, slack: slack}})
-       when is_binary(channel) do
-    if slack.enabled and is_binary(slack.workspace_ref),
-      do: Slack.destination_name(ConversationRef.slack(slack.workspace_ref, channel))
+  attr(:environment, :map, required: true)
+  attr(:revision, :integer, required: true)
+  attr(:channels, :list, required: true)
+  attr(:save, :map, default: nil)
+  attr(:previewing, :any, default: false)
+
+  defp weekly_environment_row(assigns) do
+    environment = assigns.environment
+    save = if assigns.save && assigns.save.ref == environment.ref, do: assigns.save
+    draft = if save, do: save.draft, else: %{}
+
+    assigns =
+      assign(assigns,
+        id: "environment-report-#{environment.ref}",
+        feedback: save,
+        enabled:
+          Map.get(draft, "weekly_report_enabled", to_string(environment.weekly_report_enabled)),
+        channel:
+          Map.get(draft, "weekly_report_channel_ref", environment.weekly_report_channel_ref)
+      )
+
+    ~H"""
+    <form id={@id} class="weekly-report-row settings-field" phx-submit="save-environment-report">
+      <input type="hidden" name="report[environment]" value={@environment.ref} />
+      <input type="hidden" name="report[revision]" value={@revision} />
+      <label class="environment-repository-name" for={@id <> "-enabled"}>
+        <input type="hidden" name="report[weekly_report_enabled]" value="false" />
+        <input
+          id={@id <> "-enabled"}
+          type="checkbox"
+          name="report[weekly_report_enabled]"
+          value="true"
+          checked={@enabled == "true"}
+          aria-label={"Send weekly reports for " <> @environment.display_name}
+        />
+        {@environment.display_name}
+      </label>
+      <select
+        id={@id <> "-channel"}
+        name="report[weekly_report_channel_ref]"
+        aria-label={"Slack channel for " <> @environment.display_name}
+      >
+        <option value="" selected={@channel in [nil, ""]}>Choose a channel</option>
+        <option
+          :if={saved_channel_missing?(@environment, @channels)}
+          value={@environment.weekly_report_channel_ref}
+          selected={@channel == @environment.weekly_report_channel_ref}
+        >
+          Saved channel is unavailable
+        </option>
+        <option :for={{ref, name} <- @channels} value={ref} selected={@channel == ref}>
+          {name}
+        </option>
+      </select>
+      <div class="weekly-report-row-actions">
+        <.link
+          patch={report_path(@environment, true)}
+          class="ui-button quiet"
+          aria-label={"Preview report for " <> @environment.display_name}
+          aria-current={if(@previewing, do: "true")}
+        >
+          Preview
+        </.link>
+        <button
+          class="ui-button secondary"
+          type="submit"
+          aria-label={"Save report settings for " <> @environment.display_name}
+        >
+          Save
+        </button>
+      </div>
+      <Components.form_feedback
+        :if={@feedback}
+        id={@id <> "-feedback"}
+        message={@feedback.message}
+        tone={@feedback.tone}
+      />
+    </form>
+    """
   end
 
-  defp report_channel(_view), do: nil
+  defp report_path(environment, preview?) do
+    params =
+      if preview?,
+        do: [environment: environment.ref, preview: "week"],
+        else: [environment: environment.ref]
+
+    "/settings/report?" <> URI.encode_query(params)
+  end
+
+  defp available_channel(environment, %{snapshot: %{slack: slack}}, channels) do
+    if slack.enabled and slack.workspace_ref == environment.weekly_report_workspace_ref do
+      case List.keyfind(channels, environment.weekly_report_channel_ref, 0) do
+        {_channel, name} -> name
+        nil -> nil
+      end
+    end
+  end
+
+  defp preview_destination(environment) do
+    ConversationRef.slack(
+      environment.weekly_report_workspace_ref,
+      environment.weekly_report_channel_ref
+    )
+  end
+
+  defp saved_channel_missing?(%{weekly_report_channel_ref: channel}, channels),
+    do: is_binary(channel) and not List.keymember?(channels, channel, 0)
 
   # Pages of one form ------------------------------------------------------------
 
@@ -786,14 +900,12 @@ defmodule Ryker.ControlPlane.SettingsPage do
     end
   end
 
-  defp set_now(:report, %{snapshot: %{report: report, slack: slack}}) do
-    if report.weekly_self_report_enabled do
-      "Posts #{Enum.at(@weekdays, report.weekday - 1)}s at " <>
-        "#{Calendar.strftime(report.local_time, "%H:%M")} #{report.timezone}" <>
-        report_channel(slack, report)
-    else
-      "Off"
-    end
+  defp set_now(:report, %{snapshot: %{report: report, environments: environments}}) do
+    day = Enum.at(@weekdays, report.weekday - 1)
+    time = Calendar.strftime(report.local_time, "%H:%M")
+    enabled = Enum.count(environments, & &1.weekly_report_enabled)
+    availability = if enabled == 0, do: "Off", else: Wording.count(enabled, "environment")
+    "#{availability} · #{day}s at #{time} #{report.timezone}"
   end
 
   # Routing examples are a copy kept only while someone keeps them on, so
@@ -850,13 +962,6 @@ defmodule Ryker.ControlPlane.SettingsPage do
       do: "Work runs on the bundled worker on this host",
       else: "Work runs on workers you run yourself"
   end
-
-  # Where the weekly report posts, once a channel is chosen.
-  defp report_channel(%{workspace_ref: workspace}, %{channel_ref: channel})
-       when is_binary(workspace) and is_binary(channel),
-       do: " in " <> Slack.destination_name(ConversationRef.slack(workspace, channel))
-
-  defp report_channel(_slack, _report), do: ""
 
   defp days(1), do: "1 day"
   defp days(count), do: "#{count} days"

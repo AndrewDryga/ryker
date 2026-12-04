@@ -558,7 +558,7 @@ defmodule Ryker.Settings.DomainsTest do
         @actor
       ),
       &Settings.save_report(
-        %{weekly_self_report_enabled: true, channel_ref: "C0123456789"},
+        %{weekday: 3, local_time: ~T[08:00:00]},
         &1,
         @actor
       ),
