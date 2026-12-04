@@ -14,6 +14,85 @@ defmodule Ryker.Admission.ClarificationTest do
 
   @moduletag isolation: "REPEATABLE READ"
 
+  test "an unrelated candidate without a source receipt cannot swallow a Slack question" do
+    # A repository-wide PR reminder reached the input wait, then was stopped
+    # before Slack received anything. One such failure loses the whole request.
+    prior_at = DateTime.add(Repo.now!(), -30)
+    entry = input!("Check every open PR in our repos and remind the owner after 10 days.")
+
+    assert {:ok, prior} =
+             Ingress.Input.new(%{
+               actor: %{kind: :system, ref: "event-wait-poll_fallback"},
+               content: %{"kind" => "poll_fallback_due"},
+               destination: %{
+                 conversation_ref: entry.destination_conversation_ref,
+                 thread_ref: slack_timestamp(prior_at),
+                 transport: "slack"
+               },
+               event_kind: :event,
+               event_ref: "test-poll-fallback",
+               native_input_id: "test-poll-fallback",
+               occurred_at: prior_at,
+               occurred_at_source: :ingress,
+               revision: 1,
+               source: %{kind: "system", ref: "ryker"},
+               source_capabilities: %{},
+               source_item_ref: nil
+             })
+
+    assert {:ok, _} =
+             Episodes.apply(%Episodes.Command.AdmitInput{
+               actor_ref: Ingress.Input.actor_ref(prior),
+               destination: prior.destination,
+               episode_id: Repo.generate_id(),
+               episode_key: "unrelated-wakeup",
+               native_input_id: prior.native_input_id,
+               occurred_at: prior.occurred_at,
+               payload: Ingress.Input.document(prior),
+               revision: prior.revision,
+               turn_ref: "turn:unrelated-wakeup"
+             })
+
+    question = "Which repository should I use as the working repository for this check?"
+
+    assert {:ok, asked} =
+             Admission.commit(
+               context!(entry),
+               decision!("ask", nil, "unrelated", [question]),
+               "ask:#{entry.id}"
+             )
+
+    assert asked.episode.state == :waiting_for_input
+
+    {:ok, slack} =
+      Ryker.TestSupport.FakeSlackAPI.start_link(
+        message_ref: fn _ -> slack_timestamp(Repo.now!()) end
+      )
+
+    assert {:ok, {:delivered, :routing, _}} =
+             Delivery.Dispatcher.run_once(
+               kind: :routing,
+               worker_ref: "reminder-question",
+               adapters: %{
+                 "slack" => %{
+                   binding: %{
+                     workspaces: %{
+                       "TCLARIFY" => %{api: Ryker.TestSupport.FakeSlackAPI, client: slack}
+                     }
+                   },
+                   message_publisher: Slack.Publisher,
+                   reaction_publisher: Slack.Publisher
+                 }
+               }
+             )
+
+    assert [%{document: %{"message" => ^question}, thread: thread}] =
+             Ryker.TestSupport.FakeSlackAPI.state(slack).posts
+
+    assert thread == entry.destination_thread_ref
+    assert Repo.get!(Episodes.Episode, asked.episode.id).state == :waiting_for_input
+  end
+
   # The input is harvested from the 2026-10-25 routing result, with no tenant
   # identity retained. The new ask decision is a proposed contract adapter.
   # The routing result in that review already knew which question

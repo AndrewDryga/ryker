@@ -402,9 +402,18 @@ defmodule Ryker.Learning.LearningSources do
   end
 
   defp candidate_sources(candidate) do
-    inputs = Enum.map(candidate.source_documents, &input_sources/1)
+    inputs = Enum.map(candidate.source_documents, &candidate_input_sources/1)
     merge([document_sources(candidate.clarification) | inputs])
   end
+
+  defp candidate_input_sources(%{"source" => %{"kind" => kind}} = input)
+       when kind in ["system", "schedule"] do
+    # A host wakeup has no inbox receipt. Treat it the same way Work does so
+    # an unrelated timer cannot erase the current request's source proof.
+    if for_work_input(input) == [], do: [], else: input_sources(input)
+  end
+
+  defp candidate_input_sources(input), do: input_sources(input)
 
   defp input_sources(%{"event_kind" => "delete"}), do: nil
   defp input_sources(document), do: matching_input_sources(document)
