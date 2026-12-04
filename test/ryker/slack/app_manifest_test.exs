@@ -12,6 +12,13 @@ defmodule Ryker.Slack.AppManifestTest do
   test "the shipped app receives messages without mentions in group DMs" do
     {:ok, manifest} = @manifest_path |> File.read!() |> YamlElixir.read_from_string()
     assert "message.mpim" in get_in(manifest, ["settings", "event_subscriptions", "bot_events"])
+
+    assert "agent_session_stopped" in get_in(manifest, [
+             "settings",
+             "event_subscriptions",
+             "bot_events"
+           ])
+
     assert "mpim:history" in bot_scopes!()
   end
 

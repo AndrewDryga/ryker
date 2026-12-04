@@ -10,9 +10,11 @@ defmodule Ryker.Slack.ThreadStatusReceipt do
     field(:lease_ref, :binary_id)
     field(:origin_kind, :string)
     field(:origin_id, :binary_id)
+    field(:origin_turn_ref, :string)
     field(:phase, :string)
     field(:text, :string)
     field(:error, :string)
+    field(:sent_at, :utc_datetime_usec)
     field(:acknowledged_at, :utc_datetime_usec)
     timestamps(updated_at: false)
   end

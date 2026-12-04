@@ -81,8 +81,8 @@ defmodule Ryker.Work.Cancellation do
   Failures page read it from one sentence, and a Stop pressed in Chat, worded
   its own way, was listed as a task that stopped for no known reason.
   """
-  @spec new_stop(String.t(), String.t()) :: {:ok, intent()} | {:error, term()}
-  def new_stop(stop_ref, reason) do
+  @spec new_stop(String.t(), String.t(), map() | nil) :: {:ok, intent()} | {:error, term()}
+  def new_stop(stop_ref, reason, stop \\ nil) do
     intent = %{
       "action" => "block",
       "cancel_ref" => stop_ref,
@@ -92,8 +92,26 @@ defmodule Ryker.Work.Cancellation do
       "transfer_ref" => nil
     }
 
-    prepare(intent)
+    with {:ok, prepared} <- prepare(intent),
+         :ok <- validate_stop(stop) do
+      {:ok, if(stop, do: Map.put(prepared, "stop", stop), else: prepared)}
+    end
   end
+
+  defp validate_stop(nil), do: :ok
+
+  defp validate_stop(
+         %{"actor_ref" => actor, "display_name" => name, "source" => source, "occurred_at" => at} =
+           stop
+       )
+       when map_size(stop) == 4 and source in ["slack_card", "slack_session"] do
+    if Reference.valid?(actor, 256) and Reference.valid?(name, 256) and is_binary(at) and
+         match?({:ok, _, _}, DateTime.from_iso8601(at)),
+       do: :ok,
+       else: {:error, {:invalid_work_cancellation, :stop}}
+  end
+
+  defp validate_stop(_stop), do: {:error, {:invalid_work_cancellation, :stop}}
 
   defp prepare(%{} = intent) do
     if Maps.exact_keys?(intent, @intent_fields) do

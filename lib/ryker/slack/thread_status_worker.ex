@@ -16,7 +16,8 @@ defmodule Ryker.Slack.ThreadStatusWorker do
   alias Ryker.Observability
   alias Ryker.Options
   alias Ryker.PollingWorker
-  alias Ryker.Slack.{ThreadStatuses, ThreadStatusReceipts}
+  alias Ryker.Slack.{SessionStopNotices, ThreadStatuses, ThreadStatusReceipts}
+  alias Ryker.UTCDateTime
   require Logger
 
   @default_interval_ms 1_000
@@ -70,7 +71,12 @@ defmodule Ryker.Slack.ThreadStatusWorker do
 
   defp idle_delay(options) do
     PollingWorker.idle_delay(
-      &ThreadStatuses.next_due_at(options.workspace_ref, &1, options.refresh_interval_ms),
+      fn since ->
+        UTCDateTime.earliest([
+          ThreadStatuses.next_due_at(options.workspace_ref, since, options.refresh_interval_ms),
+          SessionStopNotices.next_at(options.workspace_ref)
+        ])
+      end,
       Map.get(options, :idle_interval_ms, PollingWorker.idle_interval_ms())
     )
   end
@@ -88,7 +94,10 @@ defmodule Ryker.Slack.ThreadStatusWorker do
              options.minimum_interval_ms,
              options.refresh_interval_ms
            ) do
-      deliver_due(options, options.maximum_writes, %{failed: 0, written: 0})
+      written =
+        if SessionStopNotices.deliver_due(options.workspace_ref) == :written, do: 1, else: 0
+
+      deliver_due(options, options.maximum_writes, %{failed: 0, written: written})
     end
   end
 
@@ -123,6 +132,8 @@ defmodule Ryker.Slack.ThreadStatusWorker do
   end
 
   defp deliver(status, options, outcome) do
+    sent_at = DateTime.utc_now()
+
     case options.api.set_thread_status(
            options.client,
            status.channel_ref,
@@ -131,7 +142,7 @@ defmodule Ryker.Slack.ThreadStatusWorker do
          ) do
       :ok ->
         confirmation =
-          with {:ok, _} <- ThreadStatusReceipts.record(status, :ok),
+          with {:ok, _} <- ThreadStatusReceipts.record(status, :ok, sent_at),
                do: ThreadStatuses.confirm(status.id, status.lease_ref, status.generation)
 
         case confirmation do
@@ -140,7 +151,7 @@ defmodule Ryker.Slack.ThreadStatusWorker do
         end
 
       {:error, reason} ->
-        _ = ThreadStatusReceipts.record(status, {:error, reason})
+        _ = ThreadStatusReceipts.record(status, {:error, reason}, sent_at)
         refused(status, reason, options, outcome)
     end
   end

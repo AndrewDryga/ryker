@@ -8,6 +8,7 @@ defmodule Ryker.Slack.ThreadStatus do
     field(:thread_ref, :string)
     field(:origin_kind, :string)
     field(:origin_id, :binary_id)
+    field(:origin_turn_ref, :string)
 
     field(:phase, Ecto.Enum,
       values: [
