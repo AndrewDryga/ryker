@@ -12,9 +12,11 @@ defmodule Ryker.Work.Executor.Sessions do
   """
   alias Ryker.Coop
   alias Ryker.CoopFleet
+  alias Ryker.ErrorDetail
   alias Ryker.Knowledge
   alias Ryker.Work.{Custody, OperationKeys, Session}
   alias Ryker.Work.Executor.Remote
+  require Logger
 
   @doc false
   def ensure_session(%{session: %{coop_session_id: id}} = claim, settings)
@@ -145,9 +147,18 @@ defmodule Ryker.Work.Executor.Sessions do
 
   defp use_or_rotate_session(claim, %{"state" => "open"} = remote, settings) do
     case Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session) do
-      :ok -> {:ok, claim, remote}
-      {:error, :work_knowledge_context_stale} -> rotate_session(claim, settings)
-      {:error, reason} -> {:error, reason}
+      :ok ->
+        {:ok, claim, remote}
+
+      {:error, {:work_knowledge_context_stale, _, _} = reason} ->
+        Logger.warning(fn ->
+          "work turn #{claim.turn.id} replacing session #{claim.session.id} after #{ErrorDetail.detail(reason)}"
+        end)
+
+        rotate_session(claim, settings)
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

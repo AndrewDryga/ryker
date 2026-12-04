@@ -120,7 +120,9 @@ defmodule Ryker.Behaviors.GuidanceSnapshotConcurrencyTest do
         await_blocked_by(reader_backend, deleter_backend)
         send(deleter.pid, :redact)
         assert Task.await(deleter, 5_000) == {:ok, :ok}
-        assert Task.await(reader, 5_000) == {:error, :work_knowledge_context_stale}
+
+        assert {:error, {:work_knowledge_context_stale, _, _}} =
+                 Task.await(reader, 5_000)
       after
         send(deleter.pid, :redact)
         stop_tasks([deleter, reader])

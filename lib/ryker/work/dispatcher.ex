@@ -140,7 +140,7 @@ defmodule Ryker.Work.Dispatcher do
           Exception.format(:error, error, __STACKTRACE__)
       )
 
-      {:error, {:work_host_exception, error.__struct__}}
+      {:error, {:work_host_exception, error.__struct__, ErrorDetail.crash_site(__STACKTRACE__)}}
   end
 
   # A person stopped the turn, or its lease ran out and another worker took it. Whoever holds
@@ -157,12 +157,16 @@ defmodule Ryker.Work.Dispatcher do
          {:work_completion_blocked, _receipt, cause} = reason,
          settings
        )
-       when cause in [:work_knowledge_context_stale, :work_validation_state_changed],
+       when cause in [:work_knowledge_context_stale, :work_validation_state_changed] or
+              (is_tuple(cause) and elem(cause, 0) == :work_knowledge_context_stale),
        do: rerun_stale_context(claim, reason, settings)
 
   # The same withdrawal found before the answer finished: on 2026-10-07 a later attempt of a
   # turn Coop already had found its briefing stale, and the turn stopped for a person.
   defp execution_failure(claim, :work_knowledge_context_stale = reason, settings),
+    do: rerun_stale_context(claim, reason, settings)
+
+  defp execution_failure(claim, {:work_knowledge_context_stale, _, _} = reason, settings),
     do: rerun_stale_context(claim, reason, settings)
 
   defp execution_failure(claim, :work_validation_state_changed = reason, settings),
@@ -332,12 +336,16 @@ defmodule Ryker.Work.Dispatcher do
            claim.turn.id,
            claim.lease_ref,
            run,
-           cause
+           cause,
+           ErrorDetail.detail(rerun_reason(reason))
          ) do
       {:ok, _request} -> {:ok, {:deferred, {:work_rerun_pending, reason}}}
       {:error, rerun_reason} -> custody_failed(reason, rerun_reason)
     end
   end
+
+  defp rerun_reason({:work_completion_blocked, _receipt, reason}), do: reason
+  defp rerun_reason(reason), do: reason
 
   # Waiting is not a failed attempt: the turn yields as a running one does, until the wait
   # after its failure is over. A failure with no time of its own runs again at once.
@@ -541,6 +549,9 @@ defmodule Ryker.Work.Dispatcher do
     {ErrorDetail.code(cancellation_cause(reason), :work_cancellation_unresolved),
      ErrorDetail.detail(failure)}
   end
+
+  defp describe_error({:work_retry_exhausted, {:work_completion_blocked, _receipt, reason}}),
+    do: describe_error({:work_retry_exhausted, reason})
 
   defp describe_error(reason), do: ErrorDetail.describe(reason, :work_execution_failed)
 

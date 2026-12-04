@@ -77,10 +77,10 @@ defmodule Ryker.Learning.EnvironmentContextTest do
 
     mislabeled = Map.put(foreign, "environment_ref", "product-b")
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.still_valid(second, second.repository_ref, [
-             mislabeled
-           ]) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.still_valid(second, second.repository_ref, [
+               mislabeled
+             ])
 
     assert Repo.transaction(fn ->
              Ryker.Fixtures.Knowledge.record_topic(second, proposal, [])

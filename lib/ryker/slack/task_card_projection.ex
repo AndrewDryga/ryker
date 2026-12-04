@@ -331,8 +331,10 @@ defmodule Ryker.Slack.TaskCardProjection do
       # A concurrent turn may hold the source session while this card refreshes.
       # Keep the published card until the check can finish; only a withdrawn or
       # mismatched source authorizes replacing its details with the neutral card.
-      {:error, reason}
-      when reason not in [:work_knowledge_context_stale, :task_card_source_not_found] ->
+      {:error, {:work_knowledge_context_stale, _, _}} ->
+        :withdrawn
+
+      {:error, reason} when reason != :task_card_source_not_found ->
         {:error, reason}
 
       _ ->

@@ -1171,8 +1171,8 @@ defmodule Ryker.Evals.WorldRunnerTest do
 
     before_execute = fn claim, scenario ->
       if Agent.get(source, & &1) do
-        assert Ryker.Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-                 {:error, :work_knowledge_context_stale}
+        assert {:error, {:work_knowledge_context_stale, _, _}} =
+                 Ryker.Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
 
         replay.(claim, scenario)
       else
@@ -1215,8 +1215,8 @@ defmodule Ryker.Evals.WorldRunnerTest do
 
     assert replacement.generation == original.generation + 1
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.authorize_session(episode, original) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.authorize_session(episode, original)
 
     assert Ryker.Knowledge.KnowledgeSnapshot.authorize_session(episode, replacement) == :ok
     assert turn.submission["context"]["mode"] == "full"

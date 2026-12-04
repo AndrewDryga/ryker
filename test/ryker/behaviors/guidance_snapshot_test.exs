@@ -13,22 +13,24 @@ defmodule Ryker.Behaviors.GuidanceSnapshotTest do
       assert KnowledgeSnapshot.expose_submission(claim) == :ok
       withdraw!(saved, unquote(withdrawal))
 
-      assert KnowledgeSnapshot.authorize_submission(
-               claim.episode,
-               claim.session,
-               claim.turn.submission
-             ) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_submission(
+                 claim.episode,
+                 claim.session,
+                 claim.turn.submission
+               )
 
-      assert KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
     end
   end
 
   test "withdrawn guidance cannot be disclosed through an explicit memory read" do
     {saved, claim, document} = guidance!()
     withdraw!(saved, :deleted)
-    assert KnowledgeSnapshot.expose(claim, [document]) == {:error, :work_knowledge_context_stale}
+
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.expose(claim, [document])
   end
 
   test "a frozen guidance reference cannot authorize changed wording" do
@@ -38,8 +40,8 @@ defmodule Ryker.Behaviors.GuidanceSnapshotTest do
     submission =
       put_in(claim.turn.submission, ["context", "operator_context", "guidance"], [changed])
 
-    assert KnowledgeSnapshot.authorize_submission(claim.episode, claim.session, submission) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(claim.episode, claim.session, submission)
   end
 
   test "unchanged guidance remains available for automatic and explicit disclosure" do
@@ -66,8 +68,8 @@ defmodule Ryker.Behaviors.GuidanceSnapshotTest do
     )
     |> Repo.update!()
 
-    assert KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
   end
 
   test "guidance disclosed automatically keeps that role after an explicit reread" do

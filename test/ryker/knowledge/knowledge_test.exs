@@ -295,11 +295,12 @@ defmodule Ryker.Knowledge.KnowledgeTest do
     third = input!(3, @resolved)
     learn!(third, @resolved, item)
 
-    assert Ryker.Fixtures.Knowledge.commit_topic(
-             stale,
-             decision!(@resolved, item),
-             "stale-update"
-           ) == {:error, {:admission_rejected, :context_stale}}
+    assert {:error, {:admission_rejected, :context_stale, {Ryker.Admission, :commit_topics}, _}} =
+             Ryker.Fixtures.Knowledge.commit_topic(
+               stale,
+               decision!(@resolved, item),
+               "stale-update"
+             )
 
     forged = %{item | "source_ref" => "knowledge:" <> Ecto.UUID.generate()}
 
@@ -934,8 +935,8 @@ defmodule Ryker.Knowledge.KnowledgeTest do
     assert KnowledgeSnapshot.still_valid(first, "tenant-infra", [frozen]) == :ok
     _edit = input!(1, @resolved, revision: 2, kind: :delete)
 
-    assert KnowledgeSnapshot.still_valid(first, "tenant-infra", [frozen]) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.still_valid(first, "tenant-infra", [frozen])
   end
 
   test "copying into a fresh topic cannot retain expired source prose or refresh its displayed expiry" do

@@ -137,8 +137,8 @@ defmodule Ryker.Admission.ContextTest do
 
     # Keep the historical snapshot, but never disclose a forgotten profile
     # again while routing a retried input from that snapshot.
-    assert Admission.reauthorize_work_scope(restored) ==
-             {:error, {:admission_rejected, :context_stale}}
+    assert {:error, {:admission_rejected, :context_stale, _, _}} =
+             Admission.reauthorize_work_scope(restored)
 
     bob = record_input!(actor: %{kind: :user, ref: "UBOB"}, message_ref: "1787833000.000100")
     assert {:ok, bob_context} = build_context(bob)

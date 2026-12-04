@@ -207,7 +207,7 @@ defmodule Ryker.Slack.InteractionRepaint do
     else
       # Only a source that is gone, or a receipt that is not this reply's,
       # withdraws it; any other error is Ryker's and is checked again.
-      {:error, :work_knowledge_context_stale} -> :withdrawn
+      {:error, {:work_knowledge_context_stale, _, _}} -> :withdrawn
       {:error, reason} -> {:error, reason}
       _refused -> :withdrawn
     end
@@ -225,7 +225,7 @@ defmodule Ryker.Slack.InteractionRepaint do
       {:ok, _} ->
         :public
 
-      {:error, :work_knowledge_context_stale} ->
+      {:error, {:work_knowledge_context_stale, _, _}} ->
         if is_nil(turn.operational_pruned_at) and is_binary(turn.result_ref) and
              Records.DerivedContext.visible_for_repaint?(
                sources,

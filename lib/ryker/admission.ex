@@ -133,7 +133,7 @@ defmodule Ryker.Admission do
   rescue
     error in Postgrex.Error ->
       if error.postgres[:code] in [:serialization_failure, :deadlock_detected],
-        do: {:error, {:admission_rejected, :context_stale}},
+        do: stale_context(:snapshot_transaction, %{database_code: error.postgres[:code]}),
         else: reraise(error, __STACKTRACE__)
   end
 
@@ -231,23 +231,23 @@ defmodule Ryker.Admission do
         %{context | personal_source_dependencies: sources}
 
       _unavailable ->
-        Repo.rollback({:admission_rejected, :context_stale})
+        rollback_stale_context(:person_facts_unavailable)
     end
   end
 
   defp merge_personal_sources(sources, current) when is_map(sources) and is_map(current) do
     merged =
       Map.merge(current, sources, fn _id, left, right ->
-        if left != right, do: Repo.rollback({:admission_rejected, :context_stale})
+        if left != right, do: rollback_stale_context(:person_receipts_conflict)
         left
       end)
 
-    if map_size(merged) > 10_000, do: Repo.rollback({:admission_rejected, :context_stale})
+    if map_size(merged) > 10_000, do: rollback_stale_context(:person_receipts_capacity)
     merged
   end
 
   defp merge_personal_sources(_sources, _current),
-    do: Repo.rollback({:admission_rejected, :context_stale})
+    do: rollback_stale_context(:person_receipts_shape)
 
   # The adapter selected this environment before routing. Repository choice
   # and the origin of reusable knowledge must not redefine the request's target.
@@ -371,41 +371,66 @@ defmodule Ryker.Admission do
     facts = context.person_asking || []
     actor = Ingress.Input.actor_ref(context.input)
 
-    with :ok <- Ryker.Admission.BatchRouting.authorize(context),
+    with :ok <- stale_at(Ryker.Admission.BatchRouting.authorize(context), :batch_inputs),
          {:ok, _receipts} <-
-           People.FactSnapshot.authorize(
-             facts,
-             actor,
-             context.input_entry.destination_conversation_ref
+           stale_at(
+             People.FactSnapshot.authorize(
+               facts,
+               actor,
+               context.input_entry.destination_conversation_ref
+             ),
+             :person_facts
            ),
          :ok <-
-           People.FactSnapshot.authorize_receipts(
-             context.personal_source_dependencies,
-             actor,
-             context.input_entry.destination_conversation_ref
+           stale_at(
+             People.FactSnapshot.authorize_receipts(
+               context.personal_source_dependencies,
+               actor,
+               context.input_entry.destination_conversation_ref
+             ),
+             :person_receipts
            ),
          :ok <-
-           ConversationSummaries.reauthorize(
-             context.input_entry,
-             context.conversation_context,
-             context.built_at
+           stale_at(
+             ConversationSummaries.reauthorize(
+               context.input_entry,
+               context.conversation_context,
+               context.built_at
+             ),
+             :thread_summary
            ),
          :ok <- reauthorize_questions(context) do
       reauthorize_candidates(context)
-    else
-      :error -> {:error, {:admission_rejected, :context_stale}}
-      {:error, :work_derived_context_busy} -> {:error, {:admission_rejected, :context_stale}}
-      error -> error
     end
   end
 
   def reauthorize_work_scope(_context), do: {:error, {:admission_rejected, :context}}
 
+  @doc "Internal — name the freshness check whose rejection routing received."
+  def stale_at(:error, check), do: stale_context(check)
+
+  def stale_at({:error, reason}, check)
+      when reason in [{:admission_rejected, :context_stale}, :work_derived_context_busy],
+      do: stale_context(check, %{reason: reason})
+
+  def stale_at(result, _check), do: result
+
+  defp stale_context(check, facts \\ %{}),
+    do: {:error, {:admission_rejected, :context_stale, {__MODULE__, check}, facts}}
+
+  defp rollback_stale_context(check) do
+    {:error, reason} = stale_context(check)
+    Repo.rollback(reason)
+  end
+
   defp reauthorize_questions(context) do
-    if Enum.all?(
-         context.candidates,
-         &(Clarifications.authorize_document(&1.clarification, context.input_entry) == :ok)
-       ), do: :ok, else: {:error, {:admission_rejected, :context_stale}}
+    case Enum.find(
+           context.candidates,
+           &(Clarifications.authorize_document(&1.clarification, context.input_entry) != :ok)
+         ) do
+      nil -> :ok
+      candidate -> stale_context(:candidate_clarification, %{episode_id: candidate.episode.id})
+    end
   end
 
   defp reauthorize_candidates(%Context{candidates: []}), do: :ok
@@ -608,7 +633,7 @@ defmodule Ryker.Admission do
   `:lease_ref` the attempt holds and the `:work_policy` new work runs under.
   Returns `{:ok, %{status: :applied | :duplicate | :superseded, entry,
   episode, transitions}}` (`t:commit_result/0`), or `{:error, reason}`, such
-  as `{:admission_rejected, :context_stale}` when the episode moved meanwhile.
+  as an attributed `:context_stale` rejection when the episode moved meanwhile.
   """
   @spec commit(Context.t(), Decision.t(), String.t(), keyword()) ::
           {:ok, commit_result()} | {:error, term()}
@@ -905,7 +930,7 @@ defmodule Ryker.Admission do
         selection.decision
       ) and
           not Clarifications.answerable?(episode, context.input) ->
-        {:error, {:admission_rejected, :context_stale}}
+        stale_context(:clarification_no_longer_answerable, %{episode_id: episode.id})
 
       Clarifications.awaiting_delivery?(episode, context.input) ->
         {:error, {:admission_wait, :routing_question_delivery}}
@@ -946,7 +971,7 @@ defmodule Ryker.Admission do
     if source_owner_matches_selection?(owner_episode, selection) do
       apply_and_persist_current(context, entry, selection, decision, decision_ref, work_policy)
     else
-      {:error, {:admission_rejected, :context_stale}}
+      stale_context(:source_owner_changed, %{input_id: entry.id})
     end
   end
 
@@ -1006,22 +1031,31 @@ defmodule Ryker.Admission do
        ) do
     case apply_episode(context, entry, selection) do
       {:ok, transitions, episode} ->
-        sources = Learning.LearningSources.authorize_context(context, entry)
+        case Learning.LearningSources.authorize_context(context, entry) do
+          :ok ->
+            :ok
 
-        if is_list(context.source_dependencies) and not is_list(sources),
-          do: Repo.rollback({:admission_rejected, :context_stale})
+          {:error, {:source_receipt_invalid, origin, facts}} ->
+            Repo.rollback({:admission_rejected, :context_stale, origin, facts})
+        end
 
         with :ok <-
-               Learning.Observations.reauthorize(
-                 entry,
-                 entry.repository_ref,
-                 context.observations
+               stale_at(
+                 Learning.Observations.reauthorize(
+                   entry,
+                   entry.repository_ref,
+                   context.observations
+                 ),
+                 :commit_observations
                ),
              :ok <-
-               Knowledge.still_current(
-                 entry,
-                 entry.repository_ref,
-                 context.knowledge
+               stale_at(
+                 Knowledge.still_current(
+                   entry,
+                   entry.repository_ref,
+                   context.knowledge
+                 ),
+                 :commit_topics
                ),
              :ok <- claim_occurrences(context, episode),
              :ok <- maybe_pin_episode(episode, work_policy, decision),
@@ -1180,9 +1214,11 @@ defmodule Ryker.Admission do
       active_episode_fingerprint_for_destination(context.input.destination, execution_mode) ==
         context.active_episode_fingerprint
 
-    if same_count? and same_active?,
-      do: :ok,
-      else: {:error, {:admission_rejected, :context_stale}}
+    cond do
+      not same_count? -> stale_context(:conversation_episode_count_changed)
+      not same_active? -> stale_context(:conversation_active_episodes_changed)
+      true -> :ok
+    end
   end
 
   defp refresh_selection(%{candidate: nil} = selection), do: selection

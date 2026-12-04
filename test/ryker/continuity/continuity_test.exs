@@ -70,8 +70,8 @@ defmodule Ryker.Continuity.ContinuityTest do
     assert KnowledgeSnapshot.expose_submission(work.claim) == :ok
     assert KnowledgeFixtures.forget!(entry) == :ok
 
-    assert KnowledgeSnapshot.authorize_session(work.episode, work.claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(work.episode, work.claim.session)
 
     after_exposure = Repo.fetch!(exposure_query)
     assert before_exposure.input_only == true
@@ -116,8 +116,8 @@ defmodule Ryker.Continuity.ContinuityTest do
 
     assert KnowledgeFixtures.forget!(entry) == :ok
 
-    assert KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, submission) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, submission)
   end
 
   for kind <- [:summary, :rollup], existing? <- [false, true] do
@@ -331,8 +331,8 @@ defmodule Ryker.Continuity.ContinuityTest do
     assert KnowledgeSnapshot.still_valid(work.episode, "ryker", [topic]) == :ok
     KnowledgeFixtures.revoke!(original)
 
-    assert KnowledgeSnapshot.authorize_session(work.episode, work.claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(work.episode, work.claim.session)
   end
 
   for compact? <- [false, true], missing <- [[], nil, %{}] do
@@ -376,11 +376,11 @@ defmodule Ryker.Continuity.ContinuityTest do
         "context" => %{"operator_context" => %{"continuity" => %{"related" => [document]}}}
       }
 
-      assert KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, frozen) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, frozen)
 
-      assert KnowledgeSnapshot.expose(work.claim, [document]) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.expose(work.claim, [document])
 
       preserved = Repo.get!(schema, original.id)
       assert preserved.state == original.state
@@ -667,8 +667,8 @@ defmodule Ryker.Continuity.ContinuityTest do
           [Map.delete(input, unquote(field))]
         end)
 
-      assert KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, changed) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, changed)
     end
   end
 
@@ -681,8 +681,8 @@ defmodule Ryker.Continuity.ContinuityTest do
           [Map.put(input, "source_dependencies", replacement)]
         end)
 
-      assert KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, changed) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, changed)
     end
   end
 
@@ -725,8 +725,8 @@ defmodule Ryker.Continuity.ContinuityTest do
 
     assert {:ok, malformed} = Inspectors.submission(work.claim)
 
-    assert KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, malformed) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, malformed)
   end
 
   test "withdrawn historical inputs become no-prose tombstones but active requests fail closed" do
@@ -738,8 +738,8 @@ defmodule Ryker.Continuity.ContinuityTest do
     assert active_input["current"]
     assert active_input["source_dependencies"] == nil
 
-    assert KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, active) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, active)
 
     claim = %{work.claim | episode: %{work.episode | active_input_refs: []}}
     assert {:ok, rebuilt} = Inspectors.submission(claim)
@@ -769,8 +769,8 @@ defmodule Ryker.Continuity.ContinuityTest do
     refute Jason.encode!(first) =~ "nomad-hst01"
     assert KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, delta) == :ok
 
-    assert KnowledgeSnapshot.authorize_session(work.episode, work.claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(work.episode, work.claim.session)
   end
 
   test "a current delete envelope cannot reintroduce the retained body it withdraws" do
@@ -806,8 +806,8 @@ defmodule Ryker.Continuity.ContinuityTest do
     raw =
       put_in(submission, ["context", "inputs", "items"], [%{original | "content" => envelope}])
 
-    assert KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, raw) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, raw)
 
     assert {:ok, current} = Inspectors.submission(work.claim)
     [notice] = get_in(current, ["context", "inputs", "items"])
@@ -817,8 +817,8 @@ defmodule Ryker.Continuity.ContinuityTest do
     assert KnowledgeSnapshot.authorize_submission(work.episode, work.claim.session, current) ==
              :ok
 
-    assert KnowledgeSnapshot.authorize_session(work.episode, work.claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(work.episode, work.claim.session)
 
     claim = %{work.claim | episode: %{work.episode | active_input_refs: []}}
     assert {:ok, historical} = Inspectors.submission(claim)
@@ -1059,8 +1059,8 @@ defmodule Ryker.Continuity.ContinuityTest do
           })
         end
 
-        assert KnowledgeSnapshot.authorize_session(work.claim.episode, work.claim.session) ==
-                 {:error, :work_knowledge_context_stale}
+        assert {:error, {:work_knowledge_context_stale, _, _}} =
+                 KnowledgeSnapshot.authorize_session(work.claim.episode, work.claim.session)
 
         # The structural historical transcript includes its exact custody
         # attestation. Unaccounted writes above must still fail closed; the
@@ -1439,8 +1439,8 @@ defmodule Ryker.Continuity.ContinuityTest do
       # so rejection must come from retaining the original topic generation.
       assert [%{"version" => 3}] = Knowledge.context(source, source.repository_ref)
 
-      assert KnowledgeSnapshot.authorize_session(work.claim.episode, work.claim.session) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_session(work.claim.episode, work.claim.session)
 
       fresh = open_work!("fresh-generation", "slack:T123:CTARGET", nil, "ryker")
       context = get_in(fresh.submission, ["context", "operator_context", "continuity"])

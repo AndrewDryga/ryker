@@ -142,15 +142,15 @@ defmodule Ryker.Records.OutcomesTest do
                )
              end)
 
-    assert Repo.transaction(fn ->
-             Records.DerivedContext.resolve(
-               [wrapped],
-               foreign.episode,
-               "shared-infra",
-               foreign.session
-             )
-           end) ==
-             {:ok, {:error, :work_knowledge_context_stale}}
+    assert {:ok, {:error, {:work_knowledge_context_stale, _, _}}} =
+             Repo.transaction(fn ->
+               Records.DerivedContext.resolve(
+                 [wrapped],
+                 foreign.episode,
+                 "shared-infra",
+                 foreign.session
+               )
+             end)
   end
 
   # Harvested 2026-10-28 from the crash investigation: source-message learning

@@ -305,8 +305,8 @@ defmodule Ryker.Continuity.EnvironmentContextTest do
     assert Ryker.Knowledge.KnowledgeSnapshot.expose(claim, [Observations.document(note)]) == :ok
     assert KnowledgeFixtures.forget!(source) == :ok
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
   end
 
   # Structural frozen-briefing variants of the retained source corpus.
@@ -362,17 +362,18 @@ defmodule Ryker.Continuity.EnvironmentContextTest do
         "context" => %{"operator_context" => %{"continuity" => %{"related" => [document]}}}
       }
 
-      assert Ryker.Knowledge.KnowledgeSnapshot.authorize_submission(
-               claim.episode,
-               claim.session,
-               frozen
-             ) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               Ryker.Knowledge.KnowledgeSnapshot.authorize_submission(
+                 claim.episode,
+                 claim.session,
+                 frozen
+               )
 
-      assert Ryker.Knowledge.KnowledgeSnapshot.expose_submission(%{
-               claim
-               | turn: %{claim.turn | submission: frozen}
-             }) == {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               Ryker.Knowledge.KnowledgeSnapshot.expose_submission(%{
+                 claim
+                 | turn: %{claim.turn | submission: frozen}
+               })
 
       assert Ryker.Knowledge.KnowledgeSnapshot.session_sources(claim.session.id) == []
     end
@@ -393,11 +394,12 @@ defmodule Ryker.Continuity.EnvironmentContextTest do
     caller_session = %{claim.session | environment_ref: "product-a"}
     frozen = automatic_submission(document)
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.authorize_submission(
-             claim.episode,
-             caller_session,
-             frozen
-           ) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.authorize_submission(
+               claim.episode,
+               caller_session,
+               frozen
+             )
   end
 
   test "explicit foreign source reads remain possible with their real provenance" do
@@ -470,8 +472,8 @@ defmodule Ryker.Continuity.EnvironmentContextTest do
     |> Ecto.Changeset.change(environment_ref: "product-a")
     |> Repo.update!()
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
 
     after_exposure = Repo.fetch!(query)
     assert after_exposure.automatic_context == true
@@ -492,8 +494,8 @@ defmodule Ryker.Continuity.EnvironmentContextTest do
       receipt: receipt
     })
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
   end
 
   defp automatic_submission(document) do

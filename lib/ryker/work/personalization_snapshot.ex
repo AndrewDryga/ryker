@@ -24,12 +24,19 @@ defmodule Ryker.Work.PersonalizationSnapshot do
     preferences = context["preferences"] || %{}
     actor = actor(destination)
 
-    with {:ok, facts} <- facts(person, actor, destination.destination_conversation_ref),
+    with {:ok, facts} <-
+           contextualize(
+             facts(person, actor, destination.destination_conversation_ref),
+             :person_facts
+           ),
          {:ok, question_facts} <-
-           Admission.Clarifications.fact_receipts(
-             get_in(submission, ["context", "routing_clarification"]),
-             actor,
-             destination.destination_conversation_ref
+           contextualize(
+             Admission.Clarifications.fact_receipts(
+               get_in(submission, ["context", "routing_clarification"]),
+               actor,
+               destination.destination_conversation_ref
+             ),
+             :clarification_facts
            ),
          {:ok, preferences} <- preferences(preferences, destination, session, actor) do
       {:ok, %{"facts" => union!(facts, question_facts), "preferences" => preferences}}
@@ -59,7 +66,7 @@ defmodule Ryker.Work.PersonalizationSnapshot do
         {:cont, {:ok, Map.put(entries, ref, digest)}}
       else
         {:error, :work_derived_context_busy} -> {:halt, {:error, :work_derived_context_busy}}
-        _ -> {:halt, :error}
+        _ -> {:halt, stale(:preference_snapshot)}
       end
     end)
   end
@@ -71,7 +78,10 @@ defmodule Ryker.Work.PersonalizationSnapshot do
     case session.personalization_exposures do
       nil ->
         begun = session.id |> Turn.Query.by_session_id() |> Turn.Query.begun()
-        if is_nil(session.coop_session_id) and not Repo.exists?(begun), do: :ok, else: :error
+
+        if is_nil(session.coop_session_id) and not Repo.exists?(begun),
+          do: :ok,
+          else: stale(:retained_personalization_ledger_missing)
 
       entries ->
         authorize_entries(entries, destination, session)
@@ -97,7 +107,7 @@ defmodule Ryker.Work.PersonalizationSnapshot do
       authorize_preferences(preferences, destination, session, actor)
     else
       {:error, :work_derived_context_busy} -> {:error, :work_derived_context_busy}
-      _ -> :error
+      _ -> stale(:retained_personalization_receipts)
     end
   end
 
@@ -127,8 +137,13 @@ defmodule Ryker.Work.PersonalizationSnapshot do
          actor
        ) do
     case fetch_preference(ref, destination, session, actor) do
-      {:ok, behavior} -> if digest == preference_digest(behavior), do: :ok, else: :error
-      error -> error
+      {:ok, behavior} ->
+        if digest == preference_digest(behavior),
+          do: :ok,
+          else: stale(:retained_preference_snapshot)
+
+      error ->
+        error
     end
   end
 
@@ -242,7 +257,8 @@ defmodule Ryker.Work.PersonalizationSnapshot do
     :ok
   end
 
-  def retain!(_session, _entries, _inherited), do: Repo.rollback(:work_knowledge_context_stale)
+  def retain!(_session, _entries, _inherited),
+    do: rollback_stale(:retain_personalization_arguments)
 
   defp merge!(%{"facts" => left_facts, "preferences" => left_preferences}, %{
          "facts" => right_facts,
@@ -259,14 +275,24 @@ defmodule Ryker.Work.PersonalizationSnapshot do
     ledger
   end
 
-  defp merge!(_left, _right), do: Repo.rollback(:work_knowledge_context_stale)
+  defp merge!(_left, _right), do: rollback_stale(:personalization_ledger_shape)
 
   defp union!(left, right) when is_map(left) and is_map(right) do
     Map.merge(left, right, fn _ref, before, after_value ->
-      if before != after_value, do: Repo.rollback(:work_knowledge_context_stale)
+      if before != after_value, do: rollback_stale(:personal_receipt_conflict)
       before
     end)
   end
 
-  defp union!(_left, _right), do: Repo.rollback(:work_knowledge_context_stale)
+  defp union!(_left, _right), do: rollback_stale(:personal_receipt_shape)
+
+  defp contextualize(:error, site), do: stale(site)
+  defp contextualize(result, _site), do: result
+
+  defp stale(site), do: {:error, {:work_knowledge_context_stale, {__MODULE__, site}, %{}}}
+
+  defp rollback_stale(site) do
+    {:error, reason} = stale(site)
+    Repo.rollback(reason)
+  end
 end

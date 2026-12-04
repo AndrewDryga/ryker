@@ -611,9 +611,10 @@ defmodule Ryker.StateTools.MemorySearchTest do
   end
 
   test "an unknown source reference cannot be disclosed as dependency-free text", %{claim: claim} do
-    assert KnowledgeSnapshot.expose(claim, [
-             %{"source_ref" => "unsupported:#{Ecto.UUID.generate()}", "summary" => @captured}
-           ]) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.expose(claim, [
+               %{"source_ref" => "unsupported:#{Ecto.UUID.generate()}", "summary" => @captured}
+             ])
 
     assert Repo.aggregate(SourceExposure, :count) == 0
   end

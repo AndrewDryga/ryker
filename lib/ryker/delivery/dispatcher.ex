@@ -85,11 +85,19 @@ defmodule Ryker.Delivery.Dispatcher do
     custody = custody(claim, settings)
 
     with {:ok, {request, receipt}} <- publish(claim, custody, settings),
-         {:ok, _settled} <- confirm(claim, request, receipt, settings.kind) do
+         {:ok, _settled} <-
+           ErrorDetail.at(
+             confirm(claim, request, receipt, settings.kind),
+             __MODULE__,
+             :confirm_receipt
+           ) do
       {:ok, {:delivered, custody.kind, request.ref}}
     else
-      {:error, :routing_question_stale} -> retire_question(claim, custody, settings)
-      {:error, reason} -> handle_error(custody, reason, settings)
+      {:error, {:failure_at, __MODULE__, _operation, :routing_question_stale}} ->
+        retire_question(claim, custody, settings)
+
+      {:error, reason} ->
+        handle_error(custody, reason, settings)
     end
   end
 
@@ -100,8 +108,14 @@ defmodule Ryker.Delivery.Dispatcher do
   defp publish(claim, custody, settings), do: publish_request(claim, custody, settings)
 
   defp publish_request(claim, custody, settings) do
-    with {:ok, request} <- request(claim, settings.kind),
-         {:ok, receipt} <- publish_or_reconcile(claim, request, custody, settings),
+    with {:ok, request} <-
+           ErrorDetail.at(request(claim, settings.kind), __MODULE__, :build_request),
+         {:ok, receipt} <-
+           ErrorDetail.at(
+             publish_or_reconcile(claim, request, custody, settings),
+             __MODULE__,
+             :publish_or_reconcile
+           ),
          do: {:ok, {request, receipt}}
   end
 
@@ -391,14 +405,26 @@ defmodule Ryker.Delivery.Dispatcher do
     kind, reason -> {:error, {:delivery_publisher_crashed, kind, reason}}
   end
 
-  defp handle_error(%{kind: :action} = custody, :slack_action_needs_reconsideration, _settings) do
+  defp handle_error(custody, {:failure_at, __MODULE__, _step, reason} = failure, settings),
+    do: handle_error(custody, reason, settings, failure)
+
+  defp handle_error(custody, reason, settings),
+    do: handle_error(custody, reason, settings, reason)
+
+  defp handle_error(
+         %{kind: :action} = custody,
+         :slack_action_needs_reconsideration,
+         _settings,
+         _failure
+       ) do
     with {:ok, _} <- custody.hold_unstarted.(), do: {:ok, {:held, :action, custody.ref}}
   end
 
   defp handle_error(
          %{before_write: check} = custody,
          :slack_thread_changed_before_write,
-         settings
+         settings,
+         _failure
        )
        when is_function(check, 1) do
     case custody.suppress_unstarted.() do
@@ -407,22 +433,22 @@ defmodule Ryker.Delivery.Dispatcher do
     end
   end
 
-  defp handle_error(custody, reason, settings) do
+  defp handle_error(custody, reason, settings, failure) do
     cond do
       lease_error?(reason) ->
         {:error, reason}
 
       Retry.retryable?(reason) and custody.attempt_count < settings.max_attempts ->
-        defer(custody, reason, settings)
+        defer(custody, reason, settings, failure)
 
       true ->
-        block(custody, reason)
+        block(custody, reason, failure)
     end
   end
 
-  defp defer(custody, reason, settings) do
+  defp defer(custody, reason, settings, failure) do
     retry_seconds = retry_delay(reason, custody.attempt_count, settings)
-    {error_code, error_detail} = describe_error(reason)
+    {error_code, error_detail} = describe_error(failure)
 
     case custody.defer.(retry_seconds, error_code, error_detail, Retry.uploaded(reason)) do
       {:ok, _deferred} -> {:ok, {:deferred, custody.kind, custody.ref, reason}}
@@ -430,8 +456,8 @@ defmodule Ryker.Delivery.Dispatcher do
     end
   end
 
-  defp block(custody, reason) do
-    {error_code, error_detail} = describe_error(reason)
+  defp block(custody, reason, failure) do
+    {error_code, error_detail} = describe_error(failure)
 
     case custody.block.(error_code, error_detail) do
       {:ok, _blocked} -> {:ok, {:blocked, custody.kind, custody.ref, reason}}

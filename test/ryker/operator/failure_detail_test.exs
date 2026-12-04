@@ -2,6 +2,21 @@ defmodule Ryker.Operator.FailureDetailTest do
   use ExUnit.Case, async: true
   alias Ryker.Operator.FailureDetail
 
+  test "delivery provenance keeps safe provider facts and hides the body" do
+    detail =
+      Ryker.ErrorDetail.detail({
+        :failure_at,
+        Ryker.Delivery.Dispatcher,
+        :confirm_receipt,
+        {:coop_error, 409, "invalid_session_state", "private provider reply"}
+      })
+
+    assert FailureDetail.facts(detail) == %{http_status: 409, code: "invalid_session_state"}
+    assert FailureDetail.project(detail) =~ "Ryker.Delivery.Dispatcher.confirm_receipt"
+    refute FailureDetail.project(detail) =~ "private provider reply"
+    assert FailureDetail.origin("private provider reply") == nil
+  end
+
   test "a failed cleanup operation exposes its allowlisted code without its command identity" do
     command = "00000000-0000-4000-8000-000000000001"
 

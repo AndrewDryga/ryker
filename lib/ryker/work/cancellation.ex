@@ -45,14 +45,14 @@ defmodule Ryker.Work.Cancellation do
     prepare(intent)
   end
 
-  @spec new_transfer(String.t(), String.t(), String.t() | nil) ::
+  @spec new_transfer(String.t(), String.t(), String.t() | nil, String.t() | nil) ::
           {:ok, intent()} | {:error, term()}
-  def new_transfer(new_turn_ref, transfer_ref, required_input_ref \\ nil) do
+  def new_transfer(new_turn_ref, transfer_ref, required_input_ref \\ nil, reason \\ nil) do
     intent = %{
       "action" => "transfer",
       "cancel_ref" => nil,
       "new_turn_ref" => new_turn_ref,
-      "reason" => nil,
+      "reason" => reason,
       "required_input_ref" => required_input_ref,
       "transfer_ref" => transfer_ref
     }
@@ -316,18 +316,21 @@ defmodule Ryker.Work.Cancellation do
            "action" => "transfer",
            "cancel_ref" => nil,
            "new_turn_ref" => new_turn_ref,
-           "reason" => nil,
+           "reason" => reason,
            "required_input_ref" => required_input_ref,
            "transfer_ref" => transfer_ref
          } = intent
        ) do
     if Reference.valid?(new_turn_ref) and optional_reference?(required_input_ref) and
-         Reference.valid?(transfer_ref),
+         Reference.valid?(transfer_ref) and optional_failure_detail?(reason),
        do: {:ok, intent},
        else: {:error, {:invalid_work_cancellation, :transfer}}
   end
 
   defp prepare_shape(_intent), do: {:error, {:invalid_work_cancellation, :shape}}
+
+  defp optional_failure_detail?(nil), do: true
+  defp optional_failure_detail?(detail), do: Reference.valid?(detail, 4_096)
 
   defp optional_reference?(nil), do: true
   defp optional_reference?(value), do: Reference.valid?(value)

@@ -1620,8 +1620,8 @@ defmodule Ryker.Publication.FollowupsTest do
                  {:ok, true}
       end
 
-      assert KnowledgeSnapshot.authorize_session(episode, claim.session) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_session(episode, claim.session)
 
       assert LearningSources.for_work_input(Input.document(input)) == nil
 

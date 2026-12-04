@@ -22,12 +22,12 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
     assert People.forget_fact(fact.id, expected_digest) == {:ok, 1}
     assert People.about(fact.person_ref, claim.episode.destination_conversation_ref) == []
 
-    assert KnowledgeSnapshot.authorize_submission(
-             claim.episode,
-             claim.session,
-             claim.turn.submission
-           ) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(
+               claim.episode,
+               claim.session,
+               claim.turn.submission
+             )
   end
 
   test "forgotten personal facts invalidate the native transcript that read them" do
@@ -36,8 +36,8 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
     expected_digest = CanonicalJSON.digest(fact.fact)
     assert People.forget_fact(fact.id, expected_digest) == {:ok, 1}
 
-    assert KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
   end
 
   test "stopped response preferences invalidate an unsent saved briefing" do
@@ -45,12 +45,12 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
     assert {:ok, _} = Behaviors.set_status(preference.ref, :disabled, preference.revision)
     assert Behaviors.model_context(claim.episode, nil, nil)["preferences"] == %{}
 
-    assert KnowledgeSnapshot.authorize_submission(
-             claim.episode,
-             claim.session,
-             claim.turn.submission
-           ) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(
+               claim.episode,
+               claim.session,
+               claim.turn.submission
+             )
   end
 
   test "stopped response preferences invalidate the native transcript that read them" do
@@ -58,8 +58,8 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
     assert KnowledgeSnapshot.expose_submission(claim) == :ok
     assert {:ok, _} = Behaviors.set_status(preference.ref, :disabled, preference.revision)
 
-    assert KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
   end
 
   test "current personal facts and preferences remain authorized" do
@@ -132,10 +132,11 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
     )
     |> Repo.update!()
 
-    assert KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
 
-    assert KnowledgeSnapshot.expose(claim, []) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.expose(claim, [])
   end
 
   test "changed personal context cannot borrow a valid source's identity" do
@@ -148,8 +149,8 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
         fact.fact
       )
 
-    assert KnowledgeSnapshot.authorize_submission(claim.episode, claim.session, submission) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(claim.episode, claim.session, submission)
 
     {claim, _preference} = Personalization.preference_context!()
 
@@ -160,8 +161,8 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
         "brief"
       )
 
-    assert KnowledgeSnapshot.authorize_submission(claim.episode, claim.session, submission) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(claim.episode, claim.session, submission)
   end
 
   test "public facts stay in their source workspace" do
@@ -234,8 +235,8 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
       assert KnowledgeSnapshot.expose(receiver, [document]) == :ok
       withdraw!(unquote(source), saved)
 
-      assert KnowledgeSnapshot.authorize_session(receiver.episode, receiver.session) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_session(receiver.episode, receiver.session)
 
       ledger = Repo.get!(Session, receiver.session.id).personalization_exposures
       assert map_size(ledger[Atom.to_string(unquote(source))]) == 1
@@ -256,8 +257,8 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
     assert KnowledgeSnapshot.expose_submission(claim) == :ok
     later = next_turn!(claim, "slack:user:UANOTHER")
 
-    assert KnowledgeSnapshot.authorize_session(later.episode, claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(later.episode, claim.session)
   end
 
   test "a confirmed workspace preference survives its source channel while its destination stays live" do
@@ -346,14 +347,15 @@ defmodule Ryker.Work.PersonalizationSnapshotTest do
   end
 
   defp assert_stale(claim) do
-    assert KnowledgeSnapshot.authorize_submission(
-             claim.episode,
-             claim.session,
-             claim.turn.submission
-           ) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(
+               claim.episode,
+               claim.session,
+               claim.turn.submission
+             )
 
-    assert KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
   end
 
   defp change_preference!(preference, :deleted),

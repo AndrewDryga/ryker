@@ -9,6 +9,7 @@ defmodule Ryker.Learning do
   alias Ryker.AdvisoryLock
   alias Ryker.CanonicalJSON
   alias Ryker.Crypto
+  alias Ryker.ErrorDetail
   alias Ryker.Ingress
   alias Ryker.JSONSchema
   alias Ryker.Knowledge
@@ -23,6 +24,7 @@ defmodule Ryker.Learning do
   alias Ryker.Text
   alias Ryker.UTCDateTime
   alias Ryker.Work
+  require Logger
 
   @max_inputs 16
   @max_prompt 65_536
@@ -1230,23 +1232,72 @@ defmodule Ryker.Learning do
     thread = load_thread!(run.context_inputs || [])
     first = hd(entries)
 
-    with true <- is_list(thread),
-         true <- Enum.map(entries, &manifest/1) == run.inputs,
-         true <- CanonicalJSON.digest(run.prompt) == run.prompt_sha256,
-         :ok <- Rebuilds.authorize_run(run),
-         :ok <- authorize_profiles(prompt, entries),
-         {:ok, scope} <- Observations.fetch_and_lock_scope(first, first.repository_ref),
-         true <- LearningSources.valid?(run.source_dependencies, scope),
-         :ok <- Knowledge.still_current_for_update(first, first.repository_ref, run.knowledge) do
+    with :ok <- freshness_check(is_list(thread), :frozen_thread_available),
+         :ok <-
+           freshness_check(Enum.map(entries, &manifest/1) == run.inputs, :frozen_input_manifest),
+         :ok <-
+           freshness_check(
+             CanonicalJSON.digest(run.prompt) == run.prompt_sha256,
+             :frozen_prompt_digest
+           ),
+         :ok <- ErrorDetail.at(Rebuilds.authorize_run(run), __MODULE__, :rebuild_authority),
+         :ok <- ErrorDetail.at(authorize_profiles(prompt, entries), __MODULE__, :person_profiles),
+         {:ok, scope} <-
+           ErrorDetail.at(
+             Observations.fetch_and_lock_scope(first, first.repository_ref),
+             __MODULE__,
+             :learning_source_scope
+           ),
+         {:ok, _} <-
+           ErrorDetail.at(
+             LearningSources.validated_roots(run.source_dependencies, scope),
+             __MODULE__,
+             :learning_source_receipts
+           ),
+         :ok <-
+           ErrorDetail.at(
+             Knowledge.still_current_for_update(first, first.repository_ref, run.knowledge),
+             __MODULE__,
+             :learning_topics
+           ) do
       {:ok, entries, thread}
     else
-      {:error, :work_derived_context_busy} -> {:error, :learning_context_busy}
-      {:error, {:admission_rejected, :context_stale}} -> {:error, :learning_context_stale}
-      _ -> {:error, :learning_source_stale}
+      {:error, {:failure_at, __MODULE__, _check, :work_derived_context_busy}} ->
+        {:error, :learning_context_busy}
+
+      {:error, {:failure_at, __MODULE__, _check, {:admission_rejected, :context_stale}} = reason} ->
+        learning_stale(run, :learning_context_stale, reason)
+
+      {:error, reason} ->
+        learning_stale(run, :learning_source_stale, reason)
+
+      _invalid_profile ->
+        learning_stale(
+          run,
+          :learning_source_stale,
+          {:failure_at, __MODULE__, :person_profiles, :invalid}
+        )
     end
   end
 
-  defp authorize_run(_), do: {:error, :learning_source_stale}
+  defp authorize_run(run) do
+    learning_stale(
+      run,
+      :learning_source_stale,
+      {:failure_at, __MODULE__, :retained_prompt, :unavailable}
+    )
+  end
+
+  defp freshness_check(true, _check), do: :ok
+  defp freshness_check(false, check), do: {:error, {:failure_at, __MODULE__, check, :mismatch}}
+
+  defp learning_stale(run, code, reason) do
+    Logger.warning(fn ->
+      "learning run #{run.id} rejected with #{code}: #{ErrorDetail.detail(reason)}"
+    end)
+
+    {:error, code}
+  end
 
   defp authorize_profiles(prompt, entries) do
     with {:ok, %{} = document} <- Jason.decode(prompt) do

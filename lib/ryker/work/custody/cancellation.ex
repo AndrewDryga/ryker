@@ -98,9 +98,19 @@ defmodule Ryker.Work.Custody.Cancellation do
           Ecto.UUID.t(),
           String.t(),
           pos_integer(),
-          :wait_state_changed | :provider_limited | nil
+          :wait_state_changed | :provider_limited | nil,
+          String.t() | nil
         ) :: {:ok, map()} | {:error, term()}
-  def request_rerun(episode_id, episode_key, turn_ref, turn_id, lease_ref, run \\ 1, cause \\ nil) do
+  def request_rerun(
+        episode_id,
+        episode_key,
+        turn_ref,
+        turn_id,
+        lease_ref,
+        run \\ 1,
+        cause \\ nil,
+        detail \\ nil
+      ) do
     with {:ok, episode_id} <- uuid(episode_id, :episode_id),
          {:ok, turn_id} <- uuid(turn_id, :turn_id),
          :ok <- reference(episode_key, :episode_key),
@@ -110,7 +120,9 @@ defmodule Ryker.Work.Custody.Cancellation do
          {:ok, intent} <-
            WorkCancellation.new_transfer(
              rerun_ref(run, turn_id, turn_ref, cause),
-             rerun_transfer_ref(turn_id, cause)
+             rerun_transfer_ref(turn_id, cause),
+             nil,
+             detail
            ) do
       request_cancellation(episode_id, episode_key, turn_ref, intent, lease_ref)
     end
@@ -1050,6 +1062,10 @@ defmodule Ryker.Work.Custody.Cancellation do
   defp cancellation_error_code(%{"action" => "block"}), do: "work_execution_blocked"
 
   defp cancellation_error_detail(%{"action" => "block", "reason" => reason}), do: reason
+
+  defp cancellation_error_detail(%{"action" => "transfer", "reason" => reason})
+       when is_binary(reason),
+       do: reason
 
   defp cancellation_error_detail(_intent),
     do: "The bound Coop turn stopped before episode ownership changed."

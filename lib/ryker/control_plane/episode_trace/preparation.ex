@@ -13,6 +13,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
   alias Ryker.Episodes
   alias Ryker.Ingress
   alias Ryker.InspectionRedactor
+  alias Ryker.Operator
   alias Ryker.Repo
   alias Ryker.Text
   alias Ryker.Wording
@@ -365,10 +366,17 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
       label: label,
       at: transition.occurred_at,
       reason: reason,
+      diagnostic: queue_diagnostic(transition),
       href: Keyword.get(options, :href),
       link_label: Keyword.get(options, :link_label)
     }
   end
+
+  defp queue_diagnostic(%{kind: kind, error_code: code, detail: detail})
+       when kind in [:retry_scheduled, :blocked] and is_binary(code) and is_binary(detail),
+       do: Operator.FailureDetail.project(detail)
+
+  defp queue_diagnostic(_transition), do: nil
 
   defp rearm_words(owner_ref) do
     if owner_ref == Ingress.Inbox.worker_recovery_ref() do
@@ -830,8 +838,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
   defp outcome_of(%Work.Turn{status: :blocked, coop_turn_id: nil} = turn, _session, _now),
     do: {:blocked, "Blocked", setup_failure(turn), :bad, nil}
 
-  # A retry or a newer message replaced it, and the hand-over wrote over
-  # whatever error it stopped on, so that is all there is to say.
+  # A replacement describes its own saved reason, if it has one.
   defp outcome_of(
          %Work.Turn{status: :superseded, coop_turn_id: nil, remote_queued_at: nil},
          _session,
@@ -855,24 +862,42 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
     end
   end
 
-  defp setup_diagnostics(kind, _turn, _session, _placement) when kind != :blocked, do: []
+  defp setup_diagnostics(
+         _kind,
+         %{cancellation_intent: %{"action" => "transfer", "reason" => detail}},
+         _,
+         _
+       )
+       when is_binary(detail),
+       do: compact_details([{"Recorded cause of retry", Operator.FailureDetail.project(detail)}])
 
-  defp setup_diagnostics(:blocked, turn, nil, _placement) do
-    compact_details([
-      {"Run ID", turn.turn_ref, identifier: true}
-    ])
+  defp setup_diagnostics(
+         _kind,
+         %{
+           cancellation_intent: %{"action" => "transfer", "transfer_ref" => ref, "reason" => nil}
+         },
+         _session,
+         _placement
+       )
+       when is_binary(ref) do
+    if String.starts_with?(ref, ["transfer:rerun:", "transfer:wait-state-changed:"]),
+      do: compact_details([{"Cause of retry", "Not recorded"}]),
+      else: []
   end
 
-  defp setup_diagnostics(:blocked, turn, session, placement) do
+  defp setup_diagnostics(_kind, %Work.Turn{status: :blocked} = turn, session, placement) do
     compact_details([
-      {"Worker", setup_worker(session, placement)},
-      {"Execution policy", session.policy},
+      {"Worker", session && setup_worker(session, placement)},
+      {"Execution policy", session && session.policy},
       {"Run ID", turn.turn_ref, identifier: true},
-      {"Session ID", session.id, identifier: true},
-      {"Remote session", session.coop_session_id, identifier: true},
-      {"Worker run", turn.coop_turn_id, identifier: true}
+      {"Session ID", session && session.id, identifier: true},
+      {"Remote session", session && session.coop_session_id, identifier: true},
+      {"Worker run", turn.coop_turn_id, identifier: true},
+      {"Recorded cause", Operator.FailureDetail.project(turn.last_error_detail)}
     ])
   end
+
+  defp setup_diagnostics(_kind, _turn, _session, _placement), do: []
 
   # Custody increments this on a claim, including recovery of the same remote
   # turn. It is not evidence that the model was submitted again.

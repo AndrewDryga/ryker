@@ -62,7 +62,9 @@ defmodule Ryker.Work.PersonalizationSnapshotConcurrencyTest do
             await_blocked_by(backend, blocking)
             send(deleter.pid, :redact)
             assert Task.await(deleter, 5_000) == {:ok, :ok}
-            assert Task.await(reader, 5_000) == {:error, :work_knowledge_context_stale}
+
+            assert {:error, {:work_knowledge_context_stale, _, _}} =
+                     Task.await(reader, 5_000)
           after
             stop_tasks([reader])
           end

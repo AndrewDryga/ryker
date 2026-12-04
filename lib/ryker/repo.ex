@@ -102,9 +102,10 @@ defmodule Ryker.Repo do
   distinct, past the 15-second transaction limit on every retry, and the
   tenant install's alerts channel got no answer all night.
   """
-  @spec passed_once?([item], (item -> term()), ([item] -> boolean())) :: boolean()
+  @spec check_once([item], (item -> term()), ([item] -> :ok | {:error, term()})) ::
+          :ok | {:error, term()}
         when item: term()
-  def passed_once?(items, key, check)
+  def check_once(items, key, check)
       when is_list(items) and is_function(key, 1) and is_function(check, 1) do
     case Process.get(@passed_checks) do
       nil ->
@@ -112,23 +113,23 @@ defmodule Ryker.Repo do
 
       passed ->
         case Enum.reject(items, &MapSet.member?(passed, key.(&1))) do
-          [] -> true
+          [] -> :ok
           pending -> remember_passes(Enum.map(pending, key), check.(pending))
         end
     end
   end
 
-  defp remember_passes(keys, true) do
+  defp remember_passes(keys, :ok) do
     # Re-read: the check may have passed nested checks of its own meanwhile.
     case Process.get(@passed_checks) do
       nil ->
-        true
+        :ok
 
       passed ->
         # The transaction's bookkeeping, as the after-commit queue is.
         # credo:disable-for-next-line Ryker.Checks.NoProcessDictionary
         Process.put(@passed_checks, Enum.into(keys, passed))
-        true
+        :ok
     end
   end
 
@@ -143,7 +144,7 @@ defmodule Ryker.Repo do
   runs, wrapped to open and close the after-commit queue
   (`after_commit/1`): callbacks run once the outermost transaction commits,
   and are dropped when it rolls back. The checks passed in it
-  (`passed_once?/2`) are forgotten when it ends either way.
+  (`check_once/3`) are forgotten when it ends either way.
   """
   def transact(fun_or_multi, opts) do
     scope = open_after_commit_scope()

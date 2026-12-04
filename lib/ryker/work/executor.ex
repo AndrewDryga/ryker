@@ -15,11 +15,13 @@ defmodule Ryker.Work.Executor do
   is the Coop call layer they all share.
   """
   alias Ryker.Crypto
+  alias Ryker.ErrorDetail
   alias Ryker.GitObject
   alias Ryker.Knowledge
   alias Ryker.StateTools
   alias Ryker.Work.{Custody, PlatformTools, StateBinding, SubmissionBuilder, ValidationContext}
   alias Ryker.Work.Executor.{Cancellation, Remote, Sessions, Turns, Workspace}
+  require Logger
 
   @doc """
   Checks executor options without running anything, so a runtime refuses a
@@ -112,9 +114,13 @@ defmodule Ryker.Work.Executor do
       :ok ->
         {:ok, claim}
 
-      {:error, :work_knowledge_context_stale}
+      {:error, {:work_knowledge_context_stale, _, _} = reason}
       when not rebuilt? and is_nil(claim.turn.coop_turn_id) and
              is_nil(claim.turn.remote_operation_kind) ->
+        Logger.warning(fn ->
+          "work turn #{claim.turn.id} rebuilding briefing after #{ErrorDetail.detail(reason)}"
+        end)
+
         with {:ok, turn} <-
                Custody.thaw_stale_submission(
                  claim.episode.id,

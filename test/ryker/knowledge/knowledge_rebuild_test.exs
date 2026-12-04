@@ -212,11 +212,11 @@ defmodule Ryker.Knowledge.KnowledgeRebuildTest do
     # a valid raw source, but the superseded understanding is no longer current.
     Repo.update!(Ecto.Changeset.change(head, source_generation: head.source_generation + 1))
 
-    assert KnowledgeSnapshot.still_valid(first, first.repository_ref, [first_document]) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.still_valid(first, first.repository_ref, [first_document])
 
-    assert KnowledgeSnapshot.authorize_session(warm.episode, warm.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(warm.episode, warm.session)
 
     refute LearningSources.valid?(old_reference, scope)
     assert [_] = LearningSources.expand(old_reference)
@@ -225,8 +225,8 @@ defmodule Ryker.Knowledge.KnowledgeRebuildTest do
 
     # Expanding summary dependencies into raw roots alone loses the generation
     # boundary even though the old prose remains in the native transcript.
-    assert KnowledgeSnapshot.authorize_session(summary_reader.episode, summary_reader.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(summary_reader.episode, summary_reader.session)
   end
 
   test "handover dependencies keep compact generations and the earliest raw lifetime without double accounting" do

@@ -308,7 +308,9 @@ defmodule Ryker.Learning.RebuildsTest do
     assert %{"code" => "output_contract_failed", "instruction" => instruction} =
              Jason.decode!(second.prompt)["previous_attempt_error"]
 
-    assert instruction =~ "required JSON shape"
+    assert instruction =~ "one JSON object matching the attached schema"
+    assert instruction =~ "exact offered IDs in source_input_ids"
+    assert instruction =~ "empty updates list"
     refute second.prompt =~ first.prompt
     assert Repo.get!(Batch, again.batch.id).start_count == 1
     assert Repo.get!(Batch, again.batch.id).start_limit == 2

@@ -11,7 +11,33 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
   alias Ryker.Repo
   alias Ryker.Work
 
-  @stale {:error, :work_knowledge_context_stale}
+  defp stale(check, facts \\ %{}),
+    do: {:error, {:work_knowledge_context_stale, {__MODULE__, check}, facts}}
+
+  defp check(true, _site), do: :ok
+  defp check(false, site), do: stale(site)
+
+  defp checked(:ok, _site), do: :ok
+  defp checked({:ok, value}, _site), do: {:ok, value}
+
+  defp checked({:error, :work_derived_context_busy}, _site),
+    do: {:error, :work_derived_context_busy}
+
+  defp checked({:error, {:work_knowledge_context_stale, origin, facts}}, _site),
+    do: {:error, {:work_knowledge_context_stale, origin, facts}}
+
+  defp checked({:error, {:source_receipt_invalid, origin, facts}}, _site),
+    do: {:error, {:work_knowledge_context_stale, origin, facts}}
+
+  defp checked({:error, reason}, site) when is_atom(reason),
+    do: stale(site, %{reason: reason})
+
+  defp checked(_, site), do: stale(site)
+
+  defp stale!(site, facts \\ %{}) do
+    {:error, reason} = stale(site, facts)
+    Repo.rollback(reason)
+  end
 
   # Topic versions whose sources one statement expands and checks together.
   @exposure_batch 200
@@ -29,14 +55,12 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     case Repo.transaction(fn -> authorize_retained_session(destination, session) end,
            timeout: authorization_timeout()
          ) do
-      {:ok, :ok} -> :ok
-      {:ok, {:error, :work_derived_context_busy}} -> {:error, :work_derived_context_busy}
-      {:error, :work_derived_context_busy} -> {:error, :work_derived_context_busy}
-      _ -> @stale
+      {:ok, result} -> checked(result, :authorize_retained_session)
+      {:error, _} = error -> checked(error, :retained_session_transaction)
     end
   end
 
-  def authorize_session(_destination, _session), do: @stale
+  def authorize_session(_destination, _session), do: stale(:authorize_session_arguments)
 
   @doc "A source edit may annotate an existing reply; it never makes old context reusable."
   def edited_sources_visible?(%Episodes.Episode{} = destination, %Work.Session{} = session) do
@@ -78,12 +102,12 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
       {:error, :work_memory_source_capacity_exceeded} ->
         {:error, :work_memory_source_capacity_exceeded}
 
-      {:error, _} ->
-        @stale
+      {:error, _} = error ->
+        checked(error, :expose_documents_transaction)
     end
   end
 
-  defp expose_documents(_claim, _documents, _kind), do: @stale
+  defp expose_documents(_claim, _documents, _kind), do: stale(:exposure_claim)
 
   defp expose_locked(
          %Episodes.Episode{} = destination,
@@ -101,7 +125,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
       |> Repo.fetch!()
 
     unless exposure_counts_consistent?(current),
-      do: Repo.rollback(:work_knowledge_context_stale)
+      do: stale!(:exposure_counts, %{session_id: session.id})
 
     context = document_context!(destination, current, documents)
 
@@ -112,17 +136,24 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
          is_nil(Learning.LearningSources.merge([session_sources(session.id), context.sources])),
        do: Repo.rollback(:work_memory_source_capacity_exceeded)
 
-    with true <- turn.session_id == session.id,
+    with :ok <- check(turn.session_id == session.id, :exposure_turn_session),
          :ok <- authorize_retained_session(destination, session),
          :ok <- still_valid(destination, session.repository_ref, context.knowledge),
          references <- fetch_and_lock_dependency_heads!(context.sources),
          {:ok, custody} <-
            validated_disclosures(destination, session.repository_ref, context),
-         {:ok, automatic} <- automatic_sources(context, current, kind),
+         {:ok, automatic} <-
+           checked(automatic_sources(context, current, kind), :exposure_automatic_sources),
          {:ok, guidance} <-
-           Behaviors.GuidanceSnapshot.authorize(context.guidance, destination, current, kind),
+           checked(
+             Behaviors.GuidanceSnapshot.authorize(context.guidance, destination, current, kind),
+             :exposure_guidance
+           ),
          {:ok, personalization} <-
-           Work.PersonalizationSnapshot.authorize(turn.submission, destination, current, kind) do
+           checked(
+             Work.PersonalizationSnapshot.authorize(turn.submission, destination, current, kind),
+             :exposure_personalization
+           ) do
       Enum.each(references, &record_knowledge(&1, session, turn))
       record_inherited_knowledge(context.inherited, session, turn)
       record_sources(custody.roots, session, custody.input_only, automatic)
@@ -134,13 +165,12 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
       Ryker.Episodes.broadcast_episode_updated(session.episode_id)
       Enum.each(references, &Ryker.Knowledge.broadcast_knowledge_updated(&1["knowledge_id"]))
     else
-      {:error, :work_derived_context_busy} -> Repo.rollback(:work_derived_context_busy)
-      _ -> Repo.rollback(:work_knowledge_context_stale)
+      {:error, reason} -> Repo.rollback(reason)
     end
   end
 
   defp expose_locked(_destination, _session, _turn, _documents, _kind),
-    do: Repo.rollback(:work_knowledge_context_stale)
+    do: stale!(:exposure_arguments)
 
   @doc """
   Within the owning transaction, resolve proven disclosure custody for an
@@ -193,17 +223,33 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     receiving =
       session.episode_id == destination.id and Work.Session.same_identity?(session, receiver)
 
-    with true <- exposure_counts_attested?(session),
+    with :ok <- check(exposure_counts_attested?(session), :producer_exposure_counts),
          :ok <- authorize_retained_session(destination, receiving_scope),
-         true <- receiving or sources_valid?(destination, repository, sources) do
+         :ok <- authorize_producer_roots(receiving, destination, repository, sources) do
       sources
-    else
-      {:error, :work_derived_context_busy} -> {:error, :work_derived_context_busy}
-      _ -> nil
     end
   end
 
-  defp authorized_producer_sources(_destination, _session, _repository, _receiver), do: nil
+  defp authorized_producer_sources(_destination, _session, _repository, _receiver),
+    do: stale(:producer_session_arguments)
+
+  defp authorize_producer_roots(true, _destination, _repository, _sources), do: :ok
+  defp authorize_producer_roots(false, _destination, _repository, []), do: :ok
+
+  defp authorize_producer_roots(false, destination, repository, sources) do
+    with {:ok, scope} <-
+           checked(
+             Learning.Observations.fetch_and_lock_scope(destination, repository),
+             :producer_source_scope
+           ),
+         {:ok, _} <-
+           checked(
+             Learning.LearningSources.validated_roots(sources, scope),
+             :producer_source_roots
+           ) do
+      :ok
+    end
+  end
 
   # A session created before exposure counts were attested carries none; a
   # disclosure or a validity check tolerates that, a handover or a source read
@@ -290,13 +336,14 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
           direct_memories: direct_memories
         }
 
-      {:error, reason} ->
+      {:error, _} = error ->
+        {:error, reason} = checked(error, :derived_history)
         Repo.rollback(reason)
     end
   end
 
   defp document_context!(_destination, _session, _documents),
-    do: Repo.rollback(:work_knowledge_context_stale)
+    do: stale!(:document_context_arguments)
 
   defp record_inherited_knowledge([], _session, _turn), do: :ok
 
@@ -320,20 +367,29 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
   end
 
   defp inherit_automatic_sources(_ids, _session),
-    do: Repo.rollback(:work_knowledge_context_stale)
+    do: stale!(:inherit_automatic_sources_arguments)
 
   defp fetch_and_lock_dependency_heads!(sources) when is_list(sources) do
     references = Enum.filter(sources, &Map.has_key?(&1, "knowledge_id"))
     ids = references |> Enum.map(& &1["knowledge_id"]) |> Enum.uniq() |> Enum.sort()
     heads = fetch_and_lock_dependency_heads(ids)
 
-    unless Enum.all?(references, &(heads[&1["knowledge_id"]] == &1["generation"])),
-      do: Repo.rollback(:work_knowledge_context_stale)
+    case Enum.find(references, &(heads[&1["knowledge_id"]] != &1["generation"])) do
+      nil ->
+        references
 
-    references
+      reference ->
+        id = reference["knowledge_id"]
+
+        stale!(:dependency_generation, %{
+          knowledge_id: id,
+          saved_generation: reference["generation"],
+          current_generation: heads[id]
+        })
+    end
   end
 
-  defp fetch_and_lock_dependency_heads!(_), do: Repo.rollback(:work_knowledge_context_stale)
+  defp fetch_and_lock_dependency_heads!(_), do: stale!(:dependency_receipts)
 
   defp fetch_and_lock_dependency_heads([]), do: %{}
 
@@ -353,12 +409,9 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     missing = Enum.reject(ids, &Map.has_key?(heads, &1))
 
     if missing != [] do
-      reason =
-        if Repo.exists?(ConversationKnowledge.Query.by_ids(missing)),
-          do: :work_derived_context_busy,
-          else: :work_knowledge_context_stale
-
-      Repo.rollback(reason)
+      if Repo.exists?(ConversationKnowledge.Query.by_ids(missing)),
+        do: Repo.rollback(:work_derived_context_busy),
+        else: stale!(:dependency_heads_missing, %{knowledge_id: hd(missing)})
     end
 
     heads
@@ -433,7 +486,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
   end
 
   defp record_sources(_receipts, _session, _input_only, _automatic),
-    do: Repo.rollback(:work_knowledge_context_stale)
+    do: stale!(:record_source_arguments)
 
   defp exposure_roles(nil, input_source, automatic_source),
     do: {input_source and not automatic_source, automatic_source}
@@ -450,7 +503,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
   defp earliest_receipt!(previous, receipt) do
     case Learning.LearningSources.merge([[previous], [receipt]]) do
       [value] -> value
-      _ -> Repo.rollback(:work_knowledge_context_stale)
+      _ -> stale!(:conflicting_retained_receipts, %{input_id: receipt["source_input_id"]})
     end
   end
 
@@ -532,22 +585,26 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
   defp authorize_retained_session(%Episodes.Episode{} = destination, %Work.Session{} = session) do
     query = Work.Session.Query.by_id(session.id)
 
-    with {:ok, %Work.Session{} = current} <- Repo.fetch(query),
-         true <- exposure_counts_consistent?(current),
-         receiving_session <- %{current | repository_ref: session.repository_ref},
-         :ok <- Behaviors.GuidanceSnapshot.authorize_session(destination, receiving_session),
-         :ok <- Work.PersonalizationSnapshot.authorize_session(destination, receiving_session),
-         true <- retained_session_valid?(destination, receiving_session) do
-      :ok
-    else
-      {:error, :work_derived_context_busy} -> {:error, :work_derived_context_busy}
-      _ -> @stale
+    with {:ok, %Work.Session{} = current} <- checked(Repo.fetch(query), :retained_session_row),
+         :ok <- check(exposure_counts_consistent?(current), :retained_exposure_counts),
+         receiving_session = %{current | repository_ref: session.repository_ref},
+         :ok <-
+           checked(
+             Behaviors.GuidanceSnapshot.authorize_session(destination, receiving_session),
+             :retained_guidance
+           ),
+         :ok <-
+           checked(
+             Work.PersonalizationSnapshot.authorize_session(destination, receiving_session),
+             :retained_personalization
+           ) do
+      authorize_retained_sources(destination, receiving_session)
     end
   end
 
-  defp authorize_retained_session(_destination, _session), do: @stale
+  defp authorize_retained_session(_destination, _session), do: stale(:retained_session_arguments)
 
-  defp retained_session_valid?(destination, session) do
+  defp authorize_retained_sources(destination, session) do
     query =
       session.id
       |> KnowledgeExposure.Query.by_session_id()
@@ -557,35 +614,48 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
       not Repo.exists?(query) and
         not Repo.exists?(Learning.SourceExposure.Query.by_session_id(session.id))
 
-    if empty?, do: true, else: session_sources_valid?(destination, session, query)
+    if empty?, do: :ok, else: authorize_session_sources(destination, session, query)
   end
 
-  defp session_sources_valid?(destination, session, query) do
-    case Learning.Observations.fetch_and_lock_scope(destination, session.repository_ref) do
-      {:ok, scope} ->
-        query
-        |> Repo.stream(max_rows: @exposure_batch)
-        |> Stream.chunk_every(@exposure_batch)
-        |> Enum.all?(&knowledge_exposures_valid?(&1, scope)) and
-          source_exposures_valid?(session.id, scope, session.environment_ref)
-
-      _ ->
-        false
+  defp authorize_session_sources(destination, session, query) do
+    with {:ok, scope} <-
+           checked(
+             Learning.Observations.fetch_and_lock_scope(destination, session.repository_ref),
+             :retained_destination_scope
+           ),
+         :ok <- authorize_exposure_batches(query, scope) do
+      authorize_source_batches(session.id, scope, session.environment_ref)
     end
   end
 
-  defp source_exposures_valid?(session_id, scope, environment_ref) do
+  defp authorize_exposure_batches(query, scope) do
+    query
+    |> Repo.stream(max_rows: @exposure_batch)
+    |> Stream.chunk_every(@exposure_batch)
+    |> Enum.reduce_while(:ok, fn batch, :ok ->
+      case authorize_knowledge_exposures(batch, scope) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp authorize_source_batches(session_id, scope, environment_ref) do
     session_id
     |> Learning.SourceExposure.Query.by_session_id()
     |> Learning.SourceExposure.Query.ordered_by_observation()
     |> Repo.stream(max_rows: 500)
     # Even maximum-size receipts fit the 8 MiB validation budget in these batches.
-    # Check the whole transcript without reverting to per-root round trips.
     |> Stream.chunk_every(500)
-    |> Enum.all?(&exposure_batch_valid?(&1, scope, environment_ref))
+    |> Enum.reduce_while(:ok, fn batch, :ok ->
+      case authorize_exposure_batch(batch, scope, environment_ref) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
   end
 
-  defp exposure_batch_valid?(exposures, scope, environment_ref) do
+  defp authorize_exposure_batch(exposures, scope, environment_ref) do
     {inputs, memories} =
       Enum.split_with(exposures, &(&1.input_only and not &1.automatic_context))
 
@@ -597,8 +667,13 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
       |> Enum.filter(& &1.automatic_context)
       |> Enum.map(& &1.receipt)
 
-    match?({:ok, _}, Learning.LearningSources.validated_disclosures(inputs, memories, scope)) and
-      automatic_environment?(automatic, environment_ref)
+    with {:ok, _} <-
+           checked(
+             Learning.LearningSources.validated_disclosures(inputs, memories, scope),
+             :retained_source_receipts
+           ) do
+      check(automatic_environment?(automatic, environment_ref), :retained_automatic_environment)
+    end
   end
 
   defp automatic_environment?([], _environment_ref), do: true
@@ -642,47 +717,54 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     documents = submission_documents(submission)
 
     case Repo.transaction(
-           fn -> submission_valid?(destination, session, documents, submission) end,
+           fn -> authorize_frozen_documents(destination, session, documents, submission) end,
            timeout: authorization_timeout()
          ) do
-      {:ok, true} -> :ok
-      {:error, :work_derived_context_busy} -> {:error, :work_derived_context_busy}
-      _ -> @stale
+      {:ok, result} -> checked(result, :frozen_documents)
+      {:error, _} = error -> checked(error, :submission_transaction)
     end
   end
 
-  def authorize_submission(_destination, _session, _submission), do: @stale
+  def authorize_submission(_destination, _session, _submission),
+    do: stale(:destination_session_mismatch)
 
-  defp submission_valid?(
-         %Episodes.Episode{id: episode_id} = destination,
-         %Work.Session{} = session,
-         documents,
-         submission
-       ) do
+  defp authorize_frozen_documents(destination, session, documents, submission) do
     query = Work.Session.Query.by_id(session.id)
+    episode_id = destination.id
 
-    with {:ok, %Work.Session{episode_id: ^episode_id} = current} <- Repo.fetch(query),
-         context <- document_context!(destination, current, documents),
+    with {:ok, current} <- checked(Repo.fetch(query), :submission_session_row),
+         :ok <- check(current.episode_id == episode_id, :submission_session_owner),
+         context = document_context!(destination, current, documents),
          :ok <- still_valid(destination, current.repository_ref, context.knowledge),
          {:ok, _custody} <- validated_disclosures(destination, current.repository_ref, context),
-         {:ok, _automatic} <- automatic_sources(context, current, :submission),
+         {:ok, _automatic} <-
+           checked(
+             automatic_sources(context, current, :submission),
+             :submission_automatic_sources
+           ),
          {:ok, _guidance} <-
-           Behaviors.GuidanceSnapshot.authorize(
-             context.guidance,
-             destination,
-             current,
-             :submission
+           checked(
+             Behaviors.GuidanceSnapshot.authorize(
+               context.guidance,
+               destination,
+               current,
+               :submission
+             ),
+             :submission_guidance
            ),
          {:ok, _personalization} <-
-           Work.PersonalizationSnapshot.authorize(submission, destination, current, :submission) do
-      true
-    else
-      {:error, :work_derived_context_busy} -> Repo.rollback(:work_derived_context_busy)
-      _ -> false
+           checked(
+             Work.PersonalizationSnapshot.authorize(
+               submission,
+               destination,
+               current,
+               :submission
+             ),
+             :submission_personalization
+           ) do
+      :ok
     end
   end
-
-  defp submission_valid?(_destination, _session, _documents, _submission), do: false
 
   # Kernel-only work with no source body still accepts its host transition
   # after its channel is deleted; the write fence separately drops its draft.
@@ -690,21 +772,15 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     do: {:ok, %{roots: [], input_only: MapSet.new()}}
 
   defp validated_disclosures(destination, repository, context) do
-    case Learning.Observations.fetch_and_lock_scope(destination, repository) do
-      {:ok, scope} ->
-        Learning.LearningSources.validated_disclosures(context.inputs, context.memories, scope)
-
-      _ ->
-        :error
-    end
-  end
-
-  defp sources_valid?(_destination, _repository, []), do: true
-
-  defp sources_valid?(destination, repository, sources) do
-    case Learning.Observations.fetch_and_lock_scope(destination, repository) do
-      {:ok, scope} -> Learning.LearningSources.valid?(sources, scope)
-      _ -> false
+    with {:ok, scope} <-
+           checked(
+             Learning.Observations.fetch_and_lock_scope(destination, repository),
+             :disclosure_destination_scope
+           ) do
+      checked(
+        Learning.LearningSources.validated_disclosures(context.inputs, context.memories, scope),
+        :disclosure_receipts
+      )
     end
   end
 
@@ -740,17 +816,19 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
   # them, and in one channel those sessions have seen mostly the same topic
   # versions, resting on mostly the same messages. Each version passes its own
   # checks and their sources are checked together, each message once
-  # (`LearningSources.all_valid?/2`). The checks share-lock the topic, its
+  # (`LearningSources.validate_all/2`). The checks share-lock the topic, its
   # revision, its sources and their observations, so a version that passed
-  # stays passed for the rest of the transaction (`Repo.passed_once?/3`).
-  defp knowledge_exposures_valid?(exposures, scope) do
-    Repo.passed_once?(
+  # stays passed for the rest of the transaction (`Repo.check_once/3`).
+  defp authorize_knowledge_exposures(exposures, scope) do
+    Repo.check_once(
       exposures,
       &{:knowledge_exposure, &1.knowledge_id, &1.version, scope},
       fn pending ->
-        case exposures_dependencies(pending, scope) do
-          {:ok, dependencies} -> Learning.LearningSources.all_valid?(dependencies, scope)
-          :error -> false
+        with {:ok, dependencies} <- exposures_dependencies(pending, scope) do
+          checked(
+            Learning.LearningSources.validate_all(dependencies, scope),
+            :retained_topic_sources
+          )
         end
       end
     )
@@ -760,7 +838,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     Enum.reduce_while(exposures, {:ok, []}, fn exposure, {:ok, dependencies} ->
       case exposure_dependencies(exposure, scope) do
         {:ok, sources} -> {:cont, {:ok, [sources | dependencies]}}
-        :error -> {:halt, :error}
+        {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
   end
@@ -794,7 +872,11 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
 
       document_dependencies(document, scope)
     else
-      _ -> :error
+      _ ->
+        stale(:retained_topic_version_missing, %{
+          knowledge_id: exposure.knowledge_id,
+          version: exposure.version
+        })
     end
   end
 
@@ -809,46 +891,86 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
 
   def still_valid(destination, repository, documents)
       when is_list(documents) and length(documents) <= 32 do
-    case Repo.transaction(fn -> valid_locked?(destination, repository, documents) end) do
-      {:ok, true} -> :ok
-      _ -> @stale
+    case Repo.transaction(fn -> authorize_topics(destination, repository, documents) end) do
+      {:ok, result} -> checked(result, :authorize_topics)
+      {:error, _} = error -> checked(error, :topic_transaction)
     end
   rescue
     error in Postgrex.Error ->
-      if Repo.conflict?(error), do: @stale, else: reraise(error, __STACKTRACE__)
+      if Repo.conflict?(error),
+        do: stale(:topic_transaction_conflict, %{database_code: error.postgres[:code]}),
+        else: reraise(error, __STACKTRACE__)
   end
 
-  def still_valid(_, _, _), do: @stale
+  def still_valid(_, _, _), do: stale(:topic_documents)
 
-  defp valid_locked?(destination, repository, documents) do
-    case Learning.Observations.fetch_and_lock_scope(destination, repository) do
-      {:ok, scope} -> Enum.all?(documents, &valid_document?(&1, scope))
-      _ -> false
+  defp authorize_topics(destination, repository, documents) do
+    with {:ok, scope} <-
+           checked(
+             Learning.Observations.fetch_and_lock_scope(destination, repository),
+             :topic_destination_scope
+           ) do
+      authorize_topic_documents(documents, scope)
     end
   end
 
-  defp valid_document?(document, scope) do
-    case document_dependencies(document, scope) do
-      {:ok, dependencies} -> Learning.LearningSources.valid?(dependencies, scope)
-      :error -> false
-    end
+  defp authorize_topic_documents(documents, scope) do
+    Enum.reduce_while(documents, :ok, fn document, :ok ->
+      with {:ok, dependencies} <- document_dependencies(document, scope),
+           {:ok, _} <-
+             checked(
+               Learning.LearningSources.validated_roots(dependencies, scope),
+               :topic_source_receipts
+             ) do
+        {:cont, :ok}
+      else
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
   end
 
   # Everything a topic version must still be except what its sources say, which
   # the caller checks: on its own (`valid_document?/2`) or with the other
-  # versions it holds (`knowledge_exposures_valid?/2`).
+  # versions it holds (`authorize_knowledge_exposures/2`).
   defp document_dependencies(
          %{"source_ref" => "knowledge:" <> id, "version" => version} = document,
          scope
        )
        when is_integer(version) and version > 0 do
-    with {:ok, ^id} <- Ecto.UUID.cast(id),
-         {:ok, head} <- Repo.fetch(visible_head(id, scope)),
-         [_] <- Learning.Observations.authorized_notes([head], scope),
-         {:ok, revision} <- Repo.fetch(shared_revision(id, version)),
-         true <- revision.source_generation == head.source_generation,
-         true <- revision.state["retention"] != "pruned",
-         true <- revision.state == Map.take(document, ~w(title summary topics anchors)) do
+    case Ecto.UUID.cast(id) do
+      {:ok, ^id} -> authorize_topic_version(document, scope, id, version)
+      _ -> stale(:topic_identity)
+    end
+  end
+
+  defp document_dependencies(_document, _scope), do: stale(:topic_document_shape)
+
+  defp authorize_topic_version(document, scope, id, version) do
+    facts = %{knowledge_id: id, version: version}
+
+    with {:ok, head} <-
+           topic_check(Repo.fetch(visible_head(id, scope)), :topic_head_visible, facts),
+         :ok <-
+           topic_check(
+             Learning.Observations.authorized_notes([head], scope) != [],
+             :topic_scope,
+             facts
+           ),
+         {:ok, revision} <-
+           topic_check(Repo.fetch(shared_revision(id, version)), :topic_revision_exists, facts),
+         :ok <-
+           topic_check(
+             revision.source_generation == head.source_generation,
+             :topic_generation,
+             facts
+           ),
+         :ok <- topic_check(revision.state["retention"] != "pruned", :topic_retention, facts),
+         :ok <-
+           topic_check(
+             revision.state == Map.take(document, ~w(title summary topics anchors)),
+             :topic_snapshot,
+             facts
+           ) do
       sources =
         id
         |> KnowledgeSource.Query.by_generation(revision.source_generation)
@@ -860,13 +982,13 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
 
       if valid_sources?(sources, document, head),
         do: {:ok, revision.source_dependencies},
-        else: :error
-    else
-      _ -> :error
+        else: stale(:topic_source_snapshot, facts)
     end
   end
 
-  defp document_dependencies(_document, _scope), do: :error
+  defp topic_check({:ok, value}, _site, _facts), do: {:ok, value}
+  defp topic_check(true, _site, _facts), do: :ok
+  defp topic_check(_, site, facts), do: stale(site, facts)
 
   defp visible_head(id, scope) do
     id

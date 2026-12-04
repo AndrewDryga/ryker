@@ -398,7 +398,8 @@ defmodule Ryker.Work.Custody do
           Ecto.UUID.t(),
           String.t(),
           pos_integer(),
-          :wait_state_changed | :provider_limited | nil
+          :wait_state_changed | :provider_limited | nil,
+          String.t() | nil
         ) :: {:ok, map()} | {:error, term()}
   defdelegate request_rerun(
                 episode_id,
@@ -407,7 +408,8 @@ defmodule Ryker.Work.Custody do
                 turn_id,
                 lease_ref,
                 run \\ 1,
-                cause \\ nil
+                cause \\ nil,
+                detail \\ nil
               ),
               to: Cancellation
 

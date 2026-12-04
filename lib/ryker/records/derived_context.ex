@@ -9,7 +9,6 @@ defmodule Ryker.Records.DerivedContext do
   alias Ryker.Work
 
   @kinds ~w(episode_record episode_delivery episode_outcome completion_review)
-  @stale {:error, :work_knowledge_context_stale}
   @record_bytes 2_048
   @delivery_bytes 2_048
 
@@ -85,23 +84,89 @@ defmodule Ryker.Records.DerivedContext do
       when is_struct(receiver, Work.Session) or is_nil(receiver) do
     {proofs, sessions} = context(documents, destination, repository, receiver)
 
-    cond do
-      Enum.any?(sessions, fn {_, session} ->
-        session.sources == {:error, :work_derived_context_busy}
-      end) ->
-        {:error, :work_derived_context_busy}
-
-      Enum.all?(proofs, fn {_document, proof} ->
-        eligible?(proof, sessions, destination, repository)
-      end) ->
+    if Enum.any?(sessions, fn {_, session} ->
+         session.sources == {:error, :work_derived_context_busy}
+       end) do
+      {:error, :work_derived_context_busy}
+    else
+      with :ok <- authorize_proofs(proofs, sessions, destination, repository) do
         merged_context(proofs, sessions)
-
-      true ->
-        @stale
+      end
     end
   end
 
-  def resolve(_documents, _destination, _repository, _receiver), do: @stale
+  def resolve(_documents, _destination, _repository, _receiver),
+    do: stale(:derived_context_arguments, %{})
+
+  defp authorize_proofs(proofs, sessions, destination, repository) do
+    Enum.reduce_while(proofs, :ok, fn {document, proof}, :ok ->
+      case authorize_proof(proof, sessions, destination, repository, document) do
+        :ok -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp authorize_proof(nil, _sessions, _destination, _repository, document),
+    do: stale(:derived_document_projection, document)
+
+  defp authorize_proof(proof, sessions, destination, repository, document) do
+    environment_ref = Work.EnvironmentContext.ref(destination)
+
+    with :ok <- authorize_producers(proof.turn_ids, sessions, environment_ref, document) do
+      authorize_roots(proof.sources, destination, repository, document)
+    end
+  end
+
+  defp authorize_producers(turn_ids, sessions, environment_ref, document) do
+    Enum.reduce_while(turn_ids, :ok, fn id, :ok ->
+      producer = producer_for_turn(sessions, id)
+
+      case producer do
+        %{environment_ref: ^environment_ref, sources: sources} when is_list(sources) ->
+          {:cont, :ok}
+
+        %{environment_ref: ^environment_ref, sources: {:error, reason}} ->
+          {:halt, {:error, reason}}
+
+        _ ->
+          {:halt, stale(:derived_document_producer, document)}
+      end
+    end)
+  end
+
+  defp producer_for_turn(sessions, id) do
+    Enum.find_value(sessions, fn {_, session} ->
+      if id in session.turn_ids, do: session
+    end)
+  end
+
+  defp authorize_roots([], _destination, _repository, _document), do: :ok
+
+  defp authorize_roots(sources, destination, repository, document) do
+    with {:ok, scope} <- Learning.Observations.fetch_and_lock_scope(destination, repository),
+         {:ok, _} <- Learning.LearningSources.validated_roots(sources, scope) do
+      :ok
+    else
+      {:error, {:source_receipt_invalid, origin, facts}} ->
+        {:error, {:work_knowledge_context_stale, origin, facts}}
+
+      _ ->
+        stale(:derived_document_sources, document)
+    end
+  end
+
+  defp stale(site, document) do
+    id =
+      Enum.find_value(~w(source_turn_ref review_ref ref), fn key ->
+        case Ecto.UUID.cast(get_in(document, ["document", key])) do
+          {:ok, id} -> id
+          :error -> nil
+        end
+      end)
+
+    {:error, {:work_knowledge_context_stale, {__MODULE__, site}, %{source_id: id}}}
+  end
 
   @doc "Check an existing reply's exact projections for display after ordinary source edits."
   def visible_for_repaint?(documents, %Episodes.Episode{} = destination, repository, receiver)
@@ -114,7 +179,10 @@ defmodule Ryker.Records.DerivedContext do
 
   defp repaint_sources(destination, producer, receiver) do
     case Knowledge.KnowledgeSnapshot.producer_sources(destination, producer, receiver) do
-      nil ->
+      failure
+      when is_nil(failure) or
+             (is_tuple(failure) and elem(failure, 0) == :error and
+                elem(failure, 1) != :work_derived_context_busy) ->
         # Display-only proof, never returned as model context or a reusable receipt.
         if Knowledge.KnowledgeSnapshot.edited_sources_visible?(destination, producer),
           do: [],
@@ -197,35 +265,13 @@ defmodule Ryker.Records.DerivedContext do
     {proofs, contexts}
   end
 
-  defp context(_documents, _destination, _repository, _receiver, _source_reader),
-    do: Repo.rollback(:work_knowledge_context_stale)
-
-  defp eligible?(nil, _sessions, _destination, _repository), do: false
-
-  defp eligible?(proof, sessions, destination, repository) do
-    environment_ref = Work.EnvironmentContext.ref(destination)
-
-    available =
-      sessions
-      |> Map.values()
-      |> Enum.filter(&(is_list(&1.sources) and &1.environment_ref == environment_ref))
-      |> Enum.flat_map(& &1.turn_ids)
-      |> MapSet.new()
-
-    Enum.all?(proof.turn_ids, &MapSet.member?(available, &1)) and
-      valid_sources?(proof.sources, destination, repository)
+  defp context(_documents, _destination, _repository, _receiver, _source_reader) do
+    {:error, reason} = stale(:derived_context_arguments, %{})
+    Repo.rollback(reason)
   end
 
-  defp valid_sources?([], _destination, _repository), do: true
-
-  defp valid_sources?(sources, destination, repository) when is_list(sources) do
-    case Learning.Observations.fetch_and_lock_scope(destination, repository) do
-      {:ok, scope} -> Learning.LearningSources.valid?(sources, scope)
-      _ -> false
-    end
-  end
-
-  defp valid_sources?(_, _, _), do: false
+  defp eligible?(proof, sessions, destination, repository),
+    do: authorize_proof(proof, sessions, destination, repository, %{}) == :ok
 
   defp proof(%{"kind" => "episode_record", "document" => document}, destination) do
     with {:ok, %Record{} = record} <- Repo.fetch(Record.Query.by_ref(document["ref"])),

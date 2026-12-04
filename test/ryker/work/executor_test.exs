@@ -377,7 +377,9 @@ defmodule Ryker.Work.ExecutorTest do
         )
 
       assert Repo.get!(Ryker.Work.Turn, claim.turn.id).result_ref == nil
-      assert result == {:error, :work_knowledge_context_stale}
+
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               result
     end
   end
 
@@ -409,7 +411,10 @@ defmodule Ryker.Work.ExecutorTest do
 
     result = Executor.run(claim, protocol_options(fake, %{get_session: get_session}))
     assert FakeAPI.state(fake).submissions == []
-    assert result == {:error, :work_knowledge_context_stale}
+
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             result
+
     assert Process.get(counter) >= 2
   end
 
@@ -549,7 +554,7 @@ defmodule Ryker.Work.ExecutorTest do
     assert {:ok,
             {:deferred,
              {:work_rerun_pending,
-              {:work_completion_blocked, _proof, :work_knowledge_context_stale}}}} =
+              {:work_completion_blocked, _proof, {:work_knowledge_context_stale, _, _}}}}} =
              Dispatcher.run_claim(claim,
                worker_ref: "withdrawn-after-submit",
                executor_options: protocol_options(fake, %{submit_turn: submit_turn})
@@ -623,15 +628,16 @@ defmodule Ryker.Work.ExecutorTest do
     |> Ecto.Changeset.change(submission: %{claim.turn.submission | "context" => context})
     |> Repo.update!()
 
-    assert Custody.accept_result(
-             claim.episode.id,
-             claim.episode.key,
-             claim.turn.turn_ref,
-             claim.lease_ref,
-             claim.turn.candidate_sha256,
-             claim.turn.candidate_attempt,
-             "validation:withdrawn"
-           ) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Custody.accept_result(
+               claim.episode.id,
+               claim.episode.key,
+               claim.turn.turn_ref,
+               claim.lease_ref,
+               claim.turn.candidate_sha256,
+               claim.turn.candidate_attempt,
+               "validation:withdrawn"
+             )
 
     unchanged = Repo.get!(Ryker.Work.Turn, claim.turn.id)
     assert unchanged.status == claim.turn.status

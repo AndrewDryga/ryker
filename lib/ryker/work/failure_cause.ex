@@ -115,11 +115,10 @@ defmodule Ryker.Work.FailureCause do
     # before read "stopped before Ryker could confirm why".
     {"work_knowledge_context_stale",
      %{
-       cause:
-         "The repository's briefing changed while the task ran, so Ryker stopped it rather " <>
-           "than answer from the old one.",
-       next_step: "Run the task again. It reads the briefing as it is now.",
-       depends: "It works: a new run reads the current briefing."
+       cause: "Ryker could not verify part of the briefing it prepared for the worker.",
+       next_step:
+         "Open the saved diagnostics. Run the task again once the briefing can be verified.",
+       depends: "A new run can proceed if Ryker can verify its briefing."
      }},
     # A question in Slack stopped while the provider's model was at capacity, from about 05:25
     # to 06:10 UTC on 2026-10-13, and its page said the saved error named no cause.

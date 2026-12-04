@@ -51,8 +51,8 @@ defmodule Ryker.Knowledge.KnowledgeRebuildConcurrencyTest do
         send(writer.pid, :replace_generation)
         assert {:ok, _} = Task.await(writer)
 
-        assert KnowledgeSnapshot.expose(claim, [document]) ==
-                 {:error, :work_knowledge_context_stale}
+        assert {:error, {:work_knowledge_context_stale, _, _}} =
+                 KnowledgeSnapshot.expose(claim, [document])
 
         assert Repo.get!(Session, claim.session.id).knowledge_exposure_count == 0
         assert Repo.get!(Session, claim.session.id).source_exposure_count == 0

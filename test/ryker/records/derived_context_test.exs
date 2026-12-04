@@ -42,12 +42,12 @@ defmodule Ryker.Records.DerivedContextTest do
     assert KnowledgeFixtures.forget!(source) == :ok
     assert KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session) == :ok
 
-    assert KnowledgeSnapshot.authorize_submission(
-             recipient.episode,
-             recipient.session,
-             submission
-           ) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(
+               recipient.episode,
+               recipient.session,
+               submission
+             )
   end
 
   test "disclosed review feedback retains its evidence withdrawal fence" do
@@ -64,8 +64,8 @@ defmodule Ryker.Records.DerivedContextTest do
 
     assert KnowledgeFixtures.forget!(source) == :ok
 
-    assert KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session)
   end
 
   for variant <- [:altered_feedback, :truncated_ledger, :pruned_review] do
@@ -91,9 +91,10 @@ defmodule Ryker.Records.DerivedContextTest do
             review
         end
 
-      assert KnowledgeSnapshot.authorize_submission(recipient.episode, recipient.session, %{
-               "context" => %{"completion_review_feedback" => review}
-             }) == {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_submission(recipient.episode, recipient.session, %{
+                 "context" => %{"completion_review_feedback" => review}
+               })
     end
   end
 
@@ -165,8 +166,8 @@ defmodule Ryker.Records.DerivedContextTest do
     assert {:ok, _} =
              Ryker.Behaviors.set_status(saved["behavior_ref"], :deleted, saved["revision"])
 
-    assert KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session)
   end
 
   # A fitted replacement briefing can keep task records while omitting the
@@ -201,8 +202,8 @@ defmodule Ryker.Records.DerivedContextTest do
     |> Ecto.Changeset.change(environment_ref: "another-product")
     |> Repo.update!()
 
-    assert KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session)
 
     exposure = Repo.fetch!(SourceExposure.Query.by_session_id(recipient.session.id))
     assert exposure.automatic_context == true
@@ -216,8 +217,8 @@ defmodule Ryker.Records.DerivedContextTest do
 
     assert DerivedContext.filter([document], producer.episode, "tenant-infra", %{}) == []
 
-    assert DerivedContext.resolve([document], producer.episode, "tenant-infra", %{}) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             DerivedContext.resolve([document], producer.episode, "tenant-infra", %{})
 
     assert Repo.transaction(fn ->
              KnowledgeSnapshot.producer_sources(producer.episode, producer.session, %{})
@@ -228,20 +229,21 @@ defmodule Ryker.Records.DerivedContextTest do
     {producer, source, record} = cited_source!()
     assert KnowledgeFixtures.forget!(source) == :ok
 
-    assert KnowledgeSnapshot.authorize_session(producer.episode, producer.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(producer.episode, producer.session)
 
     assert Records.model_records(producer.episode, producer.session) == []
     document = record |> Records.Record.document() |> DerivedContext.record()
 
-    assert Repo.transaction(fn ->
-             DerivedContext.resolve(
-               [document],
-               producer.episode,
-               "tenant-infra",
-               producer.session
-             )
-           end) == {:ok, {:error, :work_knowledge_context_stale}}
+    assert {:ok, {:error, {:work_knowledge_context_stale, _, _}}} =
+             Repo.transaction(fn ->
+               DerivedContext.resolve(
+                 [document],
+                 producer.episode,
+                 "tenant-infra",
+                 producer.session
+               )
+             end)
   end
 
   test "captured source fixtures isolate lock identities without changing the retained evidence" do
@@ -351,8 +353,8 @@ defmodule Ryker.Records.DerivedContextTest do
 
     KnowledgeFixtures.revoke!(source)
 
-    assert KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session)
   end
 
   test "later revocation rejects acceptance even when the citation was only read through the tool" do
@@ -362,15 +364,16 @@ defmodule Ryker.Records.DerivedContextTest do
     assert {:ok, %{"records" => [_]}} = work_state(recipient)
     KnowledgeFixtures.revoke!(source)
 
-    assert Custody.accept_result(
-             recipient.episode.id,
-             recipient.episode.key,
-             recipient.turn.turn_ref,
-             recipient.lease_ref,
-             recipient.turn.candidate_sha256,
-             recipient.turn.candidate_attempt,
-             "validation:derived-source"
-           ) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Custody.accept_result(
+               recipient.episode.id,
+               recipient.episode.key,
+               recipient.turn.turn_ref,
+               recipient.lease_ref,
+               recipient.turn.candidate_sha256,
+               recipient.turn.candidate_attempt,
+               "validation:derived-source"
+             )
 
     assert Repo.get!(Turn, recipient.turn.id).result_ref == nil
     assert Repo.get!(Turn, recipient.turn.id).delivery_ref == nil
@@ -410,13 +413,13 @@ defmodule Ryker.Records.DerivedContextTest do
         "forged model text"
       )
 
-    assert KnowledgeSnapshot.authorize_submission(recipient.episode, recipient.session, forged) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(recipient.episode, recipient.session, forged)
 
     other = claim!("another-episode", producer.episode.destination_conversation_ref)
 
-    assert KnowledgeSnapshot.authorize_submission(other.episode, other.session, submission) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(other.episode, other.session, submission)
   end
 
   test "physically removed source roots fail closed without deleting retained record history" do
@@ -450,8 +453,8 @@ defmodule Ryker.Records.DerivedContextTest do
       )
     )
 
-    assert KnowledgeSnapshot.expose(producer, [knowledge]) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.expose(producer, [knowledge])
 
     assert Repo.get!(Session, session.id).source_exposure_count == 2
     assert Records.model_records(producer.episode, producer.session) == []
@@ -492,7 +495,9 @@ defmodule Ryker.Records.DerivedContextTest do
       "source_ref" => "observation:#{Ecto.UUID.generate()}"
     }
 
-    assert KnowledgeSnapshot.expose(fresh, [missing]) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.expose(fresh, [missing])
+
     assert Repo.get!(Session, fresh.session.id).source_exposure_count == nil
     assert KnowledgeSnapshot.expose(fresh, []) == :ok
     assert KnowledgeSnapshot.expose(fresh, []) == :ok
@@ -510,8 +515,8 @@ defmodule Ryker.Records.DerivedContextTest do
     # must invalidate the inherited knowledge exposure as well.
     Repo.delete_all(ConversationKnowledge)
 
-    assert KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(recipient.episode, recipient.session)
   end
 
   # 2026-11-03: an alert's briefing on the tenant install quoted six earlier
@@ -557,11 +562,12 @@ defmodule Ryker.Records.DerivedContextTest do
     # Withdrawing the topic still refuses the briefing that quotes all three.
     Repo.delete_all(ConversationKnowledge)
 
-    assert KnowledgeSnapshot.authorize_submission(
-             receiver.episode,
-             receiver.session,
-             quoting.([record, second_record, third_record])
-           ) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(
+               receiver.episode,
+               receiver.session,
+               quoting.([record, second_record, third_record])
+             )
   end
 
   # On the tenant install a session's 181 topic versions rested on 16,605 sources, 499 of them
@@ -604,8 +610,8 @@ defmodule Ryker.Records.DerivedContextTest do
       set: [forgotten_at: DateTime.utc_now()]
     )
 
-    assert KnowledgeSnapshot.authorize_session(three.episode, three.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(three.episode, three.session)
   end
 
   test "previous deliveries in both briefing modes retain their producer source identity" do
@@ -633,9 +639,10 @@ defmodule Ryker.Records.DerivedContextTest do
     KnowledgeFixtures.revoke!(source)
 
     for context <- contexts do
-      assert KnowledgeSnapshot.authorize_submission(producer.episode, producer.session, %{
-               "context" => context
-             }) == {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_submission(producer.episode, producer.session, %{
+                 "context" => context
+               })
     end
   end
 
@@ -644,11 +651,12 @@ defmodule Ryker.Records.DerivedContextTest do
     turn = settled_turn!(producer)
     document = DerivedContext.delivery_document(turn)
 
-    assert KnowledgeSnapshot.authorize_submission(producer.episode, producer.session, %{
-             "context" => %{
-               "prior_outcome" => %{document | "source_turn_ref" => Ecto.UUID.generate()}
-             }
-           }) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(producer.episode, producer.session, %{
+               "context" => %{
+                 "prior_outcome" => %{document | "source_turn_ref" => Ecto.UUID.generate()}
+               }
+             })
 
     Repo.update!(
       Ecto.Changeset.change(turn,
@@ -657,9 +665,10 @@ defmodule Ryker.Records.DerivedContextTest do
       )
     )
 
-    assert KnowledgeSnapshot.authorize_submission(producer.episode, producer.session, %{
-             "context" => %{"prior_outcome" => document}
-           }) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(producer.episode, producer.session, %{
+               "context" => %{"prior_outcome" => document}
+             })
   end
 
   test "records sharing one producer do not repeat its source-lineage database work" do

@@ -73,7 +73,10 @@ defmodule Ryker.Learning.LearningWorkBoundaryTest do
     assert Observations.context(claim.episode, first.repository_ref) == []
     assert {:ok, submission} = Inspectors.submission(claim)
     refute submission["prompt"] =~ summary
-    assert KnowledgeSnapshot.expose(claim, [document]) == {:error, :work_knowledge_context_stale}
+
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.expose(claim, [document])
+
     assert Repo.aggregate(SourceExposure, :count) == 0
   end
 end

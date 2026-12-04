@@ -342,7 +342,7 @@ defmodule Ryker.Admission.Executor do
       {:error, {:admission_rejected, {:clarification_context_unavailable, _cause}} = reason} ->
         close_then(session, entry, settings, generation_spent(reason))
 
-      {:error, {:admission_rejected, :context_stale} = reason} ->
+      {:error, {:admission_rejected, :context_stale, _, _} = reason} ->
         close_then(session, entry, settings, generation_spent(reason))
 
       {:error, {:admission_rejected, :work_scope_not_allowed} = reason} ->
@@ -368,8 +368,15 @@ defmodule Ryker.Admission.Executor do
   defp reauthorize_context(entry, context) do
     with :ok <- Admission.reauthorize_work_scope(context),
          :ok <-
-           Learning.Observations.reauthorize(entry, entry.repository_ref, context.observations),
-         do: Knowledge.still_current(entry, entry.repository_ref, context.knowledge)
+           Admission.stale_at(
+             Learning.Observations.reauthorize(entry, entry.repository_ref, context.observations),
+             :routing_observations
+           ) do
+      Admission.stale_at(
+        Knowledge.still_current(entry, entry.repository_ref, context.knowledge),
+        :routing_topics
+      )
+    end
   end
 
   defp work_policy(_entry, %Decision{work_class: nil}, _settings), do: {:ok, nil}
@@ -437,7 +444,7 @@ defmodule Ryker.Admission.Executor do
       {:error, {:admission_rejected, :work_scope_not_allowed} = reason} ->
         generation_spent(reason)
 
-      {:error, {:admission_rejected, :context_stale} = reason} ->
+      {:error, {:admission_rejected, :context_stale, _, _} = reason} ->
         generation_spent(reason)
 
       {:error, reason} ->

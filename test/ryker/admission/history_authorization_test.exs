@@ -94,8 +94,8 @@ defmodule Ryker.Admission.HistoryAuthorizationTest do
       assert {:ok, _} = Inbox.bind_context(Inbox.ref(entry), claimed.lease_ref, snapshot)
       {:ok, fake} = FakeAPI.start_link([LocalRouting.hi_quick_reply()])
 
-      assert Executor.run(Inbox.ref(entry), executor_options(fake, claimed.lease_ref, now)) ==
-               {:error, {:admission_generation_spent, {:admission_rejected, :context_stale}}}
+      assert {:error, {:admission_generation_spent, {:admission_rejected, :context_stale, _, _}}} =
+               Executor.run(Inbox.ref(entry), executor_options(fake, claimed.lease_ref, now))
 
       assert FakeAPI.state(fake).submit_count == 0
     end
@@ -408,8 +408,8 @@ defmodule Ryker.Admission.HistoryAuthorizationTest do
     assert {:ok, decision} =
              fixture["decision"] |> Map.put("episode_ref", candidate.ref) |> Decision.parse()
 
-    assert Admission.commit(context, decision, "revoked-history") ==
-             {:error, {:admission_rejected, :context_stale}}
+    assert {:error, {:admission_rejected, :context_stale, _, _}} =
+             Admission.commit(context, decision, "revoked-history")
   end
 
   defp restrict_history!(entry) do

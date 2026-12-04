@@ -1242,11 +1242,12 @@ defmodule Ryker.Admission.CommitTest do
     start = decision!(:start_episode, nil, :unrelated)
     assert {:ok, started} = Admission.commit(first_context, start, "decision-thread-first")
 
-    assert Admission.commit(
-             second_context,
-             start,
-             "decision-thread-second-stale"
-           ) == {:error, {:admission_rejected, :context_stale}}
+    assert {:error, {:admission_rejected, :context_stale, _, _}} =
+             Admission.commit(
+               second_context,
+               start,
+               "decision-thread-second-stale"
+             )
 
     assert {:ok, pending} = Inbox.fetch(Inbox.ref(second))
     assert pending.status == :pending
@@ -1286,8 +1287,8 @@ defmodule Ryker.Admission.CommitTest do
     assert {:ok, first_result} =
              Admission.commit(first_context, start, "decision-independent-first")
 
-    assert Admission.commit(second_context, start, "decision-independent-second-stale") ==
-             {:error, {:admission_rejected, :context_stale}}
+    assert {:error, {:admission_rejected, :context_stale, _, _}} =
+             Admission.commit(second_context, start, "decision-independent-second-stale")
 
     assert {:ok, pending} = Inbox.fetch(Inbox.ref(second))
     assert pending.status == :pending
@@ -1356,8 +1357,8 @@ defmodule Ryker.Admission.CommitTest do
 
     start = decision!(:start_episode, candidate.ref, :history_only)
 
-    assert Admission.commit(context, start, "decision-frozen-before-history-reopened") ==
-             {:error, {:admission_rejected, :context_stale}}
+    assert {:error, {:admission_rejected, :context_stale, _, _}} =
+             Admission.commit(context, start, "decision-frozen-before-history-reopened")
 
     assert {:ok, pending} = Inbox.fetch(Inbox.ref(entry))
     assert pending.status == :pending
@@ -1486,8 +1487,8 @@ defmodule Ryker.Admission.CommitTest do
 
     wrong_owner = decision!(:continue_episode, other_candidate.ref, :same_work)
 
-    assert Admission.commit(context, wrong_owner, "decision-source-owner-race") ==
-             {:error, {:admission_rejected, :context_stale}}
+    assert {:error, {:admission_rejected, :context_stale, _, _}} =
+             Admission.commit(context, wrong_owner, "decision-source-owner-race")
 
     assert {:ok, pending} = Inbox.fetch(Inbox.ref(entry))
     assert pending.status == :pending

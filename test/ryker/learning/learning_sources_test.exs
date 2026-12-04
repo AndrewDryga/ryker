@@ -27,13 +27,34 @@ defmodule Ryker.Learning.LearningSourcesTest do
                 input_only: MapSet.new([{receipt["observation_id"], receipt["source_input_id"]}])
               }}
 
-    assert LearningSources.validated_disclosures([], [receipt], scope) == :error
-    assert LearningSources.validated_disclosures([receipt], [receipt], scope) == :error
+    assert {:error, {:source_receipt_invalid, {LearningSources, :source_forgotten}, _}} =
+             LearningSources.validated_disclosures([], [receipt], scope)
+
+    assert {:error, {:source_receipt_invalid, {LearningSources, :source_forgotten}, _}} =
+             LearningSources.validated_disclosures([receipt], [receipt], scope)
+  end
+
+  # In production, the same rejected briefing was rebuilt eight times without
+  # recording which saved source the worker was prevented from using.
+  test "a mismatched source receipt names the input and both revisions" do
+    [entry | _] = LearningFixtures.inputs!(isolate: true)
+    [receipt] = LearningSources.for_entry(entry)
+    {:ok, scope} = Continuity.destination_context(entry, entry.repository_ref)
+    id = entry.id
+    revision = receipt["revision"]
+    saved = revision + 1
+
+    assert {:error,
+            {:source_receipt_invalid, {LearningSources, :source_revision_mismatch},
+             %{input_id: ^id, saved_revision: ^saved, current_revision: ^revision}}} =
+             LearningSources.validated_disclosures([%{receipt | "revision" => saved}], [], scope)
   end
 
   test "a compact knowledge reference cannot claim to be an authenticated input" do
     reference = LearningSources.knowledge_reference(Ecto.UUID.generate(), 1, 1)
-    assert LearningSources.validated_disclosures([reference], [], %{}) == :error
+
+    assert {:error, {:source_receipt_invalid, {LearningSources, :input_receipt_shape}, _}} =
+             LearningSources.validated_disclosures([reference], [], %{})
   end
 
   test "observation custody binds original content independently of optional navigation metadata" do

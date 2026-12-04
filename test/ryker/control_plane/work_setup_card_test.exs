@@ -497,6 +497,41 @@ defmodule Ryker.ControlPlane.WorkSetupCardTest do
              "Continued · the model still has what it saw in the previous round"
   end
 
+  # The email-auth investigation in production had 17 replacement cards
+  # that lost the check that stopped each run.
+  test "a replacement shows its own recorded failure on the original run" do
+    work = claimed!("replacement-diagnostic")
+
+    cause =
+      Ryker.ErrorDetail.detail({
+        :work_knowledge_context_stale,
+        {Ryker.Learning.LearningSources, :source_revision_mismatch},
+        %{saved_revision: 4, current_revision: 5}
+      }) <> " provider-private-source-body"
+
+    Repo.update_all(from(turn in Turn, where: turn.id == ^work.turn.id),
+      set: [
+        status: :superseded,
+        last_error_code: "owner_transferred",
+        last_error_detail: cause,
+        cancellation_intent: %{
+          "action" => "transfer",
+          "reason" => cause
+        },
+        lease_ref: nil,
+        lease_owner: nil,
+        lease_expires_at: nil
+      ]
+    )
+
+    html = rendered(work.episode)
+    assert card(html, work.turn) =~ "Recorded cause of retry"
+    assert card(html, work.turn) =~ "LearningSources.source_revision_mismatch"
+    assert card(html, work.turn) =~ "current_revision=5"
+    refute html =~ "provider-private-source-body"
+    refute ready?(html, work.turn)
+  end
+
   test "a turn blocked before it started shows the recorded cause, not a ready worker" do
     work = claimed!("blocked")
 

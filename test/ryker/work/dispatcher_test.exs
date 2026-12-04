@@ -295,11 +295,16 @@ defmodule Ryker.Work.DispatcherTest do
   # the episode's bounded recovery budget for unchanged stale context.
   test "repeated stale briefings stop after their bounded reruns" do
     command = create_episode!("stale-briefing-loop")
-    options = Keyword.put(options({:error, :work_knowledge_context_stale}), :max_attempts, 2)
+
+    cause =
+      {:work_knowledge_context_stale, {Ryker.Knowledge.KnowledgeSnapshot, :authorize_inputs},
+       %{revision: 4}}
+
+    options = Keyword.put(options({:error, cause}), :max_attempts, 2)
 
     for run <- 1..2 do
       assert Dispatcher.run_once(options) ==
-               {:ok, {:deferred, {:work_rerun_pending, :work_knowledge_context_stale}}}
+               {:ok, {:deferred, {:work_rerun_pending, cause}}}
 
       assert {:ok, stop} = Custody.claim_next("worker:stale-briefing-loop", 60, :work)
       assert stop.turn.status == :cancel_pending
@@ -324,12 +329,12 @@ defmodule Ryker.Work.DispatcherTest do
                )
 
       assert settled.episode.owner_ref == rerun_ref
+      assert settled.turn.last_error_detail =~ "KnowledgeSnapshot, :authorize_inputs"
+      assert settled.turn.last_error_detail =~ "revision: 4"
     end
 
     assert Dispatcher.run_once(options) ==
-             {:ok,
-              {:deferred,
-               {:work_stop_pending, {:work_retry_exhausted, :work_knowledge_context_stale}}}}
+             {:ok, {:deferred, {:work_stop_pending, {:work_retry_exhausted, cause}}}}
   end
 
   # Two investigations stopped with stale briefings after 37 provider-limited turns.
@@ -1044,12 +1049,14 @@ defmodule Ryker.Work.DispatcherTest do
         &Keyword.put(&1, :before_return, fn _claim -> raise KeyError, key: :missing, term: %{} end)
       )
 
-    assert {:ok, {:deferred, {:work_stop_pending, {:work_host_exception, KeyError}}}} =
+    assert {:ok, {:deferred, {:work_stop_pending, {:work_host_exception, KeyError, site}}}} =
              Dispatcher.run_once(raising)
 
     turn = Ryker.Repo.get_by!(Turn, episode_id: command.episode_id)
     assert turn.status == :cancel_pending
     assert turn.cancellation_intent["action"] == "block"
+    assert site =~ "Ryker.Work.DispatcherTest"
+    assert turn.cancellation_intent["reason"] =~ "test/ryker/work/dispatcher_test.exs:"
     assert turn.cancellation_intent["reason"] =~ "KeyError"
   end
 

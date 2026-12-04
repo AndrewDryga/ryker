@@ -1406,11 +1406,12 @@ defmodule Ryker.GitHub.RouterTest do
           ] do
         tampered = put_in(submission, ["context", "current_inputs", "items"], [invalid])
 
-        assert KnowledgeSnapshot.authorize_submission(
-                 claim.episode,
-                 claim.session,
-                 tampered
-               ) == {:error, :work_knowledge_context_stale}
+        assert {:error, {:work_knowledge_context_stale, _, _}} =
+                 KnowledgeSnapshot.authorize_submission(
+                   claim.episode,
+                   claim.session,
+                   tampered
+                 )
       end
 
       assert KnowledgeSnapshot.expose_submission(%{
@@ -1443,10 +1444,11 @@ defmodule Ryker.GitHub.RouterTest do
       deletion = record_feedback!(deleted, unquote(event_name), "deleted")
       assert deletion.id != event.id
 
-      assert KnowledgeSnapshot.authorize_session(claim.episode, claim.session) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_session(claim.episode, claim.session)
 
-      assert KnowledgeSnapshot.expose_submission(claim) == {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.expose_submission(claim)
     end
   end
 

@@ -46,7 +46,10 @@ defmodule Ryker.Behaviors.GuidanceSnapshot do
         # An old native transcript has no proof of explicit guidance reads.
         # Rotate it before reuse; never manufacture an empty disclosure history.
         query = session.id |> Work.Turn.Query.by_session_id() |> Work.Turn.Query.begun()
-        if is_nil(session.coop_session_id) and not Repo.exists?(query), do: :ok, else: :error
+
+        if is_nil(session.coop_session_id) and not Repo.exists?(query),
+          do: :ok,
+          else: stale(:retained_guidance_ledger_missing)
 
       entries ->
         authorize_entries(entries, destination, session)
@@ -73,7 +76,7 @@ defmodule Ryker.Behaviors.GuidanceSnapshot do
     :ok
   end
 
-  def retain!(_session, _entries, _inherited), do: Repo.rollback(:work_knowledge_context_stale)
+  def retain!(_session, _entries, _inherited), do: rollback_stale(:retain_guidance_arguments)
 
   defp authorize_entries(entries, %Episodes.Episode{} = destination, %Work.Session{} = session)
        when is_map(entries) and map_size(entries) <= @maximum do
@@ -123,25 +126,44 @@ defmodule Ryker.Behaviors.GuidanceSnapshot do
     # that same fence, while source deletion waits to redact the rule.
     origins = Repo.all(query)
 
-    with :ok <- fence_sources(origins) do
-      rows = query |> Behavior.Query.lock_for_share_skip_locked() |> Repo.all()
-
-      cond do
-        length(rows) != map_size(entries) and Repo.aggregate(query, :count) == map_size(entries) ->
-          {:error, :work_derived_context_busy}
-
-        length(rows) == map_size(entries) and
-          Enum.all?(rows, &valid_entry?(&1, entries[&1.ref], context)) and
-            same_origins?(origins, rows) ->
-          :ok
-
-        true ->
-          :error
-      end
+    case fence_sources(origins) do
+      :ok -> verify_guidance(query, origins, entries, context)
+      _ -> stale(:guidance_source_fence)
     end
   end
 
   defp authorize_locked_entries(_entries, _destination, _session), do: :error
+
+  defp verify_guidance(query, origins, entries, context) do
+    rows = query |> Behavior.Query.lock_for_share_skip_locked() |> Repo.all()
+
+    cond do
+      length(rows) != map_size(entries) and Repo.aggregate(query, :count) == map_size(entries) ->
+        {:error, :work_derived_context_busy}
+
+      length(rows) != map_size(entries) ->
+        stale(:guidance_missing_or_not_visible)
+
+      not same_origins?(origins, rows) ->
+        stale(:guidance_source_changed)
+
+      true ->
+        verify_guidance_receipts(rows, entries, context)
+    end
+  end
+
+  defp verify_guidance_receipts(rows, entries, context) do
+    case Enum.find(rows, &(not valid_entry?(&1, entries[&1.ref], context))) do
+      nil ->
+        :ok
+
+      row ->
+        stale(:guidance_receipt_mismatch, %{
+          saved_revision: entries[row.ref]["revision"],
+          current_revision: row.revision
+        })
+    end
+  end
 
   defp fence_sources(rows) do
     rows
@@ -199,13 +221,13 @@ defmodule Ryker.Behaviors.GuidanceSnapshot do
     }
   end
 
-  defp context(_destination, _session), do: Repo.rollback(:work_knowledge_context_stale)
+  defp context(_destination, _session), do: rollback_stale(:guidance_destination_context)
 
   defp merge!(left, right) when is_map(left) and is_map(right) do
     entries =
       Map.merge(left, right, fn _ref, previous, next ->
         if Map.drop(previous, ["automatic"]) != Map.drop(next, ["automatic"]),
-          do: Repo.rollback(:work_knowledge_context_stale)
+          do: rollback_stale(:guidance_receipt_conflict)
 
         automatic = previous["automatic"] or next["automatic"]
         Map.put(previous, "automatic", automatic)
@@ -217,10 +239,18 @@ defmodule Ryker.Behaviors.GuidanceSnapshot do
     refs = Map.keys(entries)
 
     unless Enum.all?(refs, &(Reference.valid?(&1, 256) and Reference.token?(&1))),
-      do: Repo.rollback(:work_knowledge_context_stale)
+      do: rollback_stale(:guidance_reference_shape)
 
     entries
   end
 
-  defp merge!(_left, _right), do: Repo.rollback(:work_knowledge_context_stale)
+  defp merge!(_left, _right), do: rollback_stale(:guidance_ledger_shape)
+
+  defp stale(site, facts \\ %{}),
+    do: {:error, {:work_knowledge_context_stale, {__MODULE__, site}, facts}}
+
+  defp rollback_stale(site) do
+    {:error, reason} = stale(site)
+    Repo.rollback(reason)
+  end
 end

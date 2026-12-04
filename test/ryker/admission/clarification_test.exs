@@ -353,8 +353,8 @@ defmodule Ryker.Admission.ClarificationTest do
     [{first, answer, first_ref}, {second, stale_answer, second_ref}] = attempts
     assert {:ok, %{episode: %{state: :working}}} = Admission.commit(first, answer, first_ref)
 
-    assert Admission.commit(second, stale_answer, second_ref) ==
-             {:error, {:admission_rejected, :context_stale}}
+    assert {:error, {:admission_rejected, :context_stale, _, _}} =
+             Admission.commit(second, stale_answer, second_ref)
 
     assert length(Episodes.Origins.for_episode(asked.episode.id)) == 2
   end
@@ -957,16 +957,18 @@ defmodule Ryker.Admission.ClarificationTest do
     assert Ryker.Knowledge.KnowledgeSnapshot.expose_submission(claim) == :ok
     assert Ryker.People.forget_fact(fact.id, Ryker.CanonicalJSON.digest(fact.fact)) == {:ok, 1}
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.authorize_submission(
-             claim.episode,
-             claim.session,
-             submission
-           ) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.authorize_submission(
+               claim.episode,
+               claim.session,
+               submission
+             )
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.authorize_session(
-             claim.episode,
-             claim.session
-           ) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.authorize_session(
+               claim.episode,
+               claim.session
+             )
   end
 
   test "a question's personal fact remains under custody even when absent from the current profile" do
@@ -1032,16 +1034,18 @@ defmodule Ryker.Admission.ClarificationTest do
     assert Ryker.Knowledge.KnowledgeSnapshot.expose_submission(claim) == :ok
     assert Ryker.People.forget_fact(fact.id, Ryker.CanonicalJSON.digest(fact.fact)) == {:ok, 1}
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.authorize_submission(
-             claim.episode,
-             claim.session,
-             submission
-           ) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.authorize_submission(
+               claim.episode,
+               claim.session,
+               submission
+             )
 
-    assert Ryker.Knowledge.KnowledgeSnapshot.authorize_session(
-             claim.episode,
-             claim.session
-           ) == {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Ryker.Knowledge.KnowledgeSnapshot.authorize_session(
+               claim.episode,
+               claim.session
+             )
   end
 
   test "provider history cannot resurrect question prose after its input and delivery are pruned" do

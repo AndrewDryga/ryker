@@ -272,8 +272,8 @@ defmodule Ryker.Work.FailureCauseTest do
 
   # The task 82633a80 would now run again read "stopped before Ryker could
   # confirm why" on the Failures page, though the saved error says why.
-  test "a task stopped by a stale briefing says the briefing changed" do
+  test "a failed briefing check does not claim that a repository changed" do
     assert FailureCause.cause("work_knowledge_context_stale: :work_knowledge_context_stale") =~
-             "briefing changed while the task ran"
+             "could not verify part of the briefing"
   end
 end

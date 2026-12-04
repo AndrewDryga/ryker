@@ -196,8 +196,8 @@ defmodule Ryker.Slack.IncidentRoomsTest do
 
     assert {:ok, _} = Inbox.record(deleted)
 
-    assert KnowledgeSnapshot.authorize_session(fixture.episode, fixture.session) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_session(fixture.episode, fixture.session)
   end
 
   # One offer owns both paths. Before 2026-09-11 an incident offer had only

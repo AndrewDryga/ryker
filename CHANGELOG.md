@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.15
+
+- Failed routing, worker and delivery attempts keep the check that stopped them. The operator timeline shows which briefing check failed and, when available, the affected source and revisions.
+
 ## 0.11.14
 
 - Ryker checks that it can deliver a clarification before waiting for an answer. When earlier work has lost its source receipts, Ryker retries the original request with fresh context.

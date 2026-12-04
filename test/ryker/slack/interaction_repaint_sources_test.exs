@@ -129,8 +129,8 @@ defmodule Ryker.Slack.InteractionRepaintSourcesTest do
       fixture = fixture!(unquote(shape))
       edited_source!(fixture.source)
 
-      assert KnowledgeSnapshot.authorize_session(fixture.claim.episode, fixture.claim.session) ==
-               {:error, :work_knowledge_context_stale}
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_session(fixture.claim.episode, fixture.claim.session)
 
       assert repaint(fixture.audit) == :ok
       assert_received {:updated, _, _, document, delivery}

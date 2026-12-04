@@ -280,34 +280,39 @@ defmodule Ryker.Learning.LearningSources do
     [receipt(source)]
   end
 
-  def authorize_context(%Admission.Context{} = context, %Ingress.Inbox.Entry{} = entry) do
-    with sources when is_list(sources) <- context.source_dependencies,
-         {:ok, scope} <- Observations.fetch_and_lock_scope(entry, entry.repository_ref) do
-      input_receipts = context.input |> Ingress.Input.document() |> input_sources() || []
-      input_keys = source_keys(input_receipts)
-
-      {inputs, remaining} =
-        Enum.split_with(sources, fn source ->
-          key = source_key(source)
-          MapSet.member?(input_keys, key)
-        end)
-
-      candidate_receipts = Enum.map(context.candidates, &candidate_sources/1)
-      documents = context.observations ++ context.knowledge
-      memory_receipts = Enum.map(documents, &document_sources/1)
-      groups = [remaining | candidate_receipts ++ memory_receipts]
-      memories = merge(groups)
-
-      case validated_disclosures(inputs, memories, scope) do
-        {:ok, _custody} -> sources
-        _ -> nil
-      end
-    else
-      _ -> nil
+  def authorize_context(
+        %Admission.Context{source_dependencies: sources} = context,
+        %Ingress.Inbox.Entry{} = entry
+      )
+      when is_list(sources) do
+    case Observations.fetch_and_lock_scope(entry, entry.repository_ref) do
+      {:ok, scope} -> authorize_routing_receipts(context, sources, scope)
+      _ -> source_error(:routing_source_scope, %{input_id: entry.id})
     end
   end
 
-  def authorize_context(_context, _entry), do: nil
+  def authorize_context(%Admission.Context{}, %Ingress.Inbox.Entry{}), do: :ok
+
+  def authorize_context(_context, _entry), do: source_error(:routing_source_arguments)
+
+  defp authorize_routing_receipts(context, sources, scope) do
+    input_receipts = context.input |> Ingress.Input.document() |> input_sources() || []
+    input_keys = source_keys(input_receipts)
+
+    {inputs, remaining} =
+      Enum.split_with(sources, fn source ->
+        key = source_key(source)
+        MapSet.member?(input_keys, key)
+      end)
+
+    candidate_receipts = Enum.map(context.candidates, &candidate_sources/1)
+    documents = context.observations ++ context.knowledge
+    memory_receipts = Enum.map(documents, &document_sources/1)
+    groups = [remaining | candidate_receipts ++ memory_receipts]
+    memories = merge(groups)
+
+    with {:ok, _custody} <- validated_disclosures(inputs, memories, scope), do: :ok
+  end
 
   defp receipt(source) do
     %{
@@ -364,7 +369,10 @@ defmodule Ryker.Learning.LearningSources do
         }
 
       {:error, _reason} ->
-        Repo.rollback({:admission_rejected, :context_stale})
+        Repo.rollback(
+          {:admission_rejected, :context_stale, {__MODULE__, :candidate_source_scope},
+           %{input_id: context.input_entry.id}}
+        )
     end
   end
 
@@ -706,11 +714,11 @@ defmodule Ryker.Learning.LearningSources do
         validate_roots(sources, roots, scope, input_only)
 
       _ ->
-        :error
+        source_error(:resolve_source_roots)
     end
   end
 
-  def validated_roots(_, _), do: :error
+  def validated_roots(_, _), do: source_error(:resolve_source_roots)
 
   @doc """
   Validate authenticated input receipts separately from recalled or derived
@@ -718,23 +726,34 @@ defmodule Ryker.Learning.LearningSources do
   after Forget. The same source in both roles is always memory custody.
   """
   def validated_disclosures(inputs, memories, scope) when is_list(inputs) and is_list(memories) do
-    with true <- Enum.all?(inputs, &valid_shape?/1),
-         {_normalized, memory_roots} = memory <- resolve([memories]),
-         {sources, roots} <- if(inputs == [], do: memory, else: resolve([inputs, memories])) do
-      input_keys = source_keys(inputs)
-      memory_keys = source_keys(memory_roots)
-      input_only = MapSet.difference(input_keys, memory_keys)
-
-      case validate_roots(sources, roots, scope, input_only) do
-        {:ok, roots} -> {:ok, %{roots: roots, input_only: input_only}}
-        _ -> :error
-      end
-    else
-      _ -> :error
+    with :ok <- check_sources(Enum.all?(inputs, &valid_shape?/1), :input_receipt_shape),
+         {:ok, {_normalized, memory_roots} = memory} <-
+           resolve_disclosures([memories], :resolve_memory_receipts),
+         {:ok, {sources, roots}} <-
+           if(inputs == [],
+             do: {:ok, memory},
+             else: resolve_disclosures([inputs, memories], :merge_receipts)
+           ),
+         input_only = MapSet.difference(source_keys(inputs), source_keys(memory_roots)),
+         {:ok, roots} <- validate_roots(sources, roots, scope, input_only) do
+      {:ok, %{roots: roots, input_only: input_only}}
     end
   end
 
-  def validated_disclosures(_, _, _), do: :error
+  def validated_disclosures(_, _, _), do: source_error(:disclosure_receipt_lists)
+
+  defp resolve_disclosures(groups, check) do
+    case resolve(groups) do
+      {_sources, _roots} = result -> {:ok, result}
+      _ -> source_error(check)
+    end
+  end
+
+  defp check_sources(true, _check), do: :ok
+  defp check_sources(false, check), do: source_error(check)
+
+  defp source_error(check, facts \\ %{}),
+    do: {:error, {:source_receipt_invalid, {__MODULE__, check}, facts}}
 
   @doc """
   Whether only ordinary source edits prevent an old, already delivered reply
@@ -821,13 +840,14 @@ defmodule Ryker.Learning.LearningSources do
   defp source_key(source), do: {source["observation_id"], source["source_input_id"]}
 
   defp validate_roots(sources, roots, scope, input_only) do
-    if available_references?(sources) and roots_valid?(roots, scope, input_only),
-      do: {:ok, roots},
-      else: :error
+    with :ok <- check_sources(available_references?(sources), :knowledge_reference_current),
+         :ok <- check_roots(roots, scope, input_only) do
+      {:ok, roots}
+    end
   end
 
-  defp roots_valid?(roots, scope, input_only) do
-    with true <- future_inputs_absent?(roots, scope) do
+  defp check_roots(roots, scope, input_only) do
+    with :ok <- check_sources(future_inputs_absent?(roots, scope), :input_newer_than_boundary) do
       ids = roots |> Enum.map(& &1["observation_id"]) |> Enum.uniq()
 
       notes =
@@ -840,11 +860,17 @@ defmodule Ryker.Learning.LearningSources do
       notes = notes |> Observations.authorized_notes(scope) |> Map.new(&{&1.id, &1})
       cutoff = horizon_cutoff()
 
-      Enum.all?(
-        roots,
-        &valid_receipt?(&1, notes[&1["observation_id"]], scope, cutoff, input_only)
-      )
+      check_root_receipts(roots, notes, scope, cutoff, input_only)
     end
+  end
+
+  defp check_root_receipts(roots, notes, scope, cutoff, input_only) do
+    Enum.reduce_while(roots, :ok, fn receipt, :ok ->
+      case check_receipt(receipt, notes[receipt["observation_id"]], scope, cutoff, input_only) do
+        :ok -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
   end
 
   @doc """
@@ -856,26 +882,36 @@ defmodule Ryker.Learning.LearningSources do
   its own grew with every topic the channel learned (2026-11-03). Each
   reference keeps the bounds `expand/1` sets on it.
   """
-  @spec all_valid?([list()], map()) :: boolean()
-  def all_valid?(lists, scope) when is_list(lists) do
+  @spec validate_all([list()], map()) :: :ok | {:error, term()}
+  def validate_all(lists, scope) when is_list(lists) do
     {references, others} = Enum.split_with(lists, &single_reference?/1)
 
-    Enum.all?(others, &valid?(&1, scope)) and
-      references |> Enum.map(&hd/1) |> Enum.uniq() |> references_valid?(scope)
+    with :ok <- check_receipt_lists(others, scope) do
+      references |> Enum.map(&hd/1) |> Enum.uniq() |> check_references(scope)
+    end
   end
 
-  def all_valid?(_lists, _scope), do: false
+  def validate_all(_lists, _scope), do: source_error(:source_receipt_lists)
+
+  defp check_receipt_lists(lists, scope) do
+    Enum.reduce_while(lists, :ok, fn receipts, :ok ->
+      case validated_roots(receipts, scope) do
+        {:ok, _} -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
 
   defp single_reference?([source]), do: reference?(source)
   defp single_reference?(_sources), do: false
 
-  defp references_valid?([], _scope), do: true
+  defp check_references([], _scope), do: :ok
 
-  defp references_valid?(references, scope) do
+  defp check_references(references, scope) do
     case expand_references(references) do
-      {:ok, roots} -> roots_valid?(roots, scope, MapSet.new())
-      :exact -> Enum.all?(references, &valid?([&1], scope))
-      :error -> false
+      {:ok, roots} -> check_roots(roots, scope, MapSet.new())
+      :exact -> references |> Enum.map(&[&1]) |> check_receipt_lists(scope)
+      :error -> source_error(:expand_topic_references)
     end
   end
 
@@ -964,24 +1000,52 @@ defmodule Ryker.Learning.LearningSources do
     end)
   end
 
-  defp valid_receipt?(_receipt, nil, _scope, _cutoff, _input_only), do: false
+  defp valid_receipt?(receipt, source, scope, cutoff, input_only),
+    do: check_receipt(receipt, source, scope, cutoff, input_only) == :ok
 
-  defp valid_receipt?(
-         _receipt,
+  defp check_receipt(receipt, nil, _scope, _cutoff, _input_only),
+    do: source_error(:source_missing_or_not_visible, %{input_id: receipt["source_input_id"]})
+
+  defp check_receipt(
+         receipt,
          %{source_result_ref: "source-conflict:" <> _},
          _scope,
          _cutoff,
          _input_only
        ),
-       do: false
+       do: source_error(:source_revision_conflict, %{input_id: receipt["source_input_id"]})
 
-  defp valid_receipt?(receipt, source, scope, cutoff, input_only) do
-    key = source_key(receipt)
+  defp check_receipt(receipt, source, scope, cutoff, input_only) do
+    facts = %{input_id: receipt["source_input_id"]}
 
-    (is_nil(source.forgotten_at) or MapSet.member?(input_only, key)) and
-      receipt_matches_source?(receipt, source) and source.workspace_ref == scope.workspace_ref and
-      unexpired?(DateTime.to_iso8601(source.updated_at), cutoff) and
-      unexpired?(receipt["retained_at"], cutoff)
+    cond do
+      not is_nil(source.forgotten_at) and not MapSet.member?(input_only, source_key(receipt)) ->
+        source_error(:source_forgotten, facts)
+
+      source.revision != receipt["revision"] ->
+        source_error(
+          :source_revision_mismatch,
+          Map.merge(facts, %{
+            saved_revision: receipt["revision"],
+            current_revision: source.revision
+          })
+        )
+
+      not receipt_matches_source?(receipt, source) ->
+        source_error(:source_receipt_mismatch, facts)
+
+      source.workspace_ref != scope.workspace_ref ->
+        source_error(:source_workspace_mismatch, facts)
+
+      not unexpired?(DateTime.to_iso8601(source.updated_at), cutoff) ->
+        source_error(:source_expired, facts)
+
+      not unexpired?(receipt["retained_at"], cutoff) ->
+        source_error(:receipt_expired, facts)
+
+      true ->
+        :ok
+    end
   end
 
   defp receipt_matches_source?(receipt, source) do

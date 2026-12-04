@@ -1269,7 +1269,7 @@ defmodule Ryker.Admission.DispatcherTest do
 
     assert reopened.episode.state == :working
 
-    assert {:ok, {:deferred, ^input_ref, {:admission_rejected, :context_stale}}} =
+    assert {:ok, {:deferred, ^input_ref, {:admission_rejected, :context_stale, _, _}}} =
              dispatch.(2)
 
     assert Ryker.Inspectors.episode("ingress-input:#{entry.id}") == nil

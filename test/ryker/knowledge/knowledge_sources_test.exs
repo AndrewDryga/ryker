@@ -166,8 +166,8 @@ defmodule Ryker.Knowledge.KnowledgeSourcesTest do
     Repo.update_all(KnowledgeRevision, set: [state: %{"retention" => "pruned"}])
     assert Knowledge.context(hd(entries), "tenant-infra") == []
 
-    assert KnowledgeSnapshot.still_valid(hd(entries), "tenant-infra", [item]) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.still_valid(hd(entries), "tenant-infra", [item])
   end
 
   test "an edit to a raw supporting input invalidates both recall and frozen Work", %{
@@ -197,8 +197,8 @@ defmodule Ryker.Knowledge.KnowledgeSourcesTest do
     assert Repo.transaction(fn -> Observations.receive_in_transaction(edited) end) == {:ok, :ok}
     assert Knowledge.context(List.last(entries), "tenant-infra") == []
 
-    assert KnowledgeSnapshot.still_valid(List.last(entries), "tenant-infra", [item]) ==
-             {:error, :work_knowledge_context_stale}
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.still_valid(List.last(entries), "tenant-infra", [item])
   end
 
   defp sources! do

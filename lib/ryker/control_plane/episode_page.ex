@@ -1810,6 +1810,15 @@ defmodule Ryker.ControlPlane.EpisodePage do
               >{queue_delta(event.at, Enum.at(@step.queue.events, index - 1).at)}</span>
             </div>
             <p>{event.reason}</p>
+            <.disclosure
+              :if={event[:diagnostic]}
+              id={"routing-diagnostics-#{@step.id}-#{index}"}
+              label="Failure diagnostics"
+              kind={:diagnostic}
+              class="case-event-details"
+            >
+              <.fact_list facts={[%{label: "Recorded cause", value: event.diagnostic}]} />
+            </.disclosure>
             <a :if={event.href} href={event.href} {OutboundLink.attributes(event.href, @link_origin)}>{event.link_label} →</a>
           </div>
         </li>

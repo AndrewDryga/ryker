@@ -169,8 +169,8 @@ defmodule Ryker.AdmissionConcurrencyTest do
                      "work_class" => "standard"
                    })
 
-          assert Admission.commit(context, decision, "decision:#{suffix}") ==
-                   {:error, {:admission_rejected, :context_stale}}
+          assert {:error, {:admission_rejected, :context_stale, _, _}} =
+                   Admission.commit(context, decision, "decision:#{suffix}")
         else
           assert candidate_ids == [episode_id]
         end
@@ -323,7 +323,9 @@ defmodule Ryker.AdmissionConcurrencyTest do
         send(blocker.pid, :release)
         assert {:ok, _transition} = Task.await(reopener, 5_000)
 
-        assert Task.await(commit, 5_000) == {:error, {:admission_rejected, :context_stale}}
+        assert {:error, {:admission_rejected, :context_stale, _, _}} =
+                 Task.await(commit, 5_000)
+
         assert Ryker.Inspectors.episode("ingress-input:#{entry.id}") == nil
       after
         send(blocker.pid, :release)

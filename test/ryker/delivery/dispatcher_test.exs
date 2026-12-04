@@ -1064,7 +1064,9 @@ defmodule Ryker.Delivery.DispatcherTest do
              {:delivery_publisher_crashed, :throw, :provider_bug}}} =
              Dispatcher.run_once(
                dispatcher_options(:message, :trusted, ThrowingPublisher,
-                 worker_ref: "delivery:message:throwing"
+                 worker_ref: "delivery:message:throwing",
+                 retry_base_seconds: 3_600,
+                 retry_max_seconds: 3_600
                )
              )
 
