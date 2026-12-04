@@ -161,22 +161,16 @@ mention operation may reinsert only host-authorized identities.
 Reactions use `reactions.add` against the exact source message timestamp. Slack's `already_reacted`
 response is treated as the successful idempotent state.
 
-Native assistant thread status is derived from durable Inbox and episode ownership rather than model
-prose. Queued, admitting, working, delivery, and waiting phases become bounded status text; terminal
-and blocked phases become an empty clear. A working episode's text comes from its owning turn's
-latest narrated activity, matched by that turn's own Coop turn id so a follow-up never inherits the
-previous turn's last step: the last tool it started, looked up by server and tool name (Ryker's
-state tools, Emisar's tools) or by the worker's tool kind in a fixed phrase table, never from
-arguments, titles or model text. Before any tool, model narration reads "is thinking…"; a turn with
-nothing narrated, or not yet created, reads "is getting started…". Once a turn has narrated nothing
-for five minutes it reads "is working…" instead of naming its last step. Blocking a Work turn leaves
-its episode working, so a parked task is read from its owning turn and clears too, ranked below a
-new input on the same thread so the arriving message still reports itself. A PostgreSQL row per
-workspace/channel/thread owns the desired text, retry, lease, delivered generation, and 90-second
-refresh. Every semantic change or refresh advances the generation, so an older in-flight receipt
-cannot settle a newer update or clear after restart. Slack writes are paced at three seconds per
-thread and call the verified `assistant.threads.setStatus` shape with `channel_id`, `thread_ts`, and
-`status`.
+Slack session status follows durable Inbox and episode ownership. Queued, admitting, working,
+and delivering requests use `processing`. Waiting, blocked, and settled requests use `active`.
+Slack renders its own working indicator for a processing session and enables Stop when the app
+subscribes to `agent_session_stopped`. The internal projection retains richer phase and turn
+details. Status receipts record the generic indicator Slack renders and the exact owner behind it.
+
+A PostgreSQL row per workspace, channel, and thread tracks the desired state, retries, leases, and
+the 90-second refresh. Each state change or refresh advances the generation so an older response
+cannot settle a newer update after restart. Writes call `agents.sessions.setStatus` with
+`channel_id`, `thread_ts`, and `status`.
 
 ## GitHub translation
 

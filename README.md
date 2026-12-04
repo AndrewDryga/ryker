@@ -215,9 +215,9 @@ working copy. A suggestion without a request still offers **Start task**. A ment
 
 The Agent Messages tab supplies the manifest's suggested prompts: production health, explaining an
 alert, and open work. The message shortcut **Investigate message** starts the same read-only triage
-for a selected message even when ordinary proactive listening is off. While a request is in
-progress, Slack's native status line names its stage (queued, deciding how to respond, working,
-preparing the response), refreshed every 90 seconds and cleared once the request settles.
+for a selected message even when ordinary proactive listening is off. Slack shows its native
+working indicator until the request settles. With the Stop event subscribed, operators can stop
+the run from that indicator.
 
 ### What Ryker remembers
 

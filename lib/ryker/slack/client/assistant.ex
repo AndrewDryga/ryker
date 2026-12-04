@@ -14,9 +14,9 @@ defmodule Ryker.Slack.Client.Assistant do
          :ok <- Fields.message_timestamp(thread_ref),
          :ok <- Fields.thread_status(status),
          {:ok, response} <-
-           Transport.request(client, :post, "/assistant.threads.setStatus", %{
+           Transport.request(client, :post, "/agents.sessions.setStatus", %{
              "channel_id" => channel,
-             "status" => status,
+             "status" => if(status == "", do: "active", else: "processing"),
              "thread_ts" => thread_ref
            }),
          {:ok, _body} <- Transport.response(response) do
