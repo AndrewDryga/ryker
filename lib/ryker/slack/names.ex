@@ -95,6 +95,21 @@ defmodule Ryker.Slack.Names do
 
   def person(_workspace, _ref), do: nobody()
 
+  @doc "Captures a display name for a new audit row without delaying the action on a slow lookup."
+  def person_for_audit(workspace, ref) do
+    person = person(workspace, ref)
+
+    if person.name == "Slack user" and person.href do
+      raw_ref = String.replace_prefix(ref, "slack:user:", "")
+      GenServer.call(__MODULE__, {:resolve_now, workspace, raw_ref}, 500)
+      person(workspace, ref)
+    else
+      person
+    end
+  catch
+    :exit, _unavailable -> person(workspace, ref)
+  end
+
   @doc "Whether a reference names a Slack person, bare (`U…`) or as an actor (`slack:user:U…`)."
   @spec person_ref?(term()) :: boolean()
   def person_ref?("slack:user:" <> ref), do: person_ref?(ref)
@@ -278,6 +293,17 @@ defmodule Ryker.Slack.Names do
     remember_entries(entries, workspace, false)
     {:reply, :ok, state}
   end
+
+  def handle_call({:resolve_now, workspace, ref}, _from, %{workspace: workspace} = state) do
+    state =
+      if valid_ref?(ref) and state.blocked_until <= now() and not remembered?({workspace, ref}),
+        do: look_up(state, ref),
+        else: state
+
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:resolve_now, _workspace, _ref}, _from, state), do: {:reply, :ok, state}
 
   defp remember_entries(entries, workspace, unresolved_only?) do
     changed =

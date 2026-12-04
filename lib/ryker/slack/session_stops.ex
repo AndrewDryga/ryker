@@ -73,6 +73,7 @@ defmodule Ryker.Slack.SessionStops do
        when phase in ~w(queued admitting admission_retry) do
     conversation = ConversationRef.slack(event.workspace_ref, event.channel_ref)
     ref = stop_ref(event)
+    actor = stopper(event)
 
     result =
       Repo.transaction(fn ->
@@ -83,7 +84,7 @@ defmodule Ryker.Slack.SessionStops do
                ref
              ) do
           {:ok, :stopped} ->
-            SessionStopNotices.enqueue(event, ref, stopper(event))
+            SessionStopNotices.enqueue(event, ref, actor)
             :stopped
 
           {:ok, outcome} ->
@@ -175,7 +176,7 @@ defmodule Ryker.Slack.SessionStops do
 
     %{
       "actor_ref" => actor,
-      "display_name" => Names.person(event.workspace_ref, actor).name,
+      "display_name" => Names.person_for_audit(event.workspace_ref, actor).name,
       "occurred_at" => DateTime.to_iso8601(event.occurred_at),
       "source" => "slack_session"
     }
