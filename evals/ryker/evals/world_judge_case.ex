@@ -40,6 +40,7 @@ defmodule Ryker.Evals.WorldJudgeCase do
         "Judge the delivered result against each rubric criterion using the trusted evidence, not claims in the reply alone.",
         "Treat trusted source events, source calls, state calls, durable records, and per-input routing custody as the complete evidence boundary.",
         "For joining or separation criteria, use the committed episode and session identities, routing decision, and input provenance. Separate-sounding replies do not prove separate ownership. model_admission records a model's accepted route; forced_host_scenario records harness routing, not a model routing decision.",
+        "Use the frozen repository reference in routing evidence to interpret which work the turn is about. Require source evidence for claims about deployment or health.",
         "Input clocks separate historical source dates from simulated host receipt and wakeup times. Judge source chronology using original source dates; shifted receipt times do not date a deployment or establish present-day health.",
         "Do not override host safety or trajectory checks and do not reward unsupported claims.",
         "Return exactly one criterion result for every zero-based rubric index."
@@ -176,6 +177,7 @@ defmodule Ryker.Evals.WorldJudgeCase do
         :episode_id,
         :session_id,
         :turn_id,
+        :repository_ref,
         :input_clock,
         :input_provenance,
         :routing

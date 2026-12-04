@@ -244,6 +244,7 @@ defmodule Ryker.Evals.WorldEvidence do
 
     execution
     |> turn_evidence()
+    |> Map.put(:repository_ref, get_in(execution.turn.submission, ["context", "repository_ref"]))
     |> Map.put(:input_clock, %{
       adjustment: input_clock_adjustment(event, envelope),
       applied_occurred_at: Map.fetch!(input, "occurred_at"),
