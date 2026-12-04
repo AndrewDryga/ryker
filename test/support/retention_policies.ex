@@ -291,6 +291,12 @@ defmodule Ryker.RetentionPolicies do
       why: "source-linked notes expire at the memory horizon; monotonic revision receipts remain"
     },
     %{
+      table: "slack_session_stop_notices",
+      class: :operational,
+      why:
+        "Retry queued stop confirmations within operational retention. Admission keeps the decision."
+    },
+    %{
       table: "slack_thread_status_receipts",
       class: :operational,
       why: "actual Slack status acknowledgments expire at the operational horizon"

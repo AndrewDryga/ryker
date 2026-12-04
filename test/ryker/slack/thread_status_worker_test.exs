@@ -73,7 +73,12 @@ defmodule Ryker.Slack.ThreadStatusWorkerTest do
     receipts =
       Inspectors.thread_status_receipts("T123", "C456", "1787832000.000100")
 
-    assert Enum.map(receipts, & &1.text) == ["is queued...", "is working...", ""]
+    assert Enum.map(receipts, &{&1.phase, &1.text}) == [
+             {"queued", "is working"},
+             {"working", "is working"},
+             {"clear", ""}
+           ]
+
     assert Enum.all?(receipts, & &1.acknowledged_at)
   end
 
@@ -258,7 +263,7 @@ defmodule Ryker.Slack.ThreadStatusWorkerTest do
              Inspectors.thread_status_receipts("T123", "C456", "1787832000.000100")
 
     assert receipt.generation == 1
-    assert receipt.text == "is working..."
+    assert receipt.text == "is working"
 
     assert %ThreadStatus{generation: 2, desired_text: "", status: :pending} = status!()
   end
@@ -354,7 +359,7 @@ defmodule Ryker.Slack.ThreadStatusWorkerTest do
       assert Enum.map(
                Inspectors.thread_status_receipts("T123", "C456", "1787832000.000100"),
                & &1.text
-             ) == ["is working...", ""]
+             ) == ["is working", ""]
     end
   end
 

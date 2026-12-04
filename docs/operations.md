@@ -48,7 +48,7 @@ answer and its audit history are not rewritten.
 For Slack’s native Stop button, add the `agent_session_stopped` bot event to an
 existing app or install from the current manifest. Ryker accepts the click from
 a configured operator and binds it to the work Slack showed in that thread.
-Slack status clears when the stop settles, and Ryker posts a confirmation.
+The native working indicator clears when the stop settles, and Ryker posts a confirmation.
 [Slack agent session guide](https://docs.slack.dev/ai/agent-sessions/#stopping-a-session)
 
 The bundled Coop worker uses the same outbound job API as a worker on another VM. Ryker supplies

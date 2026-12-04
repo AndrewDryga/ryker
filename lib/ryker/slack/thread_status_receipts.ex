@@ -16,7 +16,7 @@ defmodule Ryker.Slack.ThreadStatusReceipts do
       origin_id: status.origin_id,
       origin_turn_ref: status.origin_turn_ref,
       phase: Atom.to_string(status.phase),
-      text: status.desired_text,
+      text: if(status.desired_text == "", do: "", else: "is working"),
       sent_at: sent_at,
       acknowledged_at: if(result == :ok, do: DateTime.utc_now()),
       error:

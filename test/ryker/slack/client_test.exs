@@ -303,7 +303,7 @@ defmodule Ryker.Slack.ClientTest do
     assert length(Regex.scan(~r/&/, text)) == length(Regex.scan(~r/&amp;/, text))
   end
 
-  test "sets and clears the native assistant thread status with the verified Slack shape" do
+  test "sets processing and active through the API that exposes native Stop" do
     {:ok, requester} = FakeRequester.start([slack(%{}), slack(%{})])
     client = client(requester)
 
@@ -317,16 +317,16 @@ defmodule Ryker.Slack.ClientTest do
     assert Client.set_thread_status(client, "C123", "1787832000.000100", "") == :ok
 
     assert [
-             {:post, "/assistant.threads.setStatus",
+             {:post, "/agents.sessions.setStatus",
               %{
                 "channel_id" => "C123",
-                "status" => "is deciding how to respond...",
+                "status" => "processing",
                 "thread_ts" => "1787832000.000100"
               }, []},
-             {:post, "/assistant.threads.setStatus",
+             {:post, "/agents.sessions.setStatus",
               %{
                 "channel_id" => "C123",
-                "status" => "",
+                "status" => "active",
                 "thread_ts" => "1787832000.000100"
               }, []}
            ] = FakeRequester.requests(requester)
