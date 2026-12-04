@@ -147,16 +147,11 @@ defmodule Ryker.Operator.Quarantine do
   end
 
   defp enqueue_retirement(session, placement, attributes) do
-    request = %{
-      "method" => "POST",
-      "path" =>
-        "/v1/sessions/" <>
-          URI.encode(attributes.remote_session_id, &URI.char_unreserved?/1) <> "/discard",
-      "body" => %{
-        "retire_quarantined" => true,
-        "expected_revision" => attributes.expected_revision
-      }
-    }
+    request =
+      CoopFleet.Requests.retire_quarantined(
+        attributes.remote_session_id,
+        attributes.expected_revision
+      )
 
     key = "quarantine:" <> CanonicalJSON.digest(%{"action_ref" => attributes.action_ref})
 

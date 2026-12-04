@@ -30,6 +30,7 @@ defmodule Ryker.FakeRetentionCoopAPI do
         lose_every: Keyword.get(options, :lose_every),
         mutations: 0,
         operations: %{},
+        quarantined_sessions: MapSet.new(Keyword.get(options, :quarantined_sessions, [])),
         sessions: Map.new(sessions, &{&1["id"], &1}),
         workspaces: Keyword.get(options, :workspaces, %{})
       }
@@ -143,6 +144,12 @@ defmodule Ryker.FakeRetentionCoopAPI do
       session = state.sessions[session_id]
 
       cond do
+        MapSet.member?(state.quarantined_sessions, session_id) ->
+          {{:error,
+            {:coop_error, 409, "invalid_session_state",
+             "session is quarantined; retire its record with a retire_quarantined discard"}},
+           state}
+
         is_nil(session) ->
           {not_found(), state}
 
@@ -174,6 +181,28 @@ defmodule Ryker.FakeRetentionCoopAPI do
           }
 
           {{:ok, response}, state}
+      end
+    end)
+  end
+
+  def retire_quarantined_session(agent, session_id, key, revision) do
+    body = %{"expected_revision" => revision, "session_id" => session_id}
+
+    mutation(agent, :retire, key, body, fn state ->
+      session = state.sessions[session_id]
+      quarantined? = MapSet.member?(state.quarantined_sessions, session_id)
+
+      if quarantined? and session["revision"] == revision do
+        retired = %{session | "state" => "discarded", "revision" => revision + 1}
+
+        response = %{
+          "operation" => operation("op_retire_#{key}", "Discard", "session", session_id),
+          "session" => retired
+        }
+
+        {{:ok, response}, put_in(state, [:sessions, session_id], retired)}
+      else
+        {invalid_state(), state}
       end
     end)
   end

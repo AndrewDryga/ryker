@@ -33,6 +33,12 @@ defmodule Ryker.CoopFleet.Client do
     :workspace_ref
   ]
   @enforce_keys [:bridge, :bridge_options]
+  @cleanup_operations %{
+    "api_request" => {"Discard", "session"},
+    "close_session" => {"CloseSession", "session"},
+    "discard_session" => {"Discard", "session"},
+    "plan_discard" => {"PlanDiscard", "discard_plan"}
+  }
   # Crash reports print a struct with inspect; the bridge options carry the
   # checkpoint key and the value of every saved credential.
   @derive {Inspect, except: [:bridge_options]}
@@ -1123,6 +1129,19 @@ defmodule Ryker.CoopFleet.Client do
     end
   end
 
+  @doc "Retire the quarantined record at the inspected revision while leaving its files."
+  def retire_quarantined_session(client, coop_session_id, key, revision) do
+    with {:ok, session} <- fetch_session_by_coop_id(coop_session_id) do
+      execute_cleanup(
+        client,
+        session,
+        "api_request",
+        Requests.retire_quarantined(coop_session_id, revision),
+        key
+      )
+    end
+  end
+
   @impl true
   def validate_candidate(client, session_id, turn_id, key, sha256, verdict),
     do: validate_frozen_candidate(client, session_id, turn_id, key, 1, sha256, verdict)
@@ -1437,12 +1456,7 @@ defmodule Ryker.CoopFleet.Client do
   end
 
   defp cleanup_operation(client, session, command, operation) do
-    {method, resource_type} =
-      case command.kind do
-        "close_session" -> {"CloseSession", "session"}
-        "plan_discard" -> {"PlanDiscard", "discard_plan"}
-        "discard_session" -> {"Discard", "session"}
-      end
+    {method, resource_type} = Map.fetch!(@cleanup_operations, command.kind)
 
     valid =
       is_map(operation) and Reference.valid?(operation["id"]) and

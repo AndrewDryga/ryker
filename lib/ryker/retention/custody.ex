@@ -235,6 +235,51 @@ defmodule Ryker.Retention.Custody do
     end
   end
 
+  @doc "Freeze a record-only worker retirement before sending its first request."
+  def begin_quarantine_retirement(session_id, lease_ref, revision) do
+    update_leased(session_id, lease_ref, :plan_pending, fn session, _now ->
+      if Work.Session.unused_admission_pool?(session) and
+           session.discard_plan_expected_revision == revision do
+        persist(session, %{retained_reason: "quarantine_recovery_pending"})
+      else
+        Repo.rollback(:quarantine_identity_changed)
+      end
+    end)
+  end
+
+  @doc "Keep the files and end the placement once exact record retirement is confirmed."
+  def settle_quarantine_retirement(session_id, lease_ref, key) do
+    settle_leased(session_id, lease_ref, :plan_pending, fn session, now ->
+      unless session.retained_reason == "quarantine_recovery_pending" and
+               key == quarantine_key(session),
+             do: Repo.rollback(:quarantine_identity_changed)
+
+      receipt = %{
+        "kind" => "quarantined_copy_retained",
+        "operation_key" => key,
+        "local_session_id" => session.id,
+        "remote_session_id" => session.coop_session_id,
+        "remote_state" => "discarded"
+      }
+
+      :ok = CoopFleet.ControlPlane.retire_session_placements(session.id, now)
+
+      persist(session, %{
+        cleanup_attempt_count: 0,
+        cleanup_last_error_code: nil,
+        cleanup_last_error_detail: nil,
+        cleanup_lease_expires_at: nil,
+        cleanup_lease_owner: nil,
+        cleanup_lease_ref: nil,
+        cleanup_next_attempt_at: nil,
+        cleanup_receipt: receipt,
+        cleanup_receipt_fingerprint: CanonicalJSON.digest(receipt),
+        cleanup_status: :retained,
+        retained_reason: "quarantined_copy"
+      })
+    end)
+  end
+
   @doc """
   End cleanup for a session whose worker's Coop no longer knows it.
 
@@ -339,8 +384,20 @@ defmodule Ryker.Retention.Custody do
         discard_plan: nil,
         discard_plan_expected_revision: nil,
         discard_plan_fingerprint: nil,
-        discard_plan_operation_id: nil
+        discard_plan_operation_id: nil,
+        retained_reason: nil
       }
+    )
+  end
+
+  def renew_quarantine_key(session_id, lease_ref, generation) do
+    advance_generation(
+      session_id,
+      lease_ref,
+      :plan_pending,
+      :discard_plan_generation,
+      generation,
+      %{}
     )
   end
 
@@ -401,6 +458,9 @@ defmodule Ryker.Retention.Custody do
   @spec plan_key(Work.Session.t()) :: String.t()
   def plan_key(%Work.Session{} = session),
     do: "ryker:retention:plan:#{session.id}:g#{session.discard_plan_generation}"
+
+  def quarantine_key(%Work.Session{} = session),
+    do: "ryker:retention:quarantine:#{session.id}:g#{session.discard_plan_generation}"
 
   @spec discard_key(Work.Session.t()) :: String.t()
   def discard_key(%Work.Session{} = session),
