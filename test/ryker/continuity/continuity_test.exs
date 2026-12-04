@@ -94,9 +94,15 @@ defmodule Ryker.Continuity.ContinuityTest do
     assert KnowledgeFixtures.forget!(entry) == :ok
     assert KnowledgeSnapshot.authorize_session(work.episode, work.claim.session) == :ok
 
-    assert Repo.transaction(fn ->
-             KnowledgeSnapshot.producer_sources(work.episode, work.claim.session, nil)
-           end) == {:ok, nil}
+    input_id = entry.id
+
+    assert {:ok,
+            {:error,
+             {:work_knowledge_context_stale, {Ryker.Learning.LearningSources, :source_forgotten},
+              %{input_id: ^input_id}}}} =
+             Repo.transaction(fn ->
+               KnowledgeSnapshot.producer_sources(work.episode, work.claim.session, nil)
+             end)
   end
 
   test "a forgotten summary cannot borrow its matching authenticated input's exception" do

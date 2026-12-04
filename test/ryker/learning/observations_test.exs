@@ -182,8 +182,10 @@ defmodule Ryker.Learning.ObservationsTest do
 
       if unquote(boundary) == :restored, do: revoke.()
 
-      assert Executor.run(Inbox.ref(target), options) ==
-               {:error, {:admission_generation_spent, {:admission_rejected, :context_stale}}}
+      assert {:error,
+              {:admission_generation_spent,
+               {:admission_rejected, :context_stale, {Ryker.Admission, :routing_observations}, _}}} =
+               Executor.run(Inbox.ref(target), options)
 
       assert {:ok, %{status: :pending, decision_ref: nil}} = Inbox.fetch(Inbox.ref(target))
 

@@ -322,15 +322,12 @@ defmodule Ryker.Work.Cancellation do
          } = intent
        ) do
     if Reference.valid?(new_turn_ref) and optional_reference?(required_input_ref) and
-         Reference.valid?(transfer_ref) and optional_failure_detail?(reason),
+         Reference.valid?(transfer_ref) and (is_nil(reason) or Reference.valid?(reason, 4_096)),
        do: {:ok, intent},
        else: {:error, {:invalid_work_cancellation, :transfer}}
   end
 
   defp prepare_shape(_intent), do: {:error, {:invalid_work_cancellation, :shape}}
-
-  defp optional_failure_detail?(nil), do: true
-  defp optional_failure_detail?(detail), do: Reference.valid?(detail, 4_096)
 
   defp optional_reference?(nil), do: true
   defp optional_reference?(value), do: Reference.valid?(value)

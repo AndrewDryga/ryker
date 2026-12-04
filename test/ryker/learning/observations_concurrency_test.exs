@@ -107,7 +107,11 @@ defmodule Ryker.Learning.ObservationsConcurrencyTest do
         await_blocked_by(reader_backend, blocker_backend)
         send(blocker.pid, :make_private)
         Task.await(blocker)
-        assert Task.await(reader) == {:error, {:admission_rejected, :context_stale}}
+
+        assert {:error,
+                {:admission_rejected, :context_stale, {Admission, :snapshot_transaction},
+                 %{database_code: :serialization_failure}}} = Task.await(reader)
+
         assert Observations.context(target, nil) == []
       after
         stop_tasks([blocker, reader])
