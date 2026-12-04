@@ -6,14 +6,23 @@ defmodule Ryker.Work.Prompt do
   prompt avoids paying for the same schema twice on every turn.
   """
   alias Ryker.CanonicalJSON
+  alias Ryker.Work.Final
 
   @live_contract_instructions """
   This is live work. The final contract permits a visible reply or an intentionally silent result.
   Use only the authority and tools advertised for this episode.
 
   Final answer example for a visible reply:
-  {"decision_reason":null,"delivery":"reply","message":"Your answer","outcome":{"state":"complete","record_refs":[],"artifact_refs":[]},"title":null}
   """
+
+  @live_example %{
+    "decision_reason" => nil,
+    "delivery" => "reply",
+    "message" => "Your answer",
+    "outcome" => %{"state" => "complete", "record_refs" => [], "artifact_refs" => []},
+    "pull_request_body" => nil,
+    "title" => nil
+  }
 
   @shadow_contract_instructions """
   This is an observe-only evaluation. Nothing may be posted, reacted, scheduled, offered, requested
@@ -205,6 +214,16 @@ defmodule Ryker.Work.Prompt do
   as proof of a push, and do not edit files just to report the result. A failed direct push is not
   a reason to ask the person for Git credentials or network access; finish the local checks so
   the host-owned publication stage can proceed.
+
+  When the output schema includes pull_request_body, write it for a repository reviewer who has
+  never seen this conversation. For committed changes ready for a draft, lead with the problem
+  and its impact, explain what the final change does, and give the checks that actually ran on
+  that revision. Follow the repository's PR template if it has one. Otherwise keep a small change
+  to a short paragraph and its checks. For a larger change, use Why, What changes, and Verification
+  sections. Include any material rollout effect and verification still needed. Link supporting
+  issues, PRs or plans only when you have verified them and they belong in the repository.
+  Leave out Slack updates, the copied request, internal process and private data. Write the
+  description even when delivery is none. Use null when there is no change to publish.
 
   The worker box is not the Coop host. Do not assume the coop CLI or its host task queue is
   available inside it. This is already admitted Ryker work: use plan_goal and update_goal for its
@@ -868,7 +887,7 @@ defmodule Ryker.Work.Prompt do
   5. Write a concise, natural answer for this conversation.
   6. Return your final answer as one JSON object matching the attached schema.
      Include the actual host-issued record and artifact refs.
-     Required candidate fields: decision_reason, delivery, message, outcome, title.
+     Required candidate fields: {required_candidate_fields}.
      All three outcome fields are required; empty ref lists are valid.
 
   Ryker automatically checks the submitted answer, workspace and durable records before accepting
@@ -881,17 +900,25 @@ defmodule Ryker.Work.Prompt do
   ask the user to start again.
   """
 
-  @spec build(map(), :live | :shadow) :: String.t()
-  def build(context, mode \\ :live) when is_map(context) and mode in [:live, :shadow] do
+  @spec build(map(), :live | :shadow, map() | nil) :: String.t()
+  def build(context, mode \\ :live, schema \\ nil)
+      when is_map(context) and mode in [:live, :shadow] do
+    required = Map.fetch!(schema || Final.json_schema(mode), "required")
+
+    instructions =
+      String.replace(@instructions, "{required_candidate_fields}", Enum.join(required, ", "))
+
     mode_instructions =
       case mode do
-        :live -> @live_contract_instructions
-        :shadow -> @shadow_contract_instructions
+        :live ->
+          @live_contract_instructions <> CanonicalJSON.encode!(Map.take(@live_example, required))
+
+        :shadow ->
+          @shadow_contract_instructions
       end
 
     CanonicalJSON.encode!(%{
-      "instructions" =>
-        Ryker.Instructions.prompt_instructions(@instructions <> mode_instructions),
+      "instructions" => Ryker.Instructions.prompt_instructions(instructions <> mode_instructions),
       "work" => context
     })
   end

@@ -1162,8 +1162,11 @@ defmodule Ryker.Work.Validator do
     do: "Return one JSON object matching the attached output schema."
 
   defp final_violation(:fields) do
-    "The top-level object must contain exactly decision_reason, delivery, message, outcome, and title; remove unknown fields and add missing fields."
+    "The top-level object must match the attached output schema. Remove unknown fields and add missing required fields."
   end
+
+  defp final_violation(:pull_request_body),
+    do: "Set pull_request_body to null or a nonblank Markdown description of at most 8000 bytes."
 
   defp final_violation(:delivery),
     do: "delivery must be exactly reply or none."

@@ -1048,8 +1048,33 @@ defmodule Ryker.Work.ExecutorTest do
 
     claim = %{claim | session: session}
 
+    # An infrastructure draft opened with an internal status update and the
+    # entire original request. The reviewer needed the impact, the change and
+    # what had been checked. Keep that description separate from the reply.
+    description =
+      """
+      ## Why
+
+      A dependency rollout restarted the story engine and both gateways, causing HTTP 502s.
+
+      ## What changes
+
+      Give the apps stable dependency addresses and follow endpoint moves without restarting them.
+
+      ## Verification
+
+      Terraform checks and a local reconnect test passed. Production failover still needs verification.
+      """
+      |> String.trim()
+
+    candidate =
+      reply("Writable milestone complete.")
+      |> Jason.decode!()
+      |> Map.put("pull_request_body", description)
+      |> Jason.encode!()
+
     {:ok, fake} =
-      FakeAPI.start_link([reply("Writable milestone complete.")],
+      FakeAPI.start_link([candidate, reply("Writable milestone complete.")],
         workspace_task: %{
           "offer_ref" => workspace_task["offer_ref"],
           "id" => "task:checkpoint",
@@ -1069,9 +1094,6 @@ defmodule Ryker.Work.ExecutorTest do
     assert {:ok, %{status: :accepted, turn: %{status: :delivery_pending}}} =
              Executor.run(claim, options(fake))
 
-    assert [key] = FakeAPI.state(fake).checkpoint_keys
-    assert key =~ "ryker:work:checkpoint:#{claim.turn.id}:a1:"
-
     offer =
       Repo.get_by!(Record,
         episode_id: claim.episode.id,
@@ -1090,17 +1112,23 @@ defmodule Ryker.Work.ExecutorTest do
              )
            )
 
-    # The pull request says what changed, then what the task was asked: the
-    # reply alone read as chat on GitHub (draft PR AndrewDryga/test#10,
-    # 2026-10-09).
     assert offer.payload == %{
-             "body" =>
-               "Writable milestone complete.\n\n## Request\n\n" <>
-                 "Change the parser without losing the workspace.",
+             "body" => description,
              "title" => "Checkpoint writable work"
            }
 
+    assert [key] = FakeAPI.state(fake).checkpoint_keys
+    assert key =~ "ryker:work:checkpoint:#{claim.turn.id}:a1:"
+
+    [submission] = Map.values(FakeAPI.state(fake).frozen_submissions)
+    assert "pull_request_body" in submission["output_schema"]["required"]
+    instructions = submission["prompt"] |> Jason.decode!() |> Map.fetch!("instructions")
+    assert instructions =~ "title, pull_request_body."
+    assert instructions =~ ~s("pull_request_body":null)
+
     settled = Repo.get!(Ryker.Work.Turn, claim.turn.id)
+    assert settled.delivery_document["message"] == "Writable milestone complete."
+    refute Map.has_key?(settled.delivery_document, "pull_request_body")
     assert get_in(settled.delivery_document, ["outcome", "record_refs"]) == []
   end
 

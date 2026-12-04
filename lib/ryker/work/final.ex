@@ -9,6 +9,7 @@ defmodule Ryker.Work.Final do
   `title` names the episode in one line, or is null to keep its current name.
   The schema requires the property so strict providers always answer it; the
   parser also accepts a recorded answer without it, which keeps the name.
+  A bound implementation can also provide a pull request body outside delivery.
   """
   alias Ryker.JSONSchema
   alias Ryker.Maps
@@ -18,18 +19,20 @@ defmodule Ryker.Work.Final do
   @states [:complete, :waiting_for_input, :waiting_for_event, :blocked]
   @fields ~w(decision_reason delivery message outcome)
   @title_length 80
+  @pull_request_body_bytes 8_000
   @title_pattern "^[^\\n\\r\\x00]*[^\\s\\x00][^\\n\\r\\x00]*$"
   @outcome_fields ~w(artifact_refs record_refs state)
   @reference_pattern "^[A-Za-z0-9_.:-]{1,256}$"
 
   @enforce_keys [:artifact_refs, :decision_reason, :delivery, :message, :record_refs, :state]
-  defstruct @enforce_keys ++ [title: nil, settled_inputs: []]
+  defstruct @enforce_keys ++ [title: nil, settled_inputs: [], pull_request_body: nil]
 
   @type t :: %__MODULE__{
           artifact_refs: [String.t()],
           decision_reason: String.t() | nil,
           delivery: :reply | :none,
           message: String.t() | nil,
+          pull_request_body: String.t() | nil,
           record_refs: [String.t()],
           state: :complete | :waiting_for_input | :waiting_for_event | :blocked,
           settled_inputs: [map()],
@@ -38,14 +41,16 @@ defmodule Ryker.Work.Final do
 
   @spec parse(map()) :: {:ok, t()} | {:error, term()}
   def parse(%{} = document) do
-    {settled, untitled} = Map.pop(Map.delete(document, "title"), "settled_inputs", [])
+    {settled, core} =
+      Map.pop(Map.drop(document, ["title", "pull_request_body"]), "settled_inputs", [])
 
-    with :ok <- exact_fields(untitled, @fields, :fields),
+    with :ok <- exact_fields(core, @fields, :fields),
          {:ok, delivery} <- enum(document["delivery"], @deliveries, :delivery),
          :ok <- delivery_shape(delivery, document["message"], document["decision_reason"]),
          {:ok, outcome} <- outcome(document["outcome"]),
          :ok <- state_delivery(delivery, outcome),
          :ok <- settlements(settled, delivery, outcome),
+         :ok <- pull_request_body(document["pull_request_body"]),
          :ok <- title(document["title"]) do
       {:ok,
        %__MODULE__{
@@ -53,6 +58,7 @@ defmodule Ryker.Work.Final do
          decision_reason: document["decision_reason"],
          delivery: delivery,
          message: document["message"],
+         pull_request_body: document["pull_request_body"],
          record_refs: outcome.record_refs,
          state: outcome.state,
          settled_inputs: settled,
@@ -196,6 +202,39 @@ defmodule Ryker.Work.Final do
   end
 
   def for_slack_thread(contract, _receipt), do: contract
+
+  @doc "Give live repository implementation work a separate description for publication."
+  def for_publication(
+        %{mode: :live} = contract,
+        %{repository_ref: repository, workspace_task: %{"offer_ref" => offer} = task}
+      )
+      when is_binary(repository) and is_binary(offer) do
+    if task["purpose"] == "verification" do
+      contract
+    else
+      schema = contract.output_schema
+      body = JSONSchema.nullable(JSONSchema.text(@pull_request_body_bytes))
+
+      %{
+        contract
+        | contract_version: "work-final-live-v6",
+          output_schema:
+            schema
+            |> put_in(["properties", "pull_request_body"], body)
+            |> Map.update!("required", &(&1 ++ ["pull_request_body"]))
+      }
+    end
+  end
+
+  def for_publication(contract, _session), do: contract
+
+  defp pull_request_body(nil), do: :ok
+
+  defp pull_request_body(value) do
+    if Reference.text?(value, @pull_request_body_bytes, @pull_request_body_bytes),
+      do: :ok,
+      else: {:error, {:invalid_work_final, :pull_request_body}}
+  end
 
   defp title_schema,
     do: %{

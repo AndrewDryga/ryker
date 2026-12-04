@@ -18,7 +18,8 @@ defmodule Ryker.Work.Executor.Turns do
   alias Ryker.StateTools
   alias Ryker.Work.{Activity, Custody}
   alias Ryker.Work.Executor.{Remote, States, Validation}
-  alias Ryker.Work.{FailureCause, Measurement, OperationKeys, StateBinding, ValidationIntent}
+  alias Ryker.Work.{FailureCause, Final, Measurement}
+  alias Ryker.Work.{OperationKeys, StateBinding, ValidationIntent}
 
   @turn_waiting_states States.waiting()
   @stopped_turn_states States.terminal() -- ["completed"]
@@ -481,7 +482,7 @@ defmodule Ryker.Work.Executor.Turns do
   end
 
   defp create_publication_offer(task, turn, result) do
-    with {:ok, body} <- publication_offer_body(result, task),
+    with {:ok, body} <- publication_offer_body(turn.candidate, result, task),
          {:ok, _record} <-
            Records.create(
              Records.token(turn),
@@ -496,14 +497,18 @@ defmodule Ryker.Work.Executor.Turns do
     end
   end
 
-  # The pull request description is the task's final message, then what the
-  # task was asked: the reply alone read as chat on GitHub, and nothing said
-  # what the change was for (draft PR AndrewDryga/test#10, 2026-10-09). A task
-  # that finished without a message (`delivery: none`) could never be
-  # finalized: the offer needed one, and the failure read as a Coop protocol
-  # error (2026-10-04 review). It falls back to the reason the model gave, then
-  # to the request alone.
-  defp publication_offer_body(result, task) do
+  defp publication_offer_body(candidate, result, task) do
+    with {:ok, document} <- Jason.decode(candidate),
+         {:ok, %Final{pull_request_body: body}} when is_binary(body) <- Final.parse(document) do
+      {:ok, String.trim(body)}
+    else
+      _no_description -> recorded_offer_body(result, task)
+    end
+  end
+
+  # Retained turns without the description field still finish publication
+  # with the answer and request that were available when the turn ran.
+  defp recorded_offer_body(result, task) do
     message = get_in(result.delivery_document || %{}, ["message"])
     request = offer_text(StateTools.TaskTools.request(task["prompt"]))
 

@@ -25,7 +25,7 @@ defmodule Ryker.Work.SubmissionBuilder do
   alias Ryker.Skills
   alias Ryker.Slack
   alias Ryker.StateTools
-  alias Ryker.Work.{Contract, PlatformTools, Prompt, Session, Submission, Turn}
+  alias Ryker.Work.{Contract, Final, PlatformTools, Prompt, Session, Submission, Turn}
 
   @maximum_inputs 40
   @retained_cases 3
@@ -79,11 +79,11 @@ defmodule Ryker.Work.SubmissionBuilder do
          {:ok, context, eligible} <-
            submission_context(episode, session, snapshot, records, previous, metadata),
          {receipt, context} = Map.pop(context, "thread_receipt"),
-         contract = Ryker.Work.Final.for_slack_thread(contract, receipt),
+         contract = contract |> Final.for_slack_thread(receipt) |> Final.for_publication(session),
          {:ok, submission} <-
            Submission.new(
              context,
-             Prompt.build(context, contract.mode),
+             Prompt.build(context, contract.mode, contract.output_schema),
              contract.output_schema,
              contract.contract_version,
              model_artifact_refs(context),
