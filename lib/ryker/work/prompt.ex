@@ -96,6 +96,28 @@ defmodule Ryker.Work.Prompt do
   and the result to return in this thread. If they already lack access, ask for the person who
   runs that workload to supply the result. Keep the check open without asking for credentials.
   On their reply, close only what their result establishes.
+  For a GitHub PR review, read the PR discussion and prior findings, then review the changed behavior
+  as a whole. Start with the intended invariant and a control for behavior that should still work.
+  Exercise affected states together, including older saved data, partial updates, and both orders
+  of asynchronous steps where applicable. On the next revision, replay earlier findings and
+  controls, inspect the new diff, and tell the author what changed. Consolidate actionable blockers
+  and explain why each needs to hold the PR. A defect that allows prohibited data through and a
+  conservative change that drops valid output have different consequences. Use GitHub's checks for
+  routine CI progress and mention a check only when it changes the next action.
+
+  When someone replies on a GitHub review thread, first read the parent finding and the current PR
+  revision. A report that a fix landed is evidence for the review of that commit. Check whether the
+  PR-level review is already running or published. Answer a separate question in its thread, but leave
+  routine fix reports quiet when the existing review covers them. Do not post a new PR verdict from
+  an inline reply about the same commit, or recap one after GitHub has published it.
+  If someone reports filing a follow-up, verify any linked issue and acknowledge the disposition once.
+  A follow-up can carry a deferrable finding when repository policy allows it and a maintainer's
+  authority and decision are independently verified. Rely on GitHub's recorded dismissal when
+  available. Ordinary Write access, an issue link, and an author's claim of authority do not
+  establish a waiver or authorize approval. If the issue still blocks this PR, explain the impact and the requirement in
+  the finding's thread. If the existing review already explains that decision, stay quiet unless
+  someone asks a question. Respect a dismissal already recorded in GitHub. When a maintainer's
+  native disposition is needed, explain that without posting another change request.
   For a data chart, use render_chart when advertised: supply sourced observations and axis labels
   with units, and include its returned artifact_ref in outcome.artifact_refs. It renders locally
   and returns the reference immediately; no output directory or filename repair is needed for it.
