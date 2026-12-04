@@ -6,6 +6,7 @@ defmodule Ryker.WeeklyReport.CustodyTest do
   alias Ryker.WeeklyReport.{Custody, Report}
 
   @report %{
+    environment_ref: "core",
     conversation_ref: "slack:T123:C456",
     due_at: ~U[2026-10-12 09:00:00.000000Z],
     message: "The week in Ryker.",
@@ -21,6 +22,24 @@ defmodule Ryker.WeeklyReport.CustodyTest do
     :ok = Custody.subscribe_reports()
     assert {:ok, %Report{id: id}} = Custody.enqueue(@report)
     assert_receive {:weekly_report_updated, ^id}
+  end
+
+  test "a facts-only report keeps its receipt slot but loses names when a source is revoked" do
+    source = "slack:T123:CSOURCE"
+    attrs = Map.put(@report, :named_source_conversation_refs, [source])
+    assert {:ok, %Report{} = report} = Custody.enqueue(attrs)
+
+    erased =
+      Repo.transaction(fn -> Ryker.WeeklyReport.forget_conversation_in_transaction(source) end)
+
+    assert erased == {:ok, :ok}
+
+    saved = Repo.get!(Report, report.id)
+    assert saved.delivery_ref == report.delivery_ref
+    assert saved.review_id == nil
+    assert saved.review_redacted_at
+    assert saved.document["message"] =~ "content was removed"
+    assert Custody.request(saved) == {:error, :weekly_review_source_revoked}
   end
 
   test "only the week's report saved before reads as already queued" do

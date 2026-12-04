@@ -15,10 +15,13 @@ defmodule Ryker.WeeklyReport.Custody do
   Each report queued, claimed, retried, blocked or delivered is announced
   after the outermost commit (`subscribe_reports/0`).
   """
+  alias Ryker.ConversationRef
   alias Ryker.Delivery
   alias Ryker.Lease
   alias Ryker.Reference
   alias Ryker.Repo
+  alias Ryker.Settings
+  alias Ryker.Slack
   alias Ryker.UTCDateTime
   alias Ryker.WeeklyReport.{Report, ReviewCustody}
   alias Ryker.Work
@@ -33,10 +36,12 @@ defmodule Ryker.WeeklyReport.Custody do
   preview a person sent, its own post every time and never the week's.
   """
   @spec enqueue(map()) :: {:ok, Report.t() | :already_queued} | {:error, term()}
-  def enqueue(%{week: %Date{} = week} = attributes) do
+  def enqueue(%{environment_ref: environment_ref, week: %Date{} = week} = attributes)
+      when is_binary(environment_ref) do
     ReviewCustody.with_evidence(fn -> enqueue_frozen(week, attributes) end)
   end
 
+  def enqueue(%{week: %Date{}}), do: {:error, {:invalid_weekly_report, :environment_ref}}
   def enqueue(_attributes), do: {:error, {:invalid_weekly_report, :week}}
 
   defp enqueue_frozen(week, attributes) do
@@ -45,7 +50,13 @@ defmodule Ryker.WeeklyReport.Custody do
 
     values = %{
       conversation_ref: attributes.conversation_ref,
-      delivery_ref: if(preview, do: "weekly-report-preview:" <> id, else: delivery_ref(week)),
+      delivery_ref:
+        if(preview,
+          do: "weekly-report-preview:" <> id,
+          else: delivery_ref(attributes.environment_ref, week)
+        ),
+      environment_ref: attributes.environment_ref,
+      named_source_conversation_refs: Map.get(attributes, :named_source_conversation_refs, []),
       document: %{"message" => attributes.message},
       due_at: attributes.due_at,
       id: id,
@@ -90,13 +101,13 @@ defmodule Ryker.WeeklyReport.Custody do
 
   defp week_taken?(_error), do: false
 
-  @doc "The delivery reference of one week's report: the week it was for."
-  @spec delivery_ref(Date.t()) :: String.t()
-  def delivery_ref(%Date{} = week), do: "weekly-report:" <> Date.to_iso8601(week)
+  @doc "The unique delivery reference for an environment's report week."
+  def delivery_ref(environment_ref, %Date{} = week),
+    do: "weekly-report:" <> environment_ref <> ":" <> Date.to_iso8601(week)
 
-  @doc "Whether the week that starts on `week` (a Monday) has its report on record; a preview is not it."
-  @spec recorded?(Date.t()) :: boolean()
-  def recorded?(%Date{} = week), do: Repo.exists?(Report.Query.by_week(week))
+  @doc "Whether this environment already has a scheduled report for this week."
+  def recorded?(environment_ref, %Date{} = week),
+    do: Repo.exists?(Report.Query.by_week(environment_ref, week))
 
   @doc """
   The earliest moment after `since` at which a pending report becomes
@@ -122,12 +133,54 @@ defmodule Ryker.WeeklyReport.Custody do
   @doc "The report's post as the one immutable message the publishers take."
   @spec request(Report.t()) :: {:ok, Delivery.Request.t()} | {:error, term()}
   def request(%Report{} = report) do
-    if is_nil(report.review_redacted_at) and ReviewCustody.delivery_allowed?(report.review_id),
-      do: request_for(report),
-      else: {:error, :weekly_review_source_revoked}
+    cond do
+      is_nil(report.environment_ref) ->
+        {:error, :weekly_report_unscoped}
+
+      not is_nil(report.review_redacted_at) or
+          not ReviewCustody.delivery_allowed?(report.review_id) ->
+        {:error, :weekly_review_source_revoked}
+
+      not named_sources_public?(report) ->
+        {:error, :weekly_review_source_revoked}
+
+      not destination_joined?(report.conversation_ref) ->
+        {:error, :weekly_report_destination_unavailable}
+
+      true ->
+        request_for(report)
+    end
   end
 
   def request(_report), do: {:error, {:invalid_weekly_report, :request}}
+
+  defp named_sources_public?(%Report{named_source_conversation_refs: []}), do: true
+
+  defp named_sources_public?(report) do
+    case ConversationRef.parse_slack(report.conversation_ref) do
+      {:ok, workspace, _channel} ->
+        allowed =
+          Repo.all(Slack.ChannelMembership.Query.public_conversation_refs("slack:" <> workspace))
+
+        Enum.all?(report.named_source_conversation_refs, &(&1 in allowed))
+
+      _unavailable ->
+        false
+    end
+  end
+
+  defp destination_joined?(conversation) do
+    with {:ok, workspace, channel} <- ConversationRef.parse_slack(conversation),
+         {:ok, %Settings.Slack{enabled: true, workspace_ref: ^workspace}} <-
+           Repo.fetch(Settings.Slack.Query.all()) do
+      workspace
+      |> Slack.ChannelMembership.Query.by_channel(channel)
+      |> Slack.ChannelMembership.Query.joined_internal()
+      |> Repo.exists?()
+    else
+      _unavailable -> false
+    end
+  end
 
   # The report was frozen when its row was written: no copy of it can be in
   # the channel from before then, so the publisher's search for one starts
@@ -246,6 +299,12 @@ defmodule Ryker.WeeklyReport.Custody do
 
   defp retry_locked(delivery_ref) do
     case fetch_and_lock_report(delivery_ref) do
+      {:ok, %Report{environment_ref: nil}} ->
+        Repo.rollback(:weekly_report_unscoped)
+
+      {:ok, %Report{review_redacted_at: %DateTime{}}} ->
+        Repo.rollback(:weekly_review_source_revoked)
+
       {:ok, %Report{status: :blocked} = report} ->
         report |> Report.Changeset.retry() |> write!(:retry)
 

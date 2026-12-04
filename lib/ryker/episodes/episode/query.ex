@@ -260,12 +260,29 @@ defmodule Ryker.Episodes.Episode.Query do
     |> select([episode_kernel_episodes: e, episode_work_turns: t], {e, t})
   end
 
+  @doc "An episode-level fact belongs to an environment only when retained Work agrees."
+  def by_saved_environment(queryable \\ all(), environment_ref) do
+    sessions =
+      from(s in Work.Session.Query.for_work(),
+        where: s.episode_id == parent_as(:episode_kernel_episodes).id
+      )
+
+    matches = from(s in sessions, where: s.environment_ref == ^environment_ref)
+
+    other =
+      from(s in sessions,
+        where: is_nil(s.environment_ref) or s.environment_ref != ^environment_ref
+      )
+
+    where(queryable, exists(subquery(matches)) and not exists(subquery(other)))
+  end
+
   @doc """
   Each live request someone asked something in or Ryker answered in between
   `from` and `to`, as it stands now: whether a turn of it waits on Failures,
   how many answers Ryker gave in it then, and when it last changed by `to`.
   """
-  def asked_or_answered_between(from, to) do
+  def asked_or_answered_between(queryable \\ all(), from, to) do
     {naive_from, naive_to} = {DateTime.to_naive(from), DateTime.to_naive(to)}
 
     week_events =
@@ -276,7 +293,7 @@ defmodule Ryker.Episodes.Episode.Query do
             event.occurred_at >= ^from and event.occurred_at < ^to
       )
 
-    from(episode in all(),
+    from(episode in queryable,
       where: episode.execution_mode == :live and exists(week_events),
       select: %{
         id: episode.id,

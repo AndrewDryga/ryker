@@ -17,7 +17,13 @@ defmodule Ryker.WeeklyReport.ReviewEvidence do
 
       rows =
         Repo.all(
-          Review.Query.delivered_evidence(week.from, week.to, conversations, @maximum_entries + 1)
+          Review.Query.delivered_evidence(
+            week.from,
+            week.to,
+            conversations,
+            week.environment_ref,
+            @maximum_entries + 1
+          )
         )
 
       secrets = InspectionRedactor.current_secrets()

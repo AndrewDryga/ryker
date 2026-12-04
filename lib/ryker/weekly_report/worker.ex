@@ -46,8 +46,8 @@ defmodule Ryker.WeeklyReport.Worker do
       {:ok, {:waiting, next_at}} ->
         PollingWorker.idle_delay(fn _since -> next_at end, options.longest_sleep_ms)
 
-      {:ok, {:queued, report, next_at}} ->
-        Logger.info("weekly report queued for the week of #{report.week}")
+      {:ok, {:queued, reports, next_at}} ->
+        Logger.info("weekly reports queued: #{length(reports)}")
         PollingWorker.idle_delay(fn _since -> next_at end, options.longest_sleep_ms)
 
       {:error, reason} ->

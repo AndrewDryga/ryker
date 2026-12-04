@@ -1,9 +1,7 @@
 defmodule Ryker.WeeklyReport do
   @moduledoc """
-  The weekly report: one message a week in the Slack channel Settings ›
-  Weekly report names, at the day and local time it names, saying how
-  Ryker's week went the way a teammate writes a weekly update in Slack. Off
-  until a person turns it on.
+  Each Work environment can send a weekly Slack report. Reports share one
+  installation schedule and each environment opts into its own destination.
 
   **What it says.** The PRs Ryker opened that week and the ones already
   merged, every PR still waiting for review, how many messages it handled,
@@ -48,6 +46,8 @@ defmodule Ryker.WeeklyReport do
   alias Ryker.ConversationRef
   alias Ryker.Repo
   alias Ryker.Settings
+  alias Ryker.Slack
+  alias Ryker.UTCDateTime
   alias Ryker.WeeklyReport.{Custody, Digest, Facts, ReviewCustody, ReviewEvidence, Schedule}
 
   @week_seconds 7 * 86_400
@@ -67,6 +67,11 @@ defmodule Ryker.WeeklyReport do
     base_url = Keyword.get_lazy(options, :base_url, &base_url/0)
     preview = Keyword.get(options, :preview, false)
 
+    week =
+      week
+      |> Map.put_new_lazy(:workspace_ref, &current_slack_workspace/0)
+      |> Map.put_new_lazy(:environment_name, fn -> environment_name(week.environment_ref) end)
+
     review = Keyword.get_lazy(options, :review, fn -> saved_review(week) end)
 
     week
@@ -79,8 +84,8 @@ defmodule Ryker.WeeklyReport do
   What a report sent now would say: the seven days before now, in the saved
   report's time zone. Nothing is posted or recorded.
   """
-  @spec preview(keyword()) :: Digest.t()
-  def preview(options \\ []) do
+  @spec preview(String.t(), keyword()) :: Digest.t() | nil
+  def preview(environment_ref, options \\ []) do
     # Messages are stamped by the database's clock, so the week ends by it too: a
     # host clock behind the database's left out a message answered a moment earlier.
     now = Keyword.get_lazy(options, :now, &Repo.now!/0)
@@ -91,9 +96,11 @@ defmodule Ryker.WeeklyReport do
         {:error, :not_found} -> "Etc/UTC"
       end
 
-    week = last_seven_days(now, zone)
-    options = Keyword.put(options, :now, now)
-    compose(week, options)
+    if Repo.exists?(Settings.Environment.Query.by_ref(environment_ref)) do
+      week = last_seven_days(now, zone, environment_ref)
+      options = Keyword.merge(options, now: now, review: nil)
+      compose(week, options)
+    end
   end
 
   @doc """
@@ -102,72 +109,111 @@ defmodule Ryker.WeeklyReport do
   counted as it. The report need not be on; it needs a channel and Slack
   connected, and says `{:error, :no_channel}` otherwise.
   """
-  @spec send_preview(keyword()) :: {:ok, map()} | {:error, term()}
-  def send_preview(options \\ []) do
+  @spec send_preview(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def send_preview(environment_ref, expected_destination, options \\ []) do
     now = Keyword.get_lazy(options, :now, &Repo.now!/0)
     database = database(options)
 
-    with {:ok, configured} <- destination(),
+    with {:ok, configured} <- destination(environment_ref),
+         :ok <- expected_test_destination(configured, expected_destination),
          zone = configured.schedule.timezone,
          {:ok, local} <- DateTime.shift_zone(now, zone, database) do
-      week = last_seven_days(now, zone)
+      week = last_seven_days(now, zone, environment_ref)
       options = Keyword.merge(options, now: now, time_zone_database: database, preview: true)
       # A preview does not run a review or copy a saved review into an untracked post.
-      digest = compose(week, Keyword.put(options, :review, nil))
+      with_evidence(fn -> freeze_preview(week, configured, local, options) end)
+    end
+  end
 
+  defp freeze_preview(week, configured, local, options) do
+    digest = compose(week, Keyword.put(options, :review, nil))
+    Settings.lock_weekly_report_configuration()
+
+    with {:ok, current} <- destination(configured.environment_ref),
+         :ok <- expected_test_destination(current, configured.conversation_ref) do
       Custody.enqueue(%{
         conversation_ref: configured.conversation_ref,
-        due_at: now,
+        due_at: week.to,
+        environment_ref: configured.environment_ref,
         message: digest.text,
+        named_source_conversation_refs: digest.named_source_conversation_refs,
         period_start: week.from,
         preview: true,
-        timezone: zone,
+        timezone: week.timezone,
         week: local |> DateTime.to_date() |> Date.beginning_of_week()
       })
     end
   end
 
-  defp last_seven_days(now, zone),
-    do: %{from: DateTime.add(now, -@week_seconds, :second), to: now, timezone: zone}
+  defp expected_test_destination(%{conversation_ref: ref}, ref), do: :ok
 
-  @doc """
-  One pass of the schedule at `:now`: when the latest send time has come and
-  its week has no report yet, and it came after the settings were last
-  saved, the week's report is composed and queued for delivery.
+  defp expected_test_destination(_configuration, _expected),
+    do: {:error, :report_destination_changed}
 
-  Returns `{:ok, :off}` while the report is off, has no channel or Slack is
-  not connected, touching nothing; otherwise `{:ok, {:queued, report,
-  next_at}}` or `{:ok, {:waiting, next_at}}`, `next_at` being the next send
-  time.
-  """
-  @spec run_once(keyword()) ::
-          {:ok, :off | {:waiting, DateTime.t()} | {:queued, map(), DateTime.t()}}
-          | {:error, term()}
+  defp last_seven_days(now, zone, environment_ref) do
+    %{
+      from: DateTime.add(now, -@week_seconds, :second),
+      to: now,
+      timezone: zone,
+      environment_ref: environment_ref
+    }
+  end
+
+  @doc "Queues each due Work environment report independently and returns the next wake time."
   def run_once(options \\ []) do
     now = Keyword.get_lazy(options, :now, &DateTime.utc_now/0)
     database = database(options)
 
-    case configured() do
-      {:ok, configured} -> due(configured, now, database, options)
-      :off -> {:ok, :off}
+    with {:ok, report} <- Repo.fetch(Settings.Report.Query.all()),
+         {:ok, %Settings.Slack{enabled: true} = slack} <- Repo.fetch(Settings.Slack.Query.all()) do
+      Settings.Environment.Query.for_weekly_reports()
+      |> Repo.all()
+      |> Enum.flat_map(&due_environment(&1, report, slack, now, database, options))
+      |> summarize()
+    else
+      _unavailable -> {:ok, :off}
+    end
+  end
+
+  defp due_environment(environment, report, slack, now, database, options) do
+    case destination(environment, report, slack) do
+      {:ok, configured} -> [due(configured, now, database, options)]
+      {:error, :no_channel} -> []
+    end
+  end
+
+  defp summarize([]), do: {:ok, :off}
+
+  defp summarize(outcomes) do
+    with nil <- Enum.find(outcomes, &match?({:error, _}, &1)) do
+      {reports, wakes} =
+        Enum.reduce(outcomes, {[], []}, fn
+          {:ok, {:waiting, wake}}, {reports, wakes} -> {reports, [wake | wakes]}
+          {:ok, {:queued, report, wake}}, {reports, wakes} -> {[report | reports], [wake | wakes]}
+        end)
+
+      case reports do
+        [] -> {:ok, {:waiting, UTCDateTime.earliest(wakes)}}
+        reports -> {:ok, {:queued, Enum.reverse(reports), UTCDateTime.earliest(wakes)}}
+      end
     end
   end
 
   @doc "Internal — the due review interval for ReviewWorker, or :off outside its preparation window."
-  def review_period(options \\ []) do
+  def review_period(environment_ref, options \\ []) do
     now = Keyword.get_lazy(options, :now, &Repo.now!/0)
     database = database(options)
 
-    with {:ok, configured} <- configured(),
+    with {:ok, configured} <- configured(environment_ref),
          {:ok, latest} <- Schedule.latest(configured.schedule, now, database),
-         false <- Custody.recorded?(latest.week),
+         false <- Custody.recorded?(environment_ref, latest.week),
          true <- after_last_save?(latest.at, configured.saved_at),
          {:ok, previous} <- Schedule.previous(latest, configured.schedule, database),
          deadline = DateTime.add(latest.at, 300),
          true <- DateTime.before?(now, deadline) do
       {:ok,
        %{
-         week: %{from: previous.at, to: latest.at, timezone: configured.schedule.timezone},
+         week: report_week(previous, latest, configured),
          conversation_ref: configured.conversation_ref,
          saved_at: configured.saved_at,
          deadline_at: deadline
@@ -179,7 +225,7 @@ defmodule Ryker.WeeklyReport do
 
   @doc "Whether the saved report configuration still authorizes this review."
   def review_current?(review) do
-    case configured() do
+    case configured(review.environment_ref) do
       {:ok, configured} ->
         configured.conversation_ref == review.conversation_ref and
           configured.saved_at == review.settings_saved_at
@@ -190,7 +236,7 @@ defmodule Ryker.WeeklyReport do
   end
 
   defp saved_review(week) do
-    with {:ok, configured} <- destination(),
+    with {:ok, configured} <- destination(week.environment_ref),
          {:ok, review} <- ReviewCustody.fetch_for_report(week, configured.conversation_ref) do
       public_review(review)
     else
@@ -223,27 +269,43 @@ defmodule Ryker.WeeklyReport do
   @doc "Internal — removes operational-review copies when a source channel is revoked."
   defdelegate forget_conversation_in_transaction(conversation), to: ReviewCustody
 
-  # The saved report, when it can be sent: on, with a channel, and Slack
-  # connected to a workspace.
-  defp configured do
-    case destination() do
+  defp configured(environment_ref) do
+    case destination(environment_ref) do
       {:ok, %{enabled: true} = configured} -> {:ok, configured}
       _off -> :off
     end
   end
 
-  # Where the report goes, on or not: its channel, while Slack is connected
-  # to a workspace.
-  defp destination do
-    with {:ok, %Settings.Report{channel_ref: channel} = report} when is_binary(channel) <-
-           Repo.fetch(Settings.Report.Query.all()),
-         {:ok, %Settings.Slack{enabled: true, workspace_ref: workspace}} when is_binary(workspace) <-
-           Repo.fetch(Settings.Slack.Query.all()) do
+  defp destination(environment_ref) when is_binary(environment_ref) do
+    with {:ok, environment} <- Repo.fetch(Settings.Environment.Query.by_ref(environment_ref)),
+         {:ok, report} <- Repo.fetch(Settings.Report.Query.all()),
+         {:ok, slack} <- Repo.fetch(Settings.Slack.Query.all()) do
+      destination(environment, report, slack)
+    else
+      _unavailable -> {:error, :no_channel}
+    end
+  end
+
+  defp destination(_unscoped), do: {:error, :no_channel}
+
+  defp destination(
+         %Settings.Environment{
+           weekly_report_workspace_ref: workspace,
+           weekly_report_channel_ref: channel
+         } = environment,
+         report,
+         %Settings.Slack{enabled: true, workspace_ref: workspace}
+       )
+       when is_binary(workspace) and is_binary(channel) do
+    if joined?(workspace, channel) do
       {:ok,
        %{
          conversation_ref: ConversationRef.slack(workspace, channel),
-         enabled: report.weekly_self_report_enabled,
-         saved_at: report.saved_at,
+         enabled: environment.weekly_report_enabled,
+         environment_ref: environment.ref,
+         environment_name: environment.display_name,
+         workspace_ref: workspace,
+         saved_at: later_report_save(report.saved_at, environment.weekly_report_saved_at),
          schedule: %{
            weekday: report.weekday,
            local_time: report.local_time,
@@ -251,14 +313,43 @@ defmodule Ryker.WeeklyReport do
          }
        }}
     else
-      _none -> {:error, :no_channel}
+      {:error, :no_channel}
     end
+  end
+
+  defp destination(_environment, _report, _slack), do: {:error, :no_channel}
+
+  defp joined?(workspace, channel) do
+    workspace
+    |> Slack.ChannelMembership.Query.by_channel(channel)
+    |> Slack.ChannelMembership.Query.joined_internal()
+    |> Repo.exists?()
+  end
+
+  defp later_report_save(nil, configured), do: configured
+  defp later_report_save(schedule, nil), do: schedule
+
+  defp later_report_save(schedule, configured) do
+    if DateTime.after?(schedule, configured), do: schedule, else: configured
+  end
+
+  defp report_week(previous, latest, configured) do
+    %{
+      from: previous.at,
+      to: latest.at,
+      timezone: configured.schedule.timezone,
+      environment_ref: configured.environment_ref,
+      environment_name: configured.environment_name,
+      workspace_ref: configured.workspace_ref
+    }
   end
 
   defp due(%{schedule: schedule} = configured, now, database, options) do
     with {:ok, latest} <- Schedule.latest(schedule, now, database),
          {:ok, next} <- Schedule.next(schedule, now, database) do
-      if Custody.recorded?(latest.week) or not after_last_save?(latest.at, configured.saved_at) do
+      recorded = Custody.recorded?(configured.environment_ref, latest.week)
+
+      if recorded or not after_last_save?(latest.at, configured.saved_at) do
         {:ok, {:waiting, next.at}}
       else
         queue(latest, configured, now, database, options, next)
@@ -268,7 +359,7 @@ defmodule Ryker.WeeklyReport do
 
   defp queue(latest, configured, now, database, options, next) do
     with {:ok, previous} <- Schedule.previous(latest, configured.schedule, database) do
-      week = %{from: previous.at, to: latest.at, timezone: configured.schedule.timezone}
+      week = report_week(previous, latest, configured)
 
       deadline = DateTime.add(latest.at, 300)
 
@@ -312,12 +403,7 @@ defmodule Ryker.WeeklyReport do
   end
 
   defp queue_frozen_report(week, latest, configured, now, database, options, next, review) do
-    summary =
-      cond do
-        not is_nil(review) -> public_review(review)
-        Keyword.has_key?(options, :review_settings) -> %{status: :unavailable}
-        true -> nil
-      end
+    summary = review_summary(review, options)
 
     options = Keyword.merge(options, now: now, time_zone_database: database, review: summary)
     digest = compose(week, options)
@@ -325,25 +411,54 @@ defmodule Ryker.WeeklyReport do
     report = %{
       conversation_ref: configured.conversation_ref,
       due_at: latest.at,
+      environment_ref: configured.environment_ref,
       message: digest.text,
+      named_source_conversation_refs: digest.named_source_conversation_refs,
       period_start: week.from,
       timezone: configured.schedule.timezone,
       week: latest.week,
       review_id: if(is_map(summary) and summary.status == :available, do: summary[:id])
     }
 
-    case Custody.enqueue(report) do
+    Settings.lock_weekly_report_configuration()
+
+    persisted =
+      if configured(configured.environment_ref) == {:ok, configured},
+        do: Custody.enqueue(report),
+        else: {:error, :weekly_report_settings_changed}
+
+    case persisted do
       {:ok, :already_queued} -> {:ok, {:waiting, next.at}}
       {:ok, report} -> {:ok, {:queued, report, next.at}}
       {:error, reason} -> {:error, reason}
     end
   end
 
+  defp review_summary(nil, options) do
+    if Keyword.has_key?(options, :review_settings), do: %{status: :unavailable}
+  end
+
+  defp review_summary(review, _options), do: public_review(review)
+
   # A send time that passed before the report settings were last saved
   # belongs to a schedule nobody had chosen yet: turning the report on, or
   # moving its day, never posts at once.
   defp after_last_save?(_at, nil), do: true
   defp after_last_save?(at, saved_at), do: DateTime.after?(at, saved_at)
+
+  defp current_slack_workspace do
+    case Repo.fetch(Settings.Slack.Query.all()) do
+      {:ok, %Settings.Slack{enabled: true, workspace_ref: workspace}} -> workspace
+      _unavailable -> nil
+    end
+  end
+
+  defp environment_name(environment_ref) do
+    case Repo.fetch(Settings.Environment.Query.by_ref(environment_ref)) do
+      {:ok, environment} -> environment.display_name
+      {:error, :not_found} -> environment_ref
+    end
+  end
 
   # The console's address the report's links start with.
   defp base_url, do: Config.get_env(:control_public_url, "http://127.0.0.1:4321")

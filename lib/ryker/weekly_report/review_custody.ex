@@ -13,6 +13,7 @@ defmodule Ryker.WeeklyReport.ReviewCustody do
   def prepare(period, settings) do
     identity =
       CanonicalJSON.digest(%{
+        "environment_ref" => period.week.environment_ref,
         "from" => DateTime.to_iso8601(period.week.from),
         "until" => DateTime.to_iso8601(period.week.to),
         "destination" => period.conversation_ref,
@@ -45,6 +46,7 @@ defmodule Ryker.WeeklyReport.ReviewCustody do
 
       attributes = %{
         identity: identity,
+        environment_ref: period.week.environment_ref,
         conversation_ref: period.conversation_ref,
         settings_saved_at: period.saved_at,
         period_start: period.week.from,
@@ -71,7 +73,7 @@ defmodule Ryker.WeeklyReport.ReviewCustody do
   @doc "Reads a saved review for this exact period and destination; never schedules one."
   def fetch_for_report(week, destination) do
     week.from
-    |> Review.Query.by_period(week.to, destination)
+    |> Review.Query.by_period(week.to, destination, week.environment_ref)
     |> Review.Query.ordered_by_recent()
     |> Review.Query.limit_to(1)
     |> Repo.fetch()
@@ -86,6 +88,8 @@ defmodule Ryker.WeeklyReport.ReviewCustody do
   def forget_conversation_in_transaction(conversation) do
     :ok = RoutingExamples.exclusive_copy_lock_in_transaction()
     conversation |> Review.Query.by_source_conversation() |> erase()
+    conversation |> Report.Query.by_named_source() |> erase_report_content(Repo.now!())
+    :ok
   end
 
   defp erase(query) do
@@ -107,19 +111,19 @@ defmodule Ryker.WeeklyReport.ReviewCustody do
     if ids != [] do
       :ok = revoke_transport_in_transaction(ids)
 
-      # This is explicit deletion, not regeneration from later facts. Already delivered
-      # history retains its receipt and a visible redaction; retries cannot post old words.
-      document = %{
-        "message" =>
-          "This weekly report's content was removed because source evidence was forgotten or is no longer public."
-      }
-
-      Repo.update_all(Report.Query.by_review_ids(ids),
-        set: [document: document, review_redacted_at: now, updated_at: now]
-      )
+      ids |> Report.Query.by_review_ids() |> erase_report_content(now)
     end
 
     :ok
+  end
+
+  defp erase_report_content(query, now) do
+    document = %{
+      "message" =>
+        "This weekly report's content was removed because source evidence was forgotten or is no longer public."
+    }
+
+    Repo.update_all(query, set: [document: document, review_redacted_at: now, updated_at: now])
   end
 
   @doc "Fences unsent prompts and scrubs stopped copies for both forgetting and retention."

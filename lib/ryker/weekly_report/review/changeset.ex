@@ -3,7 +3,7 @@ defmodule Ryker.WeeklyReport.Review.Changeset do
   use Ryker, :changeset
   alias Ryker.WeeklyReport.Review
 
-  @insert_fields ~w(identity conversation_ref settings_saved_at period_start period_end timezone
+  @insert_fields ~w(identity environment_ref conversation_ref settings_saved_at period_start period_end timezone
     deadline_at policy policy_digest prompt prompt_sha256 output_schema manifest
     source_turn_ids source_conversation_refs source_identities message_keys)a
 

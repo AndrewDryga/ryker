@@ -772,15 +772,15 @@ defmodule Ryker.ControlPlane.PageHelp do
     page("How the weekly report works", [
       {"Where it comes from",
        [
-         "Ryker builds the report from its records without a model, so it says only what the records hold. It covers the seven days before it's sent, and names a request or topic only if it came from a public channel."
+         "The report covers the last seven days of work with a saved attribution to the selected environment. Ryker names a request or topic only if it came from a public channel."
        ]},
       {"When it posts",
        [
-         "At the day and time you choose; turning it on doesn't post right away. If Ryker was down then, it posts once it's back."
+         "Enabled environments share one day, time and time zone. Each one starts posting at its next send time. If Ryker was down then, it catches up when it returns."
        ]},
       {"Before you turn it on",
        [
-         "Invite Ryker to the channel. If Slack refuses a post, it shows on Failures, where Post the report again sends it."
+         "Invite Ryker to the channel and save it for this environment. Preview the report and send a test from this page. A delivery refusal appears on Failures."
        ]}
     ])
   end

@@ -1210,24 +1210,24 @@ bge-m3.
 
 ## Weekly report
 
-Settings › Weekly report turns on one post a week in a Slack channel, at a day, time and zone you
-choose, saying how Ryker's week went the way a teammate writes a weekly update: the PRs it opened
-that week and the ones already merged, every PR still waiting for review and how long it has waited,
-how many messages it handled, how long a typical (middle) reply took and how many were quick
-answers, the questions it is waiting on people to answer, anything stuck, and a closing line on
-feedback, what it learned and what the week's work cost (an estimate at API prices when the provider
-reports no price, as a ChatGPT sign-in never does). It names no Slack request it merely answered and
-gives no completion rate. Ryker writes it from PostgreSQL with no model turn. Invite Ryker to the
-channel first. Preview this week's report on that page shows what a report sent now would say; Send
-to the channel posts it there at once, titled as a preview, even while the report is off. A preview
-is its own row in `weekly_reports` (`preview`) and never the week's report.
+Settings › Weekly report shows the shared day, time and zone for this installation. Each Work
+environment starts off. Invite Ryker to a Slack channel, select it for the environment, then turn on
+the report. An upgrade keeps the old schedule and sent records. Enable the environments that
+should post. Pending reports that combined environments are held after the upgrade.
 
-A report covers the seven days before its send time. Turning it on posts at the next send time,
-never at once. Each week sent is a row in `weekly_reports`, written when the report falls due, so a
-restart never posts a week twice; after an outage Ryker posts the latest missed report once. The
-post goes through the delivery lanes with the same retries as a reply, and one Slack refuses is on
-Failures as "Posting the weekly report stopped", with Post the report again. This release reads
-times in `Etc/UTC` only.
+Choose an environment to preview its last seven days. **Send test report** uses that environment's
+saved Slack channel, even if scheduled reports are off. The test appears in Slack as a preview and
+leaves the week's scheduled delivery available. A disconnected or unjoined channel cannot receive
+a report.
+
+The digest uses the environment saved on the input or the work that produced each result, even if
+a Slack channel is later reassigned. It includes the week's pull requests, message and reply
+activity, current waits, feedback, learning and estimated costs when available. It excludes
+activity with no saved attribution and keeps the existing public-source rules.
+
+Each enabled environment posts at most once per calendar week. A restart resumes each delivery
+independently, and an outage catches up the latest missed week. Once queued, a report keeps its
+original content and destination. A Slack delivery refusal appears on Failures.
 
 ## Names that still say responder
 
@@ -1312,16 +1312,16 @@ return `:quarantine_custody_busy`; retry the same action after its owner settles
 
 ### Weekly operational recommendations
 
-When the weekly report is enabled, Ryker prepares one advisory review for that
-scheduled interval using the configured learning models. It can include up to
+Ryker prepares one advisory review per enabled Work environment and scheduled interval
+using the configured learning models. It can include up to
 three recommendations about the monitored systems, separate from the Flywheel
 skill that improves Ryker itself. It does not run infrastructure commands or
 apply the recommendations. The source-free worker can reach its model provider
 only; no repository or controller tools are granted.
 
 The review uses at most 80 already-delivered public answers (80 KB of evidence)
-from joined, non-shared Slack channels in the report's workspace, with links to
-those exact messages. Missing, forgotten, expired, private and shared sources
+from joined, non-shared Slack channels, limited to answers produced by the report's
+Work environment. Links point to those exact messages. Missing, forgotten, expired, private and shared sources
 are excluded; omissions are disclosed. The destination must be a known joined
 internal channel. A channel audience change revokes derived review content.
 These are historical suggestions, not a new live health check.

@@ -13,7 +13,7 @@ defmodule Ryker.WeeklyReportTest do
   alias Ryker.Episodes
   alias Ryker.Episodes.{Episode, RoutingDigest}
   alias Ryker.Feedback
-  alias Ryker.Fixtures.Answers
+  alias Ryker.Fixtures.{Answers, WeeklyReports, WorkSessions}
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.Publication, as: PublicationFixture
   alias Ryker.Ingress.Inbox.Entry
@@ -21,8 +21,9 @@ defmodule Ryker.WeeklyReportTest do
   alias Ryker.Memories.MemoryEntry
   alias Ryker.Publication.{Followup, Publication}
   alias Ryker.Settings
-  alias Ryker.Slack.{ChannelMembership, Names}
+  alias Ryker.Slack.{ChannelConfiguration, ChannelConfigurations, ChannelMembership, Names}
   alias Ryker.WeeklyReport
+  alias Ryker.Work.Session
 
   @actor "control-plane:local"
   @base "http://ryker.test"
@@ -32,9 +33,24 @@ defmodule Ryker.WeeklyReportTest do
   @no_cost "I couldn't work out what this week's work cost."
 
   setup do
-    {:ok, _settings} = Settings.initialize(@actor)
+    {:ok, settings} = Settings.initialize(@actor)
+    settings = WeeklyReports.environment!(settings, "core")
     now = DateTime.utc_now(:second) |> Map.put(:microsecond, {0, 6})
     workspace = "TREPORT#{System.unique_integer([:positive])}"
+
+    {:ok, _connected} =
+      Settings.save_slack(
+        %{
+          enabled: true,
+          workspace_ref: workspace,
+          bot_ref: "B123",
+          bot_user_ref: "U123",
+          operators: ["UALICE"]
+        },
+        settings.installation.revision,
+        @actor
+      )
+
     %{now: now, workspace: workspace}
   end
 
@@ -46,13 +62,14 @@ defmodule Ryker.WeeklyReportTest do
     week = %{
       from: ~U[2026-09-14 09:00:00.000000Z],
       to: ~U[2026-09-21 09:00:00.000000Z],
-      timezone: "Etc/UTC"
+      timezone: "Etc/UTC",
+      environment_ref: "core"
     }
 
     report = WeeklyReport.compose(week, now: week.to, base_url: @base)
 
     assert report.text == """
-           Hey everyone 👋 Here's my weekly report for 14–21 Sep.
+           Hey everyone 👋 Here's my weekly report for 14–21 Sep in Core.
 
            It was a quiet week: nobody asked me for anything.\
            """
@@ -60,7 +77,7 @@ defmodule Ryker.WeeklyReportTest do
     across = %{week | from: ~U[2026-09-28 09:00:00.000000Z], to: ~U[2026-10-05 09:00:00.000000Z]}
 
     assert WeeklyReport.compose(across, now: across.to, base_url: @base, preview: true).text =~
-             "Hey everyone 👋 Here's a preview of my weekly report for 28 Sep – 5 Oct.\n\n"
+             "Hey everyone 👋 Here's a preview of my weekly report for 28 Sep – 5 Oct in Core.\n\n"
   end
 
   # Messages are stamped by the database's clock, and the preview's week ended at the host's.
@@ -74,6 +91,7 @@ defmodule Ryker.WeeklyReportTest do
       Answers.slack_message!(
         workspace: workspace,
         channel: "CPREVIEW",
+        work_profile: WeeklyReports.profile("core"),
         text: "Is staging healthy?",
         ts: "1790700001.000100"
       )
@@ -89,7 +107,8 @@ defmodule Ryker.WeeklyReportTest do
 
     clocks_past!(stamped, [:database])
 
-    assert WeeklyReport.preview(base_url: @base).text =~ "This past week I handled 1 message"
+    assert WeeklyReport.preview("core", base_url: @base).text =~
+             "This past week I handled 1 message"
   end
 
   # Andrew, 2026-09-30, of a report that listed the Slack requests Ryker
@@ -106,6 +125,7 @@ defmodule Ryker.WeeklyReportTest do
       PublicationFixture.published!("weekly-#{workspace}",
         conversation_ref: public,
         github_repository: "acme/checkout",
+        environment_ref: "core",
         pull_request_number: 4
       )
 
@@ -473,7 +493,7 @@ defmodule Ryker.WeeklyReportTest do
 
     assert part(compose(now), :closing) == [
              "Feedback I have received was mostly positive: 2 positive and 1 negative. " <>
-               ~s(I also learned 3 new things, most recently about "Release process". ) <>
+               ~s(I also learned 2 new things, most recently about "Release process". ) <>
                @no_cost
            ]
   end
@@ -510,10 +530,98 @@ defmodule Ryker.WeeklyReportTest do
   # -- The week ------------------------------------------------------------------------
 
   # This week ends a minute from now, so whatever the seeds write now is in it.
+  test "reports use the recorded producer when environments share a repository and a channel moves",
+       %{workspace: workspace, now: now} do
+    public = public_channel!(workspace, "CSHAREDREPO")
+    snapshot = WeeklyReports.environment!(Settings.fetch!(), "operations")
+
+    {:ok, snapshot} =
+      Settings.put_repository(%{ref: "ryker"}, snapshot.installation.revision, @actor)
+
+    {:ok, snapshot} =
+      Settings.put_environment(
+        %{ref: "core", display_name: "Core", repositories: ["ryker"]},
+        snapshot.installation.revision,
+        @actor
+      )
+
+    {:ok, _snapshot} =
+      Settings.put_environment(
+        %{ref: "operations", display_name: "Operations", repositories: ["ryker"]},
+        snapshot.installation.revision,
+        @actor
+      )
+
+    Repo.insert!(%ChannelConfiguration{
+      workspace_ref: workspace,
+      channel_ref: "CSHAREDREPO",
+      environment_ref: "core",
+      alert_policy: :reply,
+      actor_ref: @actor,
+      revision: 1,
+      saved_at: now
+    })
+
+    core =
+      PublicationFixture.published!("report-core-shared",
+        conversation_ref: public,
+        github_repository: "acme/shared",
+        pull_request_number: 88,
+        environment_ref: "core"
+      )
+
+    operations =
+      PublicationFixture.published!("report-ops-shared",
+        conversation_ref: public,
+        github_repository: "acme/shared",
+        pull_request_number: 89,
+        environment_ref: "operations"
+      )
+
+    known = message!(workspace, "CSHAREDREPO", "1790200005.000100", "How did we do?")
+    Answers.quick_reply!(known, "Fine.", "1790200005.000200", now)
+
+    unknown =
+      message!(workspace, "CSHAREDREPO", "1790200006.000100", "Check the unknown deployment.",
+        work_profile: nil
+      )
+
+    Answers.quick_reply!(unknown, "Fine.", "1790200006.000200", now)
+
+    assert {:ok, _} =
+             ChannelConfigurations.select_environment(
+               workspace,
+               "CSHAREDREPO",
+               "operations",
+               @actor
+             )
+
+    # A later channel setting does not create attribution for earlier inputs.
+    context = %{
+      from: DateTime.add(now, -7, :day),
+      to: DateTime.add(now, 2, :minute),
+      timezone: "Etc/UTC"
+    }
+
+    core_report =
+      WeeklyReport.compose(Map.put(context, :environment_ref, "core"), base_url: @base)
+
+    ops_report =
+      WeeklyReport.compose(Map.put(context, :environment_ref, "operations"), base_url: @base)
+
+    assert core_report.text =~ pr_url(core)
+    refute core_report.text =~ pr_url(operations)
+    assert ops_report.text =~ pr_url(operations)
+    refute ops_report.text =~ pr_url(core)
+    assert core_report.text =~ "handled 1 message"
+    refute ops_report.text =~ "handled 1 message"
+  end
+
   defp compose(now) do
     to = DateTime.add(now, 60)
 
-    WeeklyReport.compose(%{from: DateTime.add(to, -7, :day), to: to, timezone: "Etc/UTC"},
+    WeeklyReport.compose(
+      %{from: DateTime.add(to, -7, :day), to: to, timezone: "Etc/UTC", environment_ref: "core"},
       now: now,
       base_url: @base
     )
@@ -536,7 +644,8 @@ defmodule Ryker.WeeklyReportTest do
 
   defp message!(workspace, channel, ts, text, options \\ []) do
     Answers.slack_message!(
-      [workspace: workspace, channel: channel, ts: ts, text: text] ++ options
+      [workspace: workspace, channel: channel, ts: ts, text: text] ++
+        Keyword.put_new(options, :work_profile, WeeklyReports.profile("core"))
     )
   end
 
@@ -585,6 +694,11 @@ defmodule Ryker.WeeklyReportTest do
                  occurred_at: at,
                  turn_ref: "turn:#{key}"
                })
+             )
+
+    assert {:ok, _session} =
+             WorkSessions.pin_episode(id, "answers", String.duplicate("a", 64),
+               environment_ref: "core"
              )
 
     {owner_kind, owner_ref} =
@@ -646,6 +760,7 @@ defmodule Ryker.WeeklyReportTest do
     PublicationFixture.published!("weekly-#{workspace}-#{name}",
       conversation_ref: conversation,
       github_repository: "acme/#{name}",
+      environment_ref: "core",
       pull_request_number: number
     )
   end
@@ -703,7 +818,13 @@ defmodule Ryker.WeeklyReportTest do
   # One model call at `at`: 100,000 fresh input, 900,000 cached input and
   # 10,000 output tokens on the default Sol price, with no provider cost.
   defp execution!(mode, at) do
+    request =
+      request!("slack:TCOST:CCOST", :complete, "Cost fixture", DateTime.add(at, -14, :day))
+
+    session = Repo.get_by!(Session, episode_id: request.id)
+
     Repo.insert!(%Execution{
+      session_id: session.id,
       kind: "work",
       source_id: Ecto.UUID.generate(),
       generation: "1",
@@ -777,6 +898,7 @@ defmodule Ryker.WeeklyReportTest do
       state: %{"title" => title, "summary" => "What we know about #{title}."},
       version: 1,
       source_generation: 1,
+      environment_ref: "core",
       source_dependencies: [],
       source_input_id: Ecto.UUID.generate(),
       latest_source_at: at,

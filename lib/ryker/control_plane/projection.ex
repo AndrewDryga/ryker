@@ -86,7 +86,7 @@ defmodule Ryker.ControlPlane.Projection do
       subscriptions: &SubscriptionProjection.list/1,
       usage: &UsageProjection.page/1,
       usage_filter_options: &UsageProjection.filter_options/1,
-      weekly_report_preview: &WeeklyReport.preview/0,
+      weekly_report_preview: &WeeklyReport.preview/1,
       workspace: &WorkspaceProjection.fetch/1,
       workspace_storage: &WorkspaceProjection.storage/0,
       working_copies: &WorkspaceProjection.copies/1,

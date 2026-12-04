@@ -10,7 +10,11 @@ defmodule Ryker.Accounting.Execution.Query do
   """
   use Ryker, :query
   alias Ryker.Accounting.Execution
+  alias Ryker.Ingress
+  alias Ryker.Learning
   alias Ryker.Settings
+  alias Ryker.WeeklyReport
+  alias Ryker.Work
 
   @fields Execution.__schema__(:fields) -- [:inserted_at, :updated_at]
 
@@ -30,6 +34,26 @@ defmodule Ryker.Accounting.Execution.Query do
     |> recorded_since(since)
     |> by_execution_mode(mode)
     |> priced()
+  end
+
+  @doc "Limit executions to the environment of their saved producer."
+  def by_saved_environment(queryable, environment_ref) do
+    from([ledger: e] in queryable,
+      left_join: session in Work.Session,
+      on: e.kind == "work" and session.id == e.session_id,
+      left_join: input in Ingress.Inbox.Entry,
+      on: e.kind == "admission" and input.id == e.source_id,
+      left_join: run in Learning.LearningRun,
+      on: e.kind == "learning" and run.id == e.source_id,
+      left_join: batch in Learning.Batch,
+      on: batch.id == run.batch_id,
+      left_join: review in WeeklyReport.Review,
+      on: e.kind == "weekly_review" and review.id == e.source_id,
+      where:
+        session.environment_ref == ^environment_ref or
+          fragment("?::jsonb->>'environment_ref'", input.work_profile) == ^environment_ref or
+          batch.environment_ref == ^environment_ref or review.environment_ref == ^environment_ref
+    )
   end
 
   defp recorded_since(queryable, nil), do: queryable

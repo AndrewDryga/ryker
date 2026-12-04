@@ -533,9 +533,17 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
     )
   end
 
+  def by_saved_environment(queryable \\ all(), environment_ref) do
+    where(
+      queryable,
+      [ingress_inbox_entries: e],
+      fragment("?::jsonb->>'environment_ref'", e.work_profile) == ^environment_ref
+    )
+  end
+
   @doc "How many live messages received between `from` and `to` routing decided with each of `actions`."
-  def decision_counts_between(from, to, actions) do
-    all()
+  def decision_counts_between(queryable \\ all(), from, to, actions) do
+    queryable
     |> where(
       [ingress_inbox_entries: e],
       e.execution_mode == :live and e.decision_action in ^actions and e.inserted_at >= ^from and

@@ -3,39 +3,20 @@ defmodule Ryker.Settings.Report.Changeset do
   @behaviour Ryker.Settings.Section.Changeset
   use Ryker, :changeset
   alias Ryker.Settings.Report
-  alias Ryker.Slack
 
-  @fields ~w(weekly_self_report_enabled channel_ref weekday local_time timezone)a
+  @fields ~w(weekday local_time timezone)a
 
   @impl true
   def fields, do: @fields
 
   @impl true
-  def update(%Report{} = report, attributes, snapshot) do
-    changeset =
-      report
-      |> cast(attributes, @fields)
-      |> validate_required([:weekly_self_report_enabled, :weekday, :local_time, :timezone])
-      |> validate_format(:channel_ref, Slack.ID.pattern())
-      |> validate_inclusion(:weekday, 1..7)
-      |> validate_timezone()
-      |> stamp_saved()
-
-    cond do
-      not get_field(changeset, :weekly_self_report_enabled) ->
-        changeset
-
-      is_nil(get_field(changeset, :channel_ref)) ->
-        add_error(changeset, :channel_ref, "is required", validation: :required_to_enable)
-
-      not snapshot.slack.enabled ->
-        add_error(changeset, :weekly_self_report_enabled, "requires Slack",
-          validation: :slack_required
-        )
-
-      true ->
-        changeset
-    end
+  def update(%Report{} = report, attributes, _snapshot) do
+    report
+    |> cast(attributes, @fields)
+    |> validate_required(@fields)
+    |> validate_inclusion(:weekday, 1..7)
+    |> validate_timezone()
+    |> stamp_saved()
   end
 
   defp stamp_saved(%{changes: changes} = changeset) when changes == %{}, do: changeset

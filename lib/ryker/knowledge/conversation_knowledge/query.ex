@@ -352,8 +352,8 @@ defmodule Ryker.Knowledge.ConversationKnowledge.Query do
   end
 
   @doc "Topics learned between `from` and `to` and not forgotten, newest first, with their conversation and state."
-  def learned_between(from, to) do
-    all()
+  def learned_between(queryable \\ all(), from, to) do
+    queryable
     |> where(
       [conversation_knowledge: k],
       is_nil(k.forgotten_at) and k.inserted_at >= ^from and k.inserted_at < ^to
