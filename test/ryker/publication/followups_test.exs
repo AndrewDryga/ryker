@@ -1243,6 +1243,50 @@ defmodule Ryker.Publication.FollowupsTest do
     end
   end
 
+  test "a fresh human comment on an open PR reaches its original task after tracking expires" do
+    # A month-old alert PR received an authorized update request. Routing
+    # created a new task while the existing PR's publication stayed idle.
+    %{publication: publication, episode: episode} =
+      PublicationFixture.published!("feedback-after-deadline",
+        github_repository: "octo/feedback-equivalence",
+        pull_request_number: 74
+      )
+
+    parked = ~U[9999-01-01 00:00:00.000000Z]
+
+    Repo.update_all(from(f in Followup, where: f.publication_id == ^publication.id),
+      set: [pr_state: :expired, next_poll_at: parked]
+    )
+
+    comment = feedback_input("feedback-after-deadline")
+
+    comment = %{
+      comment
+      | event_kind: :message,
+        content: put_in(comment.content, ["payload", "issue", "state"], "open")
+    }
+
+    assert {:ok, :unmatched} ==
+             Followups.observe_github_feedback(%{
+               comment
+               | actor: %{kind: :bot, ref: "github-bot:8"}
+             })
+
+    closed = put_in(comment.content, ["payload", "issue", "state"], "closed")
+    assert {:ok, :unmatched} == Followups.observe_github_feedback(%{comment | content: closed})
+
+    assert {:ok, %{event: event, status: :recorded}} = Followups.observe_github_feedback(comment)
+    assert event.episode_id == episode.id
+    assert event.publication_id == publication.id
+    assert event.wakeup_state == :pending
+    assert {:ok, claim} = Followups.claim_delivery("publication-followup:after-deadline", 60)
+    assert claim.event.id == event.id
+    assert {:ok, %{wakeup_state: :admitted}} = Followups.admit_wakeup(event.ref, claim.lease_ref)
+
+    assert %{pr_state: :expired, next_poll_at: ^parked} =
+             Repo.get_by!(Followup, publication_id: publication.id)
+  end
+
   test "a comment on the pull request of a discarded change starts nothing" do
     %{publication: publication} =
       PublicationFixture.published!("feedback-discarded",

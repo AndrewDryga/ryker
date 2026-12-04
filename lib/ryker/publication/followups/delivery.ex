@@ -219,19 +219,23 @@ defmodule Ryker.Publication.Followups.Delivery do
     updated_event = Store.update_event!(event, %{wakeup_state: :admitted}, now)
     followup = Store.fetch_and_lock_followup!(publication.id)
 
-    attributes =
-      if event.kind == :review_feedback do
-        %{next_poll_at: DateTime.add(now, 60, :second)}
-      else
-        %{
+    case {event.kind, followup.pr_state} do
+      {:review_feedback, :expired} ->
+        :ok
+
+      {:review_feedback, _} ->
+        Store.update_followup!(followup, %{next_poll_at: DateTime.add(now, 60, :second)}, now)
+
+      _ ->
+        attributes = %{
           next_poll_at: DateTime.add(now, 60, :second),
           verification_event_ref: event.ref,
           verification_sequence: transition.event.sequence,
           verification_turn_ref: command.turn_ref
         }
-      end
 
-    Store.update_followup!(followup, attributes, now)
+        Store.update_followup!(followup, attributes, now)
+    end
 
     updated_event
   end
