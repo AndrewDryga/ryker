@@ -14,6 +14,91 @@ defmodule Ryker.Admission.ClarificationTest do
 
   @moduletag isolation: "REPEATABLE READ"
 
+  test "routing retries an undeliverable question on the same Slack request" do
+    # The operator retried the reminder after the first fix. Routing got the
+    # cadence right, but the question still disappeared before Slack saw it.
+    at = DateTime.add(Repo.now!(), -30)
+    prior = input!("Check the deployment", at: at)
+
+    assert {:ok, previous} =
+             Admission.commit(
+               context!(prior),
+               decision!("reply", nil, "unrelated"),
+               "reply:#{prior.id}"
+             )
+
+    edit =
+      input!("Deployment status changed",
+        message: prior.source_item_ref,
+        event_kind: :edit,
+        revision: 2,
+        at: DateTime.add(at, 1)
+      )
+
+    assert {:ok, _} =
+             Admission.commit(
+               context!(edit),
+               decision!("ignore", nil, "unrelated"),
+               "ignore:#{edit.id}"
+             )
+
+    entry =
+      input!(
+        "Check every open PR in our repos. Remind the owner if it has been open more than 10 days. Send only one reminder per PR."
+      )
+
+    question = "Should I check once, or keep checking for PRs that reach 10 days?"
+    decision = decision!("ask", nil, "unrelated", [question])
+    context = context!(entry)
+
+    assert Enum.any?(context.candidates, &(&1.episode.id == previous.episode.id))
+    assert is_nil(context.source_dependencies)
+
+    input_ref = Ingress.Inbox.ref(entry)
+
+    assert {:ok,
+            {:deferred, ^input_ref,
+             {:admission_rejected,
+              {:clarification_context_unavailable, :source_receipts_unavailable}}}} =
+             dispatch(decision)
+
+    assert {:ok, %{status: :pending, episode_id: nil} = deferred} = Ingress.Inbox.fetch(input_ref)
+    assert {:ok, nil} == Delivery.RoutingResponseCustody.claim_next("unsendable-question", 60)
+
+    assert {:ok, {:decided, %{result: recovered}}} =
+             dispatch(decision, fn -> deferred.next_attempt_at end)
+
+    assert recovered.episode.id == entry.id
+    assert recovered.episode.state == :waiting_for_input
+    assert recovered.entry.admission_context["candidates"] == []
+
+    {:ok, slack} =
+      Ryker.TestSupport.FakeSlackAPI.start_link(
+        message_ref: fn _ -> slack_timestamp(Repo.now!()) end
+      )
+
+    options = [
+      kind: :routing,
+      worker_ref: "recovered-question",
+      adapters: %{
+        "slack" => %{
+          binding: %{
+            workspaces: %{"TCLARIFY" => %{api: Ryker.TestSupport.FakeSlackAPI, client: slack}}
+          },
+          message_publisher: Slack.Publisher
+        }
+      }
+    ]
+
+    assert {:ok, {:delivered, :routing, _}} = Delivery.Dispatcher.run_once(options)
+    assert {:ok, :idle} == Delivery.Dispatcher.run_once(options)
+
+    assert [%{document: %{"message" => ^question}, thread: thread}] =
+             Ryker.TestSupport.FakeSlackAPI.state(slack).posts
+
+    assert thread == entry.destination_thread_ref
+  end
+
   test "an unrelated candidate without a source receipt cannot swallow a Slack question" do
     # A repository-wide PR reminder reached the input wait, then was stopped
     # before Slack received anything. One such failure loses the whole request.
@@ -430,7 +515,7 @@ defmodule Ryker.Admission.ClarificationTest do
     assert Work.Custody.claim_next("second-worker", 60, :work) == {:ok, nil}
   end
 
-  defp dispatch(decision) do
+  defp dispatch(decision, now \\ &Repo.now!/0) do
     result = decision |> Decision.document() |> Jason.encode!()
     {:ok, api} = Ryker.TestSupport.FakeCoopAPI.start_link([result])
 
@@ -444,7 +529,7 @@ defmodule Ryker.Admission.ClarificationTest do
         poll_interval_ms: 0,
         max_polls: 10
       ],
-      now: &Repo.now!/0,
+      now: now,
       worker_ref: "clarification-dispatch",
       lease_seconds: 60
     )

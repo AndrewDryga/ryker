@@ -338,6 +338,9 @@ defmodule Ryker.Admission.Executor do
          turn_id: turn["id"]
        }}
     else
+      {:error, {:admission_rejected, {:clarification_context_unavailable, _cause}} = reason} ->
+        close_then(session, entry, settings, generation_spent(reason))
+
       {:error, {:admission_rejected, :context_stale} = reason} ->
         close_then(session, entry, settings, generation_spent(reason))
 

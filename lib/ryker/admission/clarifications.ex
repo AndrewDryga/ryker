@@ -7,11 +7,13 @@ defmodule Ryker.Admission.Clarifications do
   alias Ryker.Admission
   alias Ryker.Delivery
   alias Ryker.Episodes
+  alias Ryker.ErrorDetail
   alias Ryker.Ingress
   alias Ryker.Knowledge
   alias Ryker.Learning
   alias Ryker.People
   alias Ryker.Repo
+  require Logger
 
   @doc "Opaque recognition of delivery metadata, without retaining its input identifier or prose."
   def delivery_identity(ref) when is_binary(ref),
@@ -332,34 +334,57 @@ defmodule Ryker.Admission.Clarifications do
     end
   end
 
+  @doc "Check the question has sendable evidence before committing its input wait."
+  def verify_enqueued(%Ingress.Inbox.Entry{decision_action: :ask, execution_mode: :live} = entry) do
+    case delivery_status(entry) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        {:error, {:admission_rejected, {:clarification_context_unavailable, reason}}}
+    end
+  end
+
+  def verify_enqueued(_entry), do: :ok
+
   @doc "Whether a queued routing question still belongs to its exact live request."
   def delivery_current?(%Ingress.Inbox.Entry{decision_action: :ask, status: :decided} = entry) do
-    case Repo.transaction(fn -> delivery_current_locked?(entry) end) do
-      {:ok, current} -> current
-      _unavailable -> false
+    case Repo.transaction(fn -> delivery_status(entry) end) do
+      {:ok, :ok} ->
+        true
+
+      {:ok, {:error, :request_withdrawn}} ->
+        false
+
+      unavailable ->
+        Logger.warning(
+          "Routing question cannot be delivered for #{entry.id}: #{ErrorDetail.detail(unavailable)}"
+        )
+
+        false
     end
   end
 
   def delivery_current?(_entry), do: false
 
-  defp delivery_current_locked?(entry) do
+  defp delivery_status(entry) do
     with {:ok, episode} <- Repo.fetch(Episodes.Episode.Query.by_id(entry.episode_id)),
          true <- waiting?(episode),
          nil <- Repo.one(Ingress.Inbox.Entry.Query.newest_later_revision(entry)),
          false <-
-           Repo.exists?(Ingress.Inbox.Entry.Query.deletions_of_items([entry.native_input_id])),
-         {:ok, context} <- Admission.decided_context(entry),
+           Repo.exists?(Ingress.Inbox.Entry.Query.deletions_of_items([entry.native_input_id])) do
+      delivery_evidence(entry)
+    else
+      _stopped_or_withdrawn -> {:error, :request_withdrawn}
+    end
+  end
+
+  defp delivery_evidence(entry) do
+    with {:ok, context} <- Admission.decided_context(entry),
          :ok <- Admission.reauthorize_work_scope(context),
-         [_ | _] = sources <- context.source_dependencies,
-         {:ok, scope} <-
-           Learning.Observations.fetch_and_lock_scope(entry, entry.repository_ref),
-         {:ok, response} <- Repo.fetch(Delivery.RoutingResponse.Query.by_input_id(entry.id)),
-         %{"sources" => history} when is_list(history) <- response.question_history,
-         true <-
-           Learning.LearningSources.valid?(
-             Learning.LearningSources.merge([sources, history]),
-             scope
-           ),
+         {:ok, sources} <- delivery_sources(entry, context),
+         {:ok, scope} <- Learning.Observations.fetch_and_lock_scope(entry, entry.repository_ref),
+         true <- Learning.LearningSources.valid?(sources, scope),
          :ok <-
            Learning.Observations.reauthorize(
              entry,
@@ -367,9 +392,21 @@ defmodule Ryker.Admission.Clarifications do
              context.observations
            ),
          :ok <- Knowledge.still_current(entry, entry.repository_ref, context.knowledge) do
-      true
+      :ok
     else
-      _stopped_or_withdrawn -> false
+      false -> {:error, :sources_changed}
+      error -> error
+    end
+  end
+
+  defp delivery_sources(entry, context) do
+    with [_ | _] = sources <- context.source_dependencies,
+         {:ok, response} <- Repo.fetch(Delivery.RoutingResponse.Query.by_input_id(entry.id)),
+         %{"sources" => history} when is_list(history) <- response.question_history,
+         [_ | _] = combined <- Learning.LearningSources.merge([sources, history]) do
+      {:ok, combined}
+    else
+      _unproven -> {:error, :source_receipts_unavailable}
     end
   end
 
