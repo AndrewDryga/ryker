@@ -1,8 +1,12 @@
 # Changelog
 
+## 0.11.14
+
+- Ryker checks that it can deliver a clarification before waiting for an answer. When earlier work has lost its source receipts, Ryker retries the original request with fresh context.
+
 ## 0.11.13
 
-- An unrelated request with unavailable context no longer prevents Ryker from sending a clarification.
+- An unrelated host timer no longer prevents Ryker from sending a clarification.
 - For reminder requests, Ryker distinguishes a one-time check from an automation and asks about the cadence when it is unclear.
 - Update the YAML parser to 2.13.0 to address CVE-2026-140436.
 

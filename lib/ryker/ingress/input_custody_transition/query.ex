@@ -21,6 +21,14 @@ defmodule Ryker.Ingress.InputCustodyTransition.Query do
   def by_input_id(queryable \\ all(), input_id),
     do: where(queryable, [input_custody_transitions: t], t.input_id == ^input_id)
 
+  def retry_scheduled_for(queryable, error_code) do
+    where(
+      queryable,
+      [input_custody_transitions: t],
+      t.kind == :retry_scheduled and t.error_code == ^error_code
+    )
+  end
+
   def select_last_sequence(queryable),
     do: select(queryable, [input_custody_transitions: t], coalesce(max(t.sequence), 0))
 end

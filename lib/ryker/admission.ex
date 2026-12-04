@@ -15,6 +15,7 @@ defmodule Ryker.Admission do
   alias Ryker.Admission.{ConversationSummaries, CorrelationScope, Decision, Occurrences, Prompt}
   alias Ryker.Admission.Ranking
   alias Ryker.Behaviors
+  alias Ryker.CanonicalJSON
   alias Ryker.Crypto
   alias Ryker.Delivery
   alias Ryker.Episodes
@@ -1026,9 +1027,11 @@ defmodule Ryker.Admission do
              :ok <- maybe_pin_episode(episode, work_policy, decision),
              {:ok, episode} <-
                maybe_resume_blocked_episode(episode, admitted_input_ref(transitions)),
+             {:ok, entry} <- freeze_question_context(entry, context, decision),
              {:ok, decided} <- persist_decision(entry, decision, decision_ref, episode),
              :ok <- keep_sentiment(context, decision, decided),
              :ok <- Learning.Observations.record_excerpt_in_transaction(decided),
+             :ok <- Clarifications.verify_enqueued(decided),
              :ok <-
                finalize_assignment_runs(entry, decision, decision_ref, episode, :decided) do
           {:ok, %{entry: decided, episode: episode, status: :applied, transitions: transitions}}
@@ -1384,6 +1387,31 @@ defmodule Ryker.Admission do
     do: "shadow:#{input.native_input_id}:#{entry_id}"
 
   defp routed_native_input_id(input, _entry), do: input.native_input_id
+
+  # Normal routing already binds its briefing before it hands it to the worker.
+  # A direct commit still needs the exact same evidence for the delivery worker.
+  defp freeze_question_context(
+         %{admission_context: nil, execution_mode: :live} = entry,
+         context,
+         %Decision{action: :ask}
+       ) do
+    snapshot = Context.snapshot(context)
+
+    with :ok <- Context.validate_snapshot(snapshot) do
+      entry
+      |> Ingress.Inbox.Entry.Changeset.bind_context(snapshot, CanonicalJSON.digest(snapshot))
+      |> Repo.update()
+      |> case do
+        {:ok, bound} ->
+          {:ok, bound}
+
+        {:error, changeset} ->
+          {:error, {:persistence_failed, :admission_context, changeset.errors}}
+      end
+    end
+  end
+
+  defp freeze_question_context(entry, _context, _decision), do: {:ok, entry}
 
   defp persist_decision(entry, decision, decision_ref, episode) do
     entry

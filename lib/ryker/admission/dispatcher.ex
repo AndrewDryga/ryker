@@ -406,6 +406,9 @@ defmodule Ryker.Admission.Dispatcher do
   defp describe_error({:admission_wait, :routing_question_delivery} = reason),
     do: {"routing_question_delivery_wait", ErrorDetail.detail(reason)}
 
+  defp describe_error({:admission_rejected, {:clarification_context_unavailable, _}} = reason),
+    do: {"clarification_context_unavailable", ErrorDetail.detail(reason)}
+
   defp describe_error(reason), do: ErrorDetail.describe(reason, :admission_execution_failed)
 
   defp settings(options) when is_list(options) do
