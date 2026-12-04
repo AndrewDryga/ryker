@@ -20,6 +20,7 @@ defmodule Ryker.Behaviors.StandingRuleInventoryTest do
   alias Ryker.Behaviors.StandingAssignmentRun
   alias Ryker.Behaviors.StandingRuleInventory
   alias Ryker.Behaviors.StandingRules
+  alias Ryker.Delivery
   alias Ryker.Episodes
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.WorkSessions
@@ -215,7 +216,7 @@ defmodule Ryker.Behaviors.StandingRuleInventoryTest do
   # Questions own their waiting request without starting Work; a matching
   # standing rule must not roll that routing decision back with a missing owner.
   @tag isolation: "REPEATABLE READ"
-  test "a clarification finalizes matched standing rules with its waiting request" do
+  test "a clarification finalizes matched standing rules and can send its question" do
     offers = offer_source!("clarification")
     _rule = rule!(offers, "fires", filter: %{})
     input = terraform_input(:user)
@@ -247,6 +248,10 @@ defmodule Ryker.Behaviors.StandingRuleInventoryTest do
     run = Repo.one!(StandingAssignmentRun)
     assert run.episode_id == asked.episode.id
     assert run.decision_action == :ask
+
+    assert {:ok, claim} = Delivery.RoutingResponseCustody.claim_next("standing-rule-question", 60)
+    assert {:ok, request} = Delivery.RoutingResponseCustody.request(claim.response)
+    assert request.document == %{"message" => "Which service?"}
   end
 
   # Every redelivery read the workspace's rules again and wrote an inventory
