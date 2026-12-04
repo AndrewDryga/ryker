@@ -139,7 +139,13 @@ defmodule Ryker.Learning.SourceDependency.Query do
   including through an inherited topic or summary root. The host event ledger
   decides, never model-provided timing or a truncated source excerpt.
   """
-  def without_future_inputs(queryable, %{input_boundary: {episode_id, sequence, queued}}) do
+  def without_future_inputs(queryable, scope, observed_updates \\ [])
+
+  def without_future_inputs(
+        queryable,
+        %{input_boundary: {episode_id, sequence, queued}},
+        observed_updates
+      ) do
     from(item in queryable,
       where:
         fragment(
@@ -153,18 +159,22 @@ defmodule Ryker.Learning.SourceDependency.Query do
               AND coalesce(e.payload::jsonb #>> '{payload,native_input_id}',
                 e.payload::jsonb ->> 'native_input_id') = i.native_input_id
               AND e.payload::jsonb ->> 'revision' = i.revision::text
-            WHERE i.episode_id = ?::uuid AND (e.sequence >= ? OR e.dedupe_key = ANY(?::text[]))
+            WHERE i.episode_id = ?::uuid AND (
+              e.sequence >= ? OR
+              (e.dedupe_key = ANY(?::text[]) AND NOT (i.id = ANY(?::uuid[])))
+            )
           )
           """,
           item.source_dependencies,
           ^Ecto.UUID.dump!(episode_id),
           ^sequence,
-          ^queued
+          ^queued,
+          ^Enum.map(observed_updates, &Ecto.UUID.dump!/1)
         )
     )
   end
 
-  def without_future_inputs(queryable, _scope), do: queryable
+  def without_future_inputs(queryable, _scope, _observed_updates), do: queryable
 
   @doc """
   When the latest message a row learned from was said: a summary's or a

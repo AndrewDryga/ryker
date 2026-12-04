@@ -10,5 +10,6 @@ defmodule Ryker.Learning.SourceExposure do
     field(:receipt, Ryker.CanonicalJSON.Type)
     field(:input_only, :boolean, default: false)
     field(:automatic_context, :boolean, default: true)
+    field(:thread_update, :boolean, default: false)
   end
 end

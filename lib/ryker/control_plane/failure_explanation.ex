@@ -1066,6 +1066,15 @@ defmodule Ryker.ControlPlane.FailureExplanation do
     )
   end
 
+  defp work_cause(_row, %{kind: :completion, workspace_repair_required: true} = brief) do
+    cause(
+      brief.cause,
+      brief.next_step,
+      :fix_first,
+      "The save will fail until the credential is removed from the retained working copy."
+    )
+  end
+
   defp work_cause(row, %{kind: :completion} = brief) do
     case row[:summary] do
       "coop_session_replacement_required" ->

@@ -33,6 +33,48 @@ defmodule Ryker.ControlPlane.FailureProjectionTest do
   @now ~U[2026-08-28 12:00:00.000000Z]
   @sandbox String.duplicate("d", 64)
 
+  test "saving a finished result requires repairing a credential refusal first" do
+    # A production workspace save had already been refused. The recovery page
+    # still called the same save "Might work" even though the files needed repair.
+    reason =
+      {:coop_error, 409, "invalid_session_state",
+       "workspace checkpoint contains a credential that neither the session base nor the job's default branch holds"}
+
+    {code, detail} = Ryker.ErrorDetail.describe(reason, :work_execution_failed)
+
+    brief =
+      Ryker.Work.Recovery.project(
+        %Turn{
+          status: :blocked,
+          completion_receipt: %{},
+          last_error_code: code,
+          last_error_detail: detail
+        },
+        :ok
+      )
+
+    row = %{
+      kind: "work",
+      ref: "episode:checkpoint-save",
+      episode_id: Ecto.UUID.generate(),
+      action: :retry,
+      attempt_count: 1,
+      summary: "coop_error",
+      status: :blocked,
+      updated_at: @now,
+      work_recovery: brief
+    }
+
+    assert %{outlook: :fix_first, options: options} = FailureExplanation.explain(row, @now)
+
+    assert %{path: path, outlook: {:warn, "Fails until fixed"}} =
+             Enum.find(options, &(&1.label == "Finish saving the result"))
+
+    assert path == FailureExplanation.action_path(row)
+    assert {:ok, _, note} = FailureExplanation.confirmation(row, "retry")
+    assert note =~ "until the credential is removed"
+  end
+
   test "a stopped cleanup puts the explanation and actions before the optional checklist" do
     # The working copy for a completed task stopped at PlanDiscard. The old
     # page repeated the cleanup phase and impact before showing any action.

@@ -249,6 +249,114 @@ defmodule Ryker.Work.SubmissionBuilderTest do
              KnowledgeSnapshot.authorize_submission(claim.episode, claim.session, forged)
   end
 
+  test "queued Slack updates can inform this turn without becoming its instructions" do
+    # A sign-in question received three same-thread replies. Their queued
+    # receipts prevented every rebuilt briefing from reaching the worker.
+    thread = "1787832000.000100"
+    {request, _} = record_thread_message("Is sign-in email down?", thread, nil, "UASK")
+
+    claim =
+      claim_episode_payload!("queued-thread-update", Input.document(request),
+        destination: request.destination
+      )
+
+    for {text, index} <-
+          Enum.with_index(["I tried again.", "It is still delayed.", "Mine arrived."], 1) do
+      {input, entry} = record_thread_message(text, "178783200#{index}.000100", thread, "UHELP")
+
+      assert {:ok, _} =
+               Episodes.apply(
+                 EpisodeFixtures.admit_input(%{
+                   actor_ref: Input.actor_ref(input),
+                   destination: input.destination,
+                   episode_id: claim.episode.id,
+                   episode_key: claim.episode.key,
+                   native_input_id: entry.native_input_id,
+                   occurred_at: entry.occurred_at,
+                   payload: Input.document(input),
+                   revision: entry.revision,
+                   turn_ref: "unused:queued-update:#{index}"
+                 })
+               )
+
+      decision = %Ryker.Admission.Decision{
+        action: :continue_episode,
+        episode_ref: claim.episode.key,
+        relation: :same_work,
+        reason: "Continue the sign-in investigation.",
+        repository_source: nil,
+        work_class: :standard
+      }
+
+      entry
+      |> Inbox.Entry.Changeset.decide(
+        decision,
+        "decision:queued-update:#{index}",
+        claim.episode.id
+      )
+      |> Repo.update!()
+    end
+
+    episode = Repo.get!(Episodes.Episode, claim.episode.id)
+    claim = %{claim | episode: episode}
+    assert length(episode.queued_input_refs) == 3
+
+    assert {:ok, submission} = Inspectors.submission(claim)
+
+    assert %{"thread_updates" => updates, "inputs" => %{"items" => [_request]}} =
+             submission["context"]
+
+    assert length(updates) == 3
+    assert KnowledgeSnapshot.authorize_submission(episode, claim.session, submission) == :ok
+
+    assert {:ok, turn} =
+             Custody.freeze_submission(
+               episode.id,
+               claim.turn.turn_ref,
+               claim.lease_ref,
+               submission
+             )
+
+    assert KnowledgeSnapshot.expose_submission(%{claim | turn: turn}) == :ok
+    assert KnowledgeSnapshot.authorize_session(episode, claim.session) == :ok
+
+    [source] = hd(updates)["source_dependencies"]
+
+    observation_id = source["observation_id"]
+
+    Repo.update_all(
+      from(o in Ryker.Learning.ConversationObservation, where: o.id == ^observation_id),
+      set: [
+        note: %{"summary" => "A report about sign-in email.", "topics" => ["sign-in email"]},
+        source_dependencies: [source]
+      ]
+    )
+
+    note =
+      Ryker.Learning.ConversationObservation
+      |> Repo.get!(observation_id)
+      |> Ryker.Learning.Observations.original_document()
+
+    recalled =
+      put_in(submission, ["context", "operator_context", "continuity", "observations"], [note])
+
+    assert {:error, {:work_knowledge_context_stale, {_, :input_newer_than_boundary}, _}} =
+             KnowledgeSnapshot.authorize_submission(episode, claim.session, recalled)
+
+    assert Repo.transaction(fn ->
+             assert {:ok, scope} =
+                      Ryker.Learning.Observations.fetch_and_lock_scope(episode, nil)
+
+             assert {:error, {:source_receipt_invalid, {_, :input_newer_than_boundary}, _}} =
+                      Ryker.Learning.LearningSources.validated_roots(
+                        hd(updates)["source_dependencies"],
+                        scope
+                      )
+
+             :checked
+           end) == {:ok, :checked}
+  end
+
   test "a quiet tool-free turn receives the handoff in its own semantic correction" do
     thread = "1787832000.000100"
     {request, _} = record_thread_message("Which URL do I use?", thread, nil, "UASK")

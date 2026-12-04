@@ -7,6 +7,7 @@ defmodule Ryker.Work.Recovery do
   # What a brief says when the saved error names no cause. A surface with its
   # own sentence for that case reads `explained` instead of comparing text.
   @unexplained_cause "The saved error doesn't say what went wrong. If the worker wrote a final answer, it's shown below and may say more."
+  @checkpoint_credential_refusal ~s({:coop_error, 409, "invalid_session_state", "workspace checkpoint contains a credential that neither the session base nor the job's default branch holds"})
 
   @doc """
   The brief for a live turn, with the host facts every surface must share.
@@ -80,6 +81,7 @@ defmodule Ryker.Work.Recovery do
       action: action,
       action_label: action_label(finalizing, resumable),
       resume: resumable,
+      workspace_repair_required: workspace_repair_required?(turn, finalizing),
       retry_effect: retry_effect(finalizing, resumable)
     }
 
@@ -96,6 +98,14 @@ defmodule Ryker.Work.Recovery do
        when is_map(receipt), do: true
 
   defp completion_pending?(_), do: false
+
+  defp workspace_repair_required?(
+         %Turn{last_error_code: "coop_error", last_error_detail: @checkpoint_credential_refusal},
+         true
+       ),
+       do: true
+
+  defp workspace_repair_required?(_turn, _finalizing), do: false
 
   @doc """
   What a finished worker left the host holding, or `nil` when nothing is held.
@@ -279,10 +289,7 @@ defmodule Ryker.Work.Recovery do
   # A save Coop refused because it could not check the default branch is
   # retried under a new key each time, and says so once those run out. Its code
   # is only `work_retry_exhausted`, which says nothing.
-  defp completion_failure(
-         "coop_error",
-         ~s({:coop_error, 409, "invalid_session_state", "workspace checkpoint contains a credential that neither the session base nor the job's default branch holds"})
-       ) do
+  defp completion_failure("coop_error", @checkpoint_credential_refusal) do
     {"The worker detected a credential in the changes it was asked to save.",
      "Remove the credential from the retained working copy, including the commits being saved."}
   end

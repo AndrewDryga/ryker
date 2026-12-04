@@ -184,6 +184,14 @@ defmodule Ryker.CoopFleet.Client do
       {:ok, %Command{kind: "ensure_workspace", status: :uncertain} = command} ->
         reconcile_workspace_restore(client, session, payload, key, command)
 
+      {:ok,
+       %Command{
+         kind: "ensure_workspace",
+         status: :succeeded,
+         result: %{"status" => 500, "body" => %{"error" => %{"code" => "internal_error"}}}
+       } = command} ->
+        reconcile_workspace_restore(client, session, payload, key, command)
+
       _not_an_interrupted_restore ->
         execute(client, session, "ensure_workspace", payload, key)
     end
@@ -250,6 +258,25 @@ defmodule Ryker.CoopFleet.Client do
          _session,
          %{"coop_session_id" => coop_session_id},
          %{
+           "id" => id,
+           "method" => "RestoreWorkspaceCheckpoint",
+           "state" => "failed"
+         } = operation
+       )
+       when is_binary(id) and id != "" do
+    if operation["resource_id"] in [nil, "", coop_session_id] and
+         operation["resource_type"] in [nil, "", "session"] do
+      failed_workspace_restore(operation)
+    else
+      {:error, {:coop_protocol_error, :workspace_restore_identity}}
+    end
+  end
+
+  defp restore_operation(
+         _client,
+         _session,
+         %{"coop_session_id" => coop_session_id},
+         %{
            "method" => "RestoreWorkspaceCheckpoint",
            "resource_id" => resource_id,
            "state" => state
@@ -260,6 +287,17 @@ defmodule Ryker.CoopFleet.Client do
 
   defp restore_operation(_client, _session, _payload, _operation),
     do: {:error, {:coop_protocol_error, :workspace_restore_identity}}
+
+  defp failed_workspace_restore(operation) do
+    code = operation["error_code"] || "failed"
+    reason = {:coop_operation_failed, code, operation["error_detail"] || "Coop operation failed"}
+
+    # Coop only records these as failed before restoring files. After that
+    # point a failure stays uncertain and must reconcile under the same key.
+    if code in ["internal_error", "repository_unavailable"],
+      do: {:error, {:work_generation_spent, :workspace_restore, reason}},
+      else: {:error, reason}
+  end
 
   # Coop keeps a restore's 503 repository_unavailable (a default branch it could
   # not refresh) under the restore's key, and takes the restore again only under
@@ -1657,6 +1695,8 @@ defmodule Ryker.CoopFleet.Client do
     case ensure_reconciled_workspace(client, command, operation, key, :fence) do
       {:error, {:coop_error, 409, "invalid_session_state", _detail}} -> :ok
       {:error, {:coop_error, 503, "repository_unavailable", _detail}} -> :ok
+      {:error, {:work_generation_spent, :workspace_restore, _reason}} -> :ok
+      {:error, {:coop_operation_failed, _code, _detail}} -> :ok
       {:error, {:coop_upgrade_required, :checkpoint_upstream, _worker_id}} -> :ok
       {:error, {:coop_workspace_checkpoint_required, _session_id, _generation}} -> :ok
       result -> result

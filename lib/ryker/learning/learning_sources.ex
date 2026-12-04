@@ -214,7 +214,10 @@ defmodule Ryker.Learning.LearningSources do
     roots
     |> CanonicalJSON.encode!()
     |> SourceDependency.Query.roots()
-    |> SourceDependency.Query.without_future_inputs(scope)
+    |> SourceDependency.Query.without_future_inputs(
+      scope,
+      Map.get(scope, :observed_thread_updates, [])
+    )
     |> Repo.exists?()
   end
 

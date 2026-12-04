@@ -156,7 +156,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
            ) do
       Enum.each(references, &record_knowledge(&1, session, turn))
       record_inherited_knowledge(context.inherited, session, turn)
-      record_sources(custody.roots, session, custody.input_only, automatic)
+      record_sources(custody, session, automatic)
       inherit_automatic_sources(context.inherited, current)
       Behaviors.GuidanceSnapshot.retain!(current, guidance, context.inherited)
       Work.PersonalizationSnapshot.retain!(current, personalization, context.inherited)
@@ -299,7 +299,11 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     {guidance, ordinary} = Enum.split_with(ordinary, &(&1["kind"] == "guidance"))
     {updates, ordinary} = Enum.split_with(ordinary, &(&1["kind"] == "thread_update"))
     {inputs, memory_documents} = Enum.split_with(ordinary, &(&1["kind"] == "work_input"))
-    update_sources = Enum.map(updates, &Work.ThreadUpdates.sources(&1["update"], destination))
+
+    thread_updates =
+      updates
+      |> Enum.map(&Work.ThreadUpdates.sources(&1["update"], destination))
+      |> Learning.LearningSources.merge()
 
     case Records.DerivedContext.resolve(derived, destination, session.repository_ref, session) do
       {:ok, inherited} ->
@@ -313,8 +317,8 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
           |> Enum.map(&Learning.LearningSources.document_sources/1)
           |> Learning.LearningSources.merge()
 
-        memories =
-          Learning.LearningSources.merge([inherited.sources, direct_memories | update_sources])
+        recalled = Learning.LearningSources.merge([inherited.sources, direct_memories])
+        memories = Learning.LearningSources.merge([recalled, thread_updates])
 
         sources = Learning.LearningSources.merge([inputs, memories])
 
@@ -332,6 +336,8 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
           inherited: inherited.session_ids,
           inputs: inputs,
           memories: memories,
+          recalled: recalled,
+          thread_updates: thread_updates,
           memory_documents: memory_documents,
           direct_memories: direct_memories
         }
@@ -362,7 +368,10 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
       |> Learning.SourceExposure.Query.by_session_id()
       |> Learning.SourceExposure.Query.with_joined_automatic_sources(ids)
 
-    Repo.update_all(query, set: [automatic_context: true, input_only: false])
+    Repo.update_all(query,
+      set: [automatic_context: true, input_only: false, thread_update: false]
+    )
+
     :ok
   end
 
@@ -430,12 +439,11 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     )
   end
 
-  defp record_sources([], %Work.Session{}, %MapSet{}, %MapSet{}), do: :ok
+  defp record_sources(%{roots: []}, %Work.Session{}, %MapSet{}), do: :ok
 
   defp record_sources(
-         receipts,
+         %{roots: receipts, input_only: input_only, thread_updates: thread_updates},
          %Work.Session{} = session,
-         %MapSet{} = input_only,
          %MapSet{} = automatic
        ) do
     ids = receipts |> Enum.map(& &1["observation_id"]) |> Enum.uniq()
@@ -460,8 +468,14 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
         automatic_source = MapSet.member?(automatic, identity)
         {only_input, automatic_context} = exposure_roles(previous, input_source, automatic_source)
 
+        thread_update =
+          not automatic_context and
+            (MapSet.member?(thread_updates, receipt["source_input_id"]) or
+               match?(%Learning.SourceExposure{thread_update: true}, previous))
+
         if not is_nil(previous) and earliest == previous.receipt and
-             only_input == previous.input_only and automatic_context == previous.automatic_context,
+             only_input == previous.input_only and automatic_context == previous.automatic_context and
+             thread_update == previous.thread_update,
            do: [],
            else: [
              %{
@@ -470,7 +484,8 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
                source_input_id: elem(identity, 1),
                receipt: earliest,
                input_only: only_input,
-               automatic_context: automatic_context
+               automatic_context: automatic_context,
+               thread_update: thread_update
              }
            ]
       end)
@@ -479,13 +494,13 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     |> Enum.chunk_every(500)
     |> Enum.each(fn chunk ->
       Repo.insert_all(Learning.SourceExposure, chunk,
-        on_conflict: {:replace, [:receipt, :input_only, :automatic_context]},
+        on_conflict: {:replace, [:receipt, :input_only, :automatic_context, :thread_update]},
         conflict_target: [:session_id, :observation_id, :source_input_id]
       )
     end)
   end
 
-  defp record_sources(_receipts, _session, _input_only, _automatic),
+  defp record_sources(_custody, _session, _automatic),
     do: stale!(:record_source_arguments)
 
   defp exposure_roles(nil, input_source, automatic_source),
@@ -624,7 +639,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
              :retained_destination_scope
            ),
          :ok <- authorize_exposure_batches(query, scope) do
-      authorize_source_batches(session.id, scope, session.environment_ref)
+      authorize_source_batches(session, scope, destination.id == session.episode_id)
     end
   end
 
@@ -640,22 +655,22 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     end)
   end
 
-  defp authorize_source_batches(session_id, scope, environment_ref) do
-    session_id
+  defp authorize_source_batches(session, scope, same_episode?) do
+    session.id
     |> Learning.SourceExposure.Query.by_session_id()
     |> Learning.SourceExposure.Query.ordered_by_observation()
     |> Repo.stream(max_rows: 500)
     # Even maximum-size receipts fit the 8 MiB validation budget in these batches.
     |> Stream.chunk_every(500)
     |> Enum.reduce_while(:ok, fn batch, :ok ->
-      case authorize_exposure_batch(batch, scope, environment_ref) do
+      case authorize_exposure_batch(batch, scope, session.environment_ref, same_episode?) do
         :ok -> {:cont, :ok}
         error -> {:halt, error}
       end
     end)
   end
 
-  defp authorize_exposure_batch(exposures, scope, environment_ref) do
+  defp authorize_exposure_batch(exposures, scope, environment_ref, same_episode?) do
     {inputs, memories} =
       Enum.split_with(exposures, &(&1.input_only and not &1.automatic_context))
 
@@ -666,6 +681,13 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
       exposures
       |> Enum.filter(& &1.automatic_context)
       |> Enum.map(& &1.receipt)
+
+    thread_updates =
+      for exposure <- exposures,
+          same_episode? and exposure.thread_update and not exposure.automatic_context,
+          do: exposure.source_input_id
+
+    scope = Map.put(scope, :observed_thread_updates, thread_updates)
 
     with {:ok, _} <-
            checked(
@@ -769,20 +791,45 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
   # Kernel-only work with no source body still accepts its host transition
   # after its channel is deleted; the write fence separately drops its draft.
   defp validated_disclosures(_destination, _repository, %{inputs: [], memories: []}),
-    do: {:ok, %{roots: [], input_only: MapSet.new()}}
+    do: {:ok, %{roots: [], input_only: MapSet.new(), thread_updates: MapSet.new()}}
 
   defp validated_disclosures(destination, repository, context) do
+    thread_updates = observed_thread_updates(context)
+
     with {:ok, scope} <-
            checked(
              Learning.Observations.fetch_and_lock_scope(destination, repository),
              :disclosure_destination_scope
+           ),
+         scope = Map.put(scope, :observed_thread_updates, thread_updates),
+         {:ok, custody} <-
+           checked(
+             Learning.LearningSources.validated_disclosures(
+               context.inputs,
+               context.memories,
+               scope
+             ),
+             :disclosure_receipts
            ) do
-      checked(
-        Learning.LearningSources.validated_disclosures(context.inputs, context.memories, scope),
-        :disclosure_receipts
-      )
+      {:ok, Map.put(custody, :thread_updates, MapSet.new(thread_updates))}
     end
   end
+
+  # The same root can be both a verified Slack update and recalled history.
+  # An observed update cannot make the recalled copy cross the input boundary.
+  defp observed_thread_updates(%{thread_updates: [_ | _] = updates, recalled: recalled}) do
+    case Learning.LearningSources.expand(recalled) do
+      roots when is_list(roots) ->
+        recalled_ids = MapSet.new(roots, & &1["source_input_id"])
+
+        for %{"source_input_id" => id} <- updates, not MapSet.member?(recalled_ids, id), do: id
+
+      _invalid_recall ->
+        []
+    end
+  end
+
+  defp observed_thread_updates(_context), do: []
 
   defp submission_documents(submission) do
     briefing = (submission || %{})["context"] || %{}

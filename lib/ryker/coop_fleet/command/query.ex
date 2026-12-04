@@ -273,21 +273,59 @@ defmodule Ryker.CoopFleet.Command.Query do
   end
 
   @doc """
-  The checkpoint restores into Coop session `coop_session_id` that Coop answered
-  503 `repository_unavailable`, an answer it keeps under the restore's key,
-  oldest first.
+  The restores into this Coop session that failed before changing the working
+  copy and can be sent again under a new key, oldest first.
   """
   def refused_checkpoint_restores(session_id, coop_session_id) do
     session_id
     |> checkpoint_restores()
     |> where(
       [coop_worker_commands: c],
-      c.status == :succeeded and
-        fragment("(?::jsonb ->> 'coop_session_id') = ?", c.payload, ^coop_session_id) and
-        fragment("(?::jsonb -> 'status') = '503'::jsonb", c.result) and
-        fragment("(?::jsonb #>> '{body,error,code}') = 'repository_unavailable'", c.result)
+      fragment("(?::jsonb ->> 'coop_session_id') = ?", c.payload, ^coop_session_id) and
+        ((c.status == :succeeded and
+            fragment("(?::jsonb -> 'status') = '503'::jsonb", c.result) and
+            fragment("(?::jsonb #>> '{body,error,code}') = 'repository_unavailable'", c.result)) or
+           ((c.status == :uncertain or
+               (c.status == :succeeded and
+                  fragment("(?::jsonb -> 'status') = '500'::jsonb", c.result))) and
+              exists(retryable_restore_reconciliation(coop_session_id))))
     )
     |> order_by([coop_worker_commands: c], asc: c.completed_at, asc: c.id)
+  end
+
+  defp retryable_restore_reconciliation(coop_session_id) do
+    from(r in Command,
+      where:
+        r.session_id == parent_as(:coop_worker_commands).session_id and
+          r.placement_id == parent_as(:coop_worker_commands).placement_id and
+          r.worker_id == parent_as(:coop_worker_commands).worker_id and
+          r.placement_generation == parent_as(:coop_worker_commands).placement_generation and
+          r.kind == "reconcile_operation" and r.status == :succeeded and
+          fragment(
+            "(?::jsonb ->> 'operation_key') = ?",
+            r.payload,
+            parent_as(:coop_worker_commands).operation_key
+          ) and
+          fragment(
+            """
+            (?::jsonb -> 'status') BETWEEN '200'::jsonb AND '299'::jsonb AND
+            ?::jsonb -> 'body' ->> 'method' = 'RestoreWorkspaceCheckpoint' AND
+            ?::jsonb -> 'body' ->> 'state' = 'failed' AND
+            nullif(?::jsonb -> 'body' ->> 'id', '') IS NOT NULL AND
+            coalesce(?::jsonb -> 'body' ->> 'resource_id', '') IN ('', ?) AND
+            coalesce(?::jsonb -> 'body' ->> 'resource_type', '') IN ('', 'session') AND
+            ?::jsonb -> 'body' ->> 'error_code' IN ('internal_error', 'repository_unavailable')
+            """,
+            r.result,
+            r.result,
+            r.result,
+            r.result,
+            r.result,
+            ^coop_session_id,
+            r.result,
+            r.result
+          )
+    )
   end
 
   @doc """

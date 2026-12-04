@@ -1187,6 +1187,31 @@ defmodule Ryker.CoopFleet.ClientTest do
 
     refute_received {:fleet_command, ^replacement, "ensure_workspace", _, _, _}
 
+    # One retry of a saved rebase stopped again on a failed restore with no
+    # resource ID. Coop had recorded an internal failure before binding a workspace.
+    failed = %{
+      "id" => "op_4aed0a1ad3396abd476019099e3259ed",
+      "method" => "RestoreWorkspaceCheckpoint",
+      "state" => "failed",
+      "error_code" => "internal_error",
+      "error_detail" => "internal operation failure"
+    }
+
+    Process.put(:coop_fleet_reconcile_result, failed)
+
+    assert Client.create_session(
+             client,
+             key,
+             @policy,
+             workspace_task["offer_ref"],
+             replacement.repository_source
+           ) ==
+             {:error,
+              {:work_generation_spent, :workspace_restore,
+               {:coop_operation_failed, "internal_error", "internal operation failure"}}}
+
+    refute_received {:fleet_command, ^replacement, "ensure_workspace", _, _, _}
+
     Process.put(:coop_fleet_reconcile_result, %{operation | "resource_id" => "remote-other"})
 
     assert Client.create_session(
@@ -1198,6 +1223,29 @@ defmodule Ryker.CoopFleet.ClientTest do
            ) == {:error, {:coop_protocol_error, :workspace_restore_identity}}
 
     refute_received {:fleet_command, ^replacement, "ensure_workspace", _, _, _}
+
+    assert {:ok, reconciliation} =
+             ControlPlane.enqueue_command(
+               uncertain.placement_id,
+               "reconcile_operation",
+               %{"operation_key" => ensure_key},
+               Command.read_key("reconcile_operation")
+             )
+
+    complete_command!(reconciliation, :succeeded, failed)
+    Process.put(:coop_fleet_ensure_workspace_result, {:ok, %{"session" => restored}})
+
+    assert {:ok, %{"session" => ^restored}} =
+             Client.create_session(
+               client,
+               key,
+               @policy,
+               workspace_task["offer_ref"],
+               replacement.repository_source
+             )
+
+    assert_received {:fleet_command, ^replacement, "ensure_workspace", ^payload, next_key, _}
+    refute next_key == ensure_key
 
     # A checkpoint taken from another source can never seed this generation.
     # Rotation copies the selector verbatim, so a mismatch is tampering or a

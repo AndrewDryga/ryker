@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.11.17
 
 - Failed routing, worker and delivery attempts keep the check that stopped them. The operator timeline shows which briefing check failed and, when available, the affected source and revisions.
+- Verified Slack thread replies can inform active work while they wait in the queue. Recalled memory still follows the turn's input boundary.
+- Ryker reads the outcome of an interrupted checkpoint restore and retries recoverable failures under a new key. A finished task blocked by a credential shows the repair required before saving.
 
 ## 0.11.16
 
