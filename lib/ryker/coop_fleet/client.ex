@@ -166,7 +166,7 @@ defmodule Ryker.CoopFleet.Client do
         |> maybe_put_checkpoint(checkpoint)
 
       {payload, key} = workspace_request(session, coop_session_id, identity, payload, mode)
-      execute(client, session, "ensure_workspace", payload, key)
+      ensure_workspace_command(client, session, payload, key)
     else
       {:error, reason} -> {:error, reason}
       _invalid -> {:error, {:coop_protocol_error, :create_session_response}}
@@ -178,6 +178,88 @@ defmodule Ryker.CoopFleet.Client do
 
   defp ensure_workspace(_client, _session, _response, _key, _mode),
     do: {:error, {:coop_protocol_error, :create_session_response}}
+
+  defp ensure_workspace_command(client, session, %{"checkpoint" => _checkpoint} = payload, key) do
+    case Repo.fetch(Command.Query.by_idempotency_key(key)) do
+      {:ok, %Command{kind: "ensure_workspace", status: :uncertain} = command} ->
+        reconcile_workspace_restore(client, session, payload, key, command)
+
+      _not_an_interrupted_restore ->
+        execute(client, session, "ensure_workspace", payload, key)
+    end
+  end
+
+  defp ensure_workspace_command(client, session, payload, key),
+    do: execute(client, session, "ensure_workspace", payload, key)
+
+  # A lost restore response is kept by the fleet under its original key.
+  # Replaying it cannot answer whether Coop restored the bundle. Read the
+  # operation on the same placement before using that session.
+  defp reconcile_workspace_restore(client, session, payload, key, command) do
+    exact =
+      command.session_id == session.id and command.operation_key == key and
+        Map.delete(command.payload, "expected_revision") ==
+          Map.delete(payload, "expected_revision")
+
+    with true <- exact,
+         :ok <- Bridge.current_command_placement(command),
+         {:ok, operation} <-
+           execute_read(client, session, "reconcile_operation", %{"operation_key" => key}) do
+      restore_operation(client, session, command.payload, operation)
+    else
+      false -> {:error, {:coop_worker_command_conflict, key}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp restore_operation(
+         client,
+         session,
+         %{
+           "coop_session_id" => coop_session_id,
+           "expected_revision" => before_restore,
+           "task" => %{"offer_ref" => offer_ref}
+         },
+         %{
+           "id" => id,
+           "method" => "RestoreWorkspaceCheckpoint",
+           "resource_id" => coop_session_id,
+           "resource_type" => "session",
+           "state" => "succeeded"
+         } = operation
+       )
+       when is_binary(id) and id != "" do
+    with {:ok, remote} <-
+           execute_read(client, session, "get_session", %{"coop_session_id" => coop_session_id}),
+         %{
+           "id" => ^coop_session_id,
+           "revision" => revision,
+           "state" => "open",
+           "workspace_task" => %{"offer_ref" => ^offer_ref}
+         }
+         when is_integer(revision) and revision > before_restore <- remote do
+      {:ok, %{"operation" => operation, "session" => remote}}
+    else
+      {:error, reason} -> {:error, reason}
+      _changed -> {:error, {:coop_protocol_error, :workspace_restore_session}}
+    end
+  end
+
+  defp restore_operation(
+         _client,
+         _session,
+         %{"coop_session_id" => coop_session_id},
+         %{
+           "method" => "RestoreWorkspaceCheckpoint",
+           "resource_id" => resource_id,
+           "state" => state
+         }
+       )
+       when resource_id in [nil, "", coop_session_id] and state in ["reserved", "running"],
+       do: {:error, {:work_poll_window_elapsed, :operation}}
+
+  defp restore_operation(_client, _session, _payload, _operation),
+    do: {:error, {:coop_protocol_error, :workspace_restore_identity}}
 
   # Coop keeps a restore's 503 repository_unavailable (a default branch it could
   # not refresh) under the restore's key, and takes the restore again only under
