@@ -5,6 +5,31 @@ defmodule Ryker.Settings.Environment.Query do
 
   def all, do: from(environments in Environment, as: :environment_settings)
 
+  @doc "A deleted ref is reserved while its attributable work or reports are retained."
+  def retained_report_history(ref) do
+    work =
+      from(s in "episode_work_sessions", where: s.environment_ref == ^ref, select: 1)
+
+    inputs =
+      from(i in "ingress_inbox_entries",
+        where: fragment("?::jsonb->>'environment_ref'", i.work_profile) == ^ref,
+        select: 1
+      )
+
+    reports = from(r in "weekly_reports", where: r.environment_ref == ^ref, select: 1)
+    reviews = from(r in "weekly_report_reviews", where: r.environment_ref == ^ref, select: 1)
+    topics = from(t in "conversation_knowledge", where: t.environment_ref == ^ref, select: 1)
+
+    work
+    |> union_all(^inputs)
+    |> union_all(^reports)
+    |> union_all(^reviews)
+    |> union_all(^topics)
+  end
+
+  def for_weekly_reports(queryable \\ all()),
+    do: where(queryable, [environment_settings: e], e.weekly_report_enabled)
+
   def by_ref(queryable \\ all(), ref),
     do: where(queryable, [environment_settings: e], e.ref == ^ref)
 

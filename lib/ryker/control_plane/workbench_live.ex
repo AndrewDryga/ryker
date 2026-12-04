@@ -167,6 +167,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
        welcome_pending: nil,
        slack_people: nil,
        settings_form: nil,
+       weekly_environment: nil,
        weekly_preview: nil,
        weekly_sent: nil,
        carried_notice: nil,
@@ -776,7 +777,11 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   # commands are; sent from any other page they reached for nil and crashed it
   # (2026-10-04 review).
   def handle_event(event, _params, %{assigns: %{settings_commands: nil}} = socket)
-      when event in ["initialize-settings", "send-weekly-report-preview"],
+      when event in [
+             "initialize-settings",
+             "save-environment-report",
+             "send-weekly-report-preview"
+           ],
       do: {:noreply, socket}
 
   def handle_event("initialize-settings", _params, socket) do
@@ -857,17 +862,71 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     end
   end
 
+  def handle_event("save-environment-report", %{"report" => params}, socket)
+      when is_map(params) do
+    selected = socket.assigns.weekly_environment
+
+    result =
+      with %Settings.Environment{ref: ref} <- selected,
+           true <- params["environment"] == ref,
+           revision_text when is_binary(revision_text) <- params["revision"],
+           {revision, ""} <- Integer.parse(revision_text) do
+        attributes = Map.take(params, ["weekly_report_enabled", "weekly_report_channel_ref"])
+        Settings.save_environment_report(ref, attributes, revision, actor(socket))
+      else
+        _not_selected -> {:error, :invalid_report_settings}
+      end
+
+    case result do
+      {:ok, snapshot} ->
+        environment = Settings.environment(snapshot, selected.ref)
+
+        {:noreply,
+         socket
+         |> refresh_settings()
+         |> assign(weekly_environment: environment, weekly_sent: {:ok, "Report settings saved."})}
+
+      {:error, {:settings_conflict, _snapshot}} ->
+        {:noreply,
+         socket
+         |> refresh_settings()
+         |> assign(
+           weekly_sent: {:error, "Settings changed. Review the latest values and try again."}
+         )}
+
+      {:error, _invalid} ->
+        {:noreply,
+         assign(socket,
+           weekly_sent: {:error, "Choose a joined Slack channel before enabling a report."}
+         )}
+    end
+  end
+
+  def handle_event("save-environment-report", _params, socket), do: {:noreply, socket}
+
   # The report as it would read now, posted to its channel as a preview; the
   # card says what became of it.
-  def handle_event("send-weekly-report-preview", _params, socket) do
+  def handle_event("send-weekly-report-preview", %{"destination" => destination}, socket) do
+    result =
+      if socket.assigns.settings_section == :report and socket.assigns.weekly_environment do
+        socket.assigns.settings_commands.send_weekly_report_preview.(
+          socket.assigns.weekly_environment.ref,
+          destination
+        )
+      else
+        {:error, :no_channel}
+      end
+
     sent =
-      case socket.assigns.settings_commands.send_weekly_report_preview.() do
+      case result do
         {:ok, _report} ->
-          {:ok,
-           "Sent. It shows in the channel in a moment; if Slack refuses it, it is on Failures."}
+          {:ok, "Test report queued. Any delivery problem appears on Failures."}
 
         {:error, :no_channel} ->
-          {:error, "Choose the report's channel and connect Slack before sending a preview."}
+          {:error, "Choose a saved, joined Slack channel before sending a test report."}
+
+        {:error, :report_destination_changed} ->
+          {:error, "The saved channel changed. Reload this page before sending a test report."}
 
         {:error, _reason} ->
           {:error, "Ryker could not send the preview. Nothing was posted."}
@@ -875,6 +934,8 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
 
     {:noreply, assign(socket, :weekly_sent, sent)}
   end
+
+  def handle_event("send-weekly-report-preview", _params, socket), do: {:noreply, socket}
 
   def handle_event("connect-slack", %{"connection" => params}, socket) do
     case IntegrationSetup.connect_slack(params, actor(socket)) do
@@ -2130,6 +2191,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   # or edits one thing on them; the route map lets through only these.
   defp load_settings(socket, options, section, form) do
     settings = model_presets(section, options.projection.settings.())
+    report_environment = selected_report_environment(section, settings, socket.assigns.params)
 
     assign(socket,
       native: :settings,
@@ -2142,11 +2204,11 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
       settings_form: form,
       # Asked for with a link, so a reload shows it again; read afresh with
       # the page, it never posts or records anything.
+      weekly_environment: report_environment,
       weekly_preview:
         if(
-          section == :report and is_nil(form) and match?({:ok, _view}, settings) and
-            socket.assigns.params["preview"] == "week",
-          do: options.projection.weekly_report_preview.()
+          report_environment && is_nil(form) && socket.assigns.params["preview"] == "week",
+          do: options.projection.weekly_report_preview.(report_environment.ref)
         ),
       running_system:
         if(section == :system and is_nil(form), do: running_system(options, settings)),
@@ -2155,6 +2217,15 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
     |> assign_github_webhook_secret()
     |> assign_worker_connect()
   end
+
+  defp selected_report_environment(:report, {:ok, %{snapshot: snapshot}}, params) do
+    case params["environment"] do
+      nil -> List.first(snapshot.environments)
+      ref -> Settings.environment(snapshot, ref)
+    end
+  end
+
+  defp selected_report_environment(_section, _settings, _params), do: nil
 
   # Advanced's steps to connect a worker, while none has connected to an installation that
   # takes workers of its own (`WorkerConnect`): the bundled worker connects itself.
@@ -2551,8 +2622,17 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   defp environment_refused(socket, _environment, reason), do: failed(socket, reason)
 
   defp refresh_settings(socket) do
+    settings = SettingsView.fetch()
+
+    environment =
+      selected_report_environment(
+        socket.assigns.settings_section,
+        settings,
+        socket.assigns.params
+      )
+
     socket
-    |> assign(:settings, SettingsView.fetch())
+    |> assign(settings: settings, weekly_environment: environment)
     |> assign_github_webhook_secret()
   end
 
@@ -3246,6 +3326,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
             slack_people={@slack_people}
             form={@settings_form}
             params={@params}
+            report_environment={@weekly_environment}
             preview={@weekly_preview}
             preview_sent={@weekly_sent}
             access={@access}

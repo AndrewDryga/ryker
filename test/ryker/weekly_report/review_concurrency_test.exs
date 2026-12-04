@@ -129,7 +129,7 @@ defmodule Ryker.WeeklyReport.ReviewConcurrencyTest do
             |> Repo.update!()
 
           :disabled ->
-            Repo.update_all(Settings.Report, set: [weekly_self_report_enabled: false])
+            Repo.update_all(Settings.Environment, set: [weekly_report_enabled: false])
         end
 
         assert {:ok, %{"commands" => []}} =
@@ -289,11 +289,7 @@ defmodule Ryker.WeeklyReport.ReviewConcurrencyTest do
         inserted_at: Repo.now!()
       })
 
-      Repo.insert!(%Settings.Report{
-        id: "weekly-test",
-        weekly_self_report_enabled: true,
-        channel_ref: "CWEEKLYRACE"
-      })
+      Repo.insert!(%Settings.Report{id: "weekly-test"})
 
       Repo.insert!(%Settings.Slack{
         id: "weekly-test",
@@ -302,6 +298,14 @@ defmodule Ryker.WeeklyReport.ReviewConcurrencyTest do
         workspace_url: "https://weekly-test.slack.com",
         bot_ref: "A0123456789",
         bot_user_ref: "U0123456789"
+      })
+
+      Repo.insert!(%Settings.Environment{
+        ref: "core",
+        display_name: "Core",
+        weekly_report_enabled: true,
+        weekly_report_workspace_ref: "TWEEKLYRACE",
+        weekly_report_channel_ref: "CWEEKLYRACE"
       })
 
       worker = "weekly-enqueue-race"
@@ -326,6 +330,7 @@ defmodule Ryker.WeeklyReport.ReviewConcurrencyTest do
         Repo.delete_all(Session.Query.by_id(session.id))
         Repo.delete_all(from(c in Ryker.CoopFleet.Certificate, where: c.worker_id == ^worker))
         Repo.delete_all(from(w in Ryker.CoopFleet.Worker, where: w.id == ^worker))
+        Repo.delete_all(Settings.Environment.Query.by_ref("core"))
         Repo.delete_all(from(r in Settings.Report, where: r.id == "weekly-test"))
         Repo.delete_all(from(s in Settings.Slack, where: s.id == "weekly-test"))
         Repo.delete_all(from(i in Settings.Installation, where: i.host_ref == "weekly-test"))
@@ -445,6 +450,7 @@ defmodule Ryker.WeeklyReport.ReviewConcurrencyTest do
     })
 
     Repo.insert!(%Review{
+      environment_ref: "core",
       identity: Crypto.sha256_hex(Repo.generate_id()),
       conversation_ref: @destination,
       period_start: ~U[2020-01-01 00:00:00.000000Z],
@@ -469,6 +475,7 @@ defmodule Ryker.WeeklyReport.ReviewConcurrencyTest do
     now = Repo.now!()
 
     Custody.enqueue(%{
+      environment_ref: "core",
       week: Date.beginning_of_week(DateTime.to_date(now)),
       due_at: now,
       period_start: DateTime.add(now, -7, :day),

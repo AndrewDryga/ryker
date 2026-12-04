@@ -3,6 +3,7 @@ defmodule Ryker.Publication.Followup.Query do
   use Ryker, :query
   alias Ryker.Episodes
   alias Ryker.Publication.{Followup, Publication}
+  alias Ryker.Work
 
   @parked ~U[9999-01-01 00:00:00.000000Z]
 
@@ -139,10 +140,12 @@ defmodule Ryker.Publication.Followup.Query do
   which is when its follow-up starts; a follow-up rearmed later keeps that
   time.
   """
-  def pull_requests(from, to) do
+  def pull_requests(from, to, environment_ref) do
     from(followup in all(),
       join: publication in Publication,
       on: publication.id == followup.publication_id,
+      join: session in Work.Session,
+      on: publication.session_id == session.id and session.environment_ref == ^environment_ref,
       join: episode in Episodes.Episode,
       on: episode.id == followup.episode_id and episode.execution_mode == :live,
       where:

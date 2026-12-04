@@ -46,34 +46,35 @@ defmodule Ryker.WeeklyReport.Facts do
   @named_pull_requests 5
   @named_questions 5
 
-  @type week :: %{from: DateTime.t(), to: DateTime.t()}
+  @type week :: %{from: DateTime.t(), to: DateTime.t(), environment_ref: String.t()}
 
   @doc "Every fact the report states for `week`, read at `now` (what is stuck then)."
   @spec read(week(), DateTime.t()) :: map()
-  def read(%{from: from, to: to} = week, %DateTime{} = now) do
-    requests = requests(from, to)
+  def read(%{from: from, to: to, environment_ref: environment} = week, %DateTime{} = now) do
+    requests = requests(from, to, environment)
+    workspace = week[:workspace_ref]
 
     %{
       week: week,
-      messages: messages(from, to),
-      reply_ms: typical_reply_ms(from, to),
-      cost: cost(from, to),
+      messages: messages(from, to, environment),
+      reply_ms: typical_reply_ms(from, to, environment),
+      cost: cost(from, to, environment),
       requests: %{total: length(requests)},
-      pull_requests: pull_requests(from, to),
-      questions: requests |> Enum.filter(&(&1.standing == :waiting)) |> named(@named_questions),
-      stuck: stuck(now),
-      feedback: feedback(from, to),
-      learned: learned(from, to)
+      pull_requests: pull_requests(from, to, environment),
+      questions:
+        requests |> Enum.filter(&(&1.standing == :waiting)) |> named(@named_questions, workspace),
+      stuck: stuck(now, environment),
+      feedback: feedback(from, to, environment),
+      learned: learned(from, to, environment, workspace)
     }
   end
 
   # Whether `conversation_ref` is a public Slack channel Ryker is in: joined,
   # neither private nor shared with another organization. Only what came from
   # one is named in a report posted to a channel.
-  @spec public?(String.t() | nil) :: boolean()
-  defp public?("slack:" <> _rest = conversation_ref) do
+  defp public?("slack:" <> _rest = conversation_ref, workspace) when is_binary(workspace) do
     case ConversationRef.parse_slack(conversation_ref) do
-      {:ok, workspace, "C" <> _ = channel} ->
+      {:ok, ^workspace, "C" <> _ = channel} ->
         workspace
         |> Slack.ChannelMembership.Query.by_channel(channel)
         |> Slack.ChannelMembership.Query.joined_public()
@@ -84,16 +85,17 @@ defmodule Ryker.WeeklyReport.Facts do
     end
   end
 
-  defp public?(_conversation_ref), do: false
+  defp public?(_conversation_ref, _workspace), do: false
 
   # -- The week's work -----------------------------------------------------------------
 
   # Each request someone asked something in that week or Ryker answered in,
   # as it stands now, with how much Ryker answered in it that week. A request
   # is stuck while one of its turns waits on Failures.
-  defp requests(from, to) do
-    from
-    |> Episodes.Episode.Query.asked_or_answered_between(to)
+  defp requests(from, to, environment) do
+    environment
+    |> Episodes.Episode.Query.by_saved_environment()
+    |> Episodes.Episode.Query.asked_or_answered_between(from, to)
     |> Repo.all()
     |> Enum.map(&Map.put(&1, :standing, standing(&1)))
   end
@@ -107,9 +109,14 @@ defmodule Ryker.WeeklyReport.Facts do
 
   # The requests the report may name, newest first, one line per title in a
   # channel; how many there are, and how many are in private conversations.
-  defp named(requests, limit) do
+  defp named(requests, limit, workspace) do
     titles = requests |> Enum.map(& &1.id) |> Episodes.RoutingDigests.titles()
-    public = requests |> Enum.map(& &1.conversation) |> Enum.uniq() |> Enum.filter(&public?/1)
+
+    public =
+      requests
+      |> Enum.map(& &1.conversation)
+      |> Enum.uniq()
+      |> Enum.filter(&public?(&1, workspace))
 
     shown =
       requests
@@ -117,6 +124,7 @@ defmodule Ryker.WeeklyReport.Facts do
       |> Enum.map(fn request ->
         %{
           title: titles[request.id],
+          conversation_ref: request.conversation,
           where: Slack.Names.destination(request.conversation),
           href: ControlPlane.Paths.request(request.id),
           rank: {unix(request.last_at), request.key}
@@ -142,10 +150,11 @@ defmodule Ryker.WeeklyReport.Facts do
   # The messages that reached Ryker that week and got an answer, and how many
   # of them routing answered on the spot: a reply or a reaction without a
   # request behind it. The rest started or joined a request.
-  defp messages(from, to) do
+  defp messages(from, to, environment) do
     counts =
-      from
-      |> Ingress.Inbox.Entry.Query.decision_counts_between(to, @handled)
+      environment
+      |> Ingress.Inbox.Entry.Query.by_saved_environment()
+      |> Ingress.Inbox.Entry.Query.decision_counts_between(from, to, @handled)
       |> Repo.all()
       |> Map.new()
 
@@ -162,7 +171,7 @@ defmodule Ryker.WeeklyReport.Facts do
   # The middle one, not the average: in the week to 30 Sep the live install's
   # quick replies averaged half an hour because one was delivered 28 hours
   # late, while the middle one took 15 seconds. Nil when nothing was answered.
-  defp typical_reply_ms(from, to) do
+  defp typical_reply_ms(from, to, environment) do
     %{rows: [[seconds]]} =
       Repo.query!(
         """
@@ -172,6 +181,7 @@ defmodule Ryker.WeeklyReport.Facts do
           JOIN delivery_routing_responses AS response
             ON response.input_id = entry.id AND response.status = 'delivered'
           WHERE entry.execution_mode = 'live' AND entry.decision_action IN ('quick_reply', 'react')
+            AND entry.work_profile::jsonb->>'environment_ref' = $3
             AND entry.inserted_at >= $1 AND entry.inserted_at < $2
           GROUP BY entry.id, entry.occurred_at
           UNION ALL
@@ -182,12 +192,13 @@ defmodule Ryker.WeeklyReport.Facts do
           JOIN episode_work_turns AS turn
             ON turn.episode_id = event.episode_id AND turn.delivered_at IS NOT NULL
               AND event.dedupe_key = ANY(turn.selected_input_refs)
+          JOIN episode_work_sessions session ON session.id = turn.session_id AND session.environment_ref = $3
           WHERE event.kind = 'input_admitted' AND event.occurred_at >= $1 AND event.occurred_at < $2
           GROUP BY event.id, event.occurred_at
         )
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds) FROM waits WHERE seconds >= 0
         """,
-        [DateTime.to_naive(from), DateTime.to_naive(to)]
+        [DateTime.to_naive(from), DateTime.to_naive(to), environment]
       )
 
     seconds && round(seconds * 1000)
@@ -198,11 +209,12 @@ defmodule Ryker.WeeklyReport.Facts do
   # estimate at the saved API prices for calls it reported no price for, as
   # a ChatGPT sign-in never does. Nil when calls ran but none could be
   # priced; `estimated` when any of it is an estimate.
-  defp cost(from, to) do
+  defp cost(from, to, environment) do
     row =
       from
       |> Accounting.Execution.Query.ledger("live")
       |> Accounting.Execution.Query.recorded_before(to)
+      |> Accounting.Execution.Query.by_saved_environment(environment)
       |> Accounting.Execution.Query.select_cost_totals()
       |> Repo.one!()
 
@@ -221,8 +233,8 @@ defmodule Ryker.WeeklyReport.Facts do
   # that time. One whose change was discarded waits for nothing: Ryker checks
   # it no more, so its follow-up still said open weeks after GitHub closed
   # it.
-  defp pull_requests(from, to) do
-    rows = from |> Publication.Followup.Query.pull_requests(to) |> Repo.all()
+  defp pull_requests(from, to, environment) do
+    rows = from |> Publication.Followup.Query.pull_requests(to, environment) |> Repo.all()
 
     this_week = Enum.filter(rows, &within?(&1.opened_at, from, to))
 
@@ -271,17 +283,18 @@ defmodule Ryker.WeeklyReport.Facts do
   # The failures open now that leave someone without a reply, an update or a
   # result, newest first, as the Failures page lists and explains them. A read
   # that failed is not "nothing is stuck".
-  defp stuck(now) do
-    case ControlPlane.FailureProjection.list(%{}) do
-      {:ok, rows} ->
+  defp stuck(now, environment) do
+    case ControlPlane.FailureProjection.page(%{}) do
+      {:ok, %{rows: rows, older: older}} ->
         people =
           rows
+          |> failures_in(environment)
           |> Enum.map(&{&1, ControlPlane.FailureExplanation.explain(&1, now)})
           |> Enum.filter(fn {_row, explanation} -> explanation.impact == :people end)
 
         %{
           total: length(people),
-          partial: length(rows) == ControlPlane.FailureProjection.page_size()
+          partial: older != :none
         }
 
       {:error, :unavailable} ->
@@ -289,12 +302,41 @@ defmodule Ryker.WeeklyReport.Facts do
     end
   end
 
+  defp failures_in(rows, environment) do
+    episode_ids = rows |> Enum.map(&Map.get(&1, :episode_id)) |> Enum.reject(&is_nil/1)
+    input_ids = rows |> Enum.map(&Map.get(&1, :input_id)) |> Enum.reject(&is_nil/1)
+
+    episodes =
+      environment
+      |> Episodes.Episode.Query.by_saved_environment()
+      |> Episodes.Episode.Query.by_ids(episode_ids)
+      |> Episodes.Episode.Query.select_ids()
+      |> Repo.all()
+      |> MapSet.new()
+
+    inputs =
+      environment
+      |> Ingress.Inbox.Entry.Query.by_saved_environment()
+      |> Ingress.Inbox.Entry.Query.by_ids(input_ids)
+      |> Ingress.Inbox.Entry.Query.select_ids()
+      |> Repo.all()
+      |> MapSet.new()
+
+    Enum.filter(rows, fn row ->
+      case Map.get(row, :input_id) do
+        nil -> MapSet.member?(episodes, Map.get(row, :episode_id))
+        input_id -> MapSet.member?(inputs, input_id)
+      end
+    end)
+  end
+
   # -- Feedback and what Ryker learned -------------------------------------------------
 
-  defp feedback(from, to) do
+  defp feedback(from, to, environment) do
     counts =
       from
       |> Feedback.Signal.Query.occurred_between(to)
+      |> Feedback.Signal.Query.by_saved_environment(environment)
       |> Feedback.Signal.Query.count_by_category()
       |> Repo.all()
       |> Map.new()
@@ -307,21 +349,29 @@ defmodule Ryker.WeeklyReport.Facts do
 
   # The facts people confirmed and the topics Ryker learned that week, and
   # the newest topic from a public channel, the one the report may name.
-  defp learned(from, to) do
+  defp learned(from, to, environment, workspace) do
     facts =
       Memories.MemoryEntry.Query.active()
       |> Memories.MemoryEntry.Query.confirmed_between(from, to)
+      |> Memories.MemoryEntry.Query.by_saved_environment(environment)
       |> Repo.aggregate(:count)
 
-    topics = from |> Knowledge.ConversationKnowledge.Query.learned_between(to) |> Repo.all()
+    topics =
+      Knowledge.ConversationKnowledge.Query.all()
+      |> Knowledge.ConversationKnowledge.Query.by_environment(environment)
+      |> Knowledge.ConversationKnowledge.Query.learned_between(from, to)
+      |> Repo.all()
 
-    %{
-      count: facts + length(topics),
-      newest:
-        topics
-        |> Enum.filter(&public?(&1.conversation_ref))
-        |> Enum.find_value(&topic_title/1)
-    }
+    latest = Enum.find_value(topics, &public_topic(&1, workspace))
+    {title, source} = latest || {nil, nil}
+    %{count: facts + length(topics), newest: title, newest_source: source}
+  end
+
+  defp public_topic(topic, workspace) do
+    if public?(topic.conversation_ref, workspace) do
+      title = topic_title(topic)
+      if title, do: {title, topic.conversation_ref}
+    end
   end
 
   # A topic whose words expired has no title left to name.

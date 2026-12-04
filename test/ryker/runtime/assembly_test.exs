@@ -667,12 +667,9 @@ defmodule Ryker.Runtime.AssemblyTest do
     assert {:ok, configuration} = Assembly.build(bootstrap(), settings)
     refute Map.has_key?(configuration, :weekly_report)
 
-    assert {:ok, on} =
-             Settings.save_report(
-               %{weekly_self_report_enabled: true, channel_ref: "C0123456789"},
-               settings.installation.revision,
-               @actor
-             )
+    settings = Ryker.Fixtures.WeeklyReports.environment!(settings, "reports")
+    Ryker.Fixtures.WeeklyReports.joined!(settings.slack.workspace_ref, "C0123456789")
+    on = Ryker.Fixtures.WeeklyReports.save_destination!(settings, "reports", "C0123456789", true)
 
     assert {:ok, configuration} = Assembly.build(bootstrap(), on)
     assert configuration.weekly_report == %{review_settings: configuration.weekly_review}

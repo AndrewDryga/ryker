@@ -21,6 +21,8 @@ defmodule Ryker.WeeklyReport.Report do
     field(:timezone, :string)
     field(:delivery_ref, :string)
     field(:transport, :string)
+    field(:environment_ref, :string)
+    field(:named_source_conversation_refs, {:array, :string}, default: [])
     field(:conversation_ref, :string)
     field(:document, CanonicalJSON.Type)
     field(:status, Ecto.Enum, values: [:pending, :blocked, :delivered], default: :pending)

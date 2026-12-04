@@ -161,7 +161,8 @@ defmodule Ryker.ControlPlane.SettingsView do
       saved_at: installation.saved_at,
       setup: setup_status(connections, joined),
       # The channels Ryker is in, the places a webhook source can post to.
-      slack_channels: Enum.map(joined, &Map.take(&1, [:workspace_ref, :channel_ref])),
+      slack_channels:
+        Enum.map(joined, &Map.take(&1, [:workspace_ref, :channel_ref, :external_shared])),
       # The people chosen to manage Ryker, as the page shows them. Read here
       # rather than while the page is drawn, so a name Slack gives later
       # reaches the open page on its next refresh.

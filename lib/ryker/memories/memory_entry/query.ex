@@ -2,6 +2,8 @@ defmodule Ryker.Memories.MemoryEntry.Query do
   @moduledoc "Facts people confirmed, for every read of `operational_memory_entries`."
   use Ryker, :query
   alias Ryker.Memories.MemoryEntry
+  alias Ryker.Records
+  alias Ryker.Work
 
   def all, do: from(entries in MemoryEntry, as: :operational_memory_entries)
 
@@ -304,6 +306,17 @@ defmodule Ryker.Memories.MemoryEntry.Query do
       fingerprint: m.payload_fingerprint,
       confirmed_at: m.confirmed_at
     })
+  end
+
+  def by_saved_environment(queryable, environment_ref) do
+    from([operational_memory_entries: entry] in queryable,
+      join: record in Records.Record,
+      on: record.id == entry.offer_record_id,
+      join: turn in Work.Turn,
+      on: turn.id == record.turn_id,
+      join: session in Work.Session,
+      on: session.id == turn.session_id and session.environment_ref == ^environment_ref
+    )
   end
 
   def confirmed_between(queryable, from, to) do

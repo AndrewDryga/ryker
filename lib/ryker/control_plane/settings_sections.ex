@@ -262,19 +262,9 @@ defmodule Ryker.ControlPlane.SettingsSections do
       domain: :report,
       kind: :singleton,
       schema: Settings.Report,
-      title: "When and where it posts",
-      description:
-        "Ryker posts its report in one Slack channel, once a week, at the day and time you " <>
-          "choose. It stays off until you turn it on.",
+      title: "Weekly schedule",
+      description: "Enabled Work environments use this same schedule.",
       fields: [
-        %{
-          name: :weekly_self_report_enabled,
-          kind: :boolean,
-          label: "Post a weekly report",
-          help:
-            "The first report goes out at the next day and time below, not when you turn it on."
-        },
-        %{name: :channel_ref, kind: :text, label: "Slack channel"},
         %{name: :weekday, kind: :select, label: "Day", options: @weekdays},
         %{name: :local_time, kind: :time, label: "Time"},
         %{
@@ -1067,6 +1057,16 @@ defmodule Ryker.ControlPlane.SettingsSections do
 
   @doc "Option pairs for a select, resolved against the current settings view."
   @spec options(map(), map()) :: [{String.t(), String.t()}]
+  def weekly_report_channels(
+        %{snapshot: %{slack: %{workspace_ref: workspace, enabled: true}}} = view
+      ) do
+    for %{workspace_ref: ^workspace, channel_ref: channel, external_shared: false} <-
+          view.slack_channels,
+        do: {channel, Slack.Names.name(workspace, channel)}
+  end
+
+  def weekly_report_channels(_view), do: []
+
   def options(%{options: :environments}, view),
     do: Enum.map(Environments.ordered(view.snapshot.environments), &{&1.ref, &1.display_name})
 

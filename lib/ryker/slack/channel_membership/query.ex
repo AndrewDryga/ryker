@@ -50,6 +50,14 @@ defmodule Ryker.Slack.ChannelMembership.Query do
 
   def joined(queryable), do: where(queryable, [slack_channel_memberships: m], m.status == :joined)
 
+  def joined_internal(queryable) do
+    where(
+      queryable,
+      [slack_channel_memberships: m],
+      m.status == :joined and m.external_shared == false
+    )
+  end
+
   def updated_by(queryable, at),
     do: where(queryable, [slack_channel_memberships: m], m.updated_at <= ^at)
 

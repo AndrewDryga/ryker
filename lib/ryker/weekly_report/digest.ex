@@ -48,7 +48,7 @@ defmodule Ryker.WeeklyReport.Digest do
   @day_seconds 86_400
 
   @type part :: %{key: atom(), lines: [String.t()]}
-  @type t :: %{parts: [part()], text: String.t()}
+  @type t :: %{parts: [part()], text: String.t(), named_source_conversation_refs: [String.t()]}
 
   @doc """
   The report for `facts`, its links starting at `base_url` (the console's
@@ -73,12 +73,24 @@ defmodule Ryker.WeeklyReport.Digest do
       |> Enum.reject(fn {_key, lines} -> lines == [] end)
       |> Enum.map(fn {key, lines} -> %{key: key, lines: lines} end)
 
-    %{parts: parts, text: Enum.map_join(parts, "\n\n", &Enum.join(&1.lines, "\n"))}
+    %{
+      parts: parts,
+      text: Enum.map_join(parts, "\n\n", &Enum.join(&1.lines, "\n")),
+      named_source_conversation_refs: named_sources(facts)
+    }
+  end
+
+  defp named_sources(facts) do
+    facts.questions.named
+    |> Enum.map(& &1.conversation_ref)
+    |> Kernel.++(List.wrap(Map.get(facts.learned, :newest_source)))
+    |> Enum.uniq()
   end
 
   defp greeting(week, database, preview) do
     report = if preview, do: "a preview of my weekly report", else: "my weekly report"
-    "Hey everyone 👋 Here's #{report} for #{period(week, database)}."
+
+    "Hey everyone 👋 Here's #{report} for #{period(week, database)} in #{plain(week.environment_name)}."
   end
 
   # "23–30 Sep", or "28 Sep – 5 Oct" across two months, each day in the
@@ -309,6 +321,7 @@ defmodule Ryker.WeeklyReport.Digest do
   defp stuck(:unavailable, base),
     do: ["I couldn't check [Failures](#{base}/failures) while writing this."]
 
+  defp stuck(%{total: 0, partial: true}, base), do: stuck(:unavailable, base)
   defp stuck(%{total: 0}, _base), do: []
 
   defp stuck(%{total: 1, partial: false}, base),

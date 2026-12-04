@@ -8,6 +8,7 @@ defmodule Ryker.WeeklyReport.Review do
 
   schema "weekly_report_reviews" do
     field(:identity, :string)
+    field(:environment_ref, :string)
     field(:conversation_ref, :string)
     field(:settings_saved_at, :utc_datetime_usec)
     field(:period_start, :utc_datetime_usec)

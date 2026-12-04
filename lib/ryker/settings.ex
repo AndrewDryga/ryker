@@ -514,10 +514,47 @@ defmodule Ryker.Settings do
     save_singleton(:publication, Publication.Changeset, attributes, expected_revision, actor_ref)
   end
 
-  @doc "Saves the weekly report: whether it is sent, where, and when. Returns `t:write_result/0`."
+  @doc "Saves the day, time and time zone shared by weekly reports."
   @spec save_report(map(), revision(), String.t()) :: write_result()
   def save_report(attributes, expected_revision, actor_ref),
     do: save_singleton(:report, Report.Changeset, attributes, expected_revision, actor_ref)
+
+  @doc "Saves one Work environment's weekly report destination."
+  def save_environment_report(ref, attributes, expected_revision, actor_ref) do
+    with :ok <- authorize(actor_ref),
+         {:ok, attributes} <-
+           Validation.attributes(attributes, Environment.Changeset.weekly_report_fields()) do
+      save(:environments, expected_revision, actor_ref, fn snapshot ->
+        current = environment(snapshot, ref) || Repo.rollback(:settings_item_not_found)
+
+        channel =
+          Map.get(attributes, :weekly_report_channel_ref, current.weekly_report_channel_ref)
+
+        workspace = snapshot.slack.workspace_ref
+        joined = snapshot.slack.enabled and report_channel_joined?(workspace, channel)
+
+        changeset =
+          Environment.Changeset.update_weekly_report(current, attributes, workspace, joined)
+
+        write_changeset(current, changeset)
+      end)
+    end
+  end
+
+  @doc "Pins the settings version during the final creation of a report."
+  def lock_weekly_report_configuration do
+    lock!()
+  end
+
+  defp report_channel_joined?(workspace, channel)
+       when is_binary(workspace) and is_binary(channel) and byte_size(channel) > 0 do
+    workspace
+    |> Slack.ChannelMembership.Query.by_channel(channel)
+    |> Slack.ChannelMembership.Query.joined_internal()
+    |> Repo.exists?()
+  end
+
+  defp report_channel_joined?(_workspace, _channel), do: false
 
   @doc "Saves whether Ryker learns from conversations. Returns `t:write_result/0`."
   @spec save_learning(map(), revision(), String.t()) :: write_result()
@@ -911,6 +948,14 @@ defmodule Ryker.Settings do
         write_item(current, item_changeset(section, current, attributes, snapshot))
       end)
     end
+  end
+
+  defp item_changeset(Environment.Changeset, nil, %{ref: ref} = attributes, snapshot) do
+    if is_binary(ref) and Repo.exists?(Environment.Query.retained_report_history(ref)) do
+      Repo.rollback({:invalid_settings, [ref: :retained_history]})
+    end
+
+    Environment.Changeset.insert(attributes, snapshot)
   end
 
   defp item_changeset(section, nil, attributes, snapshot),

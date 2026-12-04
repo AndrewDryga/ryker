@@ -702,7 +702,7 @@ defmodule Ryker.Runtime.Assembly do
         policy: policy.name,
         policy_digest: policy.digest,
         worker_ref: "#{settings.installation.host_ref}:weekly-review",
-        enabled: settings.report.weekly_self_report_enabled,
+        enabled: weekly_reports_enabled?(settings),
         poll_interval_ms: 30_000,
         lease_seconds: 300,
         execution_timeout_seconds: 300
@@ -1376,16 +1376,15 @@ defmodule Ryker.Runtime.Assembly do
   # Slack and delivery run to post it; otherwise nothing of it runs, writes or
   # logs. Its day, time, zone and channel are read when it checks, and a save
   # wakes it (`Ryker.WeeklyReport.Worker`), so changing them restarts nothing.
-  defp weekly_report(
-         %{report: %{weekly_self_report_enabled: true, channel_ref: channel}},
-         slack,
-         delivery,
-         review_settings
-       )
-       when is_binary(channel) and is_map(slack) and is_map(delivery),
-       do: %{review_settings: review_settings}
+  defp weekly_report(settings, slack, delivery, review_settings)
+       when is_map(slack) and is_map(delivery) do
+    if weekly_reports_enabled?(settings), do: %{review_settings: review_settings}
+  end
 
   defp weekly_report(_settings, _slack, _delivery, _review_settings), do: nil
+
+  defp weekly_reports_enabled?(settings),
+    do: Enum.any?(settings.environments, & &1.weekly_report_enabled)
 
   # Publication runs authorized readiness reviews through the same Coop
   # authority Work uses; without a Work lane there is nothing to review with.

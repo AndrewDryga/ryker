@@ -122,7 +122,7 @@ defmodule Ryker.WeeklyReport.ReviewWorker do
   defp evidence_empty?(manifest), do: manifest["evidence"] == []
 
   defp current_period?(review) do
-    case WeeklyReport.review_period() do
+    case WeeklyReport.review_period(review.environment_ref) do
       {:ok, period} ->
         period.conversation_ref == review.conversation_ref and
           period.saved_at == review.settings_saved_at and
