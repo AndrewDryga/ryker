@@ -40,6 +40,17 @@ defmodule Ryker.Knowledge.OldestSourceTest do
       assert Repo.get!(schema, hd(current).id).state != %{"retention" => "pruned"}
 
       assert [pass] = Enum.filter(statements, &(&1.sql =~ "UPDATE #{table} m"))
+
+      # Autovacuum sees an empty table between sandbox tests. Stale statistics made the release
+      # check report a scan of all 31 rows in December 2026, even though the index was available.
+      Repo.query!(
+        """
+        SELECT pg_restore_relation_stats('schemaname', 'public', 'relname', $1::text,
+          'relpages', 1::integer, 'reltuples', 0::real)
+        """,
+        [table]
+      )
+
       # Run again it finds nothing left to prune, and reads at most the row its join starts from.
       assert QueryWork.rows_scanned([pass], table) <= 1
     end

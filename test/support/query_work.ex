@@ -6,8 +6,8 @@ defmodule Ryker.QueryWork do
   process. `rows_read/2` and `most_rows_read/2` run them again under
   `EXPLAIN ANALYZE` and count the rows their scans of one table produced or
   filtered away, over every loop. Sequential scans are off while they do, and
-  every table the statement names reads as newly created, so the plan is the
-  one the table gets once it holds more than a test's few rows. A test holds a
+  the measured table and other quoted table references have their statistics
+  cleared so the plan does not depend on earlier tests. A test holds a
   page to the rows it shows this way, which a timing could not do on a loaded
   machine.
   """
@@ -116,7 +116,7 @@ defmodule Ryker.QueryWork do
     {:error, {:plan, plan}} =
       Repo.transact(fn ->
         Repo.query!("SET LOCAL enable_seqscan = off")
-        forget_statistics(sql)
+        forget_statistics(sql, table)
 
         %{rows: [[[%{"Plan" => plan}]]]} =
           Repo.query!("EXPLAIN (ANALYZE, FORMAT JSON) " <> sql, params)
@@ -133,14 +133,16 @@ defmodule Ryker.QueryWork do
   # whole table again for each row it joins, where a lookup by key reads one.
   # On 2026-10-07 that failed the usage page's test in the gate, then the
   # schedule page's, though neither query had changed. Inside the transaction
-  # around the plan, which rolls back, each table the statement names goes
-  # back to the statistics of a new table, as on a fresh database.
-  defp forget_statistics(sql) do
-    tables =
+  # around the plan, which rolls back, we restore the statistics of a new
+  # table for each relation the test measures and its quoted table references.
+  defp forget_statistics(sql, measured_table) do
+    referenced_tables =
       ~r/(?:FROM|JOIN) "([a-z0-9_]+)"/
       |> Regex.scan(sql, capture: :all_but_first)
       |> List.flatten()
-      |> Enum.uniq()
+
+    # Raw SQL can name the measured table without quoting it.
+    tables = Enum.uniq([measured_table | referenced_tables])
 
     Repo.query!(
       """
