@@ -4,6 +4,7 @@
 
 - An unrelated request with unavailable context no longer prevents Ryker from sending a clarification.
 - For reminder requests, Ryker distinguishes a one-time check from an automation and asks about the cadence when it is unclear.
+- Update the YAML parser to 2.13.0 to address CVE-2026-140436.
 
 ## 0.11.12
 

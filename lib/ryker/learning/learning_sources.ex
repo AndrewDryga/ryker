@@ -333,17 +333,20 @@ defmodule Ryker.Learning.LearningSources do
     fit(context, base)
   end
 
-  # Correlation can find an episode whose earlier input is no longer readable.
-  # An unproven candidate must not invalidate the current input and unrelated
-  # candidates. A real Slack question was accepted and then withdrawn because
-  # one earlier episode made the entire briefing's source receipt nil.
+  # Correlation can find an episode in a now-public channel whose original
+  # source was conversation-only. Offering it poisoned every valid decision's
+  # final custody check, even when the model selected different work.
   defp omit_ineligible_candidates(context) do
     case Observations.fetch_and_lock_scope(
            context.input_entry,
            context.input_entry.repository_ref
          ) do
       {:ok, scope} ->
-        candidates = Enum.flat_map(context.candidates, &eligible_candidate(&1, scope))
+        candidates =
+          Enum.reject(context.candidates, fn candidate ->
+            sources = candidate_sources(candidate)
+            is_list(sources) and not valid?(sources, scope)
+          end)
 
         offered_ids = Enum.map(candidates, & &1.episode.id)
 
@@ -360,28 +363,6 @@ defmodule Ryker.Learning.LearningSources do
 
       {:error, _reason} ->
         Repo.rollback({:admission_rejected, :context_stale})
-    end
-  end
-
-  defp eligible_candidate(candidate, scope) do
-    case candidate_sources(candidate) do
-      nil when candidate.source_owner ->
-        # An edit or deletion still belongs to the original request. Keep its
-        # routing identity while omitting prose from the superseded revision.
-        [
-          %{
-            candidate
-            | source_documents: [],
-              first_input_preview: nil,
-              latest_input_preview: nil,
-              clarification: nil,
-              digest: nil,
-              outcome: nil
-          }
-        ]
-
-      sources ->
-        if valid?(sources, scope), do: [candidate], else: []
     end
   end
 
@@ -421,9 +402,18 @@ defmodule Ryker.Learning.LearningSources do
   end
 
   defp candidate_sources(candidate) do
-    inputs = Enum.map(candidate.source_documents, &for_work_input/1)
+    inputs = Enum.map(candidate.source_documents, &candidate_input_sources/1)
     merge([document_sources(candidate.clarification) | inputs])
   end
+
+  defp candidate_input_sources(%{"source" => %{"kind" => kind}} = input)
+       when kind in ["system", "schedule"] do
+    # A host wakeup has no inbox receipt. Treat it the same way Work does so
+    # an unrelated timer cannot erase the current request's source proof.
+    if for_work_input(input) == [], do: [], else: input_sources(input)
+  end
+
+  defp candidate_input_sources(input), do: input_sources(input)
 
   defp input_sources(%{"event_kind" => "delete"}), do: nil
   defp input_sources(document), do: matching_input_sources(document)

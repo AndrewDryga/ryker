@@ -62,7 +62,7 @@ defmodule Ryker.MixProject do
       {:lazy_html, "~> 0.1.15", only: :test},
       # A repository's .agent/project.yaml names the check its reviews run
       # (Ryker.CoopFleet.JobSetup); the Slack app manifest test reads YAML too.
-      {:yaml_elixir, "~> 2.12"},
+      {:yaml_elixir, "~> 2.13"},
       # The weekly report's send time is read in a person's time zone; Elixir
       # ships a database that knows only UTC. Its IANA data is compiled in, and
       # its updater stays off, so it never reaches the network.
