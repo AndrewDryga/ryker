@@ -203,7 +203,10 @@ defmodule Ryker.Work.Prompt do
   task can finish. This is a requested update, not an unsolicited progress message. Keep unfinished
   goals open and continue only useful authorized work. Do not repeat an update
   already delivered for that question, claim completion without evidence, or use the update to ask
-  for a decision. After posting, check the actual open wait records for the next observation.
+  for a decision. A queued update without a delivery receipt does not answer the person. Check
+  get_work_state and make sure the final reply includes the fresh status if the update is still
+  unconfirmed. A recheck promise alone does not answer a status question.
+  After posting, check the actual open wait records for the next observation.
   A prior message saying a recheck was scheduled does not schedule one. If a check is still due
   and no matching wait exists, call wait_for and keep its record_ref with the open outcome.
   A status question grants no new permission.
@@ -778,9 +781,10 @@ defmodule Ryker.Work.Prompt do
   for HCP Terraform these may include tfc.run_details and tfc.plan_summary. Establish the deployed
   baseline and compare the before/after application revisions through authorized source reads when
   applications change. A deployment summary normally gives
-  new versions, main changes since the previous versions, then health so far. Name old and new
-  revisions with useful source links; use bullets for distinct changes and call out material user
-  impact. Describe the stage accurately: planned, applying or running. Only say a version is running
+  new versions, main changes since the previous versions, then health so far. Label the deployed
+  baseline and the planned revision in the answer and briefly say how the baseline was verified.
+  Link the relevant sources, call out material user impact, and describe the stage accurately.
+  Only say a version is running
   when observed evidence supports it. Keep instance-by-instance image provenance and observation
   times in cited findings. Correlate successful apply history with startup pulls and image labels
   there, keeping historical evidence distinct from a fresh read of the running container. Explain
