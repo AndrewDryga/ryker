@@ -1,8 +1,21 @@
 # Changelog
 
-## 0.11.15
+## Unreleased
 
 - Failed routing, worker and delivery attempts keep the check that stopped them. The operator timeline shows which briefing check failed and, when available, the affected source and revisions.
+
+## 0.11.16
+
+- GitHub reviews replay earlier fixes and explain the impact and urgency of each remaining defect. Ryker respects a verified maintainer’s recorded disposition.
+- Rollout answers resolve their saved evidence references before delivery and preserve a required wait for verification.
+- Work environments have separate weekly Slack reports. The upgrade keeps the shared schedule and report history. Each environment starts off and can opt in from its own row.
+
+## 0.11.15
+
+- Ryker reconciles a lost checkpoint restore reply before resuming saved work.
+- Slack Work sees search only when the current turn can use it.
+- An unchanged GitHub commit keeps one authoritative Ryker review verdict.
+- Slack's native Stop button can stop the displayed Ryker run after the app subscribes to the event.
 
 ## 0.11.14
 
