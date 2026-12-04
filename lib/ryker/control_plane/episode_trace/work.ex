@@ -69,10 +69,35 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Work do
       answer = answer_steps(turn, ordinal, decision)
       outcome = delivery_step(turn)
 
-      ([prepared, work] ++ answer ++ outcome)
+      ([prepared, work, stop_step(turn)] ++ answer ++ outcome)
       |> Enum.reject(&is_nil/1)
     end)
   end
+
+  defp stop_step(
+         %Work.Turn{status: status, operator_stop: %{"display_name" => name, "occurred_at" => at}} =
+           turn
+       )
+       when status in [:blocked, :superseded] do
+    case DateTime.from_iso8601(at) do
+      {:ok, stopped_at, _offset} ->
+        step("turn-#{turn.id}-operator-stop", :work, stopped_at, %{
+          actor: name,
+          owner: {:turn, turn.id},
+          details: [],
+          stage: "Execution",
+          state: "stopped",
+          summary: "Stopped this run.",
+          title: "Stop requested",
+          tone: nil
+        })
+
+      {:error, _reason} ->
+        nil
+    end
+  end
+
+  defp stop_step(_turn), do: nil
 
   defp work_step(%Work.Turn{remote_finished_at: nil, accepted_at: nil}, _ordinal), do: nil
 

@@ -39,6 +39,25 @@ defmodule Ryker.Slack.ThreadStatusReceipt.Query do
     from(r in subquery(union_all(episode, ^inputs)), as: :slack_thread_status_receipts)
   end
 
+  def latest_acknowledged_at_or_before(queryable, at) do
+    from(r in queryable,
+      where: not is_nil(r.acknowledged_at) and r.acknowledged_at <= ^at,
+      order_by: [desc: r.acknowledged_at, desc: r.id],
+      limit: 1
+    )
+  end
+
+  def at_click_with_unsettled_response(queryable, at) do
+    from(r in queryable,
+      where: r.sent_at <= ^at and r.acknowledged_at > ^at,
+      order_by: [desc: r.sent_at, desc: r.id],
+      limit: 2
+    )
+  end
+
+  def by_lease_ref(queryable, lease_ref),
+    do: where(queryable, [slack_thread_status_receipts: r], r.lease_ref == ^lease_ref)
+
   def ordered_by_oldest(queryable),
     do: order_by(queryable, [slack_thread_status_receipts: r], asc: r.inserted_at, asc: r.id)
 

@@ -54,6 +54,7 @@ defmodule Ryker.Work.Turn do
     field(:usage_host_ms, :integer)
     field(:measurement_error_code, :string)
     field(:summary_error_code, :string)
+    field(:operator_stop, Ryker.CanonicalJSON.Type)
     field(:cancellation_intent, Ryker.CanonicalJSON.Type)
     field(:cancellation_intent_fingerprint, :string)
     field(:cancellation_receipt, Ryker.CanonicalJSON.Type)
@@ -147,6 +148,7 @@ defmodule Ryker.Work.Turn do
           usage_provider_ms: non_neg_integer() | nil,
           usage_host_ms: non_neg_integer() | nil,
           measurement_error_code: String.t() | nil,
+          operator_stop: map() | nil,
           cancellation_intent: Ryker.Work.Cancellation.intent() | nil,
           cancellation_intent_fingerprint: String.t() | nil,
           cancellation_receipt: Ryker.Work.Cancellation.receipt() | nil,

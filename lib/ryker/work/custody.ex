@@ -429,9 +429,9 @@ defmodule Ryker.Work.Custody do
   the exact remote Coop turn before becoming non-claimable; it is not the
   internal lease-authorized error path exposed by `request_block/5`.
   """
-  @spec request_stop(Ecto.UUID.t(), String.t(), String.t(), String.t(), String.t()) ::
+  @spec request_stop(Ecto.UUID.t(), String.t(), String.t(), String.t(), String.t(), map() | nil) ::
           {:ok, map()} | {:error, term()}
-  defdelegate request_stop(episode_id, episode_key, turn_ref, stop_ref, reason),
+  defdelegate request_stop(episode_id, episode_key, turn_ref, stop_ref, reason, stop \\ nil),
     to: Cancellation
 
   @doc false

@@ -629,6 +629,7 @@ defmodule Ryker.Work.Turn.Changeset do
         lease_owner: nil,
         lease_ref: nil,
         next_attempt_at: not_before,
+        operator_stop: turn.operator_stop || intent["stop"],
         status: :cancel_pending
       },
       [
@@ -640,6 +641,7 @@ defmodule Ryker.Work.Turn.Changeset do
         :lease_owner,
         :lease_ref,
         :next_attempt_at,
+        :operator_stop,
         :status
       ]
     )

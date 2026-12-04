@@ -29,6 +29,8 @@ defmodule Ryker.Slack.WorkControlsTest do
     assert result.work_ref == fixture.card.ref
     assert result.turn.status == :cancel_pending
     assert result.turn.cancellation_intent["action"] == "block"
+    assert result.turn.operator_stop["actor_ref"] == attributes.actor_ref
+    assert result.turn.operator_stop["source"] == "slack_card"
 
     # V2: the card read "The operator stopped the current run" under a warning sign. It
     # names who stopped it and the card's own next steps.

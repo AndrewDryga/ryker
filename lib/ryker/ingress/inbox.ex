@@ -1081,6 +1081,67 @@ defmodule Ryker.Ingress.Inbox do
       do: DateTime.add(now, Transcription.wait_seconds(), :second)
   end
 
+  @doc "Settles the exact queued Slack input named by a native stop."
+  def stop_slack_input(input_id, conversation_ref, thread_ref, event_ref) do
+    Repo.transaction(fn ->
+      query = input_id |> Entry.Query.by_id() |> Entry.Query.lock_for_update()
+
+      case Repo.fetch(query) do
+        {:ok,
+         %Entry{
+           source_kind: "slack",
+           destination_transport: "slack",
+           execution_mode: :live,
+           destination_conversation_ref: ^conversation_ref,
+           destination_thread_ref: ^thread_ref,
+           status: :pending
+         } = entry} ->
+          settle_slack_stop(entry, event_ref)
+
+        {:ok, %Entry{decision_ref: ^event_ref}} ->
+          :stopped
+
+        {:ok,
+         %Entry{
+           source_kind: "slack",
+           destination_transport: "slack",
+           execution_mode: :live,
+           destination_conversation_ref: ^conversation_ref,
+           destination_thread_ref: ^thread_ref,
+           status: :decided,
+           episode_id: episode_id
+         }}
+        when is_binary(episode_id) ->
+          {:admitted, episode_id}
+
+        _changed ->
+          :stale
+      end
+    end)
+  end
+
+  defp settle_slack_stop(entry, event_ref) do
+    decision = %Admission.Decision{
+      action: :ignore,
+      episode_ref: nil,
+      relation: :unrelated,
+      reason: "A Slack operator stopped the queued request.",
+      repository_source: nil,
+      work_class: nil
+    }
+
+    changeset = Entry.Changeset.decide(entry, decision, event_ref, nil)
+
+    case Repo.update(changeset) do
+      {:ok, stopped} ->
+        broadcast_input_updated(stopped)
+        :stopped
+
+      {:error, changeset} ->
+        Repo.rollback({:persistence_failed, :slack_input_stop, changeset.errors})
+    end
+  end
+
   @doc false
   def record_transition_in_transaction(%Entry{} = entry, kind, attributes \\ [])
       when is_list(attributes) do
