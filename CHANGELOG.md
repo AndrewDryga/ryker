@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.16
+
+- GitHub reviews replay earlier fixes and explain the impact and urgency of each remaining defect. Ryker respects a verified maintainer’s recorded disposition.
+- Rollout answers resolve their saved evidence references before delivery and preserve a required wait for verification.
+- Work environments have separate weekly Slack reports. The upgrade keeps the shared schedule and report history. Each environment starts off and can opt in from its own row.
+
 ## 0.11.15
 
 - Ryker reconciles a lost checkpoint restore reply before resuming saved work.

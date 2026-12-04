@@ -544,6 +544,47 @@ defmodule Ryker.Work.ValidatorTest do
     assert violation =~ "event wait"
   end
 
+  # VA1 lost a verified rollout update after three candidates repeated the
+  # same nonexistent evidence ref. Keep the exact malformed ref and the open wait.
+  test "a rollout answer can drop an unknown optional ref and keep its verified follow-up" do
+    document =
+      "testdata/work/rollout-unknown-evidence-reference.json" |> File.read!() |> Jason.decode!()
+
+    [wait_ref, first_goal, second_goal, third_goal, finding_ref, unknown_ref] =
+      document["outcome"]["record_refs"]
+
+    continuation = %{
+      "deadline_at" => nil,
+      "kind" => "wait",
+      "wait_kind" => "event",
+      "wait_ref" => wait_ref
+    }
+
+    context =
+      context(
+        records: %{
+          wait_ref => record("event_wait", continuation),
+          first_goal => record("goal_state"),
+          second_goal => record("goal_state"),
+          third_goal => record("goal_state"),
+          finding_ref => record("finding")
+        }
+      )
+
+    assert {:reject, [violation]} = Validator.validate(Jason.encode!(document), context, @now)
+    assert violation =~ unknown_ref
+    assert violation =~ "Remove it if optional"
+    assert violation =~ "Keep valid refs and open waits"
+
+    repaired = update_in(document["outcome"]["record_refs"], &List.delete(&1, unknown_ref))
+    assert {:accept, accepted} = Validator.validate(Jason.encode!(repaired), context, @now)
+    assert accepted.result.continuation == continuation
+    assert accepted.result.delivery_document["message"] == document["message"]
+
+    without_wait = update_in(repaired["outcome"]["record_refs"], &List.delete(&1, wait_ref))
+    assert {:reject, [_ | _]} = Validator.validate(Jason.encode!(without_wait), context, @now)
+  end
+
   test "an Emisar approval record is the exact event wait for a pending approval" do
     continuation = %{
       "deadline_at" => "2099-08-29T12:00:00.000000Z",
