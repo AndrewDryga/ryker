@@ -99,6 +99,34 @@ defmodule Ryker.Admission.ClarificationTest do
     assert thread == entry.destination_thread_ref
   end
 
+  test "a still-open candidate with expired source receipts stays out of routing" do
+    # An authority check can still find the old request. Its retained words
+    # have expired and must not enter today's clarification or its retry.
+    Ryker.Config.put_override(:retention, %{conversation_memory_seconds: 3600})
+    prior = input!("Check the previous deployment", at: DateTime.add(Repo.now!(), -30))
+
+    assert {:ok, previous} =
+             Admission.commit(
+               context!(prior),
+               decision!("reply", nil, "unrelated"),
+               "reply:#{prior.id}"
+             )
+
+    Repo.query!(
+      "UPDATE conversation_observations SET updated_at = $1 WHERE source_input_id = $2",
+      [
+        ~U[2020-01-01 00:00:00.000000Z],
+        Ecto.UUID.dump!(prior.id)
+      ]
+    )
+
+    entry = input!("Check our open pull requests")
+    context = context!(entry)
+
+    refute Enum.any?(context.candidates, &(&1.episode.id == previous.episode.id))
+    assert [_ | _] = context.source_dependencies
+  end
+
   test "an unrelated candidate without a source receipt cannot swallow a Slack question" do
     # A repository-wide PR reminder reached the input wait, then was stopped
     # before Slack received anything. One such failure loses the whole request.
