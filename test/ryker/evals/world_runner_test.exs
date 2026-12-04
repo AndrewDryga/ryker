@@ -27,7 +27,7 @@ defmodule Ryker.Evals.WorldRunnerTest do
 
   @policy_digest String.duplicate("a", 64)
 
-  test "a captured repository document reaches Work unchanged before the first model turn" do
+  test "Work and the quality judge see the same frozen repository" do
     assert {:ok, source} = WorldCase.fetch("rivals-engineering-task-offer")
     assert {:ok, ordinary} = WorldCase.fetch("ordinary-thread-question-gets-natural-answer")
     [repository] = source.world["repositories"]
@@ -51,7 +51,7 @@ defmodule Ryker.Evals.WorldRunnerTest do
 
     {:ok, fake} = FakeWorkCoopAPI.start_link([])
 
-    assert {:ok, _report} =
+    assert {:ok, report} =
              WorldRunner.run(scenario,
                api: FakeWorkCoopAPI,
                client: fake,
@@ -68,6 +68,12 @@ defmodule Ryker.Evals.WorldRunnerTest do
       saved = Jason.decode!(submission.prompt)["work"]["repository_knowledge"]
       assert saved == Map.drop(knowledge, ["repository"])
     end
+
+    # A smoke run's answer named its pinned repository, but the judge could not
+    # tell it had been provided to Work and marked the grounded answer wrong.
+    assert {:ok, judge} = Ryker.Evals.WorldJudgeCase.new(scenario, report)
+    assert [turn_context] = Jason.decode!(judge.prompt)["evidence"]["routing"]
+    assert turn_context["repository_ref"] == repository["ref"]
   end
 
   test "model-world routing scenarios cannot silently use forced host routing" do
