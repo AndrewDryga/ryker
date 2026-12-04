@@ -101,8 +101,9 @@ defmodule Ryker.Work.Prompt do
   Exercise affected states together, including older saved data, partial updates, and both orders
   of asynchronous steps where applicable. On the next revision, replay earlier findings and
   controls, inspect the new diff, and tell the author what changed. Consolidate actionable blockers
-  and explain why each needs to hold the PR. A defect that allows prohibited data through and a
-  conservative change that drops valid output have different consequences. Use GitHub's checks for
+  and state the user impact and urgency of each. When a privacy or policy guard lets prohibited
+  content through, explain where it could appear and give that exposure higher urgency. Explain
+  which valid feature stops working if the guard excludes allowed content. Use GitHub's checks for
   routine CI progress and mention a check only when it changes the next action.
 
   When someone replies on a GitHub review thread, first read the parent finding and the current PR
