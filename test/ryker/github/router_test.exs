@@ -4,16 +4,19 @@ defmodule Ryker.GitHub.RouterTest do
   import Phoenix.LiveViewTest, only: [render_component: 2]
   import Plug.Conn
   import Plug.Test
+  alias Ryker.Config
   alias Ryker.ControlPlane.{EpisodePage, EpisodeProjection, ModelRequests}
   alias Ryker.Fixtures.Publication, as: PublicationFixture
   alias Ryker.GitHub.{Auth, Binding, Router}
+  alias Ryker.GitHub.ReviewRecovery
   alias Ryker.Ingress.Inbox
   alias Ryker.Inspectors
   alias Ryker.Knowledge.KnowledgeSnapshot
   alias Ryker.Learning.ConversationObservation
   alias Ryker.Learning.LearningSources
+  alias Ryker.Operator.{Action, Failures}
   alias Ryker.Publication.{Followup, Followups, LifecycleEvent}
-  alias Ryker.Work.Custody
+  alias Ryker.Work.{Cancellation, Custody, OperationKeys}
 
   @secret String.duplicate("s", 32)
   @sealed Ryker.Secret.new(@secret)
@@ -552,6 +555,76 @@ defmodule Ryker.GitHub.RouterTest do
     assert execution.decision.repository_source == %{"kind" => "commit", "sha" => head}
     assert {:ok, work} = Custody.claim_next("review-followup", 60, :work)
     assert {:reject, [_]} = Ryker.GitHub.ReviewFollowup.before_complete(work, :complete)
+
+    # The older reviews were already blocked when a verdict landed on the new head.
+    # The next Retry should settle the recorded stop, without another turn or delivery.
+    reason = "The review of the recorded revision stopped."
+
+    assert {:ok, _} =
+             Custody.request_block(
+               work.episode.id,
+               work.episode.key,
+               work.turn.turn_ref,
+               work.lease_ref,
+               reason
+             )
+
+    assert {:ok, stop} = Custody.claim_next("settle-review-block", 60)
+
+    assert {:ok, receipt} =
+             Cancellation.absent_receipt(OperationKeys.create(stop.session), nil, nil, nil, nil)
+
+    assert {:ok, blocked} =
+             Custody.settle_cancellation(
+               work.episode.id,
+               work.episode.key,
+               work.turn.turn_ref,
+               stop.lease_ref,
+               receipt
+             )
+
+    assert {:ok, %{head_sha: ^head}} =
+             ReviewRecovery.target(blocked.episode, stop.session, blocked.turn)
+
+    assert ReviewRecovery.target(
+             %{blocked.episode | queued_input_refs: ["new-human-followup"]},
+             stop.session,
+             blocked.turn
+           ) == :none
+
+    current_head = String.duplicate("c", 40)
+
+    verdict = %{
+      "review_id" => 6_000_000_043,
+      "head_sha" => current_head,
+      "state" => "CHANGES_REQUESTED"
+    }
+
+    Config.put_override(:github, %{
+      server: %{
+        bindings: %{"github-main" => binding!(%{action_grants: ["review"]})},
+        superseding_review: fn %{repository_id: 99}, 42, ^head -> {:ok, verdict} end
+      }
+    })
+
+    options = [
+      actor_ref: "control-plane:operator",
+      action_ref: "operator-action:retire-old-review",
+      expected_recovery: Custody.recovery_fingerprint(blocked.turn)
+    ]
+
+    assert {:ok, original_failure} =
+             Ryker.ControlPlane.FailureProjection.fetch("work", work.episode.key)
+
+    assert {:ok, %{status: :recorded, outcome: outcome}} =
+             Failures.retry("work", work.episode.key, options)
+
+    assert outcome["status"] == "cancelled"
+    assert outcome["superseding_review"] == verdict
+    assert {:ok, audit} = Repo.fetch(Action.Query.by_action_ref(options[:action_ref]))
+    assert audit.previous["detail"] == original_failure.detail
+    assert {:ok, %{status: :duplicate}} = Failures.retry("work", work.episode.key, options)
+    assert Custody.claim_next("no-obsolete-review", 60, :work) == {:ok, nil}
   end
 
   # On one PR, a push and re-applied review label led to two verdicts on the

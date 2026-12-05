@@ -17,6 +17,7 @@ defmodule Ryker.GitHub.Server do
     :repository_access,
     :review_reply,
     :outstanding_review,
+    :superseding_review,
     :request_feedback,
     :secret
   ]
@@ -110,6 +111,7 @@ defmodule Ryker.GitHub.Server do
       review_reply: review_reply,
       outstanding_review:
         Map.get(configuration, :outstanding_review, fn _, _, _ -> {:ok, nil} end),
+      superseding_review: Map.get(configuration, :superseding_review),
       request_feedback:
         Map.get(configuration, :request_feedback, &unconfigured_request_feedback/3),
       secret: secret
