@@ -158,6 +158,11 @@ defmodule Ryker.CoopFleet.Requests do
     {:ok, request("GET", session_path(payload) <> "/changes?" <> query)}
   end
 
+  defp request_for("get_changes", %{"checkpoint_turn" => _turn} = payload, _) do
+    query = URI.encode_query(Map.take(payload, ~w(checkpoint_turn candidate_sha256)))
+    {:ok, request("GET", session_path(payload) <> "/changes?" <> query)}
+  end
+
   defp request_for(kind, payload, _)
        when kind in ~w(get_session get_session_evidence get_changes get_turn) do
     path =

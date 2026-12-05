@@ -340,9 +340,61 @@ defmodule Ryker.Work.Executor.Validation do
      |> Map.put("workspace", workspace)}
   end
 
-  defp workspace_validation_context(_claim, [], _settings, _sha256), do: {:ok, nil}
-
   defp workspace_validation_context(claim, goals, settings, sha256) do
+    case checkpoint_preflight(claim, settings, sha256) do
+      :ok -> inspect_workspace(claim, goals, settings, sha256)
+      {:reject, violations} -> {:ok, {:reject, violations}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp checkpoint_preflight(
+         %{session: %{workspace_task: task, repository_ref: repository} = session, turn: turn},
+         settings,
+         sha256
+       )
+       when is_map(task) and is_binary(repository) do
+    if function_exported?(settings.api, :checkpoint_preflight, 4) do
+      Remote.api_call(settings, fn ->
+        settings.api.checkpoint_preflight(
+          settings.client,
+          session.coop_session_id,
+          turn.coop_turn_id,
+          sha256
+        )
+      end)
+      |> checkpoint_preflight_verdict()
+    else
+      {:error, {:invalid_work_executor, :workspace_checkpoint_api}}
+    end
+  end
+
+  defp checkpoint_preflight(_claim, _settings, _sha256), do: :ok
+
+  defp checkpoint_preflight_verdict({:ok, %{"checkpoint_preflight" => "clean"}}), do: :ok
+
+  defp checkpoint_preflight_verdict({:ok, %{"checkpoint_preflight" => "credential_refused"}}) do
+    {:reject,
+     [
+       "The saved workspace contains a credential. Remove it from the changes being saved without exposing it. Preserve the requested changes and the work already done, then return your corrected answer in this turn."
+     ]}
+  end
+
+  defp checkpoint_preflight_verdict(
+         {:error,
+          {:coop_error, 409, "invalid_session_state",
+           "checkpoint contains too many untracked files"}}
+       ),
+       do: {:reject, [Validator.checkpoint_file_violation()]}
+
+  defp checkpoint_preflight_verdict({:ok, _other}),
+    do: {:error, {:coop_protocol_error, :checkpoint_preflight}}
+
+  defp checkpoint_preflight_verdict({:error, reason}), do: {:error, reason}
+
+  defp inspect_workspace(_claim, [], _settings, _sha256), do: {:ok, nil}
+
+  defp inspect_workspace(claim, goals, settings, sha256) do
     with true <- function_exported?(settings.api, :get_changes, 2),
          {:ok, changes} <-
            Remote.api_call(settings, fn ->

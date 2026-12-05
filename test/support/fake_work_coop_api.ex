@@ -18,6 +18,7 @@ defmodule Ryker.TestSupport.FakeWorkCoopAPI do
         changes_count: 0,
         changes_page_requests: [],
         checkpoint_keys: [],
+        checkpoint_preflights: Keyword.get(options, :checkpoint_preflights, []),
         checkpoint_error: nil,
         checkpoint_results: %{},
         # Inspection evidence is optional on the wire. `nil` is a worker whose
@@ -293,6 +294,19 @@ defmodule Ryker.TestSupport.FakeWorkCoopAPI do
       {:error, reason} -> {:error, reason}
       document when is_map(document) -> {:ok, document}
     end
+  end
+
+  @impl true
+  def checkpoint_preflight(agent, _session_id, _turn_id, _candidate_sha256) do
+    Agent.get_and_update(agent, fn state ->
+      case state.checkpoint_preflights do
+        [verdict | rest] ->
+          {{:ok, %{"checkpoint_preflight" => verdict}}, %{state | checkpoint_preflights: rest}}
+
+        [] ->
+          {{:ok, %{"checkpoint_preflight" => "clean"}}, state}
+      end
+    end)
   end
 
   @impl true

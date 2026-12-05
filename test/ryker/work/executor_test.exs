@@ -1138,6 +1138,39 @@ defmodule Ryker.Work.ExecutorTest do
     assert get_in(settled.delivery_document, ["outcome", "record_refs"]) == []
   end
 
+  test "a credential refusal corrects the staged answer before checkpoint or delivery" do
+    # A production answer completed successfully and then spent every retry trying to save
+    # a checkpoint containing a credential. Keep the candidate and correction in one turn.
+    claim = claim_episode!("credential-preflight")
+    ref = "record:task_offer:credential-preflight"
+    session = task_session!(claim.session, "ryker", %{"offer_ref" => ref, "title" => "Save work"})
+    claim = %{claim | session: session}
+
+    {:ok, fake} =
+      FakeAPI.start_link([reply("Work complete."), reply("Workspace corrected and work saved.")],
+        workspace_task: %{
+          "offer_ref" => ref,
+          "id" => "task:preflight",
+          "queue_id" => "queue:preflight",
+          "task_id" => "task:preflight",
+          "draft_sha256" => String.duplicate("d", 64)
+        },
+        checkpoint_preflights: ["credential_refused", "clean"],
+        changes: [
+          workspace_changes(committed: [%{"path" => "lib/parser.ex", "status" => "modified"}])
+        ]
+      )
+
+    assert {:ok, %{status: :accepted, turn: turn}} = Executor.run(claim, options(fake))
+    assert turn.id == claim.turn.id
+    state = FakeAPI.state(fake)
+    assert state.submit_count == 1
+    assert [%{violations: [correction]}, %{violations: []}] = state.validations
+    assert correction =~ "contains a credential"
+    assert [_key] = state.checkpoint_keys
+    assert turn.delivery_document["message"] == "Workspace corrected and work saved."
+  end
+
   test "verification uses task custody and finishes unchanged without publication" do
     # The recorded request ran 31 tests, then two host corrections demanded a
     # commit forbidden by its instruction. The task must finish on its evidence.
