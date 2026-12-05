@@ -1859,6 +1859,22 @@ defmodule Ryker.Publication.CustodyTest do
     assert {:ok, outcome} = Custody.claim_next("explain-conflict", 60, :work)
     assert outcome.episode.id == work.episode.id
     assert outcome.turn.turn_ref =~ "publication-result:"
+
+    [event] =
+      work.episode.id
+      |> Episodes.Event.Query.by_episode_id()
+      |> Episodes.Event.Query.admitted_inputs(outcome.episode.active_input_refs)
+      |> Episodes.Event.Query.select_payloads()
+      |> Repo.all()
+
+    # A deferred repair reported the commit and a check that had just started.
+    # The event can be older than the receipt Work finds when it runs.
+    request = get_in(event, ["payload", "content", "request"])
+    assert request =~ "Read get_work_state for the current outcome"
+    assert request =~ "a blocker that still needs action"
+    assert request =~ "finish silently if the only news is a push or checks starting"
+    assert request =~ "what changed and why it matters"
+
     state = Ryker.Publication.ModelState.snapshot(work.episode.id, "ryker")
     assert state["latest_failure"] == %{"code" => code, "detail" => detail}
     assert state["published_revision"] == nil

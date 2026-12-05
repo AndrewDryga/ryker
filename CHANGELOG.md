@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.20
+
+- Ryker can report a blocked read-only check with its observed limits and keep the required check available for follow-up.
+- Live model qualification was waived with operator approval because the evaluation worker was below its disk reserve.
+
 ## 0.11.19
 
 - Signed workspace restores have their own time budget. Coop keeps an interrupted Git verification retryable.

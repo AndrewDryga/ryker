@@ -26,7 +26,9 @@ defmodule Ryker.Work.ValidationContext do
 
     items = current_inputs(submission_context(turn))
 
-    %{
+    goal_context = Records.validation_goals(episode.id)
+
+    Map.merge(goal_context, %{
       "settlement_choices" => Work.ThreadUpdates.settlement_choices(episode, turn, items),
       "saved_issue_reply" => saved_issue_reply,
       "artifact_delivery_supported" => Artifacts.Outputs.delivery_supported?(episode),
@@ -34,7 +36,6 @@ defmodule Ryker.Work.ValidationContext do
       "artifact_refs" => [],
       "execution_mode" => Atom.to_string(episode.execution_mode),
       "guidance_requirements" => Work.GuidanceRequirements.context(turn),
-      "open_required_goals" => Records.open_required_goals(episode.id),
       "records" =>
         Map.merge(
           Records.validation_records(episode.id),
@@ -45,7 +46,7 @@ defmodule Ryker.Work.ValidationContext do
         episode.execution_mode == :live and not saved_issue_reply and
           Enum.any?(items, &human_input?/1),
       "workspace" => nil
-    }
+    })
   end
 
   defp submission_context(%Turn{submission: %{"context" => context}}), do: context

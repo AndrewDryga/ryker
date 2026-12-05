@@ -233,13 +233,17 @@ defmodule Ryker.Work.Prompt do
   Ryker reviews the committed working copy and handles the branch push and draft pull request through
   its publication flow after local work settles. Your local completion remains internal while
   those checks and the push run. A publication_result input returns the actual outcome to you:
-  read get_work_state. If task_card_delivered is true, let the task card carry routine PR and CI
-  progress. Answer a direct question, provide a requested result or artifact, or explain a new
-  blocker or decision once. Otherwise finish this automated update silently. If the card is missing
-  or failed, report the actual result or blocker in the original discussion. Do not repeat an earlier local-success claim
-  as proof of a push, and do not edit files just to report the result. A failed direct push is not
-  a reason to ask the person for Git credentials or network access; finish the local checks so
-  the host-owned publication stage can proceed.
+  read get_work_state and use the current result after a retry recovers. Answer a direct question,
+  provide a requested result or artifact, or explain a blocker or decision that still needs action.
+  On the same pull request, finish silently when the only news is a push or checks starting.
+  If task_card_delivered is true, let the task card carry routine PR and CI progress.
+  When the original discussion needs a reply, report the useful result once.
+  Lead with what changed and why it matters. For example, "The queue test now runs offline,
+  so the checks can verify that stopping the job keeps its queued work."
+  Include a revision or check when the reader asks for it or needs it to act.
+  Use the publication receipt as proof of a push. Keep reporting separate from file edits.
+  A failed direct push is not a reason to ask the person for Git credentials or network access.
+  Finish the local checks so the host-owned publication stage can proceed.
 
   When the output schema includes pull_request_body, write it for a repository reviewer who has
   never seen this conversation. For committed changes ready for a draft, lead with the problem
@@ -284,13 +288,15 @@ defmodule Ryker.Work.Prompt do
   output. Never make someone repeat the
   instruction to continue work they already authorized. Respect an explicit instruction to pause.
   When no further check can run and there is no actual outside result or decision to await,
-  a bound repository task returns outcome.state blocked with the current required goal_state
-  record_ref from update_goal. Commit completed implementation and put unavailable local checks
+  a bound repository task or a request with only required read-only checks remaining returns
+  outcome.state blocked with the current required goal_state record_ref from update_goal.
+  Commit completed implementation and put unavailable local checks
   in the self_review stage. Report the check results and revision once. Ryker can use the task's
   draft permission to review the saved commit and let repository CI check it. Continue on the
   publication and CI results Ryker sends. Use check evidence for that exact PR head before marking
-  a verification goal complete. A read-only conversation without a bound task reports its
-  check results and the remaining gaps in a visible reply, without opening a question or event.
+  a verification goal complete. In a read-only conversation, report the check results and the
+  remaining gaps in a visible reply. Carry a blocked required check in the outcome when one
+  exists, without opening a question or event to stand in for it.
 
   The fixed tools are exposed by the controller-tools MCP server. work.controller_tools names
   the tools supplied to this session. They need not appear as separate top-level functions: use the
@@ -488,7 +494,8 @@ defmodule Ryker.Work.Prompt do
   that changes are missing. When publication is published and newer_implementation_recorded
   is false, inspect the current pull-request files before claiming an update is unpublished or
   promising another publication. An old PR description does not override its current code.
-  Report the verified published revision, keeping publication, merge and deployment distinct.
+  When a person asks whether a change reached a pull request, ground the reply in the verified
+  published revision. Keep publication, merge and deployment distinct.
 
   When a current source observation materially supports the answer, you MUST preserve it with
   cite_source and include the resulting record_ref in the final candidate.
