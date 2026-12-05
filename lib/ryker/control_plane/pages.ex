@@ -466,6 +466,7 @@ defmodule Ryker.ControlPlane.Pages do
   def subscriptions(["repositories"], _params), do: RepositoriesPage.subscriptions()
   def subscriptions(["repositories", _ref], _params), do: RepositoriesPage.subscriptions()
   def subscriptions(["memory"], _params), do: FactsPage.subscriptions()
+  def subscriptions(["memory", "learned"], %{"kind" => "usage"}), do: []
   def subscriptions(["memory", "learned"], _params), do: LearnedPage.subscriptions()
   def subscriptions(["memory", "learning"], _params), do: LearningPage.subscriptions()
   def subscriptions(["memory", "findings"], _params), do: FindingsPage.subscriptions()

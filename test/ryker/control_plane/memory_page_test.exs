@@ -93,6 +93,9 @@ defmodule Ryker.ControlPlane.MemoryPageTest do
     source: nil,
     available: true,
     source_count: 2,
+    direct_source_count: 1,
+    inherited_source_count: 1,
+    work_session_count: 4,
     source_path: "/memory/learned?kind=sources&related_to=knowledge:#{@topic_id}",
     version: 3,
     request_path: nil,
@@ -347,7 +350,21 @@ defmodule Ryker.ControlPlane.MemoryPageTest do
   end
 
   describe "Learned" do
-    test "topics open with one search and two views, and each row says where it came from and what backs it" do
+    test "usage distinguishes how often topics appear from whether an answer improves" do
+      view = %{kind: "usage", usage: %{briefings: 4, with_topics: 3}}
+      text = view |> learned() |> LazyHTML.text()
+      assert text =~ "75.0%"
+      assert text =~ "3 of 4"
+      assert text =~ "14 days"
+      assert text =~ "helped the answer"
+
+      assert %{title: "Memory usage"} = LearnedPage.heading(view)
+
+      assert learned(%{view | usage: %{briefings: 0, with_topics: 0}}) |> LazyHTML.text() =~
+               "No saved Work briefings"
+    end
+
+    test "topics open with search and usage, and each row says where it came from and what backs it" do
       document = learned(@learned)
 
       toolbar =
@@ -359,7 +376,8 @@ defmodule Ryker.ControlPlane.MemoryPageTest do
 
       assert views(document) == [
                {"Topics", "/memory/learned", true},
-               {"Conversation summaries", "/memory/learned?kind=context", false}
+               {"Conversation summaries", "/memory/learned?kind=context", false},
+               {"Memory usage", "/memory/learned?kind=usage", false}
              ]
 
       row = LazyHTML.query(document, "article#topic-#{@topic_id}")
@@ -376,7 +394,7 @@ defmodule Ryker.ControlPlane.MemoryPageTest do
 
       assert Enum.zip(Enum.map(links, &LazyHTML.text/1), LazyHTML.attribute(links, "href")) == [
                {"#infra", @topic.conversation_path},
-               {"2 sources", @topic.source_path},
+               {"1 direct source · 1 context message", @topic.source_path},
                {"3 updates", "/memory/learned?item=#{@topic_id}#history"}
              ]
 
@@ -554,7 +572,8 @@ defmodule Ryker.ControlPlane.MemoryPageTest do
                "Repository",
                "Latest message",
                "Kept until",
-               "Learned from"
+               "Learned from",
+               "Recorded in"
              ]
 
       assert Map.take(Map.new(facts), ["Learned in", "Repository", "Kept until", "Learned from"]) ==
@@ -562,7 +581,7 @@ defmodule Ryker.ControlPlane.MemoryPageTest do
                  "Learned in" => "#infra",
                  "Repository" => "ryker",
                  "Kept until" => "No automatic expiry",
-                 "Learned from" => "2 messages"
+                 "Learned from" => "1 direct source · 1 context message"
                }
 
       history = LazyHTML.query(document, "section#history")

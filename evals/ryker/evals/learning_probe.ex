@@ -39,17 +39,9 @@ defmodule Ryker.Evals.LearningProbe do
       session = Repo.get!(Session, turn.session_id)
       exposures = Repo.all(from(e in KnowledgeExposure, where: e.session_id == ^session.id))
 
-      execution_passed =
-        turn.status == :settled and turn.delivered_at != nil and exposures != [] and
-          cleanup == :discarded and Repo.aggregate(LearningRun, :count) == before_runs
-
-      answer_quality =
-        if execution_passed do
-          answer = (turn.delivery_document || %{})["message"]
-          LearningQuality.assess(probe, sources, answer, judge_options)
-        else
-          %{status: :unassessed, checks: [], reason: :execution_failed, judgment: nil}
-        end
+      {retrieval, recall_passed, control_clean?} = measure_recall(probe, turn, exposures)
+      execution_passed = control_clean? and settled?(turn, cleanup, before_runs)
+      answer_quality = assess_answer(execution_passed, turn, probe, sources, judge_options)
 
       %{
         provenance: "authored held-out question; not a recorded source or expected model answer",
@@ -68,14 +60,50 @@ defmodule Ryker.Evals.LearningProbe do
         cleanup: cleanup,
         turn: Evidence.record(turn),
         session: Evidence.record(session),
+        condition: probe.condition,
+        retrieval: retrieval,
         knowledge_exposures: Enum.map(exposures, &Evidence.record/1),
         execution_passed: execution_passed,
         answer_quality: answer_quality,
-        passed: execution_passed and answer_quality.status == :passed
+        passed: execution_passed and recall_passed and answer_quality.status == :passed
       }
     after
       Agent.stop(publisher)
     end
+  end
+
+  defp measure_recall(probe, turn, exposures) do
+    shown =
+      get_in(turn.submission || %{}, ["context", "operator_context", "continuity", "knowledge"]) ||
+        []
+
+    retrieval =
+      if probe.expected do
+        LearningQuality.retrieval(
+          probe.expected,
+          Enum.map(shown, &{&1["source_ref"], &1["version"]})
+        )
+      end
+
+    case {probe.condition, retrieval} do
+      {:without_topics, _} -> {retrieval, true, shown == [] and exposures == []}
+      {:with_topics, %{hits: hits}} -> {retrieval, hits > 0, true}
+      {:with_topics, nil} -> {nil, exposures != [], true}
+    end
+  end
+
+  defp settled?(turn, cleanup, before_runs) do
+    turn.status == :settled and turn.delivered_at != nil and cleanup == :discarded and
+      Repo.aggregate(LearningRun, :count) == before_runs
+  end
+
+  defp assess_answer(true, turn, probe, sources, judge_options) do
+    answer = (turn.delivery_document || %{})["message"]
+    LearningQuality.assess(probe, sources, answer, judge_options)
+  end
+
+  defp assess_answer(false, _turn, _probe, _sources, _judge_options) do
+    %{status: :unassessed, checks: [], reason: :execution_failed, judgment: nil}
   end
 
   defp admit(source, question, settings) do

@@ -7,6 +7,17 @@ defmodule Ryker.Knowledge.ConversationKnowledge.Query do
 
   def all, do: from(topics in ConversationKnowledge, as: :conversation_knowledge)
 
+  def for_briefing(queryable),
+    do: where(queryable, [conversation_knowledge: k], not k.history_only)
+
+  def reviewed_version(id, version) do
+    where(
+      by_id(id),
+      [conversation_knowledge: k],
+      k.version == ^version and is_nil(k.forgotten_at)
+    )
+  end
+
   def by_id(queryable \\ all(), id),
     do: where(queryable, [conversation_knowledge: k], k.id == ^id)
 

@@ -49,6 +49,42 @@ defmodule Ryker.ControlPlane.Learned.Query do
     )
   end
 
+  def direct_source_ids(topic) do
+    from(s in Knowledge.KnowledgeSource,
+      where:
+        s.knowledge_id == ^topic.id and s.generation == ^topic.source_generation and
+          s.direct_support_version <= ^topic.version,
+      select: s.observation_id
+    )
+  end
+
+  def direct_first(query, ids), do: from(note in query, order_by: [desc: note.id in ^ids])
+
+  @doc "How often a saved Work briefing included automatic learned topics in the last two weeks."
+  def briefing_usage do
+    from(t in Ryker.Work.Turn,
+      where: t.inserted_at >= ago(14, "day") and not is_nil(t.submission),
+      select: %{
+        briefings: count(),
+        with_topics:
+          filter(
+            count(),
+            fragment(
+              "(?::jsonb #> '{context,operator_context,continuity,knowledge,0}') IS NOT NULL",
+              t.submission
+            )
+          )
+      }
+    )
+  end
+
+  def work_sessions(topic_id) do
+    from(e in Knowledge.KnowledgeExposure,
+      where: e.knowledge_id == ^topic_id,
+      select: count(e.session_id, :distinct)
+    )
+  end
+
   @doc "The one row `id` of a list."
   def only(queryable, id), do: from(item in queryable, where: item.id == ^id)
 

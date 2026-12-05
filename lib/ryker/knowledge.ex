@@ -7,6 +7,7 @@ defmodule Ryker.Knowledge do
   """
   alias Ryker.AdvisoryLock
   alias Ryker.{CanonicalJSON, ConversationRef, Repo, UTCDateTime}
+  alias Ryker.Continuity
   alias Ryker.Crypto
   alias Ryker.Ingress
   alias Ryker.Knowledge.ConversationKnowledge
@@ -73,6 +74,16 @@ defmodule Ryker.Knowledge do
     end
   end
 
+  @doc "Keep the reviewed topic version searchable in history and omit it from future automatic recall."
+  def keep_as_history(id, version) when is_integer(version) and version > 0 do
+    case Repo.update_all(ConversationKnowledge.Query.reviewed_version(id, version),
+           set: [history_only: true]
+         ) do
+      {1, _} -> broadcast_knowledge_updated(id)
+      {0, _} -> {:error, :stale}
+    end
+  end
+
   defp recall_locked(destination, repository_ref, search, limit, search_scope) do
     case Learning.Observations.fetch_and_lock_scope(destination, repository_ref) do
       {:ok, scope} ->
@@ -82,6 +93,18 @@ defmodule Ryker.Knowledge do
           |> Learning.LearningSources.in_environment(scope.environment_ref)
           |> within_scope(scope, search_scope)
           |> ConversationKnowledge.Query.matching(search)
+
+        # Learning may revise a receipt when its sources later establish a lasting change.
+        query =
+          if search_scope == "writable",
+            do: query,
+            else: ConversationKnowledge.Query.for_briefing(query)
+
+        search =
+          case {search_scope, search} do
+            {"writable", {:related, text}} -> {:learning_related, text}
+            _ -> search
+          end
 
         items = select_items(query, scope, search, min(max(limit, 1), 32))
         documents(Learning.Observations.authorized_notes(items, scope), scope)
@@ -498,17 +521,19 @@ defmodule Ryker.Knowledge do
     |> Learning.LearningSources.eligible(scope)
   end
 
-  defp select_items(query, scope, {:related, text}, limit) when is_binary(text),
-    do: select_items(query, scope, {:related, [text]}, limit)
+  defp select_items(query, scope, {kind, text}, limit)
+       when kind in [:related, :learning_related] and is_binary(text),
+       do: select_items(query, scope, {kind, [text]}, limit)
 
-  defp select_items(query, scope, {:related, texts}, limit) when is_list(texts) do
+  defp select_items(query, scope, {kind, texts}, limit)
+       when kind in [:related, :learning_related] and is_list(texts) do
     anchored = select_items(query, scope, {:anchors, KnowledgeAnchors.discover(texts)}, limit)
 
     groups =
       texts
       |> Enum.filter(&is_binary/1)
       |> Enum.take(16)
-      |> Enum.map(&related_items(query, scope, &1, limit))
+      |> Enum.map(&related_items(query, scope, &1, limit, kind))
 
     # Give every input a relevant hit before taking its second hit. A large
     # first message must not monopolize the bounded context of a later one.
@@ -618,7 +643,7 @@ defmodule Ryker.Knowledge do
     |> Repo.all(prepare: :unnamed)
   end
 
-  defp related_items(query, scope, text, limit) do
+  defp related_items(query, scope, text, limit, kind) do
     terms =
       Regex.scan(~r/[\p{L}\p{N}]{3,80}/u, String.slice(text, 0, 4000))
       |> List.flatten()
@@ -633,12 +658,25 @@ defmodule Ryker.Knowledge do
     if terms == "" do
       []
     else
-      query
-      |> ConversationKnowledge.Query.related_to(terms, scope.conversation_ref)
-      |> ConversationKnowledge.Query.limit_to(limit)
-      |> ConversationKnowledge.Query.lock_for_share()
-      |> Repo.all()
+      candidates =
+        query
+        |> ConversationKnowledge.Query.related_to(terms, scope.conversation_ref)
+        |> ConversationKnowledge.Query.limit_to(if(kind == :related, do: limit * 4, else: limit))
+        |> ConversationKnowledge.Query.lock_for_share()
+        |> Repo.all()
+
+      rank_related(kind, candidates, text, limit)
     end
+  end
+
+  defp rank_related(:learning_related, candidates, _text, _limit), do: candidates
+
+  defp rank_related(:related, candidates, text, limit) do
+    candidates
+    |> Continuity.Relevance.rank(Continuity.Relevance.request([text]), fn topic ->
+      Enum.join([topic.state["title"], topic.state["summary"] | topic.state["topics"] || []], " ")
+    end)
+    |> Enum.take(limit)
   end
 
   defp current_source(entry) do
@@ -823,6 +861,7 @@ defmodule Ryker.Knowledge do
         %{
           scope_key: scope_key,
           topic_key: plan.topic_key,
+          history_only: false,
           anchor_keys: KnowledgeAnchors.keys(scope_key, state["anchors"]),
           state: state,
           version: version,

@@ -31,7 +31,7 @@ defmodule Ryker.Evals.LearningRunner do
     schedules event_waits state_tools coop_worker_gateway)a
 
   @scenarios ~w(haproxy auth-memory-recurrence draft-keep unoffered-draft-match
-    starfall-correction chatter one-off-request people relative-dates exact-values)
+    starfall-correction chatter routine-apply one-off-request people relative-dates exact-values)
 
   @doc "The recorded scenarios `recorded_sequence/1` reads, the first the default."
   @spec scenarios() :: [String.t()]
@@ -65,6 +65,21 @@ defmodule Ryker.Evals.LearningRunner do
         fixture: path,
         fixture_sha256: Crypto.sha256_hex(bytes),
         adapter: :retained_reply
+      }
+    ]
+  end
+
+  def recorded_sequence("routine-apply") do
+    path = "testdata/slack/terraform-deployment-lifecycles.json"
+    bytes = File.read!(path)
+
+    [
+      %{
+        input: receipt_input(Jason.decode!(bytes)),
+        expectation: :no_change,
+        fixture: path,
+        fixture_sha256: Crypto.sha256_hex(bytes),
+        adapter: :provider_receipt
       }
     ]
   end
@@ -179,6 +194,7 @@ defmodule Ryker.Evals.LearningRunner do
            if(options[:probe], do: :memory_answer_quality, else: :learning_execution),
          execution_passed: learned and (is_nil(probe) or probe.execution_passed),
          passed: learned and probe_passed?(options[:probe], probe),
+         probe_condition: probe_condition(options),
          work_probe: probe,
          unrun_inputs:
            sequence
@@ -189,9 +205,35 @@ defmodule Ryker.Evals.LearningRunner do
     end
   end
 
+  defp probe_condition(%{probe: %{}} = options) do
+    if options[:without_topics], do: :without_topics, else: :with_topics
+  end
+
+  defp probe_condition(_options), do: nil
+
   defp run_probe(true, %{probe: %{question: _question}} = options, settings, sequence, steps) do
     sources = Enum.map(sequence, & &1.input)
-    LearningProbe.run(options.probe, settings, hd(steps).input_id, sources, options[:judge])
+    topics = Repo.all(ConversationKnowledge)
+
+    expected =
+      if subject = options.probe[:subject] do
+        for topic <- topics,
+            title = topic.state["title"],
+            summary = topic.state["summary"],
+            Regex.match?(subject, Enum.join([title, summary], " ")),
+            do: {"knowledge:" <> topic.id, topic.version}
+      end
+
+    condition =
+      if options[:without_topics] do
+        for topic <- topics, do: :ok = Knowledge.keep_as_history(topic.id, topic.version)
+        :without_topics
+      else
+        :with_topics
+      end
+
+    probe = Map.merge(options.probe, %{expected: expected, condition: condition})
+    LearningProbe.run(probe, settings, hd(steps).input_id, sources, options[:judge])
   end
 
   defp run_probe(_learned, _options, _settings, _sequence, _steps), do: nil
@@ -313,8 +355,41 @@ defmodule Ryker.Evals.LearningRunner do
   defp matches_fixture?(%{adapter: :retained_reply} = step, fixture),
     do: step.input == retained_reply_input(fixture)
 
+  defp matches_fixture?(%{adapter: :provider_receipt} = step, fixture),
+    do: step.input == receipt_input(fixture)
+
   defp matches_fixture?(step, fixture),
     do: step.input in Map.get(fixture, "inputs", [fixture["input"]])
+
+  # The capture retains the provider body and its timestamps. Supply only the
+  # transport envelope the isolated replay needs to ingest it.
+  defp receipt_input(fixture) do
+    body = List.last(fixture["controls"])
+    at = List.last(body["attachments"])["ts"] |> DateTime.from_unix!() |> DateTime.to_iso8601()
+    ref = "learning-eval:terraform:#{at}"
+
+    %{
+      "id" => "66390e0b-d836-4ec7-93a3-931656cc175f",
+      "dedupe_key" => ref,
+      "event_ref" => ref,
+      "event_fingerprint" => CanonicalJSON.digest(body),
+      "source_kind" => "slack",
+      "source_ref" => "T0TENANT001",
+      "native_input_id" => ref,
+      "source_item_ref" => ref,
+      "actor_kind" => "bot",
+      "actor_ref" => body["bot_id"],
+      "event_kind" => "message",
+      "revision" => 1,
+      "content" => body,
+      "destination_transport" => "slack",
+      "destination_conversation_ref" => "slack:T0TENANT001:C0TENANTENG",
+      "destination_thread_ref" => nil,
+      "repository_ref" => nil,
+      "occurred_at" => at,
+      "execution_mode" => "live"
+    }
+  end
 
   # This is a captured accepted answer, not proof of publication or an original Slack envelope.
   # Only the transport identity is constructed for the isolated replay; the

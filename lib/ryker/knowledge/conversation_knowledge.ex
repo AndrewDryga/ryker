@@ -14,6 +14,7 @@ defmodule Ryker.Knowledge.ConversationKnowledge do
     field(:environment_known, :boolean, default: true)
     field(:visibility, Ecto.Enum, values: [:public, :private, :direct, :conversation])
     field(:state, Ryker.CanonicalJSON.Type)
+    field(:history_only, :boolean, default: false)
     field(:version, :integer)
     field(:source_generation, :integer)
     field(:source_dependencies, Ryker.CanonicalJSON.Type)

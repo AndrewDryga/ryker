@@ -896,6 +896,29 @@ defmodule Ryker.ControlPlane.UsagePageTest do
     assert QueryWork.most_rows_read(statements, "ingress_inbox_entries") <= inbox
   end
 
+  test "learned memory coverage counts saved briefings once and excludes old and unsubmitted work" do
+    usage = fn -> Ryker.ControlPlane.ConversationMemory.project(%{"kind" => "usage"}).usage end
+    before = usage.()
+    now = Ryker.Repo.now!()
+
+    for {ref, topics, at} <- [
+          {"included", [%{"source_ref" => "knowledge:a"}, %{"source_ref" => "knowledge:b"}], now},
+          {"empty", [], now},
+          {"expired-window", [%{"source_ref" => "knowledge:c"}], DateTime.add(now, -15, :day)}
+        ] do
+      turn = turn!(ref)
+
+      submission = %{
+        "context" => %{"operator_context" => %{"continuity" => %{"knowledge" => topics}}}
+      }
+
+      turn |> Ecto.Changeset.change(submission: submission, inserted_at: at) |> Repo.update!()
+    end
+
+    turn!("unsubmitted")
+    assert usage.() == %{briefings: before.briefings + 2, with_topics: before.with_topics + 1}
+  end
+
   defp turn!(turn_ref) do
     id = Ecto.UUID.generate()
 

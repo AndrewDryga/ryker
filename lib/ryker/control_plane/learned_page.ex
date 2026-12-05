@@ -71,6 +71,14 @@ defmodule Ryker.ControlPlane.LearnedPage do
     }
   end
 
+  def heading(%{kind: "usage"}),
+    do: %{
+      title: "Memory usage",
+      description: nil,
+      back: {"All topics", "/memory/learned"},
+      action: nil
+    }
+
   def heading(_view), do: nil
 
   @doc """
@@ -82,6 +90,22 @@ defmodule Ryker.ControlPlane.LearnedPage do
     %{__changed__: nil, view: view, csrf_secret: csrf_secret, relearn_error: relearn_error}
     |> render()
     |> Safe.to_iodata()
+  end
+
+  def render(%{view: %{kind: "usage"}} = assigns) do
+    ~H"""
+    <article class="kit-card">
+      <h2>Learned topics in Work briefings</h2>
+      <p :if={@view.usage.briefings == 0}>No saved Work briefings in the last 14 days.</p>
+      <p :if={@view.usage.briefings > 0}>
+        <strong>{Float.round(100 * @view.usage.with_topics / @view.usage.briefings, 1)}%</strong>
+        ({@view.usage.with_topics} of {@view.usage.briefings}) included learned topics in the last 14 days.
+      </p>
+      <p>
+        Each saved briefing counts once. A separate evaluation measures whether the recalled topics helped the answer.
+      </p>
+    </article>
+    """
   end
 
   def render(assigns) do
@@ -309,6 +333,9 @@ defmodule Ryker.ControlPlane.LearnedPage do
      "Ryker stopped using this in answers because a message it learned from changed, was removed or expired."}
   end
 
+  defp topic_state(%{history_only: true}),
+    do: {:off, "History only", "Available in search and omitted from automatic briefings."}
+
   defp topic_state(_item), do: nil
 
   defp topic_status(item) do
@@ -381,7 +408,8 @@ defmodule Ryker.ControlPlane.LearnedPage do
         label="What Ryker learned"
         options={[
           {"Topics", list_path(@view, "knowledge", 1), @view.kind == "knowledge"},
-          {"Conversation summaries", list_path(@view, "context", 1), @view.kind == "context"}
+          {"Conversation summaries", list_path(@view, "context", 1), @view.kind == "context"},
+          {"Memory usage", "/memory/learned?kind=usage", false}
         ]}
       />
     </Kit.toolbar>
@@ -447,7 +475,8 @@ defmodule Ryker.ControlPlane.LearnedPage do
       {"Repository", item.repository},
       {"Latest message", MemoryFormat.time(item.source_at)},
       {"Kept until", kept_until(item)},
-      {"Learned from", messages_link(item)},
+      {"Learned from", source_link(item)},
+      {"Recorded in", Wording.count(item.work_session_count, "Work session")},
       {"Request", MemoryFormat.link("Open request", item.request_path)}
     ]
   end
@@ -455,8 +484,21 @@ defmodule Ryker.ControlPlane.LearnedPage do
   defp kept_until(%{expires_at: %DateTime{} = at}), do: MemoryFormat.time(at)
   defp kept_until(_item), do: "No automatic expiry"
 
-  defp source_link(%{source_path: path, source_count: count}) when is_binary(path),
-    do: MemoryFormat.link(Wording.count(count, "source"), path)
+  defp source_link(%{
+         source_path: path,
+         direct_source_count: direct,
+         inherited_source_count: context
+       })
+       when is_binary(path) do
+    support = Wording.count(direct, "direct source")
+
+    label =
+      if context > 0,
+        do: support <> " · " <> Wording.count(context, "context message"),
+        else: support
+
+    MemoryFormat.link(label, path)
+  end
 
   defp source_link(_item), do: nil
 

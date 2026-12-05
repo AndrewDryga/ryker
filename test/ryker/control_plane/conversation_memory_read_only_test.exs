@@ -41,6 +41,24 @@ defmodule Ryker.ControlPlane.ConversationMemoryReadOnlyTest do
     end)
   end
 
+  test "a reviewed receipt stays in history and out of new automatic briefings" do
+    # Routine deployment receipts accounted for over half the observed topic exposures.
+    with_topics(fn f ->
+      topic = Repo.get!(ConversationKnowledge, f.local)
+      recalled = fn -> Enum.map(Knowledge.context(f.target, nil), & &1["source_ref"]) end
+      ref = "knowledge:" <> f.local
+      assert ref in recalled.()
+      assert Knowledge.keep_as_history(f.local, topic.version + 1) == {:error, :stale}
+      assert ref in recalled.()
+      assert Knowledge.keep_as_history(f.local, topic.version) == :ok
+      assert Knowledge.keep_as_history(f.local, topic.version) == :ok
+      refute ref in recalled.()
+      view = ConversationMemory.project(%{"kind" => "knowledge", "item" => f.local})
+      assert [%{history_only: true, available: true}] = view.items
+      assert [%{version: 1}] = view.history
+    end)
+  end
+
   for {change, local, inherited} <- [
         {:public, true, true},
         {:private, true, false},

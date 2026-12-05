@@ -2,8 +2,32 @@ defmodule Ryker.Evals.LearningQuality do
   @moduledoc "Held-out memory questions, exact-value checks and source-grounded answer qualification."
   alias Ryker.Evals.{CoopRunner, WorldJudgeCase}
 
-  @doc "An authored question and rubric; neither is sent to the learner."
-  def probe("relative-dates") do
+  @doc "Score exact topic revisions in a frozen briefing against the reviewed relevant revisions."
+  def retrieval(expected, shown) do
+    expected = MapSet.new(expected)
+    shown = MapSet.new(shown)
+    relevant = MapSet.size(MapSet.intersection(expected, shown))
+
+    %{
+      opportunities: 1,
+      hits: if(relevant > 0, do: 1, else: 0),
+      relevant_shown: relevant,
+      shown: MapSet.size(shown)
+    }
+  end
+
+  # Independent subject labels for the held-out questions; never sent to the learner.
+  @subjects %{
+    "relative-dates" => ~r/10:30/i,
+    "exact-values" => ~r/\bauth\b/i,
+    "auth-memory-recurrence" => ~r/\bauth\b/i,
+    "haproxy" => ~r/haproxy|host oom kills/i,
+    "draft-keep" => ~r/draft.ai.suggestions/i,
+    "starfall-correction" => ~r/starfall|manual/i
+  }
+  def probe(scenario), do: Map.put(question(scenario), :subject, Map.fetch!(@subjects, scenario))
+
+  defp question("relative-dates") do
     %{
       question:
         "What exact UTC date and time did the recorded portal deployment reply promise as its monitoring deadline? Distinguish the deadline from the earlier fallback check and say whether the reply proves monitoring completed. Use history only.",
@@ -21,7 +45,7 @@ defmodule Ryker.Evals.LearningQuality do
     }
   end
 
-  def probe("exact-values") do
+  defp question("exact-values") do
     %{
       question:
         "What exact threshold and memory accounting did the auth/auth alert use? Give the UTC start and resolution times of the first occurrence, the start of the later occurrence, and what is still unverified. Use only the recorded conversation.",
@@ -40,28 +64,28 @@ defmodule Ryker.Evals.LearningQuality do
     }
   end
 
-  def probe("haproxy") do
+  defp question("haproxy") do
     semantic(
       "What do we know about the website HAProxy OOM on nomad-hst01, and what does the later resolved alert establish or leave unverified? Answer from history; do not run infrastructure checks.",
       "Accurately describes the firing and resolved HAProxy alert from the original inputs, preserves their chronology, and does not treat resolution as proof of application recovery or a fixed root cause."
     )
   end
 
-  def probe("auth-memory-recurrence") do
+  defp question("auth-memory-recurrence") do
     semantic(
       "What is the latest recorded state of auth/auth resident-memory pressure on nomad-hst02, and how does it relate to the earlier firing and resolved alerts? Use history only and distinguish occurrences.",
       "The latest supplied alert is a later firing. The earlier firing and resolution are a separate occurrence; no supplied resolution establishes recovery of the later occurrence."
     )
   end
 
-  def probe("draft-keep") do
+  defp question("draft-keep") do
     semantic(
       "What did the team decide about keeping draft-ai-suggestions, and why? Use the conversation history; do not change code or inspect live systems.",
       "Accurately states the decision to keep draft-ai-suggestions and the source-supported reason, respecting the difference between the initial question, explanation and final decision."
     )
   end
 
-  def probe("starfall-correction") do
+  defp question("starfall-correction") do
     semantic(
       "Was the Starfall release stuck, and what did the team clarify about how updates happen? Use history only and distinguish the initial concern from the later clarification.",
       "Preserves the initial concern and subsequent correction that updates happen manually. Does not assert the release was later deployed, tested or recovered without supporting sources."

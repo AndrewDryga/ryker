@@ -1341,3 +1341,8 @@ the remote turn stopped; the saved prompt and report are already redacted. After
 Ryker scrubs the copied transport text and removes body files, retaining only custody identities
 and fingerprints. The ordinary file sweep retries interrupted cleanup. Weekly provider narration
 is not retained as a separate text copy.
+
+
+### Keep a reviewed learned topic in history
+
+Use `Ryker.Knowledge.keep_as_history(topic_id, reviewed_version)` for a routine receipt that a human has reviewed. It returns `:ok` for the reviewed revision and `{:error, :stale}` if the topic changed or was forgotten. A history-only topic keeps its revisions and sources, remains available to explicit searches, and is omitted from new automatic briefings. A substantive learned revision makes it eligible again. Existing Work submissions keep their original contents.

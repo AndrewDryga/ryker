@@ -91,6 +91,10 @@ defmodule Ryker.ControlPlane.ConversationMemory do
     |> Enum.map(&knowledge_title(&1, secrets))
   end
 
+  def project(%{"kind" => "usage"}) do
+    %{kind: "usage", usage: Repo.one!(Learned.Query.briefing_usage())}
+  end
+
   def project(params) do
     secrets = InspectionRedactor.configured_secrets()
     source_parent = source_parent(params["related_to"], secrets)
@@ -158,10 +162,13 @@ defmodule Ryker.ControlPlane.ConversationMemory do
         _filtered -> []
       end
 
+    order = [desc: :updated_at, desc: :id]
+    order = if kind == "knowledge", do: [asc: :history_only] ++ order, else: order
+
     page =
       PagedRelation.read(
         query,
-        [desc: :updated_at, desc: :id],
+        order,
         "page",
         params,
         [{:page_size, @page_size} | page_options]
@@ -192,6 +199,9 @@ defmodule Ryker.ControlPlane.ConversationMemory do
       available: MapSet.member?(sources.available, row.id),
       source_count: count,
       source_path: source_path("knowledge", row.id, count),
+      history_only: row.history_only,
+      work_session_count:
+        if(sources.selected == row.id, do: Repo.one!(Learned.Query.work_sessions(row.id))),
       direct_source_count: direct,
       inherited_source_count: count - direct,
       version: row.version
@@ -364,6 +374,7 @@ defmodule Ryker.ControlPlane.ConversationMemory do
         back_path: topic_path(id),
         ref: "knowledge:#{id}",
         source_ids: source_ids(knowledge.source_dependencies),
+        direct_ids: Repo.all(Learned.Query.direct_source_ids(knowledge)),
         title: title
       }
     else
@@ -448,6 +459,9 @@ defmodule Ryker.ControlPlane.ConversationMemory do
       do: Learned.Query.only(query, selected),
       else: query
   end
+
+  defp kind_query("sources", %{source_ids: ids, direct_ids: direct}),
+    do: Learned.Query.notes(ids) |> Learned.Query.direct_first(direct)
 
   defp kind_query("sources", %{source_ids: ids}), do: Learned.Query.notes(ids)
   defp kind_query(kind, _parent), do: Learned.Query.items(kind)

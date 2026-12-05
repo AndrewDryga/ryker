@@ -38,6 +38,7 @@ defmodule Mix.Tasks.Ryker.LearningEval do
     client = start_client!(options)
 
     settings = %{
+      without_topics: options[:without_topics] == true,
       database: options[:database],
       api: Client,
       client: client,
@@ -67,13 +68,15 @@ defmodule Mix.Tasks.Ryker.LearningEval do
     {options, rest, invalid} =
       OptionParser.parse(arguments,
         strict: [
+          {:without_topics, [:boolean, :keep]},
           {:probe, [:boolean, :keep]} | Enum.map(keys ++ [:scenario], &{&1, [:string, :keep]})
         ]
       )
 
     supplied = Keyword.keys(options)
 
-    unless rest == [] and invalid == [] and supplied -- (keys ++ [:scenario, :probe]) == [] and
+    unless rest == [] and invalid == [] and
+             supplied -- (keys ++ [:scenario, :probe, :without_topics]) == [] and
              keys -- supplied == [] and length(Enum.uniq(supplied)) == length(supplied) do
       Mix.raise(
         "provide each required flag once: --database --target --results; optional --scenario " <>
@@ -85,9 +88,12 @@ defmodule Mix.Tasks.Ryker.LearningEval do
   end
 
   defp validate_options!(options, scenario) do
+    if options[:without_topics] == true and options[:probe] != true,
+      do: Mix.raise("--without-topics requires --probe")
+
     unless scenario in LearningRunner.scenarios(), do: Mix.raise("unknown learning scenario")
 
-    if scenario in ["chatter", "one-off-request", "people"] and options[:probe],
+    if scenario in ["chatter", "routine-apply", "one-off-request", "people"] and options[:probe],
       do: Mix.raise("#{scenario} has no learned topic to probe")
 
     if scenario == "unoffered-draft-match" and options[:probe],

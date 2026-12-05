@@ -452,6 +452,33 @@ identities, and event times remain unchanged. The report explicitly labels silen
 removed transport capabilities, replacement evaluation authority, and current ingestion receipts.
 By default no episode or response is created. No production publisher is ever configured.
 
+### Measure recall and compare the answers
+
+Run each held-out scenario twice in separate empty evaluation databases with the same targets and source sequence. Use `--probe` for both runs and add `--without-topics` to the control. The control omits automatic learned topics while retaining the underlying conversation. Its report verifies the submitted briefing and exposure records are empty of learned topics. Keep both reports, including misses and failed attempts.
+
+Each scored probe records how many relevant revisions appeared in its frozen Work submission. Hit rate is the fraction of scored questions that received at least one relevant revision. Precision is the fraction of shown revisions that matched the reviewed subject. Score the delivered answer independently in both conditions. A missing assessment leaves the answer unknown.
+
+For one live report per scenario and condition, this produces the counts and rates. It also reports attempted runs that never reached retrieval scoring. An empty denominator gives `null`.
+
+```sh
+jq -s '
+  def ratio($n; $d): if $d > 0 then $n / $d else null end;
+  map(select(.kind == "longitudinal_learning" and .result.execution == "live_model"
+             and .result.probe_condition != null))
+  | group_by(.result.probe_condition)
+  | map(map(.result) | {
+      condition: .[0].probe_condition, attempted: length,
+      scored: (map(.work_probe.retrieval.opportunities // 0) | add),
+      hits: (map(.work_probe.retrieval.hits // 0) | add),
+      relevant: (map(.work_probe.retrieval.relevant_shown // 0) | add),
+      shown: (map(.work_probe.retrieval.shown // 0) | add),
+      passed_answers: (map(select(.work_probe.answer_quality.status == "passed")) | length),
+      assessed_answers: (map(select(.work_probe.answer_quality.status == "passed"
+                                      or .work_probe.answer_quality.status == "failed")) | length)
+    } | . + {hit_rate: ratio(.hits; .scored), precision: ratio(.relevant; .shown),
+              answer_pass_rate: ratio(.passed_answers; .assessed_answers)})' reports/*.json
+```
+
 Add `--probe` to ask one authored held-out question after every learning batch has settled.
 Set `RYKER_EVAL_JUDGE_TARGET` explicitly; the command refuses to start a probe without it.
 It uses normal Admission and Work custody, the production briefing and validator, and the

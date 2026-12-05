@@ -223,6 +223,14 @@ defmodule Ryker.Evals.LearningRunnerTest do
     end
   end
 
+  # Deploy receipts occupied more than half of the observed topic exposures.
+  test "the live learner is challenged with a successful apply that provides no feature evidence" do
+    assert [%{expectation: :no_change, input: input}] =
+             LearningRunner.recorded_sequence("routine-apply")
+
+    assert List.last(input["content"]["attachments"])["title"] == "Run Applied"
+  end
+
   @tag isolation: "REPEATABLE READ"
   test "a completed memory replay fails qualification when the source-grounded judge rejects its answer",
        %{
@@ -277,13 +285,38 @@ defmodule Ryker.Evals.LearningRunnerTest do
   } do
     # The probe used to pass its unrelated host-fixture reply merely because
     # some knowledge reached Work. That can qualify a completely wrong answer.
-    options = Map.put(options, :probe, %{question: "What happened to the Host OOM kills alert?"})
+    options =
+      Map.put(options, :probe, %{
+        question: "What happened to the Host OOM kills alert?",
+        subject: ~r/haproxy|host oom kills/i
+      })
+
     assert {:ok, report} = LearningRunner.run(LearningRunner.recorded_sequence(), options)
 
     refute report.passed
     assert report.execution_passed
     assert report.work_probe.execution_passed
     assert report.work_probe.answer_quality.status == :unassessed
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "the comparison question keeps the same sources while withholding automatic topics",
+       %{options: options} do
+    options =
+      Map.merge(options, %{
+        without_topics: true,
+        probe: %{
+          question: "What happened to the Host OOM kills alert?",
+          subject: ~r/haproxy|host oom kills/i
+        }
+      })
+
+    assert {:ok, report} = LearningRunner.run(LearningRunner.recorded_sequence(), options)
+    assert report.work_probe.execution_passed
+    assert report.work_probe.condition == :without_topics
+    assert %{hits: 0, opportunities: 1, shown: 0} = report.work_probe.retrieval
+    assert report.work_probe.knowledge_exposures == []
+    assert length(report.revisions) == 2
   end
 
   defp judge_options(values) do
@@ -310,7 +343,12 @@ defmodule Ryker.Evals.LearningRunnerTest do
   @tag isolation: "REPEATABLE READ"
   test "held-out Work receives learned topics through the ordinary briefing, never as training",
        %{options: options} do
-    options = Map.put(options, :probe, %{question: "What happened to the Host OOM kills alert?"})
+    options =
+      Map.put(options, :probe, %{
+        question: "What happened to the Host OOM kills alert?",
+        subject: ~r/haproxy|host oom kills/i
+      })
+
     assert {:ok, report} = LearningRunner.run(LearningRunner.recorded_sequence(), options)
     probe = report.work_probe
     assert report.execution_passed, inspect(probe, pretty: true, limit: :infinity)
@@ -339,6 +377,7 @@ defmodule Ryker.Evals.LearningRunnerTest do
                "knowledge"
              ])
 
+    assert %{opportunities: 1, hits: 1, relevant_shown: 1, shown: 1} = probe.retrieval
     assert probe.answer_quality.status == :unassessed
     refute probe.passed
   end

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.21
+
+- Ryker learns what shipped, why a decision was made, and how a recurring problem was diagnosed. Routine deploy receipts can stay searchable in history without filling future briefings.
+- Memory usage shows how often saved Work briefings included topics over the past 14 days. The Learned page distinguishes direct evidence from surrounding messages and shows how many Work sessions recorded each topic. Held-out memory probes score relevant recall and answer quality, with a matched control that withholds automatic topics.
+- Automated pull request comments explain the outcome and any action the reader needs to take.
+- The operator deferred live model qualification for this release.
+
 ## 0.11.20
 
 - Ryker can report a blocked read-only check with its observed limits and keep the required check available for follow-up.

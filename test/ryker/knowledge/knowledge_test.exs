@@ -493,6 +493,23 @@ defmodule Ryker.Knowledge.KnowledgeTest do
     assert length(Inspectors.knowledge_history(before["source_ref"])) == 1
   end
 
+  test "a question about sign-in email does not retrieve an unrelated monitoring outage" do
+    # All sixteen topics shown for this support request were about other subjects.
+    note = %{
+      "summary" =>
+        "Grafana reported that it could not resolve the metrics service and could not evaluate six rules. Service health was unknown at the time of the warning.",
+      "topics" => ["Metrics DNS"]
+    }
+
+    entry = input!(1, note)
+    learn!(entry, note)
+
+    question =
+      "Is the email auth service down? Im not getting my sign in auth email. Tried a few times and waited a while"
+
+    assert Knowledge.context(entry, "tenant-infra", {:related, question}) == []
+  end
+
   for boundary <- [:text, :attachments, :batch] do
     test "#{boundary} recalls a relevant older topic ahead of unrelated recent knowledge" do
       first = input!(1, @resolved)
@@ -766,7 +783,7 @@ defmodule Ryker.Knowledge.KnowledgeTest do
 
     # A topic is a page of its own, leading back to all topics above its title.
     assert LearnedPage.heading(topic).back == {"All topics", "/memory/learned"}
-    assert html =~ ">2 messages</a>"
+    assert html =~ ">2 direct sources</a>"
     assert html =~ "Update history"
     assert html =~ @firing["summary"] |> String.split(" [Alert]") |> hd()
     refute html =~ "Source result ref"
