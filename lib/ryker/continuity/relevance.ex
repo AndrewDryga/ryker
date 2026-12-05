@@ -15,7 +15,11 @@ defmodule Ryker.Continuity.Relevance do
 
   @identifier_weight 3
 
-  @type request :: %{identifiers: MapSet.t(String.t()), words: MapSet.t(String.t())}
+  @type request :: %{
+          required(:identifiers) => MapSet.t(String.t()),
+          required(:words) => MapSet.t(String.t()),
+          optional(:qualifiers) => MapSet.t(String.t())
+        }
 
   @spec request([String.t()]) :: request()
   def request(texts) do
@@ -25,6 +29,29 @@ defmodule Ryker.Continuity.Relevance do
       identifiers: texts |> Episodes.RoutingDigests.identifiers() |> MapSet.new(),
       words: texts |> Enum.map(&words/1) |> Enum.reduce(MapSet.new(), &MapSet.union/2)
     }
+  end
+
+  @doc "The subject of a learned-topic lookup, including named environments and provider operations."
+  def topic_request(text) do
+    operation =
+      if Regex.match?(~r/^HCP Terraform$/m, text) do
+        cond do
+          Regex.match?(~r/^Run (Planning|Planned)\b/m, text) -> "Terraform plan"
+          Regex.match?(~r/^Run (Applying|Applied)\b/m, text) -> "Terraform apply"
+          true -> ""
+        end
+      else
+        ""
+      end
+
+    [text, operation] |> request() |> Map.put(:qualifiers, qualifiers(text))
+  end
+
+  defp qualifiers(text) do
+    ~r/\b(?:staging|production)\b/i
+    |> Regex.scan(text)
+    |> List.flatten()
+    |> MapSet.new(&String.downcase/1)
   end
 
   # Words that say nothing about a subject on their own.
@@ -88,15 +115,21 @@ defmodule Ryker.Continuity.Relevance do
 
   @doc "Whether a candidate has enough subject overlap to enter automatic recall."
   @spec related?(String.t(), request()) :: boolean()
-  def related?(text, %{identifiers: identifiers, words: words}) when is_binary(text) do
+  def related?(text, %{identifiers: identifiers, words: words} = request) when is_binary(text) do
     candidate = request([text])
     shared = MapSet.intersection(candidate.words, words)
 
     not MapSet.disjoint?(candidate.identifiers, identifiers) or
-      MapSet.size(shared) >= 2
+      MapSet.size(shared) >= 2 or
+      (MapSet.size(shared) == 1 and shares_qualifier?(text, request))
   end
 
   def related?(_text, _request), do: false
+
+  defp shares_qualifier?(text, %{qualifiers: expected}),
+    do: not MapSet.disjoint?(qualifiers(text), expected)
+
+  defp shares_qualifier?(_text, _request), do: false
 
   @doc "Relevant items first by shared subject, preserving input order for equal scores."
   @spec rank([term()], request(), (term() -> String.t())) :: [term()]

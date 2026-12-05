@@ -673,7 +673,7 @@ defmodule Ryker.Knowledge do
 
   defp rank_related(:related, candidates, text, limit) do
     candidates
-    |> Continuity.Relevance.rank(Continuity.Relevance.request([text]), fn topic ->
+    |> Continuity.Relevance.rank(Continuity.Relevance.topic_request(text), fn topic ->
       Enum.join([topic.state["title"], topic.state["summary"] | topic.state["topics"] || []], " ")
     end)
     |> Enum.take(limit)

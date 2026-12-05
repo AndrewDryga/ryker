@@ -59,6 +59,8 @@ defmodule Ryker.Learning do
   delivery of an already identified change, update that subject with the verified environment.
   A proposal, merge, queued deployment and verified rollout establish different facts. Never
   invent the feature behind a hash or infer production delivery from a successful merge.
+  Repeated alert notifications belong in the monitoring history when only the timestamps change.
+  Update the existing subject when recurrence changes the diagnosis, impact, or next action.
   Reuse an existing subject when wording changes. Attribute claims about approvals to their
   source and scope. Current permissions come from the authoritative system. Omit incidental
   account identifiers and personal contact details from team topics when the lesson stands alone.
