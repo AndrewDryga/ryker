@@ -297,6 +297,28 @@ defmodule Ryker.Records do
 
   def open_required_goals(_episode_id), do: []
 
+  @doc "The required goals and whether they can be checked without repository write access."
+  @spec validation_goals(Ecto.UUID.t()) :: map()
+  def validation_goals(episode_id) do
+    records = goal_records(episode_id)
+    open = current_required_goals(records)
+
+    read_only_checks =
+      for %Record{
+            kind: "goal",
+            subject_ref: id,
+            payload: %{"kind" => "check", "authority" => "read_only"}
+          } <- records,
+          into: MapSet.new(),
+          do: id
+
+    %{
+      "open_required_goals" => open,
+      "read_only_checks_open" =>
+        open != [] and Enum.all?(open, &MapSet.member?(read_only_checks, &1["id"]))
+    }
+  end
+
   @doc """
   Every goal the episode recorded, each with its current state; `[]` for
   anything that is not an episode id.

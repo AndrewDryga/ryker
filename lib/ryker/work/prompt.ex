@@ -284,13 +284,15 @@ defmodule Ryker.Work.Prompt do
   output. Never make someone repeat the
   instruction to continue work they already authorized. Respect an explicit instruction to pause.
   When no further check can run and there is no actual outside result or decision to await,
-  a bound repository task returns outcome.state blocked with the current required goal_state
-  record_ref from update_goal. Commit completed implementation and put unavailable local checks
+  a bound repository task or a request with only required read-only checks remaining returns
+  outcome.state blocked with the current required goal_state record_ref from update_goal.
+  Commit completed implementation and put unavailable local checks
   in the self_review stage. Report the check results and revision once. Ryker can use the task's
   draft permission to review the saved commit and let repository CI check it. Continue on the
   publication and CI results Ryker sends. Use check evidence for that exact PR head before marking
-  a verification goal complete. A read-only conversation without a bound task reports its
-  check results and the remaining gaps in a visible reply, without opening a question or event.
+  a verification goal complete. In a read-only conversation, report the check results and the
+  remaining gaps in a visible reply. Carry a blocked required check in the outcome when one
+  exists, without opening a question or event to stand in for it.
 
   The fixed tools are exposed by the controller-tools MCP server. work.controller_tools names
   the tools supplied to this session. They need not appear as separate top-level functions: use the

@@ -16,7 +16,7 @@ defmodule Ryker.Work.Validator do
   alias Ryker.Work
   alias Ryker.Work.{Final, Result}
 
-  @context_fields ~w(artifact_delivery_supported artifact_metadata artifact_refs execution_mode guidance_requirements open_required_goals records saved_issue_reply settlement_choices slack_mentions visible_reply_required workspace)
+  @context_fields ~w(artifact_delivery_supported artifact_metadata artifact_refs execution_mode guidance_requirements open_required_goals read_only_checks_open records saved_issue_reply settlement_choices slack_mentions visible_reply_required workspace)
   @shadow_record_kinds ~w(evidence coverage finding progress alert_assessment)
   @artifact_filename ~r/\b[\p{L}\p{N}][\p{L}\p{N}_.() -]*\.(?:png|jpe?g|gif|webp|svg|pdf|csv|xlsx?|docx?|pptx?|zip)\b/iu
   @artifact_action ~r/(?:\A|[.!?]\s+)(?:I(?:'ve| have)?|we(?:'ve| have)?|Ryker has)?\s*(?:attached|created|exported|generated|made|produced|rendered|saved)\b/iu
@@ -161,7 +161,7 @@ defmodule Ryker.Work.Validator do
       |> String.byte_slice(0, 3_000)
 
     [
-      "Do not complete while required goals remain open: #{summary}. Continue independent work and use update_goal when a check is settled. For a pending result, keep its wait ref and the matching waiting state. If required checks on a bound repository task cannot run, report the blocker with outcome.state blocked and its current goal_state ref."
+      "Do not complete while required goals remain open: #{summary}. Continue independent work and use update_goal when a check is settled. For a pending result, keep its wait ref and the matching waiting state. If the remaining required goals are read-only checks or checks on a bound repository task and cannot run, report the blocker with outcome.state blocked and its current goal_state ref."
       | violations
     ]
   end
@@ -506,7 +506,9 @@ defmodule Ryker.Work.Validator do
   end
 
   defp continuation_violations(violations, %{state: :blocked} = final, context, _now) do
-    if context.execution_mode == :live and context.workspace["bound_task"] == true and
+    supported_scope = context.workspace["bound_task"] == true or context.read_only_checks_open
+
+    if context.execution_mode == :live and supported_scope and
          Enum.all?(
            context.open_required_goals,
            &(&1.state == "blocked" or Map.get(&1, :blocked_by_dependency, false))
@@ -516,7 +518,7 @@ defmodule Ryker.Work.Validator do
       violations
     else
       [
-        "Use blocked only for a repository task with a current required blocked goal_state in outcome.record_refs after finishing all independent required checks. Keep a real question, approval or event on its own waiting outcome."
+        "Use blocked for a bound repository task or when every remaining required goal is a read-only check. Include the current required blocked goal_state in outcome.record_refs after finishing all independent required checks. Keep a real question, approval or event on its own waiting outcome."
         | violations
       ]
     end
@@ -769,11 +771,15 @@ defmodule Ryker.Work.Validator do
 
   defp prepare_context(%{} = context) do
     context =
-      context |> Map.put_new("saved_issue_reply", false) |> Map.put_new("settlement_choices", %{})
+      context
+      |> Map.put_new("read_only_checks_open", false)
+      |> Map.put_new("saved_issue_reply", false)
+      |> Map.put_new("settlement_choices", %{})
 
     with :ok <- exact_context_fields(context),
          true <- is_boolean(context["artifact_delivery_supported"]),
          true <- is_boolean(context["visible_reply_required"]),
+         true <- is_boolean(context["read_only_checks_open"]),
          true <- is_boolean(context["saved_issue_reply"]),
          true <- valid_settlement_choices?(context["settlement_choices"]),
          {:ok, execution_mode} <- execution_mode(context["execution_mode"]),
@@ -793,6 +799,7 @@ defmodule Ryker.Work.Validator do
          execution_mode: execution_mode,
          guidance_requirements: context["guidance_requirements"],
          open_required_goals: goals,
+         read_only_checks_open: context["read_only_checks_open"],
          records: records,
          saved_issue_reply: context["saved_issue_reply"],
          settlement_choices: context["settlement_choices"],
@@ -1199,7 +1206,7 @@ defmodule Ryker.Work.Validator do
   end
 
   defp final_violation(:blocked_goal_required) do
-    "outcome.state blocked must reference the latest update of a required blocked repository goal."
+    "outcome.state blocked must reference the latest update of a required blocked goal."
   end
 
   defp final_violation(:record_refs) do

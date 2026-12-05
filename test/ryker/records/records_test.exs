@@ -652,6 +652,73 @@ defmodule Ryker.Records.RecordsTest do
              ~w(evidence coverage finding progress goal alert_assessment goal_state)
   end
 
+  test "a blocked read-only required check can report its limit without a working copy" do
+    # A live alert follow-up already had a blocked read-only check. All three
+    # candidates were rejected, so the operator never received the coverage limit.
+    claim = claim!("read-only-blocked-check")
+    token = Records.token(claim.turn)
+
+    assert {:ok, _goal} =
+             Records.create(token, "goal-impact", "goal", %{
+               "authority" => "read_only",
+               "completion_contract" => "Check the effect on the affected service.",
+               "id" => "check-impact",
+               "kind" => "check",
+               "prerequisite_goal_ids" => [],
+               "read_only_repositories" => [],
+               "requested_outcome" => "Assess impact on the affected service",
+               "required" => true,
+               "stage" => "planning",
+               "writable_repository" => nil
+             })
+
+    assert {:ok, state} =
+             Records.create(token, "impact-blocked", "goal_state", %{
+               "detail" => "No authorized telemetry was available for the impact check.",
+               "goal_id" => "check-impact",
+               "state" => "blocked"
+             })
+
+    context = Ryker.Work.ValidationContext.build(claim.episode, claim.turn)
+    assert context["workspace"] == nil
+
+    response =
+      Jason.encode!(%{
+        "decision_reason" => nil,
+        "delivery" => "reply",
+        "message" =>
+          "The alert was identified. Available telemetry could not verify service impact.",
+        "outcome" => %{"artifact_refs" => [], "record_refs" => [state.ref], "state" => "blocked"}
+      })
+
+    assert {:accept, %{result: result}} = Validator.validate(response, context, @now)
+    assert result.delivery_document["outcome"]["state"] == "blocked"
+
+    assert result.continuation == %{
+             "kind" => "wait",
+             "wait_kind" => "event",
+             "wait_ref" => state.ref,
+             "deadline_at" => nil
+           }
+
+    assert {:ok, _independent_goal} =
+             Records.create(token, "goal-independent", "goal", %{
+               "authority" => "read_only",
+               "completion_contract" => "Read the available independent check.",
+               "id" => "independent",
+               "kind" => "check",
+               "prerequisite_goal_ids" => [],
+               "read_only_repositories" => [],
+               "requested_outcome" => "Read an independent signal",
+               "required" => true,
+               "stage" => "planning",
+               "writable_repository" => nil
+             })
+
+    revised = Ryker.Work.ValidationContext.build(claim.episode, claim.turn)
+    assert {:reject, _violations} = Validator.validate(response, revised, @now)
+  end
+
   test "required goals block completion until a durable terminal state exists even at the record limit" do
     claim = claim!("required-goal")
     token = Records.token(claim.turn)
