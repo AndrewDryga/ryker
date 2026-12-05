@@ -22,7 +22,7 @@ successful and unsuccessful records and excludes raw prompts, tool output and cr
 | usage | Per-execution cost, token/timing measurements, model and work kind | `/usage`; compare live with live, keep shadow/evals separate; missing measurement is not zero |
 | work | Attempts, delivery, failure code, pruning and timing | Timeline's response checks, omitted context, tool attempts and resulting delivery |
 | routing | Attempt phase, target, generation and pruning | Timeline's routing context, returned decision and rejected candidates |
-| memory | Recall frequency, expiry, review state | Memory's actual entry and provenance; review stale/duplicate facts against reality |
+| memory | Guidance entries, recall frequency, expiry and review state | Inspect the entry and its provenance. Learned conversation topics have their own review below. |
 | memory_reviews | Review kind, state and action | Memory review queue; use sanctioned keep/merge/forget actions with their audit trail |
 | settings_history | Applied edit domains/revisions/fingerprints | Current Settings pages and actual applied runtime revision; never export secret values |
 
@@ -31,6 +31,28 @@ therefore appears in a subsequent pass. Related older episodes are investigated 
 this does not assert their original history remains retained. A changed semantic version is
 new work. Review ordinary and successful work for missed interventions and unhelpful answers.
 A local inventory's completion does not establish that every underlying trace survived retention.
+
+## Learned topics and failures
+
+Use the existing `stage` and `review` requests for these two sources. Local `collect` does
+not read the Learned topic list or the full Failures queue. Keep a stable case or topic
+identity and version records by the evidence that changed (such as topic revision, affected
+turn or recovery outcome). Stage compact facts and source references. Keep raw messages,
+prompts and logs in their original stores.
+
+- **`learned-memory-review-v1`.** Open `/memory/learned` and follow each relevant topic's
+  history and direct sources. Cross-check which revisions actually reached saved Work
+  briefings, and compare them with the answer and later feedback. Use
+  `/memory/learned?kind=usage` for aggregate exposure and the
+  [documented history action](../../../../docs/operations.md#keep-a-reviewed-learned-topic-in-history)
+  for reviewed receipts. Record missing evidence and the number of cases reviewed.
+- **`failure-review-v1`.** Page through `/failures` on the target installation and open
+  each detail. Record when the list was observed. For failures during the period that have
+  since disappeared, use retained timelines, attempt and delivery records, operator actions
+  and logs. Link each distinct failure to the original task, the published or delivered
+  result if any, and its current state. Include older open items as carryovers. An empty
+  queue establishes only that no items were listed at that observation. Record historical
+  coverage gaps or untraced cases explicitly.
 
 ## Sentry and historical metrics
 

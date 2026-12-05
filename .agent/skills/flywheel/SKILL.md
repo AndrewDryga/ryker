@@ -1,6 +1,6 @@
 ---
 name: flywheel
-description: Improve Ryker itself from its real conversations, decisions, tool use and outcomes. Review a period, find changes to its prompts, tools, settings or code, deliver authorized fixes, and measure whether they help. Infrastructure recommendations for systems Ryker monitors belong to a separate operational review.
+description: Review Ryker over a period. Improve its answers and learned memory, trace each failure to its cause, plan how pending work can resume, and measure the effect of authorized fixes. Infrastructure recommendations for systems Ryker monitors belong to a separate operational review.
 ---
 
 # Ryker improvement flywheel
@@ -73,6 +73,12 @@ routing and Work checks, feedback, memory/review, tool failures, settings histor
 release history and the current task queue. Investigate missing useful sources as potential
 **tools/settings/user_action** proposals. Use actual records; never fabricate an incident.
 
+Every pass includes the [learned-memory review](references/review.md#review-learned-memory)
+and the [per-failure review](references/review.md#trace-every-failure-and-recover-pending-work).
+Register `learned-memory-review-v1` and `failure-review-v1` at start as staged sources.
+Check both the requested period and work still blocked from earlier periods. If a running
+pass predates these sources, resume it, report the gap and backfill on the next pass.
+
 Page through **every** registered source. `collect` exports local inventories; external
 readers or connected tools feed `stage`. Read unreviewed records, open the exact source traces
 needed to understand them, and save findings with `review`. Only this acknowledgement commits
@@ -104,8 +110,8 @@ re-export pending evidence; raw bodies were deliberately not copied into the led
   tasks and commits before opening work. The stable finding key identifies the problem, not a
   date or wording. A diagnosis is a hypothesis until the trace/reproduction supports it.
 - Classify host bugs versus prompt bugs using `AGENTS.md`. User dissatisfaction alone does not
-  establish either. Uncertain causes become investigation tasks. Review memory drift through
-  sanctioned review actions, not direct SQL edits. Reconcile stale/blocked tasks against git.
+  establish either. Uncertain causes become investigation tasks. Reconcile stale/blocked tasks
+  against git and the original request's live state.
 
 Never write production SQL directly. The ledger commands, existing sanctioned settings/review
 handlers, and the normal code workflow are the write paths.
@@ -190,3 +196,8 @@ outcomes measured versus still pending. Say what Ryker will do better, which beh
 were reviewed or remain unknown, and which findings only repair its operation. Keep external
 infrastructure recommendations separate. State precisely what is running. Do not fabricate
 completion to fit the budget.
+
+Report what memory was worth keeping, what should change or was changed, and what the
+recall evidence showed. Account for every failure in a compact table or linked case list,
+even when several share one fix. Give the cause, lasting fix and recovery state of the
+original task for each. Include cases whose fix falls outside this pass's task budget.

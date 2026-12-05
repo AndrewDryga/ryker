@@ -13,7 +13,7 @@ The command returns a JSON document, exits unsuccessfully on refusal, and starts
 ## Start and resume
 
 ```json
-{"action":"start","request_ref":"daily-2026-10-25","mode":"suggest","from":"2026-10-18T00:00:00Z","until":"2026-10-25T00:00:00Z","sources":["episodes","feedback","diagnoses","usage","work","routing","memory","memory_reviews","settings_history","sentry","logs","metrics","evals","releases","tasks","tools","settings"],"policy":{"max_tasks":3,"max_cost_usd":"20.00","allowed_kinds":["code","prompt","settings","tools","user_action","investigation"]}}
+{"action":"start","request_ref":"daily-2026-10-25","mode":"suggest","from":"2026-10-18T00:00:00Z","until":"2026-10-25T00:00:00Z","sources":["episodes","feedback","diagnoses","usage","work","routing","memory","memory_reviews","learned-memory-review-v1","failure-review-v1","settings_history","sentry","logs","metrics","evals","releases","tasks","tools","settings"],"policy":{"max_tasks":3,"max_cost_usd":"20.00","allowed_kinds":["code","prompt","settings","tools","user_action","investigation"]}}
 ```
 
 For automatic continuation replace `from` with `"since_last":true`. The per-source start is
