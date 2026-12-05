@@ -54,6 +54,12 @@
 <li><a href="../docs/github.html" class="on" aria-current="page">GitHub and pull requests</a></li>
 <li><a href="../guides/investigate-an-alert.html">Alerts and incidents</a></li>
 </ul>
+<p class="grp">Workflow guides</p><ul>
+<li><a href="../guides/pull-request-workflows.html">Pull request workflows</a></li>
+<li><a href="../guides/on-call-workflows.html">On-call workflows</a></li>
+<li><a href="../guides/customer-issue-workflows.html">Customer issue workflows</a></li>
+<li><a href="../guides/daily-product-analytics.html">Product analytics</a></li>
+</ul>
 <p class="grp">Build on it</p><ul>
 <li><a href="../docs/actions.html">Schedules and follow-ups</a></li>
 <li><a href="../docs/memory.html">Memory and learning</a></li>
@@ -106,7 +112,7 @@
 <p>The GitHub App’s private key stays with Ryker. For authorized publication, the trusted worker gets a short-lived repository token outside the model’s sandbox. It refuses to overwrite a branch someone changed outside Ryker.</p>
 <p>Your team reviews the draft, marks it ready, and merges it. Ryker has no merge operation. For a complete example, follow <a href="../guides/first-code-change.html">your first code change</a>.</p>
 <h2 id="follow-through">Follow CI and review feedback</h2>
-<p>Comments on a Ryker-created pull request return to the original task. Failed CI on the published commit can resume that task, which fixes the problem within its scope and updates the same draft.</p>
+<p>Comments on a Ryker-created pull request return to the original task. The repository’s <strong>Auto-fix CI</strong> setting can enable repairs for Ryker’s own PRs or all PRs with branches in that repository. Ryker checks the failure and pushes a tested fix to the same PR when it can reproduce and fix the problem. <a href="../guides/pull-request-workflows.html#ci-repair">Set up automatic CI repair</a>.</p>
 <p>Ryker reports check results, merges, and closures in the task’s thread. It also checks open pull requests every ten minutes in case an event delivery was missed.</p>
 <p>For 30 days after publication, a deployment or Terraform message in another watched channel can link back to the task when it names the exact pull request, branch, or commit. A shared topic or repository name is not enough to establish that connection.</p>
 <h2 id="reviews">Ask Ryker to review a pull request</h2>

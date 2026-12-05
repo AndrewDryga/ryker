@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Put Ryker to work on pull requests — Ryker</title>
+<meta name="description" content="Set up stale pull request reminders, give Ryker review guidance, review PRs automatically, repair failed CI, and draft release notes.">
+<!-- The static build supplies absolute canonical and social URLs. -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="Put Ryker to work on pull requests — Ryker">
+<meta property="og:description" content="Set up stale pull request reminders, give Ryker review guidance, review PRs automatically, repair failed CI, and draft release notes.">
+<meta property="og:image" content="../assets/og.png">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="840">
+<meta property="og:image:alt" content="Ryker">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Put Ryker to work on pull requests — Ryker">
+<meta name="twitter:description" content="Set up stale pull request reminders, give Ryker review guidance, review PRs automatically, repair failed CI, and draft release notes.">
+
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../assets/brand/avatar.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css?v=code-blocks">
+</head>
+<body class="doc-page">
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="wordmark" href="../index.html" aria-label="Home"><img src="../assets/brand/lockup-color.svg" alt="Ryker" width="176" height="61"></a>
+    <nav class="nav-links" aria-label="Main"><a href="../index.html#examples">Examples</a><a href="../index.html#team-tools">The tools</a><a href="../index.html#console">The app</a><a href="../docs/index.html" aria-current="location">Docs</a><a class="nav-start" href="../index.html#start">Run it yourself <span aria-hidden="true">↗</span></a></nav>
+    <details class="nav-menu"><summary aria-label="Menu"><svg class="menu-icon" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path class="menu-stroke" d="M3 10h22"/><path class="menu-stroke" d="M3 18h22"/></svg></summary><nav class="nav-drawer" aria-label="Mobile navigation"><a href="../index.html#examples">Examples</a><a href="../index.html#team-tools">The tools</a><a href="../index.html#console">The app</a><a href="../docs/index.html" aria-current="location">Docs</a><a class="nav-drawer-start" href="../index.html#start">Run it yourself</a></nav></details>
+  </div>
+</header>
+
+<div class="wrap">
+<div class="docs">
+
+  <aside class="docs-nav">
+    <details>
+      <summary>Documentation</summary>
+      <div>
+        <nav aria-label="Documentation">
+<p class="grp">Start here</p><ul>
+<li><a href="../docs/index.html">What is Ryker?</a></li>
+<li><a href="../docs/getting-started.html">Install Ryker</a></li>
+<li><a href="../docs/environments.html">Repositories and tools</a></li>
+</ul>
+<p class="grp">Work together</p><ul>
+<li><a href="../docs/slack.html">Working in Slack</a></li>
+<li><a href="../guides/first-code-change.html">Your first code change</a></li>
+<li><a href="../docs/github.html">GitHub and pull requests</a></li>
+<li><a href="../guides/investigate-an-alert.html">Alerts and incidents</a></li>
+</ul>
+<p class="grp">Workflow guides</p><ul>
+<li><a href="../guides/pull-request-workflows.html" class="on" aria-current="page">Pull request workflows</a></li>
+<li><a href="../guides/on-call-workflows.html">On-call workflows</a></li>
+<li><a href="../guides/customer-issue-workflows.html">Customer issue workflows</a></li>
+<li><a href="../guides/daily-product-analytics.html">Product analytics</a></li>
+</ul>
+<p class="grp">Build on it</p><ul>
+<li><a href="../docs/actions.html">Schedules and follow-ups</a></li>
+<li><a href="../docs/memory.html">Memory and learning</a></li>
+<li><a href="../docs/control-plane.html">The console</a></li>
+</ul>
+<p class="grp">Run your installation</p><ul>
+<li><a href="../docs/security.html">Access and data</a></li>
+<li><a href="../docs/operations.html">Running Ryker</a></li>
+</ul>
+</nav>
+      </div>
+    </details>
+  </aside>
+
+  <main class="doc" id="main">
+<p class="crumb"><a href="../index.html">Ryker</a> <span>/</span> <a href="../docs/index.html">Docs</a> <span>/</span> <span>Pull request workflows</span></p>
+<h1>Put Ryker to work on pull requests</h1>
+<p class="lede">Connect the repositories you want Ryker to read under <a href="../docs/environments.html">Repositories and tools</a>. Use a Slack schedule for recurring reports, a rule for new GitHub events, and the repository’s <strong>Auto-fix CI</strong> setting for repairs.</p>
+<details class="doc-toc"><summary>On this page</summary><ul><li><a href="#stale-prs">Remind authors about PRs open more than 10 days</a></li>
+<li><a href="#review-guidance">Give Ryker your review checklist</a></li>
+<li><a href="#automatic-reviews">Review PRs automatically</a></li>
+<li><a href="#ci-repair">Fix CI failures automatically</a></li>
+<li><a href="#release-notes">Draft release notes from merged PRs</a></li>
+<li><a href="#api-callers">Find who still uses an API before removing it</a></li></ul></details>
+<h2 id="stale-prs">Remind authors about PRs open more than 10 days</h2>
+<p>Ask in the team’s engineering channel. Confirm the schedule and the example timezone on Ryker’s card.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker every day at 09:00 America/New_York, check open PRs in your-team/checkout. Remind the authors of non-draft PRs open more than 10 days. Group the PR links by author and tag them here if you can match them to Slack. Stay quiet if there are none.</code></pre>
+<p>The reminder links to the PRs and gives their age. If a GitHub author can’t be matched to Slack, the report can list their GitHub handle.</p>
+<h2 id="review-guidance">Give Ryker your review checklist</h2>
+<p>Give an instruction during a review. For repeat reviews, add it under <a href="../docs/memory.html#instructions">Instructions</a> and choose the scope where those reviews run.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker for checkout PR reviews, check retry behavior and idempotency first. Flag missing regression tests. Put blocking findings first and leave formatting to the linter.</code></pre>
+<p>In the next review, look for findings tied to the diff and your checklist. Keep team-wide guidelines in workspace instructions and repository-specific rules with the repository.</p>
+<h2 id="automatic-reviews">Review PRs automatically</h2>
+<p>On a PR in the connected repository, ask Ryker to save a GitHub rule. Have someone with Maintain or Admin access <a href="../docs/actions.html#rules">confirm the rule</a> after checking its repository and event filter.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@ryker when a non-draft pull request opens in this repository, review the diff for regressions and missing tests. Post actionable findings on the PR with file and line references.</code></pre>
+<p>To cover PRs that start as drafts, save a second rule for the event when a draft is marked ready for review. For a native GitHub review on a specific commit, a writer can add <code>ryker:review</code> or <a href="../docs/github.html#reviews">ask Ryker directly</a>. PR approval is a separate repository setting.</p>
+<h2 id="ci-repair">Fix CI failures automatically</h2>
+<p>Open the repository in the console and set <strong>Auto-fix CI</strong> to <strong>Ryker’s PRs only</strong> or <strong>All PRs in this repository</strong>. The second option includes your team’s same-repository branches. For a one-off repair, ask on the PR.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@ryker fix the failing checkout test on this PR. Check whether it passes on the base branch, reproduce the failure, and run the relevant tests before pushing the fix.</code></pre>
+<p>Ryker pushes a verified repair to the same PR branch and reports blockers such as a failing base branch or missing credentials. Check the new CI result in GitHub. Add <code>ryker:no-ci-fix</code> to stop automatic repairs on a particular PR.</p>
+<h2 id="release-notes">Draft release notes from merged PRs</h2>
+<p>Pick a Slack channel for the draft and name the repository and release tag to use as the starting point.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker every Thursday at 10:00 America/New_York, draft release notes from the PRs merged into your-team/checkout since the latest release tag. Group them by what changed for customers, link the PRs, and call out anything users need to do.</code></pre>
+<p>The draft stays in Slack for your team to edit and publish. Check the release range before sharing it.</p>
+<h2 id="api-callers">Find who still uses an API before removing it</h2>
+<p>Give this conversation an <a href="../docs/environments.html#environments">environment</a> with read access to the API and its client repositories.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker find every service in this environment that still calls /v1/export. Link the call sites, say what each service needs to change, and suggest the order to migrate them in. List any clients you couldn’t inspect.</code></pre>
+<p>Use the call-site inventory to plan the migration. If you also need to know which clients still call the API in production, add a tool that can read the relevant traffic data.</p>
+<nav class="doc-next" aria-label="Page navigation"><a href="../guides/investigate-an-alert.html" rel="prev"><span class="k">Previous</span><span class="t">Alerts and incidents</span></a><a class="next" href="../guides/on-call-workflows.html" rel="next"><span class="k">Next</span><span class="t">On-call workflows</span></a></nav>
+</main>
+
+  <nav class="toc" aria-label="On this page"><p class="lbl">On this page</p><ul><li><a href="#stale-prs">Remind authors about PRs open more than 10 days</a></li>
+<li><a href="#review-guidance">Give Ryker your review checklist</a></li>
+<li><a href="#automatic-reviews">Review PRs automatically</a></li>
+<li><a href="#ci-repair">Fix CI failures automatically</a></li>
+<li><a href="#release-notes">Draft release notes from merged PRs</a></li>
+<li><a href="#api-callers">Find who still uses an API before removing it</a></li></ul></nav>
+
+</div>
+</div>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-main">
+      <div class="foot-brand">
+        <a class="wordmark" href="../index.html" aria-label="Home"><img class="foot-lockup" src="../assets/brand/lockup-color.svg" alt="Ryker" width="176" height="61"></a>
+        <p>An AI teammate for Slack and GitHub.</p>
+        <a class="foot-contact" href="mailto:andrew@dryga.com?subject=Ryker%20design%20partner">Talk to the builder <span aria-hidden="true">↗</span></a>
+      </div>
+      <nav class="foot-links" aria-label="Footer">
+        <div class="foot-group"><h2>Product</h2><ul><li><a href="../index.html#examples">Examples</a></li><li><a href="../index.html#team-tools">The tools</a></li><li><a href="../index.html#console">The app</a></li></ul></div>
+        <div class="foot-group"><h2>Guides</h2><ul><li><a href="../docs/getting-started.html">Installation</a></li><li><a href="../docs/slack.html">Slack</a></li><li><a href="../docs/github.html">GitHub</a></li><li><a href="../docs/security.html">Access and data</a></li></ul></div>
+        <div class="foot-group"><h2>Project</h2><ul><li><a href="../docs/index.html">Documentation</a></li><li><a href="https://github.com/AndrewDryga/ryker">Source code</a></li><li><a href="https://github.com/AndrewDryga/ryker/releases">Releases</a></li></ul></div>
+      </nav>
+    </div>
+    <div class="foot-bottom"><span>A <a href="https://github.com/ProtectorateHQ">Protectorate</a> product.</span><span>Works with <a href="https://coop.dryga.com/">co:op</a> and <a href="https://emisar.dev/">Emisar</a>.</span><a href="https://github.com/AndrewDryga/ryker/blob/main/LICENSE">Business Source License 1.1</a></div>
+  </div>
+</footer>
+
+<script src="../assets/site.js?v=code-blocks" defer></script>
+</body>
+</html>

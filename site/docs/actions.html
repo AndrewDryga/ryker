@@ -54,6 +54,12 @@
 <li><a href="../docs/github.html">GitHub and pull requests</a></li>
 <li><a href="../guides/investigate-an-alert.html">Alerts and incidents</a></li>
 </ul>
+<p class="grp">Workflow guides</p><ul>
+<li><a href="../guides/pull-request-workflows.html">Pull request workflows</a></li>
+<li><a href="../guides/on-call-workflows.html">On-call workflows</a></li>
+<li><a href="../guides/customer-issue-workflows.html">Customer issue workflows</a></li>
+<li><a href="../guides/daily-product-analytics.html">Product analytics</a></li>
+</ul>
 <p class="grp">Build on it</p><ul>
 <li><a href="../docs/actions.html" class="on" aria-current="page">Schedules and follow-ups</a></li>
 <li><a href="../docs/memory.html">Memory and learning</a></li>
@@ -89,7 +95,7 @@
 <h2 id="rules">Respond to an event</h2>
 <p>A rule is a standing request for a specific kind of event. For example:</p>
 <pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker when someone posts a Terraform plan here, review it for risky changes.</code></pre>
-<p>Ryker proposes the event filter, where it will read and reply, what it will do, and when the rule ends. An operator confirms before it is saved under <strong>Automations › Rules</strong>.</p>
+<p>Ryker proposes the event filter, where it will read and reply, what it will do, and when the rule ends. A configured operator confirms in Slack. For a rule proposed on GitHub, someone with Maintain or Admin access confirms with <code>/ryker confirm</code>. Saved rules appear under <strong>Automations › Rules</strong>.</p>
 <p>Rules can match Slack, GitHub, and webhook events. Ryker matches the saved filter in code, then assesses the event. It may ignore a duplicate or interim update, react, reply, or start work. A match does not force an unnecessary response.</p>
 <p>Manage rules in the console, Slack App Home, or <code>/ryker assignments</code>. Use <a href="slack.html#speaking">proactive channel participation</a> for general conversation; use a rule when you want an explicit, repeatable response to a particular event.</p>
 <h2 id="followups">Continue existing work after a wait</h2>
@@ -99,7 +105,7 @@
 <h2 id="access">Access and approvals still apply</h2>
 <p>Saving a schedule or rule does not grant more repository or infrastructure access. Each run uses its environment, and Emisar decides which actions can run or need approval. A past approval or saved memory does not authorize a new action.</p>
 <p>The run’s timeline records what started it, what it did, and any result or failure. If work cannot finish, inspect <a href="control-plane.html#failures">Failures</a> before retrying. To help later runs use your team’s decisions, add <a href="memory.html">memory and guidance</a>.</p>
-<nav class="doc-next" aria-label="Page navigation"><a href="../guides/investigate-an-alert.html" rel="prev"><span class="k">Previous</span><span class="t">Alerts and incidents</span></a><a class="next" href="../docs/memory.html" rel="next"><span class="k">Next</span><span class="t">Memory and learning</span></a></nav>
+<nav class="doc-next" aria-label="Page navigation"><a href="../guides/daily-product-analytics.html" rel="prev"><span class="k">Previous</span><span class="t">Product analytics</span></a><a class="next" href="../docs/memory.html" rel="next"><span class="k">Next</span><span class="t">Memory and learning</span></a></nav>
 </main>
 
   <nav class="toc" aria-label="On this page"><p class="lbl">On this page</p><ul><li><a href="#schedules">Schedule a check</a></li>

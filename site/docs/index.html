@@ -54,6 +54,12 @@
 <li><a href="../docs/github.html">GitHub and pull requests</a></li>
 <li><a href="../guides/investigate-an-alert.html">Alerts and incidents</a></li>
 </ul>
+<p class="grp">Workflow guides</p><ul>
+<li><a href="../guides/pull-request-workflows.html">Pull request workflows</a></li>
+<li><a href="../guides/on-call-workflows.html">On-call workflows</a></li>
+<li><a href="../guides/customer-issue-workflows.html">Customer issue workflows</a></li>
+<li><a href="../guides/daily-product-analytics.html">Product analytics</a></li>
+</ul>
 <p class="grp">Build on it</p><ul>
 <li><a href="../docs/actions.html">Schedules and follow-ups</a></li>
 <li><a href="../docs/memory.html">Memory and learning</a></li>
@@ -78,6 +84,7 @@
 <li><a href="#shape">Ryker, co:op, and Emisar</a></li>
 <li><a href="#context">Code and team knowledge</a></li>
 <li><a href="#participation">Proactive and scheduled work</a></li>
+<li><a href="#workflow-guides">Workflow guides</a></li>
 <li><a href="#control">Running it for your team</a></li></ul></details>
 <h2 id="work">From a request to a result</h2>
 <p>Suppose a deployment starts failing after a registry password changes. You ask Ryker to find the cause and fix it. With access to the relevant repositories and systems, it can read the deployment logs, trace how the code loads credentials, and identify the stale password.</p>
@@ -97,6 +104,13 @@
 <h2 id="participation">Proactive and scheduled work</h2>
 <p>In a proactive Slack channel, Ryker can join a useful conversation or investigate an alert without waiting for a mention. It can also stay silent or acknowledge a message with a reaction. An observe-only channel lets it build knowledge without posting.</p>
 <p>For repeat work, ask for a schedule such as a weekday health check, or a rule such as reviewing new Terraform plans. You confirm what it should do and where it should report. These requests use the same access settings as other work.</p>
+<h2 id="workflow-guides">Workflow guides</h2>
+<ul>
+<li><a href="../guides/pull-request-workflows.html">Pull request workflows</a> for stale PR reminders, reviews, CI fixes, and release notes.</li>
+<li><a href="../guides/on-call-workflows.html">On-call workflows</a> for alert investigations, deployment checks, and incident handoffs.</li>
+<li><a href="../guides/customer-issue-workflows.html">Customer issue workflows</a> for Slack reports and GitHub issue triage.</li>
+<li><a href="../guides/daily-product-analytics.html">Product analytics</a> for daily usage trends and pipeline checks.</li>
+</ul>
 <h2 id="control">Running it for your team</h2>
 <p>Ryker stores its work history, settings, and memory in PostgreSQL on your host. Its console shows the context sent to the model, tool calls, results, checks, and cost for each request. You can change models, write team instructions, and investigate an answer that went wrong.</p>
 <p>A hosted model still receives the context needed for its work. Your team chooses repository access, controls code merges and releases, and sets infrastructure permissions in Emisar. The <a href="security.html">access and data guide</a> explains these boundaries.</p>
@@ -108,6 +122,7 @@
 <li><a href="#shape">Ryker, co:op, and Emisar</a></li>
 <li><a href="#context">Code and team knowledge</a></li>
 <li><a href="#participation">Proactive and scheduled work</a></li>
+<li><a href="#workflow-guides">Workflow guides</a></li>
 <li><a href="#control">Running it for your team</a></li></ul></nav>
 
 </div>

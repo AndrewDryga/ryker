@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Post daily product usage trends in Slack — Ryker</title>
+<meta name="description" content="Set up a daily Slack report for product usage, compare it with last week, and catch a stuck data pipeline using read-only data tools.">
+<!-- The static build supplies absolute canonical and social URLs. -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="Post daily product usage trends in Slack — Ryker">
+<meta property="og:description" content="Set up a daily Slack report for product usage, compare it with last week, and catch a stuck data pipeline using read-only data tools.">
+<meta property="og:image" content="../assets/og.png">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="840">
+<meta property="og:image:alt" content="Ryker">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Post daily product usage trends in Slack — Ryker">
+<meta name="twitter:description" content="Set up a daily Slack report for product usage, compare it with last week, and catch a stuck data pipeline using read-only data tools.">
+
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../assets/brand/avatar.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css?v=code-blocks">
+</head>
+<body class="doc-page">
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="wordmark" href="../index.html" aria-label="Home"><img src="../assets/brand/lockup-color.svg" alt="Ryker" width="176" height="61"></a>
+    <nav class="nav-links" aria-label="Main"><a href="../index.html#examples">Examples</a><a href="../index.html#team-tools">The tools</a><a href="../index.html#console">The app</a><a href="../docs/index.html" aria-current="location">Docs</a><a class="nav-start" href="../index.html#start">Run it yourself <span aria-hidden="true">↗</span></a></nav>
+    <details class="nav-menu"><summary aria-label="Menu"><svg class="menu-icon" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path class="menu-stroke" d="M3 10h22"/><path class="menu-stroke" d="M3 18h22"/></svg></summary><nav class="nav-drawer" aria-label="Mobile navigation"><a href="../index.html#examples">Examples</a><a href="../index.html#team-tools">The tools</a><a href="../index.html#console">The app</a><a href="../docs/index.html" aria-current="location">Docs</a><a class="nav-drawer-start" href="../index.html#start">Run it yourself</a></nav></details>
+  </div>
+</header>
+
+<div class="wrap">
+<div class="docs">
+
+  <aside class="docs-nav">
+    <details>
+      <summary>Documentation</summary>
+      <div>
+        <nav aria-label="Documentation">
+<p class="grp">Start here</p><ul>
+<li><a href="../docs/index.html">What is Ryker?</a></li>
+<li><a href="../docs/getting-started.html">Install Ryker</a></li>
+<li><a href="../docs/environments.html">Repositories and tools</a></li>
+</ul>
+<p class="grp">Work together</p><ul>
+<li><a href="../docs/slack.html">Working in Slack</a></li>
+<li><a href="../guides/first-code-change.html">Your first code change</a></li>
+<li><a href="../docs/github.html">GitHub and pull requests</a></li>
+<li><a href="../guides/investigate-an-alert.html">Alerts and incidents</a></li>
+</ul>
+<p class="grp">Workflow guides</p><ul>
+<li><a href="../guides/pull-request-workflows.html">Pull request workflows</a></li>
+<li><a href="../guides/on-call-workflows.html">On-call workflows</a></li>
+<li><a href="../guides/customer-issue-workflows.html">Customer issue workflows</a></li>
+<li><a href="../guides/daily-product-analytics.html" class="on" aria-current="page">Product analytics</a></li>
+</ul>
+<p class="grp">Build on it</p><ul>
+<li><a href="../docs/actions.html">Schedules and follow-ups</a></li>
+<li><a href="../docs/memory.html">Memory and learning</a></li>
+<li><a href="../docs/control-plane.html">The console</a></li>
+</ul>
+<p class="grp">Run your installation</p><ul>
+<li><a href="../docs/security.html">Access and data</a></li>
+<li><a href="../docs/operations.html">Running Ryker</a></li>
+</ul>
+</nav>
+      </div>
+    </details>
+  </aside>
+
+  <main class="doc" id="main">
+<p class="crumb"><a href="../index.html">Ryker</a> <span>/</span> <a href="../docs/index.html">Docs</a> <span>/</span> <span>Product analytics</span></p>
+<h1>Post daily product usage trends in Slack</h1>
+<p class="lede">Use the same numbers your team trusts in its dashboards. Give the Slack channel’s <a href="../docs/environments.html">environment</a> an approved read-only analytics tool, such as an Emisar action that reads a product-metrics view. Run a one-off check against your dashboard before scheduling it.</p>
+<details class="doc-toc"><summary>On this page</summary><ul><li><a href="#usage-trends">Post daily usage and week-over-week trends</a></li>
+<li><a href="#data-pipeline">Catch a stuck data pipeline</a></li></ul></details>
+<h2 id="usage-trends">Post daily usage and week-over-week trends</h2>
+<p>Pick the Slack channel, metric definitions, and reporting timezone. Ask there so the results go to the right place.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker every day at 09:00 America/New_York, use the product usage report to summarize yesterday’s active users, sign-ups, and checkout conversion. Compare with the same weekday last week. Post a seven-day trend and link the source. If yesterday’s data is still loading, say so.</code></pre>
+<p>Confirm the <a href="../docs/actions.html#schedules">schedule</a>, then use <strong>Run now</strong> to check the first report. For conversion, spell out the denominator, such as completed checkouts divided by checkout starts.</p>
+<h2 id="data-pipeline">Catch a stuck data pipeline</h2>
+<p>Give Ryker read access to the pipeline’s run history and tell it when the output should be ready.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker every weekday at 08:00 America/New_York, check whether yesterday’s events export finished and the product usage table is up to date. If either is late, find the first stalled step and name the reports that depend on it.</code></pre>
+<p>Check the resulting Slack reply for the last successful run or data timestamp, the first failed step it could verify, and a link to the job.</p>
+<nav class="doc-next" aria-label="Page navigation"><a href="../guides/customer-issue-workflows.html" rel="prev"><span class="k">Previous</span><span class="t">Customer issue workflows</span></a><a class="next" href="../docs/actions.html" rel="next"><span class="k">Next</span><span class="t">Schedules and follow-ups</span></a></nav>
+</main>
+
+  <nav class="toc" aria-label="On this page"><p class="lbl">On this page</p><ul><li><a href="#usage-trends">Post daily usage and week-over-week trends</a></li>
+<li><a href="#data-pipeline">Catch a stuck data pipeline</a></li></ul></nav>
+
+</div>
+</div>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-main">
+      <div class="foot-brand">
+        <a class="wordmark" href="../index.html" aria-label="Home"><img class="foot-lockup" src="../assets/brand/lockup-color.svg" alt="Ryker" width="176" height="61"></a>
+        <p>An AI teammate for Slack and GitHub.</p>
+        <a class="foot-contact" href="mailto:andrew@dryga.com?subject=Ryker%20design%20partner">Talk to the builder <span aria-hidden="true">↗</span></a>
+      </div>
+      <nav class="foot-links" aria-label="Footer">
+        <div class="foot-group"><h2>Product</h2><ul><li><a href="../index.html#examples">Examples</a></li><li><a href="../index.html#team-tools">The tools</a></li><li><a href="../index.html#console">The app</a></li></ul></div>
+        <div class="foot-group"><h2>Guides</h2><ul><li><a href="../docs/getting-started.html">Installation</a></li><li><a href="../docs/slack.html">Slack</a></li><li><a href="../docs/github.html">GitHub</a></li><li><a href="../docs/security.html">Access and data</a></li></ul></div>
+        <div class="foot-group"><h2>Project</h2><ul><li><a href="../docs/index.html">Documentation</a></li><li><a href="https://github.com/AndrewDryga/ryker">Source code</a></li><li><a href="https://github.com/AndrewDryga/ryker/releases">Releases</a></li></ul></div>
+      </nav>
+    </div>
+    <div class="foot-bottom"><span>A <a href="https://github.com/ProtectorateHQ">Protectorate</a> product.</span><span>Works with <a href="https://coop.dryga.com/">co:op</a> and <a href="https://emisar.dev/">Emisar</a>.</span><a href="https://github.com/AndrewDryga/ryker/blob/main/LICENSE">Business Source License 1.1</a></div>
+  </div>
+</footer>
+
+<script src="../assets/site.js?v=code-blocks" defer></script>
+</body>
+</html>

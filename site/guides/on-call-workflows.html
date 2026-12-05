@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Give Ryker recurring on-call work — Ryker</title>
+<meta name="description" content="Set up deep alert checks, verify fixes after deployment, review Terraform plans, and turn incident work into handoffs and better runbooks.">
+<!-- The static build supplies absolute canonical and social URLs. -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="Give Ryker recurring on-call work — Ryker">
+<meta property="og:description" content="Set up deep alert checks, verify fixes after deployment, review Terraform plans, and turn incident work into handoffs and better runbooks.">
+<meta property="og:image" content="../assets/og.png">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="840">
+<meta property="og:image:alt" content="Ryker">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Give Ryker recurring on-call work — Ryker">
+<meta name="twitter:description" content="Set up deep alert checks, verify fixes after deployment, review Terraform plans, and turn incident work into handoffs and better runbooks.">
+
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="../assets/brand/avatar.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css?v=code-blocks">
+</head>
+<body class="doc-page">
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="wordmark" href="../index.html" aria-label="Home"><img src="../assets/brand/lockup-color.svg" alt="Ryker" width="176" height="61"></a>
+    <nav class="nav-links" aria-label="Main"><a href="../index.html#examples">Examples</a><a href="../index.html#team-tools">The tools</a><a href="../index.html#console">The app</a><a href="../docs/index.html" aria-current="location">Docs</a><a class="nav-start" href="../index.html#start">Run it yourself <span aria-hidden="true">↗</span></a></nav>
+    <details class="nav-menu"><summary aria-label="Menu"><svg class="menu-icon" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path class="menu-stroke" d="M3 10h22"/><path class="menu-stroke" d="M3 18h22"/></svg></summary><nav class="nav-drawer" aria-label="Mobile navigation"><a href="../index.html#examples">Examples</a><a href="../index.html#team-tools">The tools</a><a href="../index.html#console">The app</a><a href="../docs/index.html" aria-current="location">Docs</a><a class="nav-drawer-start" href="../index.html#start">Run it yourself</a></nav></details>
+  </div>
+</header>
+
+<div class="wrap">
+<div class="docs">
+
+  <aside class="docs-nav">
+    <details>
+      <summary>Documentation</summary>
+      <div>
+        <nav aria-label="Documentation">
+<p class="grp">Start here</p><ul>
+<li><a href="../docs/index.html">What is Ryker?</a></li>
+<li><a href="../docs/getting-started.html">Install Ryker</a></li>
+<li><a href="../docs/environments.html">Repositories and tools</a></li>
+</ul>
+<p class="grp">Work together</p><ul>
+<li><a href="../docs/slack.html">Working in Slack</a></li>
+<li><a href="../guides/first-code-change.html">Your first code change</a></li>
+<li><a href="../docs/github.html">GitHub and pull requests</a></li>
+<li><a href="../guides/investigate-an-alert.html">Alerts and incidents</a></li>
+</ul>
+<p class="grp">Workflow guides</p><ul>
+<li><a href="../guides/pull-request-workflows.html">Pull request workflows</a></li>
+<li><a href="../guides/on-call-workflows.html" class="on" aria-current="page">On-call workflows</a></li>
+<li><a href="../guides/customer-issue-workflows.html">Customer issue workflows</a></li>
+<li><a href="../guides/daily-product-analytics.html">Product analytics</a></li>
+</ul>
+<p class="grp">Build on it</p><ul>
+<li><a href="../docs/actions.html">Schedules and follow-ups</a></li>
+<li><a href="../docs/memory.html">Memory and learning</a></li>
+<li><a href="../docs/control-plane.html">The console</a></li>
+</ul>
+<p class="grp">Run your installation</p><ul>
+<li><a href="../docs/security.html">Access and data</a></li>
+<li><a href="../docs/operations.html">Running Ryker</a></li>
+</ul>
+</nav>
+      </div>
+    </details>
+  </aside>
+
+  <main class="doc" id="main">
+<p class="crumb"><a href="../index.html">Ryker</a> <span>/</span> <a href="../docs/index.html">Docs</a> <span>/</span> <span>On-call workflows</span></p>
+<h1>Give Ryker recurring on-call work</h1>
+<p class="lede">Use Slack rules for new alerts and plans, follow-ups for a fix that hasn’t shipped yet, and schedules for reports you want every week. Give the channel an <a href="../docs/environments.html">environment</a> with access to the relevant code and live evidence.</p>
+<details class="doc-toc"><summary>On this page</summary><ul><li><a href="#alert-to-pr">Investigate each alert and open a draft PR for code fixes</a></li>
+<li><a href="#verify-deploy">Verify a fix after deployment</a></li>
+<li><a href="#terraform-plans">Catch risky Terraform plans</a></li>
+<li><a href="#handoff">Prepare an on-call handoff</a></li>
+<li><a href="#postmortem">Draft an incident postmortem</a></li>
+<li><a href="#repeat-alerts">Find the alerts worth fixing for good</a></li>
+<li><a href="#update-runbook">Update the runbook after an incident</a></li></ul></details>
+<h2 id="alert-to-pr">Investigate each alert and open a draft PR for code fixes</h2>
+<p>Invite Ryker to your alerts channel and give it read access to the logs and metrics in Emisar. In the rule proposal, check the alert source, the bound repository, and the permission to start code tasks.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker for each new checkout alert in this channel, check the logs, metrics, and recent deploys to find the cause. Reply in the alert thread with the impact and evidence. If you confirm a bug in your-team/checkout, start a focused fix, test it, and open a draft PR.</code></pre>
+<p>An operator confirms the rule and its code-task grant. Draft publication must be enabled for the repository. For fixes that change a running system, <a href="investigate-an-alert.html#approvals">Emisar applies its own policy</a>.</p>
+<h2 id="verify-deploy">Verify a fix after deployment</h2>
+<p>Ask in the original incident or task thread and name the PR, environment, and recovery signal.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker when the fix in PR #123 deploys to production, check that production is serving that version and checkout errors are back to normal. Post the deploy and metric evidence here.</code></pre>
+<p>Give Ryker access to a deployment event or tool that identifies the exact version. The <a href="../docs/actions.html#followups">follow-up</a> reports what it could verify and what evidence is still missing.</p>
+<h2 id="terraform-plans">Catch risky Terraform plans</h2>
+<p>Ask in the Slack channel where plans already arrive. Include a representative plan message when setting up the rule so Ryker can match the right kind of event.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker whenever a Terraform plan is posted here, read the exact plan and flag deletions, replacements, permission changes, and anything that could cause downtime. Reply in the plan’s thread with the affected resources.</code></pre>
+<p>Confirm the proposed event filter. Include the plan in the message or connect a tool that can retrieve it.</p>
+<h2 id="handoff">Prepare an on-call handoff</h2>
+<p>Open <strong>Handoff summary</strong> from an incident’s pinned card, or ask in the incident room.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker prepare a handoff for the next on-call. Include what is still affected, what we tried, what we’re waiting for, and the next action. Link the evidence and name owners where we agreed on them.</code></pre>
+<p>The next responder gets the current state and the decisions still open, with links to the investigation.</p>
+<h2 id="postmortem">Draft an incident postmortem</h2>
+<p>Choose <strong>Postmortem draft</strong> from the pinned incident card, or ask for a draft with the detail your team needs.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker draft a postmortem from this incident. Include the timeline, customer impact, how we recovered, and what we still need to confirm. Suggest follow-up actions and link the evidence for each finding.</code></pre>
+<p>Review the draft with the responders and fill in any impact or timeline details the incident record did not capture.</p>
+<h2 id="repeat-alerts">Find the alerts worth fixing for good</h2>
+<p>Schedule a weekly review in the alerts channel. Use the same time window each week and point Ryker to the alert history it should read.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker every Friday at 14:00 America/New_York, review this week’s alerts. Group the ones that share an evidenced cause, show how often they fired, and suggest one fix that would cut the most repeat pages.</code></pre>
+<p>Use the linked alert threads to check the pattern before turning the recommendation into engineering work.</p>
+<h2 id="update-runbook">Update the runbook after an incident</h2>
+<p>Ask in the incident thread and name the repository and runbook. Give the environment write access to that repository for the task.</p>
+<pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker compare the checkout runbook in your-team/checkout with what actually worked in this incident. Open a draft PR to update the recovery steps we verified and link the relevant incident evidence.</code></pre>
+<p>The draft PR puts the new steps in front of the people who will use them on the next shift.</p>
+<nav class="doc-next" aria-label="Page navigation"><a href="../guides/pull-request-workflows.html" rel="prev"><span class="k">Previous</span><span class="t">Pull request workflows</span></a><a class="next" href="../guides/customer-issue-workflows.html" rel="next"><span class="k">Next</span><span class="t">Customer issue workflows</span></a></nav>
+</main>
+
+  <nav class="toc" aria-label="On this page"><p class="lbl">On this page</p><ul><li><a href="#alert-to-pr">Investigate each alert and open a draft PR for code fixes</a></li>
+<li><a href="#verify-deploy">Verify a fix after deployment</a></li>
+<li><a href="#terraform-plans">Catch risky Terraform plans</a></li>
+<li><a href="#handoff">Prepare an on-call handoff</a></li>
+<li><a href="#postmortem">Draft an incident postmortem</a></li>
+<li><a href="#repeat-alerts">Find the alerts worth fixing for good</a></li>
+<li><a href="#update-runbook">Update the runbook after an incident</a></li></ul></nav>
+
+</div>
+</div>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-main">
+      <div class="foot-brand">
+        <a class="wordmark" href="../index.html" aria-label="Home"><img class="foot-lockup" src="../assets/brand/lockup-color.svg" alt="Ryker" width="176" height="61"></a>
+        <p>An AI teammate for Slack and GitHub.</p>
+        <a class="foot-contact" href="mailto:andrew@dryga.com?subject=Ryker%20design%20partner">Talk to the builder <span aria-hidden="true">↗</span></a>
+      </div>
+      <nav class="foot-links" aria-label="Footer">
+        <div class="foot-group"><h2>Product</h2><ul><li><a href="../index.html#examples">Examples</a></li><li><a href="../index.html#team-tools">The tools</a></li><li><a href="../index.html#console">The app</a></li></ul></div>
+        <div class="foot-group"><h2>Guides</h2><ul><li><a href="../docs/getting-started.html">Installation</a></li><li><a href="../docs/slack.html">Slack</a></li><li><a href="../docs/github.html">GitHub</a></li><li><a href="../docs/security.html">Access and data</a></li></ul></div>
+        <div class="foot-group"><h2>Project</h2><ul><li><a href="../docs/index.html">Documentation</a></li><li><a href="https://github.com/AndrewDryga/ryker">Source code</a></li><li><a href="https://github.com/AndrewDryga/ryker/releases">Releases</a></li></ul></div>
+      </nav>
+    </div>
+    <div class="foot-bottom"><span>A <a href="https://github.com/ProtectorateHQ">Protectorate</a> product.</span><span>Works with <a href="https://coop.dryga.com/">co:op</a> and <a href="https://emisar.dev/">Emisar</a>.</span><a href="https://github.com/AndrewDryga/ryker/blob/main/LICENSE">Business Source License 1.1</a></div>
+  </div>
+</footer>
+
+<script src="../assets/site.js?v=code-blocks" defer></script>
+</body>
+</html>

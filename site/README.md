@@ -19,7 +19,7 @@ node scripts/build-site.mjs --origin https://ryker.emisar.dev --out dist/site
 
 The `--origin` argument has no default. It must be a root HTTPS origin. Hosting
 under a path prefix is not supported by this build. The builder copies only the
-thirteen listed HTML pages and `site/assets/`, writes absolute canonical and social
+listed HTML pages and `site/assets/`, writes absolute canonical and social
 URLs and structured product/breadcrumb data, and emits a sitemap, robots.txt,
 llms.txt, `.nojekyll`, and a CNAME for a custom host.
 It refuses unexpected output files rather than silently publishing or deleting
@@ -40,7 +40,7 @@ data, never a production domain. The existing JavaScript CI gate runs this test.
 
 The header and footer have the same markup and destinations on every page;
 only relative paths and the Docs current-location attribute differ. The
-marketing site test compares both regions across all thirteen pages, so update
+marketing site test compares both regions across all pages, so update
 them together. Their layout belongs in `assets/site.css`, without homepage
 overrides. Copy icons sit beside their code and have an accessible name describing what they copy.
 
@@ -64,7 +64,7 @@ This workflow does not deploy or restart the Ryker application.
 
 ## Publication checks
 
-After publication, check all thirteen pages, canonical URLs,
+After publication, check all pages, canonical URLs,
 social images, sitemap and robots response on the actual host. Confirm that
 unknown paths return 404. Add the verified property to Search Console and Bing
 Webmaster Tools, submit the sitemap, and record indexing separately from delivery.
@@ -99,6 +99,10 @@ Each subject has one main home:
 | Your first code change | A step-by-step task and review |
 | GitHub and pull requests | App setup, publication rules, CI, and reviews |
 | Alerts and incidents | Investigation, Emisar approval, recovery, and incident rooms |
+| Pull request workflows | Stale PR reminders, review guidance and automation, CI repair, release notes, and API migrations |
+| On-call workflows | Alert-driven fixes, deployment verification, Terraform plans, handoffs, postmortems, and runbooks |
+| Customer issue workflows | Slack report investigations and GitHub issue triage |
+| Product analytics | Daily usage reporting and data pipeline checks |
 | Schedules and follow-ups | Recurring work, event rules, and waits |
 | Memory and learning | Facts, feedback, learned knowledge, instructions, and recall |
 | The console | Request records, troubleshooting, settings, cost, and working copies |
@@ -118,7 +122,7 @@ has a readable inset, starts without a separate header row, and stays clear of
 the copy icon. Controls are at least 44px; text wraps without horizontal overflow. Run
 `checkCopyBlockLayout()` in the browser on the built pages at 320, 768, and
 1440px. Cover the landing-page installer, every docs page with an example,
-and both guides. Run it on the rendered page after the fonts load.
+and every guide. Run it on the rendered page after the fonts load.
 
 Message examples use `data-copy-kind="message"` for normal reading type.
 Terminal commands keep monospace. The copy icon has a tooltip and accessible
