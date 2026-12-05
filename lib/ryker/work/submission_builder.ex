@@ -18,6 +18,7 @@ defmodule Ryker.Work.SubmissionBuilder do
   alias Ryker.Learning
   alias Ryker.Memories
   alias Ryker.People
+  alias Ryker.Publication
   alias Ryker.Records
   alias Ryker.Repo
   alias Ryker.RepositoryKnowledge
@@ -196,6 +197,10 @@ defmodule Ryker.Work.SubmissionBuilder do
 
       {:ok,
        metadata
+       |> Ryker.Maps.put_present(
+         "publication_source_url",
+         Publication.Description.discussion_url(episode, session)
+       )
        |> maybe_put_workspace(workspace)
        |> maybe_put_connected(session, Keyword.get(options, :connected))}
     end

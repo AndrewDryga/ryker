@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.22
+
+- Pull requests from a workspace-visible Slack discussion link back to the original thread. For incident fixes, Ryker asks for the alert, graphs or recorded measurements for each affected service, the rollout status and any open questions.
+- A pull request that uses the task's recorded answer no longer repeats the original request.
+
 ## 0.11.21
 
 - Ryker learns what shipped, why a decision was made, and how a recurring problem was diagnosed. Routine deploy receipts can stay searchable in history without filling future briefings.

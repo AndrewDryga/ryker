@@ -4,6 +4,30 @@ defmodule Ryker.Publication.RequestTest do
 
   @repositories %{"ryker" => %{base_branch: "main", branch_prefix: "ryker"}}
 
+  # An incident PR described the fix without a link to the Slack investigation.
+  test "the published description keeps the evidence and links the original discussion once" do
+    url = "https://example-team.slack.com/archives/CSOURCE/p1787832000000100"
+    evidence = "[Error rate](https://grafana.example.org/d/errors?from=1&to=2)"
+
+    inline = "The [discussion](#{url}) explains the spike. #{evidence}"
+    assert Ryker.Publication.Description.with_discussion(inline, url) == inline
+    assert Ryker.Publication.Description.with_discussion(evidence, nil) == evidence
+
+    offered = Ryker.Publication.Description.with_discussion(evidence, url)
+
+    assert {:ok, %{"body" => published}} =
+             Request.worker_body(request(%{body: offered}), @repositories)
+
+    assert published =~ evidence
+    assert published =~ "[Original Slack discussion](#{url})"
+
+    long = String.duplicate("é", 4_000)
+    bounded = Ryker.Publication.Description.with_discussion(long, url)
+    assert byte_size(bounded) <= 8_000
+    assert String.starts_with?(bounded, "[Original Slack discussion](#{url})\n\n")
+    assert String.valid?(bounded)
+  end
+
   test "a selected fix publishes only to the frozen human PR after reviewing its exact parent" do
     target =
       Ryker.Fixtures.GitHubActions.publication_target(%{"base_ref" => "refs/heads/release"})

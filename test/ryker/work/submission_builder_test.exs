@@ -113,6 +113,73 @@ defmodule Ryker.Work.SubmissionBuilderTest do
              FixedTools.call("read_skill", %{"name" => "verify-rollout"}, options)
   end
 
+  # An incident PR quoted the task wholesale and gave reviewers no way back to the alert.
+  test "an implementation briefing links the original Slack thread, including when a later conversation hosts the task" do
+    claim = claim_episode_payload!("source-discussion", %{"text" => "Prepare the change"})
+
+    home = %{
+      transport: "slack",
+      conversation_ref: "slack:TSOURCE:CSOURCE",
+      thread_ref: "1787832000.000100"
+    }
+
+    {:ok, %{episode: source}} =
+      Episodes.apply(
+        EpisodeFixtures.admit_input(%{
+          episode_id: Ecto.UUID.generate(),
+          episode_key: "source-discussion",
+          destination: home,
+          native_input_id: "source-discussion:root"
+        })
+      )
+
+    Repo.insert!(%Ryker.Slack.ChannelMembership{
+      workspace_ref: "TSOURCE",
+      channel_ref: "CSOURCE",
+      generation: 1,
+      joined_at: DateTime.utc_now(),
+      status: :joined,
+      private: false,
+      external_shared: false
+    })
+
+    start_supervised!(
+      {Ryker.Slack.Names,
+       workspace: "TSOURCE",
+       workspace_url: "https://example-team.slack.com",
+       fetch: fn _ -> {:error, :unavailable} end}
+    )
+
+    offer = "record:task_offer:source"
+    episode = %{claim.episode | linked_episode_id: source.id, key: "task-offer:" <> offer}
+
+    session = %{
+      claim.session
+      | workspace_task: %{"offer_ref" => offer},
+        repository_ref: "fixture"
+    }
+
+    assert {:ok, submission} =
+             Inspectors.submission(%{claim | episode: episode, session: session})
+
+    assert submission["context"]["publication_source_url"] ==
+             "https://example-team.slack.com/archives/CSOURCE/p1787832000000100"
+
+    assert submission["prompt"] =~ submission["context"]["publication_source_url"]
+
+    other_session = %{session | workspace_task: %{"offer_ref" => "another-offer"}}
+
+    assert {:ok, unrelated} =
+             Inspectors.submission(%{claim | episode: episode, session: other_session})
+
+    refute Map.has_key?(unrelated["context"], "publication_source_url")
+
+    membership = Repo.get_by!(Ryker.Slack.ChannelMembership, channel_ref: "CSOURCE")
+    membership |> Ecto.Changeset.change(private: true) |> Repo.update!()
+    assert {:ok, private} = Inspectors.submission(%{claim | episode: episode, session: session})
+    refute Map.has_key?(private["context"], "publication_source_url")
+  end
+
   test "a later rollout notification recalls the correction from an earlier review" do
     # A correction learned on 13 October was absent from the next review on
     # 20 October: searching the event wrapper dropped the notification's

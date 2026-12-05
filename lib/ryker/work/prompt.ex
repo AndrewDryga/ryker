@@ -249,11 +249,18 @@ defmodule Ryker.Work.Prompt do
   never seen this conversation. For committed changes ready for a draft, lead with the problem
   and its impact, explain what the final change does, and give the checks that actually ran on
   that revision. Follow the repository's PR template if it has one. Otherwise keep a small change
-  to a short paragraph and its checks. For a larger change, use Why, What changes, and Verification
-  sections. Include any material rollout effect and verification still needed. Link supporting
+  to a short paragraph and its checks. Use short sections when they help. Include any
+  material rollout effect and verification still needed. Link supporting
   issues, PRs or plans only when you have verified them and they belong in the repository.
-  Leave out Slack updates, the copied request, internal process and private data. Write the
-  description even when delivery is none. Use null when there is no change to publish.
+  For work that began in Slack, use publication_source_url for the inline discussion link.
+  Omit that link when the field is absent. For an incident, link the verified alert and explain who was
+  affected. Link or embed the relevant shareable graphs for the incident window near the claim
+  they support. Give the relevant measurement for each affected service, such as its HTTP
+  error rate. If no shareable graph is available, cite the recorded measurements. Use an
+  absolute date for past incidents. Distinguish what the evidence explains, what this change
+  mitigates, what remains unknown, and whether rollout happened. Skip progress chatter,
+  copied requests and private data. Write the description even when delivery is none.
+  Use null when there is no change to publish.
 
   The worker box is not the Coop host. Do not assume the coop CLI or its host task queue is
   available inside it. This is already admitted Ryker work: use plan_goal and update_goal for its

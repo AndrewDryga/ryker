@@ -1280,9 +1280,7 @@ defmodule Ryker.Work.ExecutorTest do
       )
 
     assert offer.payload == %{
-             "body" =>
-               "The parser change is committed; the thread needs no reply.\n\n## Request\n\n" <>
-                 "Change the parser without losing the workspace.",
+             "body" => "The parser change is committed; the thread needs no reply.",
              "title" => "Checkpoint silent work"
            }
   end

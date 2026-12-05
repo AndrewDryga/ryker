@@ -15,7 +15,6 @@ defmodule Ryker.Work.Executor.Turns do
   alias Ryker.Crypto
   alias Ryker.Publication
   alias Ryker.Records
-  alias Ryker.StateTools
   alias Ryker.Work.{Activity, Custody}
   alias Ryker.Work.Executor.{Remote, States, Validation}
   alias Ryker.Work.{FailureCause, Final, Measurement}
@@ -489,7 +488,11 @@ defmodule Ryker.Work.Executor.Turns do
              "host:publication:ready",
              "publication_offer",
              %{
-               "body" => body,
+               "body" =>
+                 Publication.Description.with_discussion(
+                   body,
+                   get_in(turn.submission, ["context", "publication_source_url"])
+                 ),
                "title" => task["title"]
              }
            ) do
@@ -506,26 +509,11 @@ defmodule Ryker.Work.Executor.Turns do
     end
   end
 
-  # Retained turns without the description field still finish publication
-  # with the answer and request that were available when the turn ran.
+  # Retained turns without a description use their recorded answer or task title.
   defp recorded_offer_body(result, task) do
     message = get_in(result.delivery_document || %{}, ["message"])
-    request = offer_text(StateTools.TaskTools.request(task["prompt"]))
 
-    case Enum.find_value([message, result.decision_reason], &offer_text/1) do
-      nil ->
-        request_body(request, task)
-
-      body when is_binary(request) ->
-        {:ok, Ryker.Text.cut(body <> "\n\n## Request\n\n" <> request, 8_000)}
-
-      body ->
-        {:ok, body}
-    end
-  end
-
-  defp request_body(request, task) do
-    case Enum.find_value([request, task["title"]], &offer_text/1) do
+    case Enum.find_value([message, result.decision_reason, task["title"]], &offer_text/1) do
       nil -> {:error, {:invalid_work_result, :publication_offer}}
       body -> {:ok, body}
     end
