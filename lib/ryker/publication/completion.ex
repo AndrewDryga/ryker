@@ -8,6 +8,13 @@ defmodule Ryker.Publication.Completion do
   alias Ryker.Work
 
   @source "publication-result"
+  @report_request """
+  Continue the original request. Read get_work_state for the current outcome, including any retry
+  that has recovered. Answer an outstanding question or explain a blocker that still needs action.
+  On the same pull request, finish silently if the only news is a push or checks starting.
+  When the task card already shows routine status, let it carry that update. When a reply helps,
+  lead with what changed and why it matters to the reader.
+  """
 
   def task?(%Publication{review_request_ref: "task-readiness:" <> _}), do: true
   def task?(_publication), do: false
@@ -341,8 +348,7 @@ defmodule Ryker.Publication.Completion do
           ~w(commit_sha pull_request_url target_observation)
         ),
       "error_code" => publication.last_error_code,
-      "request" =>
-        "Continue the original request using this publication outcome. Read get_work_state for the saved review and receipt, then answer any outstanding question or new blocker. If task_card_delivered is true and only routine status changed, finish silently. Otherwise report the result once."
+      "request" => @report_request
     }
   end
 

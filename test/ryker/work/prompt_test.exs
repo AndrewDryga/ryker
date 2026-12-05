@@ -48,6 +48,19 @@ defmodule Ryker.Work.PromptTest do
     assert instructions =~ "Preserve the repository's required tests and review checks"
   end
 
+  test "publication follow-ups tell the reader what changed and keep routine status quiet" do
+    instructions = normalized_instructions()
+    assert instructions =~ "use the current result after a retry recovers"
+
+    assert instructions =~
+             "On the same pull request, finish silently when the only news is a push or checks starting"
+
+    assert instructions =~ "Lead with what changed and why it matters"
+
+    assert instructions =~
+             "Include a revision or check when the reader asks for it or needs it to act"
+  end
+
   test "an unavailable execution capability never becomes an impossible human prerequisite" do
     # A real change waited for a person to supply a test database even though
     # people cannot add capabilities to an admitted Coop run.
