@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.19
+
+- Signed workspace restores have their own time budget. Coop keeps an interrupted Git verification retryable.
+- Ryker checks a writable workspace for checkpoint refusals while the candidate can still be corrected. The final save uses the same credential checks.
+- Retrying a blocked GitHub review checks whether the App already reviewed the current revision. Ryker closes the old review when its scope is clear and keeps any separate follow-up in the queue.
+
 ## 0.11.18
 
 - Ryker skips cross-links into Slack threads with unanswered queued requests. The related answer can go out in its own thread while the queued request continues.

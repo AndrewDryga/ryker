@@ -146,9 +146,10 @@ defmodule Ryker.Work.Executor do
          settings
        )
        when is_map(task) and is_binary(repository) do
-    if function_exported?(settings.api, :checkpoint_workspace, 4),
-      do: :ok,
-      else: {:error, {:invalid_work_executor, :workspace_checkpoint_api}}
+    if function_exported?(settings.api, :checkpoint_workspace, 4) and
+         function_exported?(settings.api, :checkpoint_preflight, 4),
+       do: :ok,
+       else: {:error, {:invalid_work_executor, :workspace_checkpoint_api}}
   end
 
   defp require_workspace_checkpoint_api(_claim, _settings), do: :ok

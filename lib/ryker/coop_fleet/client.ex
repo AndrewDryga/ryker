@@ -578,6 +578,17 @@ defmodule Ryker.CoopFleet.Client do
   end
 
   @impl true
+  def checkpoint_preflight(client, coop_session_id, turn_id, candidate_sha256) do
+    with {:ok, session} <- fetch_session_by_coop_id(coop_session_id) do
+      execute_read(client, session, "get_changes", %{
+        "coop_session_id" => coop_session_id,
+        "checkpoint_turn" => turn_id,
+        "candidate_sha256" => candidate_sha256
+      })
+    end
+  end
+
+  @impl true
   def get_verification_changes(client, coop_session_id, turn_id, candidate_sha256) do
     with {:ok, session} <- fetch_session_by_coop_id(coop_session_id) do
       execute_read(client, session, "get_changes", %{

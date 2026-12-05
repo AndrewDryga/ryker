@@ -510,6 +510,9 @@ defmodule Ryker.Work.Custody do
   @spec retry_blocked(String.t(), String.t()) :: {:ok, Episodes.Episode.t()} | {:error, term()}
   defdelegate retry_blocked(episode_key, expected_recovery), to: Cancellation
 
+  @doc false
+  defdelegate retry_blocked(episode_key, expected_recovery, supersession), to: Cancellation
+
   @doc "Binds operator confirmation to the exact stopped turn and recovery mode."
   defdelegate recovery_fingerprint(turn), to: Cancellation
 

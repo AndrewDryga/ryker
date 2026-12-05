@@ -7,6 +7,7 @@ defmodule Ryker.Operator.Failures do
   """
   alias Ryker.ControlPlane
   alias Ryker.Crypto
+  alias Ryker.GitHub
   alias Ryker.Ingress
   alias Ryker.Operator.{Actions, RetentionAction}
   alias Ryker.Operator.Delivery, as: DeliveryOperator
@@ -32,6 +33,9 @@ defmodule Ryker.Operator.Failures do
          :ok <- reference(ref, :ref),
          {:ok, settings} <- settings(options),
          :ok <- recovery_confirmation(kind, settings.expected_recovery) do
+      supersession = if kind == "work", do: GitHub.ReviewRecovery.superseding_review(ref)
+      settings = Map.put(settings, :supersession, supersession)
+
       Actions.run(
         %{
           action: :retry,
@@ -56,7 +60,15 @@ defmodule Ryker.Operator.Failures do
   defp retry_with_context(kind, ref, settings) do
     with {:ok, failure} <- fetch_failure(kind, ref),
          {:ok, result} <- retry_kind(kind, ref, settings) do
-      {:ok, %{outcome: outcome(kind, ref, result), previous: previous(failure)}}
+      outcome = outcome(kind, ref, result)
+
+      outcome =
+        case settings.supersession do
+          %{verdict: verdict} -> Map.put(outcome, "superseding_review", verdict)
+          nil -> outcome
+        end
+
+      {:ok, %{outcome: outcome, previous: previous(failure)}}
     end
   end
 
@@ -77,7 +89,7 @@ defmodule Ryker.Operator.Failures do
   defp retry_kind("slack_thread_status", ref, _settings), do: Slack.ThreadStatuses.rearm(ref)
 
   defp retry_kind("work", ref, settings),
-    do: Work.Custody.retry_blocked(ref, settings.expected_recovery)
+    do: Work.Custody.retry_blocked(ref, settings.expected_recovery, settings.supersession)
 
   defp retry_kind("retention", ref, settings) do
     RetentionOperator.rearm(ref, settings.actor_ref, settings.action_ref)
@@ -160,6 +172,10 @@ defmodule Ryker.Operator.Failures do
       "ref" => ref,
       "status" => Atom.to_string(status.status)
     }
+  end
+
+  defp outcome("work", ref, %{episode: episode, status: status}) do
+    outcome("work", ref, episode) |> Map.put("supersession_status", Atom.to_string(status))
   end
 
   defp outcome("work", ref, episode) do

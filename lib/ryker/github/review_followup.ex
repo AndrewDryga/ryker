@@ -9,10 +9,11 @@ defmodule Ryker.GitHub.ReviewFollowup do
   @query """
   query RykerOutstandingReview($owner: String!, $name: String!, $number: Int!, $author: String!) {
     repository(owner: $owner, name: $name) {
+      databaseId
       pullRequest(number: $number) {
         state headRefOid
         reviews(last: 1, author: $author, states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) {
-          nodes { databaseId state author { ... on Bot { databaseId } } commit { oid } }
+          nodes { fullDatabaseId state author { ... on Bot { databaseId } } commit { oid } }
         }
       }
     }
@@ -20,12 +21,28 @@ defmodule Ryker.GitHub.ReviewFollowup do
   """
 
   def outstanding(client, binding, login, number, head) do
+    with {:ok, %{"pullRequest" => pull}} <- read_review(client, binding, login, number) do
+      outstanding_review(pull, binding.ryker_actor_id, head)
+    end
+  end
+
+  @doc "The App's native verdict on a newer, still-open PR head."
+  def superseding_verdict(client, binding, login, number, frozen_head) do
+    case read_review(client, binding, login, number) do
+      {:ok, %{"databaseId" => id, "pullRequest" => pull}} when id == binding.repository_id ->
+        current_review(pull, binding.ryker_actor_id, frozen_head)
+
+      _unavailable ->
+        {:error, :github_unavailable}
+    end
+  end
+
+  defp read_review(client, binding, login, number) do
     [owner, name] = String.split(binding.repository_full_name, "/")
     vars = %{"owner" => owner, "name" => name, "number" => number, "author" => login <> "[bot]"}
-    actor = binding.ryker_actor_id
 
     case GitHub.GraphQL.request(client.http, @query, vars, requester: client.requester) do
-      {:ok, %{"repository" => %{"pullRequest" => pull}}} -> outstanding_review(pull, actor, head)
+      {:ok, %{"repository" => %{"pullRequest" => _pull} = repository}} -> {:ok, repository}
       _unavailable -> {:error, :github_unavailable}
     end
   end
@@ -37,7 +54,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
            "reviews" => %{
              "nodes" => [
                %{
-                 "databaseId" => id,
+                 "fullDatabaseId" => id,
                  "state" => "CHANGES_REQUESTED",
                  "author" => %{"databaseId" => actor},
                  "commit" => %{"oid" => old}
@@ -48,8 +65,8 @@ defmodule Ryker.GitHub.ReviewFollowup do
          actor,
          head
        )
-       when is_integer(id) and id > 0 and old != head do
-    if GitObject.id?(old), do: {:ok, id}, else: {:error, :github_unavailable}
+       when old != head do
+    if GitObject.id?(old), do: review_id(id), else: {:error, :github_unavailable}
   end
 
   defp outstanding_review(
@@ -60,6 +77,48 @@ defmodule Ryker.GitHub.ReviewFollowup do
        when is_list(nodes), do: {:ok, nil}
 
   defp outstanding_review(_, _, _), do: {:error, :github_unavailable}
+
+  defp current_review(
+         %{
+           "state" => "OPEN",
+           "headRefOid" => head,
+           "reviews" => %{
+             "nodes" => [
+               %{
+                 "fullDatabaseId" => id,
+                 "state" => state,
+                 "author" => %{"databaseId" => actor},
+                 "commit" => %{"oid" => head}
+               }
+             ]
+           }
+         },
+         actor,
+         frozen_head
+       )
+       when head != frozen_head and state in ["APPROVED", "CHANGES_REQUESTED"] do
+    with {:ok, id} <- review_id(id), true <- GitObject.id?(head) do
+      {:ok, %{"review_id" => id, "head_sha" => head, "state" => state}}
+    else
+      _invalid -> {:error, :github_unavailable}
+    end
+  end
+
+  defp current_review(%{"state" => _, "headRefOid" => _, "reviews" => %{"nodes" => nodes}}, _, _)
+       when is_list(nodes), do: {:ok, nil}
+
+  defp current_review(_, _, _), do: {:error, :github_unavailable}
+
+  defp review_id(id) when is_integer(id) and id > 0, do: {:ok, id}
+
+  defp review_id(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {value, ""} when value > 0 -> {:ok, value}
+      _invalid -> {:error, :github_unavailable}
+    end
+  end
+
+  defp review_id(_id), do: {:error, :github_unavailable}
 
   def request(
         %{

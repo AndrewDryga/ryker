@@ -15,6 +15,7 @@ defmodule Ryker.Work.Custody.Cancellation do
   alias Ryker.CoopFleet
   alias Ryker.Defaults
   alias Ryker.Episodes
+  alias Ryker.GitHub
   alias Ryker.Repo
   alias Ryker.Settings
   alias Ryker.Work.Cancellation, as: WorkCancellation
@@ -217,10 +218,12 @@ defmodule Ryker.Work.Custody.Cancellation do
 
   @doc false
   @spec retry_blocked(String.t(), String.t()) :: {:ok, Episodes.Episode.t()} | {:error, term()}
-  def retry_blocked(episode_key, expected_recovery) do
+  def retry_blocked(episode_key, expected_recovery, supersession \\ nil) do
     with :ok <- reference(episode_key, :episode_key),
          :ok <- reference(expected_recovery, :expected_recovery) do
-      Repo.transaction(fn -> retry_blocked_locked(episode_key, expected_recovery) end)
+      Repo.transaction(fn ->
+        retry_blocked_locked(episode_key, expected_recovery, supersession)
+      end)
     end
   end
 
@@ -400,17 +403,40 @@ defmodule Ryker.Work.Custody.Cancellation do
   defp resume_blocked_owner(%Episodes.Episode{} = episode, _required_input_ref),
     do: {:ok, episode}
 
-  defp retry_blocked_locked(episode_key, expected_recovery) do
+  defp retry_blocked_locked(episode_key, expected_recovery, supersession) do
     with {:ok, episode} <- Episodes.fetch_and_lock_current_in_transaction(episode_key),
          {:ok, session, turn} <- fetch_and_lock_retry_owner(episode) do
       if recovery_fingerprint(turn) != expected_recovery,
         do: Repo.rollback(:work_recovery_changed)
 
-      # A task no worker ever took runs again on settings as they are now.
-      CurrentAuthority.refresh_locked(session)
-      retry_blocked_episode(episode, turn)
+      recover_locked(episode, session, turn, supersession)
     else
       {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp recover_locked(episode, session, turn, nil) do
+    # A task no worker ever took runs again on settings as they are now.
+    CurrentAuthority.refresh_locked(session)
+    retry_blocked_episode(episode, turn)
+  end
+
+  defp recover_locked(episode, session, turn, %{target: target, verdict: verdict}) do
+    with {:ok, ^target} <- GitHub.ReviewRecovery.target(episode, session, turn),
+         ref = "github-review-superseded:#{episode.id}:#{verdict["review_id"]}",
+         reason =
+           "GitHub review #{verdict["review_id"]} covers the current PR revision #{verdict["head_sha"]}.",
+         {:ok, intent} <- WorkCancellation.new_cancel(ref, reason) do
+      request_cancellation_for_turn(
+        episode,
+        session,
+        turn,
+        intent,
+        WorkCancellation.fingerprint(intent),
+        nil
+      )
+    else
+      _changed -> Repo.rollback(:work_recovery_changed)
     end
   end
 
