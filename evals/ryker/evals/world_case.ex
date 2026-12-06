@@ -192,7 +192,7 @@ defmodule Ryker.Evals.WorldCase do
     repositories = MapSet.new(scenario.world["repositories"], & &1["ref"])
 
     fn entry, repository ->
-      if MapSet.member?(actors, entry_identity(entry)) and
+      if authorized_scenario_task?(scenario, actors, entry) and
            MapSet.member?(repositories, repository) do
         {:ok,
          %{
@@ -205,6 +205,13 @@ defmodule Ryker.Evals.WorldCase do
       end
     end
   end
+
+  defp authorized_scenario_task?(scenario, _actors, {:proactive, entry}) do
+    entry.destination_conversation_ref == scenario.world["proactive_channel"]
+  end
+
+  defp authorized_scenario_task?(_scenario, actors, entry),
+    do: MapSet.member?(actors, entry_identity(entry))
 
   defp operator_identity(%{"input_profile" => %{"actor" => actor, "source" => source}}),
     do: {source["kind"], source["ref"], actor["kind"], actor["ref"]}
@@ -618,12 +625,15 @@ defmodule Ryker.Evals.WorldCase do
            exact_fields(
              value,
              @world_fields,
-             ~w(repository_knowledge interrupt_first_work_after_submit),
+             ~w(repository_knowledge interrupt_first_work_after_submit proactive_channel),
              :world
            ),
          true <-
            Map.get(value, "interrupt_first_work_after_submit", false) in [true, false] or
              {:error, :interrupt_first_work_after_submit},
+         true <-
+           is_nil(value["proactive_channel"]) or is_binary(value["proactive_channel"]) or
+             {:error, :proactive_channel},
          :ok <- repositories(value["repositories"], directory),
          :ok <- tool_rules(value["tool_rules"]),
          :ok <- repository_knowledge(value["repository_knowledge"], value["repositories"]) do

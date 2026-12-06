@@ -37,7 +37,9 @@ defmodule Ryker.Publication.ModelState do
   @spec related(Episodes.Episode.t(), Work.Session.t()) :: [map()]
   def related(%Episodes.Episode{} = episode, %Work.Session{} = session) do
     episode
-    |> Publication.Query.related_model_states(readable_repositories(session))
+    |> Publication.Query.related_model_states(
+      Work.RepositoryContext.readable_repositories(session)
+    )
     |> Repo.all()
     |> Enum.map(fn {publication, followup, source_episode_id, offer_ref} ->
       publication
@@ -48,14 +50,6 @@ defmodule Ryker.Publication.ModelState do
         "source_offer_ref" => offer_ref
       })
     end)
-  end
-
-  defp readable_repositories(session) do
-    case Work.RepositoryContext.restore(session.repository_context, session.repository_ref) do
-      {:ok, nil} -> List.wrap(session.repository_ref)
-      {:ok, context} -> [context.primary_repository | context.read_only_repositories]
-      {:error, :invalid} -> []
-    end
   end
 
   # Never reuse record/goal text for linked context. These are host custody fields,

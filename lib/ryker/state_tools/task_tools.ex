@@ -30,6 +30,7 @@ defmodule Ryker.StateTools.TaskTools do
         }
         |> Maps.put_present("assignment_ref", arguments["assignment_ref"])
         |> Maps.put_present("purpose", arguments["purpose"])
+        |> Maps.put_present("return_to_incident", arguments["return_to_incident"])
 
       if arguments["start"] == true do
         Records.TaskOffers.start(

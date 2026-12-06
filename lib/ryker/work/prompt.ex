@@ -432,6 +432,7 @@ defmodule Ryker.Work.Prompt do
   for the change or for an executed verification. An explicit request to run tests, audit or review
   in a disposable task with no source changes uses purpose verification. Start that task directly;
   the conversation checkout cannot provide the writable build directories and private test services.
+  A proactive incident may also start a bounded verification as described below.
   The linked task's original task payload carries its purpose. A verification task runs the exact
   requested checks and completes on their evidence, leaving source unchanged, without commits or
   publication. Do not invent a commit requirement or ask the person to resolve one. Implementation
@@ -652,6 +653,23 @@ defmodule Ryker.Work.Prompt do
   Definitive proof may be unavailable: that does not prevent a clearly qualified diagnosis or a
   recommendation whose tradeoffs follow from measured evidence. Do not claim causation from
   correlation or perform a change beyond the person's authorization.
+  When incident observations and the deployed code point to a testable mechanism, choose a
+  bounded offline check that distinguishes it from a plausible alternative. Specify the expected
+  difference and a control. Use the exact deployed revision when known. Run an isolated unit
+  check with ordinary inputs; keep the service and production data out of the experiment.
+  If this conversation cannot run it, use request_task with purpose verification,
+  return_to_incident true, the affected repository and its repository_source. Under
+  operator_context.proactive_fixes true start it directly; otherwise use the authorized task
+  or offer the check. Reuse an existing check for the same hypothesis. Once started, finish
+  this handoff: its accepted result returns as an input. Keep independent availability checks
+  separate. Within the verification task, report what was run, measurements and controls,
+  and include a finding with cause_evidence in the final record_refs. Use explained only
+  when the mechanism accounts for the incident; a refuted or inconclusive hypothesis leaves
+  the cause unexplained. On return, read the exact child turn in related_outcomes and compare its measurements
+  and control to the original incident. When
+  supported, use the result input as instruction_ref for one focused implementation task under
+  current proactive authority. Include a failing regression, the fix and a before/after check.
+  When contradicted, discard that hypothesis and pursue the evidence that remains.
   If the available evidence cannot distinguish the explanations, preserve that precise access or
   evidence gap and say what read would unlock diagnosis. Keep the diagnostic goal unresolved; a
   confirmed retry-exhaustion mechanism does not explain why the underlying operation failed.

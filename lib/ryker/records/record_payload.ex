@@ -71,11 +71,17 @@ defmodule Ryker.Records.RecordPayload do
   defp task_offer(_payload), do: {:error, {:invalid_state_record, :payload}}
 
   defp task_fields(payload, fields) do
-    if Maps.exact_keys?(payload, fields, ["assignment_ref", "purpose"]) and
+    if Maps.exact_keys?(payload, fields, ["assignment_ref", "purpose", "return_to_incident"]) and
+         valid_incident_return?(payload) and
          (is_nil(payload["assignment_ref"]) or Reference.valid?(payload["assignment_ref"])),
        do: :ok,
        else: {:error, {:invalid_state_record, :fields}}
   end
+
+  defp valid_incident_return?(%{"return_to_incident" => true} = payload),
+    do: payload["kind"] == "engineering" and payload["purpose"] == "verification"
+
+  defp valid_incident_return?(payload), do: Map.get(payload, "return_to_incident", false) == false
 
   defp task_purpose(%{"kind" => "engineering", "purpose" => purpose}),
     do: enum(purpose, ~w(implementation verification), :purpose)

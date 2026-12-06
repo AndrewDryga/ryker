@@ -1196,7 +1196,7 @@
           "name": "update_goal"
         },
         {
-          "description": "Start authorized engineering work with start=true, or propose work with start=false. Clear human requests need no second confirmation. Autonomous starts require either the matching standing assignment's repository-write grant or operator_context.proactive_fixes true for an evidence-backed incident code fix. Incident offers always require confirmation. Engineering may target any writable repository of this environment. The conversation checkout stays read-only; start=true asks the host to resolve that repository's separate task policy. A target without a writable task policy permits an inert proposal, not execution. Kind defaults to engineering.",
+          "description": "Start authorized engineering work with start=true, or propose work with start=false. Clear human requests need no second confirmation. Autonomous starts require either the matching standing assignment's repository-write grant or operator_context.proactive_fixes true for an incident verification or evidence-backed code fix. Incident offers always require confirmation. Engineering may target any writable repository of this environment. The conversation checkout stays read-only; start=true asks the host to resolve that repository's separate task policy. A target without a writable task policy permits an inert proposal, not execution. Kind defaults to engineering.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -1260,7 +1260,7 @@
                 "type": "string"
               },
               "purpose": {
-                "description": "Engineering task purpose. Use verification for an explicitly requested test, audit or review with no source changes: it uses a separate task workspace and the project test services, finishes on evidence without a commit, and never creates a publication candidate. Omitted means implementation, which requires committed changes. This does not expand repository or tool authority.",
+                "description": "Engineering task purpose. Use verification for a requested test, audit, review or proactive incident experiment: it uses a separate task workspace and the project test services, finishes on evidence without a commit, and never creates a publication candidate. Omitted means implementation, which requires committed changes. This does not expand repository or tool authority.",
                 "enum": [
                   "implementation",
                   "verification"
@@ -1360,6 +1360,10 @@
                 ],
                 "description": "Optional source inside the task's repository that the new linked work starts from: {\"kind\":\"default\"}, {\"kind\":\"branch\",\"name\":\"<branch>\"}, {\"kind\":\"pull_request\",\"number\":<n>} or {\"kind\":\"commit\",\"sha\":\"<full lowercase object id>\"}. Null means the configured default branch. It requires a non-null repository, never changes this session's workspace, and never authorizes pushing to the selected branch or pull request."
               },
+              "return_to_incident": {
+                "description": "For a disposable verification of an incident hypothesis, set true to return the measured result to this investigation. Use with purpose verification. Proactive channels can start this check under their current repository policy.",
+                "type": "boolean"
+              },
               "source_refs": {
                 "items": {
                   "maxLength": 256,
@@ -1373,7 +1377,7 @@
                 "uniqueItems": true
               },
               "start": {
-                "description": "Start engineering work now when explicitly requested, covered by an authorized assignment, or addressing an established incident root cause while operator_context.proactive_fixes is true. Use false for a suggestion without that authority or an incident offer. Draft publication follows the configured repository policy; merge and deployment remain separate.",
+                "description": "Start engineering work now when explicitly requested, covered by an authorized assignment, or verifying an incident hypothesis or addressing its established cause while operator_context.proactive_fixes is true. Use false for a suggestion without that authority or an incident offer. Draft publication follows the configured repository policy; merge and deployment remain separate.",
                 "type": "boolean"
               },
               "success_checks": {

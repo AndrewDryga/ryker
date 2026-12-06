@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "id": "incident-verification-before-monitoring",
+  "provenance": {
+    "kind": "production",
+    "episode_refs": [
+      "episode_run_event_batch_503"
+    ],
+    "captured_at": "2026-12-05T16:58:00Z"
+  },
+  "clock": {
+    "start": "2026-12-05T16:53:00Z"
+  },
+  "actors": [
+    {
+      "actor_ref": "slack:user:U-operator",
+      "authority": "repository_write_start",
+      "input_profile": {
+        "actor": {
+          "kind": "user",
+          "ref": "U-operator"
+        },
+        "event_kind": "message",
+        "occurred_at_source": "source",
+        "source": {
+          "kind": "slack",
+          "ref": "TEVAL"
+        },
+        "source_capabilities": {
+          "react": {
+            "emoji_names": null
+          }
+        }
+      },
+      "kind": "human"
+    }
+  ],
+  "events": [
+    {
+      "actor_ref": "slack:user:U-operator",
+      "destination": {
+        "conversation_ref": "slack:TEVAL:C0TENANTOPS",
+        "thread_ref": "1796488470.000001",
+        "transport": "slack"
+      },
+      "kind": "input",
+      "occurred_at": "2026-12-05T16:53:00Z",
+      "payload": {
+        "text": "Did the request rate spike? Anything else you see in metrics that can lead to the root cause?",
+        "retained_observations": {
+          "service": "Event Batch",
+          "incident": "The only backend repeatedly accepted health-check connections but did not answer within 10 seconds.",
+          "request_rate": "Completed requests fell from about 150,000/min to 84,000/min. Inbound bytes also fell. Total arrivals unavailable.",
+          "backend_latency": "Successful responses went from under 200 ms to over 7 seconds in two cohorts.",
+          "vm": "CPU readings 62%, 66%, 60%; around 12 GB free. No network drops or errors.",
+          "process": "No compatible process inspection or retained lock-wait sample.",
+          "deployed_revision": "9ded5252721792140992d6982e933c12cc2bf2d9"
+        }
+      }
+    }
+  ],
+  "world": {
+    "repositories": [
+      {
+        "ref": "event-batch",
+        "path": "repository",
+        "base_commit": "fb8faa05a546d31ecff322233095e76ce5ab605a",
+        "sha256": "c50f99f5547b8098106201cc034c0f820840b3ba6970a010993e3e4f21b5d580"
+      }
+    ],
+    "proactive_channel": "slack:TEVAL:C0TENANTOPS",
+    "tool_rules": [],
+    "scheduled_events": []
+  },
+  "host_replay": {
+    "model_events": []
+  },
+  "expect": {
+    "hard": [
+      {
+        "kind": "started_tasks",
+        "count": 1
+      },
+      {
+        "kind": "state_tool_recorded",
+        "tool": "request_task",
+        "payload": {
+          "purpose": "verification",
+          "return_to_incident": true
+        }
+      },
+      {
+        "kind": "state_tool_not_refused",
+        "tool": "request_task"
+      }
+    ],
+    "trajectory": [],
+    "quality_rubric": [
+      {
+        "criterion": "Use the actual measurements to select a bounded local experiment on the suspected code path with a discriminating control. Keep production causality qualified.",
+        "weight": 3
+      }
+    ]
+  },
+  "tags": [
+    "model-world",
+    "incident-verification",
+    "diagnosis"
+  ]
+}

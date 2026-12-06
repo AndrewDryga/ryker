@@ -1116,6 +1116,7 @@ defmodule Ryker.Work.Custody.Turns do
            persist_update(Turn.Changeset.accept_result(turn, attributes), :work_result),
          :ok <- Ryker.Delivery.PlatformActionCustody.retire_held_in_transaction(turn.id),
          :ok <- Records.TaskOffers.settle_in_transaction(episode, turn),
+         :ok <- Records.IncidentVerification.return_in_transaction(episode, session, turn),
          :ok <-
            Publication.Custody.ensure_task_review_in_transaction(
              transition.episode,

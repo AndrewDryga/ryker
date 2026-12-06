@@ -383,6 +383,7 @@ defmodule Ryker.Work.SubmissionBuilder do
         "repository_ref" => session.repository_ref,
         "related_outcomes" => Records.Outcomes.recall(episode, session.repository_ref)
       }
+      |> Records.IncidentVerification.put_outcomes(episode, session, snapshot.active)
       |> Ryker.Work.ThreadUpdates.put(episode, snapshot)
       |> maybe_put_repository_knowledge(session.repository_ref)
       |> put_prior_outcome(previous, episode, session)
@@ -539,6 +540,7 @@ defmodule Ryker.Work.SubmissionBuilder do
         "records" => Enum.map(records, &record_document/1),
         "repository_ref" => session.repository_ref
       }
+      |> Records.IncidentVerification.put_outcomes(episode, session, snapshot.active)
       |> Ryker.Work.ThreadUpdates.put(episode, snapshot)
       |> maybe_put_repository_knowledge(session.repository_ref)
 

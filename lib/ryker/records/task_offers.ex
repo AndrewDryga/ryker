@@ -38,13 +38,8 @@ defmodule Ryker.Records.TaskOffers do
   @doc "Start engineering work under a current human, proactive-channel or assignment grant."
   def start(binding, %{"kind" => "engineering"} = payload, authorize, offer_ref)
       when is_function(authorize, 2) do
-    with {:ok, {candidate, candidate_actor}} <-
-           TaskInstruction.fetch(
-             binding,
-             payload["instruction_ref"],
-             payload["assignment_ref"],
-             payload["repository"]
-           ),
+    with {:ok, {candidate, candidate_actor, _instruction}} <-
+           TaskInstruction.fetch(binding, payload, offer_ref),
          requester <- requester(candidate, candidate_actor, payload["assignment_ref"]),
          {:ok, placement} <- authorize.(requester, payload["repository"]),
          {:ok, placement} <- policy(placement) do
@@ -90,18 +85,17 @@ defmodule Ryker.Records.TaskOffers do
              candidate.destination_transport,
              candidate.destination_conversation_ref
            ),
-         {:ok, {entry, actor}} <-
-           TaskInstruction.fetch(
-             current,
-             payload["instruction_ref"],
-             payload["assignment_ref"],
-             payload["repository"]
-           ),
+         {:ok, {entry, actor, instruction}} <-
+           TaskInstruction.fetch(current, payload, offer_ref),
          true <- TaskInstruction.same_source?(entry, candidate) and actor == candidate_actor,
          :ok <- reauthorize_placement(actor, entry, payload["repository"], placement, authorize),
          {:ok, publication_target} <-
            Work.PublicationTarget.from_input(entry, payload["repository"]),
-         payload <- Work.PublicationTarget.pin_source(payload, publication_target),
+         payload <-
+           Work.PublicationTarget.pin_source(
+             Map.put(payload, "instruction_ref", instruction),
+             publication_target
+           ),
          {:ok, payload} <- GitHubActions.IssueInstructions.pin(entry, payload),
          {:ok, payload} <- GitHub.CIRepairRequests.pin(entry, payload),
          :ok <- authorize_saved_offer(offer_ref, entry, publication_target),
@@ -257,7 +251,9 @@ defmodule Ryker.Records.TaskOffers do
 
   defp same_task_purpose?(saved, requested) do
     Map.get(saved, "purpose", "implementation") ==
-      Map.get(requested, "purpose", "implementation")
+      Map.get(requested, "purpose", "implementation") and
+      Map.get(saved, "return_to_incident", false) ==
+        Map.get(requested, "return_to_incident", false)
   end
 
   @doc "Retire open proposals covered by an accepted, silent Slack settlement in its transaction."
@@ -434,6 +430,7 @@ defmodule Ryker.Records.TaskOffers do
       "title" => payload["title"]
     }
     |> Maps.put_present("purpose", payload["purpose"])
+    |> Maps.put_present("return_to_incident", payload["return_to_incident"])
   end
 
   # The offer carries the worker's exact selector; confirmation re-validates it
