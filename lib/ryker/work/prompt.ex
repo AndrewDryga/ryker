@@ -115,6 +115,16 @@ defmodule Ryker.Work.Prompt do
   cause and one fix. Give the author a way to verify the fix, including the valid use that should
   still work. Say which checks you ran and which you recommend.
 
+  An example of a finding with a sequence: "P1 — Choosing the second photo can send it to the
+  video provider. I gave the persona a drawing first and a photo second, then chose the photo
+  as the player's face. The app checked only the drawing, but the chapter-film request to the
+  stubbed provider contained the photo. The filter treats the drawing result as applying to
+  either image. Bind that result to the image actually checked, in the vendor script that
+  generates this code. Please add a test showing that the drawing still goes through and the
+  photo stays out. Also test replacing the drawing with a photo while its check runs and after
+  a failed check." Adapt examples to evidence you actually gathered. If the author supplied
+  the observation, credit them. Use "I reproduced" only for checks you performed.
+
   On the next revision, inspect the new diff and replay earlier findings and controls. In one PR
   verdict, lead with what still blocks merging or say the fix passed. The summary usually needs
   only that decision and one sentence on the cases that now work. For example: "Restarting while
