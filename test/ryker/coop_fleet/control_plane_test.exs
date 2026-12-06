@@ -1993,6 +1993,51 @@ defmodule Ryker.CoopFleet.ControlPlaneTest do
              [1, 2, 3, 4, 5]
   end
 
+  # A tool output containing a NUL stopped every command to a reporting worker.
+  # The host spent all eight attempts, then could not deliver the stop either.
+  test "a worker can take its next command and replay a tool result containing NUL" do
+    {placement, event_poll} = progress_kept_through_three("nul-output")
+    document = event_poll.("poll:worker-a:output", 3, [{4, "tool.completed"}])
+
+    output = [
+      "event_batches",
+      Access.at(0),
+      "events",
+      Access.at(0),
+      "payload",
+      "payload",
+      "output"
+    ]
+
+    reported = put_in(document, output, "one\0two")
+
+    assert {:ok, command} =
+             ControlPlane.enqueue_command(
+               placement.id,
+               "get_session",
+               %{"coop_session_id" => "coop-nul-output"},
+               "next-command"
+             )
+
+    assert {:ok, %{"commands" => [delivered], "event_acknowledgements" => [ack]}} =
+             ControlPlane.handle_poll_certificate("worker-a", reported)
+
+    assert delivered["command_id"] == command.id
+    assert ack["sequence"] == 4
+
+    assert %ActivityEvent{payload: %{"output" => "one␀two"}} =
+             Repo.get_by!(ActivityEvent, sequence: 4)
+
+    assert {:ok, %{"event_acknowledgements" => [^ack]}} =
+             ControlPlane.handle_poll_certificate("worker-a", reported)
+
+    assert refused(fn ->
+             ControlPlane.handle_poll_certificate("worker-a", put_in(document, output, "one␀two"))
+           end) =~ "coop_worker_event_replay_conflict"
+
+    assert Repo.aggregate(ActivityEvent, :count) == 4
+  end
+
   # Only the part Ryker kept is taken as said; a resent event that differs
   # from it is still another history, and the batch is refused.
   test "a resent event that differs from the one Ryker kept is still refused" do

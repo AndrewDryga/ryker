@@ -108,6 +108,19 @@ defmodule Ryker.Work.ActivityTest do
            )
   end
 
+  test "structured tool output with NUL retains redaction and distinct JSON keys" do
+    output = %{
+      "values" => [%{"key\0" => "one\0two", "key␀" => "literal"}],
+      "password" => "hidden"
+    }
+
+    kept = Activity.sanitize_evidence(output)
+
+    assert is_binary(kept)
+    assert Jason.decode!(kept) == Map.put(output, "password", "[redacted]")
+    refute kept =~ "hidden"
+  end
+
   test "native tool errors and public progress survive ingestion with safe evidence" do
     # The Sept 6 infra run showed failed plan_goal without its arguments or error, hiding the cause.
     {:ok, started} = Episodes.apply(EpisodeFixtures.admit_input())

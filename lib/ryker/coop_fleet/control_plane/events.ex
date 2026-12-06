@@ -13,6 +13,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Events do
   alias Ryker.CoopFleet.ControlPlane.{Placements, Shared}
   alias Ryker.CoopFleet.Event
   alias Ryker.CoopFleet.Placement
+  alias Ryker.Crypto
   alias Ryker.Repo
   alias Ryker.Work
   require Logger
@@ -420,6 +421,6 @@ defmodule Ryker.CoopFleet.ControlPlane.Events do
     do: Repo.peek(Event.Query.stored(placement_id, sequence, false))
 
   defp event_fingerprint(event) do
-    CanonicalJSON.digest(%{"kind" => event["kind"], "payload" => event["payload"]})
+    event |> Map.take(~w(kind payload)) |> CanonicalJSON.wire_encode!() |> Crypto.sha256_hex()
   end
 end

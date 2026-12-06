@@ -31,7 +31,7 @@ defmodule Ryker.InspectionRedactor do
   end
 
   def artifact(value, options) do
-    original = if is_binary(value), do: value, else: CanonicalJSON.encode!(value)
+    original = if is_binary(value), do: value, else: CanonicalJSON.wire_encode!(value)
     base = %{state: :retained, sha256: Crypto.sha256_hex(original), bytes: byte_size(original)}
 
     cond do
@@ -78,6 +78,9 @@ defmodule Ryker.InspectionRedactor do
         true -> Jason.encode!(sanitized, pretty: true)
       end
 
+    # A plain command output can contain NUL. Render it after redaction and
+    # before bounding the displayed bytes. Its fingerprint still covers the source.
+    text = String.replace(text, <<0>>, "␀")
     maximum = Keyword.get(options, :max_bytes, 512 * 1_024)
     truncated = byte_size(text) > maximum
     text = if truncated, do: utf8_prefix(text, maximum) <> "\n[display truncated]", else: text

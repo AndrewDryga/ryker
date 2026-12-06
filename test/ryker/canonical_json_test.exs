@@ -126,6 +126,15 @@ defmodule Ryker.CanonicalJSONTest do
     end
   end
 
+  test "wire evidence preserves NUL and retains existing canonical identities" do
+    ordinary = %{"output" => [%{"z" => 2, "a" => 1.0}, "literal\\u0000"]}
+    assert CanonicalJSON.wire_encode!(ordinary) == CanonicalJSON.encode!(ordinary)
+
+    wire = %{"output" => [%{"key\0" => "before\0after"}]}
+    assert Jason.decode!(CanonicalJSON.wire_encode!(wire)) == wire
+    assert {:error, _} = CanonicalJSON.validate(wire)
+  end
+
   test "rejects strings that Postgres JSONB cannot preserve" do
     assert CanonicalJSON.validate(%{"text" => <<0>>}) ==
              {:error, {:invalid_json_value, "$.text", :string_with_nul}}

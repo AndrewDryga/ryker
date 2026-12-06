@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Workers keep receiving commands when tool output contains a NUL byte. Repeated reports preserve the original result and appear once in the task history.
+
 ## 0.11.27
 
 - Resolving a review thread or updating a PR description can finish quietly when the existing review already answers it.

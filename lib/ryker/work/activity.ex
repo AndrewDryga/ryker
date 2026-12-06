@@ -325,7 +325,8 @@ defmodule Ryker.Work.Activity do
          occurred_at: occurred_at,
          payload: payload,
          payload_fingerprint: CanonicalJSON.digest(payload),
-         remote_payload_fingerprint: CanonicalJSON.digest(event["payload"] || %{}),
+         remote_payload_fingerprint:
+           Crypto.sha256_hex(CanonicalJSON.wire_encode!(event["payload"] || %{})),
          remote_event_id: event["id"],
          remote_session_id: event["session_id"],
          sequence: event["sequence"],
@@ -808,15 +809,24 @@ defmodule Ryker.Work.Activity do
   """
   @spec sanitize_evidence(term()) :: term()
   def sanitize_evidence(value) do
-    artifact = InspectionRedactor.artifact(value, max_bytes: 16_384)
+    case InspectionRedactor.artifact(value, max_bytes: 16_384) do
+      %{truncated: true, text: text} -> %{"preview" => text, "truncated" => true}
+      %{text: nil} -> nil
+      %{text: text} -> evidence_value(text)
+    end
+  end
 
-    if artifact.truncated do
-      %{"preview" => artifact.text, "truncated" => true}
-    else
-      case Jason.decode(artifact.text) do
-        {:ok, decoded} when is_map(decoded) or is_list(decoded) -> decoded
-        _ -> artifact.text
-      end
+  defp evidence_value(text) do
+    case Jason.decode(text) do
+      {:ok, decoded} when is_map(decoded) or is_list(decoded) ->
+        # Keep redacted JSON text if decoding it would reintroduce NUL into
+        # a stored key or value. Distinct keys remain distinct.
+        if String.contains?(text, "\\u0000") and CanonicalJSON.validate(decoded) != :ok,
+          do: text,
+          else: decoded
+
+      _ ->
+        text
     end
   end
 

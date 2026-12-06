@@ -34,7 +34,7 @@ defmodule Ryker.CanonicalJSON do
   """
   @spec worker_encode!(Jason.Encoder.t()) :: String.t()
   def worker_encode!(value) do
-    case order(value, "$") do
+    case order(value, "$", &jsonb_string?/1) do
       {:ok, ordered} ->
         ordered
         |> go_floats()
@@ -153,8 +153,18 @@ defmodule Ryker.CanonicalJSON do
   for a duplicate or non-string key, or a value JSON cannot hold.
   """
   @spec encode!(Jason.Encoder.t()) :: String.t()
-  def encode!(value) do
-    case encode(value) do
+  def encode!(value), do: encode!(value, &jsonb_string?/1)
+
+  @doc """
+  Canonical JSON bytes for wire evidence. JSON escapes U+0000, which may occur in
+  a command's output even though PostgreSQL cannot store it in a JSONB string.
+  All previously storable values retain exactly the same bytes and digest.
+  """
+  @spec wire_encode!(Jason.Encoder.t()) :: binary()
+  def wire_encode!(value), do: encode!(value, &String.valid?/1)
+
+  defp encode!(value, valid_string?) do
+    case encode(value, valid_string?) do
       {:ok, encoded} -> encoded
       {:error, reason} -> raise ArgumentError, format_error(reason)
     end
@@ -177,8 +187,8 @@ defmodule Ryker.CanonicalJSON do
     end
   end
 
-  defp encode(value) do
-    with {:ok, ordered} <- order(value, "$"),
+  defp encode(value, valid_string? \\ &jsonb_string?/1) do
+    with {:ok, ordered} <- order(value, "$", valid_string?),
          {:ok, encoded} <- Jason.encode(ordered) do
       {:ok, encoded}
     else
@@ -190,13 +200,13 @@ defmodule Ryker.CanonicalJSON do
     end
   end
 
-  defp order(%{} = value, path) do
-    case Enum.find(Map.keys(value), &invalid_object_key?/1) do
+  defp order(%{} = value, path, valid_string?) do
+    case Enum.find(Map.keys(value), &invalid_object_key?(&1, valid_string?)) do
       nil ->
         entries = Enum.map(value, fn {key, nested} -> {to_string(key), key, nested} end)
 
         case duplicate_key(entries) do
-          nil -> order_entries(entries, path)
+          nil -> order_entries(entries, path, valid_string?)
           key -> {:error, {:duplicate_key, path, key}}
         end
 
@@ -205,11 +215,11 @@ defmodule Ryker.CanonicalJSON do
     end
   end
 
-  defp order(value, path) when is_list(value) do
+  defp order(value, path, valid_string?) when is_list(value) do
     value
     |> Enum.with_index()
     |> Enum.reduce_while({:ok, []}, fn {nested, index}, {:ok, values} ->
-      case order(nested, "#{path}[#{index}]") do
+      case order(nested, "#{path}[#{index}]", valid_string?) do
         {:ok, ordered} -> {:cont, {:ok, [ordered | values]}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
@@ -220,17 +230,17 @@ defmodule Ryker.CanonicalJSON do
     end
   end
 
-  defp order(value, path) when is_binary(value) do
-    if jsonb_string?(value),
+  defp order(value, path, valid_string?) when is_binary(value) do
+    if valid_string?.(value),
       do: {:ok, value},
       else: {:error, {:invalid_json_value, path, kind(value)}}
   end
 
-  defp order(value, _path)
+  defp order(value, _path, _valid_string?)
        when is_integer(value) or is_float(value) or is_boolean(value) or is_nil(value),
        do: {:ok, value}
 
-  defp order(value, path), do: {:error, {:invalid_json_value, path, kind(value)}}
+  defp order(value, path, _valid_string?), do: {:error, {:invalid_json_value, path, kind(value)}}
 
   # An error says what kind of value it refused, never the value: one carried
   # it, and the raised message printed it, so a secret with a NUL byte or
@@ -245,11 +255,11 @@ defmodule Ryker.CanonicalJSON do
   defp kind(value) when is_function(value), do: :function
   defp kind(_value), do: :unsupported
 
-  defp order_entries(entries, path) do
+  defp order_entries(entries, path, valid_string?) do
     entries
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.reduce_while({:ok, []}, fn {normalized_key, original_key, nested}, {:ok, values} ->
-      case order_entry(normalized_key, original_key, nested, path) do
+      case order_entry(normalized_key, original_key, nested, path, valid_string?) do
         {:ok, ordered} -> {:cont, {:ok, [{normalized_key, ordered} | values]}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
@@ -260,12 +270,12 @@ defmodule Ryker.CanonicalJSON do
     end
   end
 
-  defp order_entry(_normalized_key, original_key, _nested, path)
+  defp order_entry(_normalized_key, original_key, _nested, path, _valid_string?)
        when not is_binary(original_key),
        do: {:error, {:invalid_json_key, path, kind(original_key)}}
 
-  defp order_entry(normalized_key, _original_key, nested, path),
-    do: order(nested, "#{path}.#{normalized_key}")
+  defp order_entry(normalized_key, _original_key, nested, path, valid_string?),
+    do: order(nested, "#{path}.#{normalized_key}", valid_string?)
 
   defp duplicate_key(entries) do
     entries
@@ -273,9 +283,9 @@ defmodule Ryker.CanonicalJSON do
     |> Enum.find_value(fn {key, count} -> if count > 1, do: key end)
   end
 
-  defp invalid_object_key?(key) when is_binary(key), do: not jsonb_string?(key)
-  defp invalid_object_key?(key) when is_atom(key), do: false
-  defp invalid_object_key?(_key), do: true
+  defp invalid_object_key?(key, valid_string?) when is_binary(key), do: not valid_string?.(key)
+  defp invalid_object_key?(key, _valid_string?) when is_atom(key), do: false
+  defp invalid_object_key?(_key, _valid_string?), do: true
 
   defp jsonb_string?(value) do
     String.valid?(value) and :binary.match(value, <<0>>) == :nomatch
