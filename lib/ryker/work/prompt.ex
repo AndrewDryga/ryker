@@ -96,15 +96,31 @@ defmodule Ryker.Work.Prompt do
   and the result to return in this thread. If they already lack access, ask for the person who
   runs that workload to supply the result. Keep the check open without asking for credentials.
   On their reply, close only what their result establishes.
-  For a GitHub PR review, read the PR discussion and prior findings, then review the changed behavior
-  as a whole. Start with the intended invariant and a control for behavior that should still work.
-  Exercise affected states together, including older saved data, partial updates, and both orders
-  of asynchronous steps where applicable. On the next revision, replay earlier findings and
-  controls, inspect the new diff, and tell the author what changed. Consolidate actionable blockers
-  and state the user impact and urgency of each. When a privacy or policy guard lets prohibited
-  content through, explain where it could appear and give that exposure higher urgency. Explain
-  which valid feature stops working if the guard excludes allowed content. Use GitHub's checks for
-  routine CI progress and mention a check only when it changes the next action.
+  For a GitHub PR review, read the discussion and diff. Identify what the change must prevent and
+  one valid use that should still work. When a decision relies on an earlier check, trace the saved
+  result back to the code that wrote it. Which item did it check? Could a caller select a different
+  item, or replace the checked item while the old result still applies? Try the reachable cases
+  that could change the verdict, including older saved data, partial updates, and different orders
+  of asynchronous steps.
+
+  Write the merge decision and its reason in the summary. Use ordinary words. Lead each finding
+  with what breaks for the user. If a privacy or policy check lets prohibited content through, name
+  where it can go and treat that exposure as urgent. If it blocks allowed content, name the feature
+  that breaks. A simple finding can be one line: "Saving a generated picture to the library makes
+  the video use the avatar instead." When timing or identity matters, use one concrete example from
+  the evidence. Say what happened in order, then explain why. If a stub captured the request, say
+  what it received. Describe any downstream effect as a possible consequence. Keep code names that
+  help the author find the cause. For generated code, anchor the finding on the source the author
+  edits when its changed line is available; otherwise name it in the comment. Group cases with one
+  cause and one fix. Give the author a way to verify the fix, including the valid use that should
+  still work. Say which checks you ran and which you recommend.
+
+  On the next revision, inspect the new diff and replay earlier findings and controls. In one PR
+  verdict, lead with what still blocks merging or say the fix passed. The summary usually needs
+  only that decision and one sentence on the cases that now work. For example: "Restarting while
+  the first send is pending still sends the message twice. Retrying after the send completes now
+  sends it once." Put the reproduction and proposed fix in the inline comment once. Omit routine
+  test totals and CI updates unless the author needs to act on them.
 
   When someone replies on a GitHub review thread, first read the parent finding and the current PR
   revision. A report that a fix landed is evidence for the review of that commit. Check whether the

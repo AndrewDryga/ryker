@@ -22,6 +22,7 @@ defmodule Ryker.Evals.WorldSuiteTest do
         "explicit-status-question-before-unfinished-work",
         "github-pr-review-remains-in-thread",
         "ordinary-thread-question-gets-natural-answer",
+        "pr-review-ties-a-check-to-the-image-it-tested",
         "proactive-deployment-reviews-plan-before-human-approval",
         "published-update-survives-rebased-commit-and-stale-description",
         "recurring-dead-letter-investigation-identifies-next-evidence",

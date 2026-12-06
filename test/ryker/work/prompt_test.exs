@@ -48,6 +48,15 @@ defmodule Ryker.Work.PromptTest do
     assert instructions =~ "Preserve the repository's required tests and review checks"
   end
 
+  test "reviewers trace a stale check and tell the author how to verify the fix" do
+    # Three rounds on one privacy fix each ruled out a different way of trusting the wrong image.
+    instructions = normalized_instructions()
+    assert instructions =~ "trace the saved result back to the code that wrote it"
+    assert instructions =~ "which checks you ran and which you recommend"
+    assert instructions =~ "anchor the finding on the source the author edits"
+    assert instructions =~ "lead with what still blocks merging or say the fix passed"
+  end
+
   test "publication follow-ups tell the reader what changed and keep routine status quiet" do
     instructions = normalized_instructions()
     assert instructions =~ "use the current result after a retry recovers"
