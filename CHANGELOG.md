@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.23
+
+- In proactive Slack channels, Ryker can run an isolated check against the affected repository when an incident points to a testable cause. The investigation receives the measurements and can start a focused fix when the result supports it. Blocked and inconclusive checks return to the investigation for follow-up.
+
 ## 0.11.22
 
 - Pull requests from a workspace-visible Slack discussion link back to the original thread. For incident fixes, Ryker asks for the alert, graphs or recorded measurements for each affected service, the rollout status and any open questions.
