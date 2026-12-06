@@ -939,6 +939,12 @@ Unchanged reporting turns do not publish again. A newer accepted correction queu
 publish is reviewed against the same PR after the running phase finishes. Standalone operator
 publication offers retain their explicit notification and approval flow.
 
+For an existing pull request, a retained change blocked solely by a failed,
+unconfigured or unavailable local check can be offered to a maintainer for CI.
+The offer and the answer refer to one PR head, candidate and review generation.
+A maintainer's approval authorizes that branch update. The saved review continues
+to report the local check result. A concurrent push invalidates the offer.
+
 `Publication.Review.remedy/1` sorts a refusal, and `Publication.FixLoop` acts on it without a person
 (Andrew, 2026-09-28: "it should be automatic feedback loop, agent needs to get errors from CI, fix
 them without me doing a man in the middle"):

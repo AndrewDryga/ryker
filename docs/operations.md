@@ -173,13 +173,22 @@ connected. Replacing a connected App's key keeps its webhook secret.
 Each repository also needs a ready work profile and a Coop worker advertising
 `existing-pr-publication:1`.
 
-Ryker freezes the selected comments and current PR commit, checks your write access
-again before pushing, and updates that same PR only after its checks pass. This
+Ryker records the selected comments and current PR commit, checks your write access
+again before pushing, and automatically updates that same PR when its checks pass. This
 works for a collaborator's PR within the connected repository; fork PRs are not
 eligible. New commits or edited findings require a fresh selection. Repeated clicks
 reuse the saved request. Ryker resolves only selected findings it reports fixed and
 checked; unfinished findings stay open. It never merges or approves the PR.
 An uncertain push stops for reconciliation instead of blindly trying again.
+
+If a local check is the only thing blocking a completed change, Ryker can ask on
+the PR whether to push it for GitHub CI. The comment describes the change, the
+check result and any repair attempts Ryker recorded. A repository maintainer or
+admin can reply in their own words or react 👍 to that comment. They can also
+ask Ryker to keep working. Approval applies once, to the commit described in
+the question and the PR head it was prepared against. Ryker posts the commit
+link when it verifies the push. This flow requires a worker advertising
+`existing-pr-check-override:1`.
 
 ### Services for contributor work
 
