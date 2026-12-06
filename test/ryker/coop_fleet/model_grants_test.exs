@@ -383,6 +383,89 @@ defmodule Ryker.CoopFleet.ModelGrantsTest do
     assert {:ok, %{active: 0}} = ModelPermits.capacity("claude@alias")
   end
 
+  test "a busy local inference slot lets the waiting HTTP request use the released slot",
+       %{certificate: cert, request: request, session: session} do
+    # Eight admissions exhausted their client's retries while another turn held
+    # the only slot. None of those requests had reached the model provider.
+    {binding, authorize} =
+      permit_binding(%{certificate: cert, request: request, session: session})
+
+    {:ok, held} = ModelPermits.reserve(binding, authorize)
+    parent = self()
+
+    task =
+      Task.async(fn ->
+        checked = fn ->
+          send(parent, :checked)
+          authorize.()
+        end
+
+        result = ModelPermits.await_http(binding, checked)
+        if match?({:ok, _}, result), do: ModelPermits.cancel(elem(result, 1))
+        result
+      end)
+
+    assert_receive :checked
+    assert Task.yield(task, 10) == nil
+    assert ModelPermits.cancel(held) == :ok
+    assert {:ok, _} = Task.await(task)
+    assert {:ok, %{active: 0, blocked_until: nil}} = ModelPermits.capacity("claude@work")
+  end
+
+  test "a waiting socket rechecks authority before forwarding its first inference",
+       %{certificate: cert, request: request, session: session} do
+    {binding, authorize} =
+      permit_binding(%{certificate: cert, request: request, session: session})
+
+    owner = self()
+
+    upstream =
+      spawn(fn ->
+        receive do
+          {:"$gen_call", from, {:send, frame}} ->
+            send(owner, {:forwarded, frame})
+            GenServer.reply(from, :ok)
+
+            receive do
+              :close -> :ok
+            end
+        end
+      end)
+
+    state = %ModelSocket.State{
+      binding: binding,
+      authorize: authorize,
+      upstream: upstream,
+      provider: "codex",
+      account: "work",
+      job: %{"targets" => ["codex:gpt-6.2-sol/medium@work"]}
+    }
+
+    frame = ~s({"type":"response.create","model":"gpt-6.2-sol"})
+
+    for permitted <- [false, true] do
+      {:ok, held} = ModelPermits.reserve(binding, authorize)
+      assert {:ok, waiting} = ModelSocket.handle_in({frame, opcode: :text}, state)
+      assert {:ok, %{active: 1, blocked_until: nil}} = ModelPermits.capacity("claude@work")
+      assert ModelPermits.cancel(held) == :ok
+      assert_receive :retry_model_create, 2_000
+
+      if permitted do
+        assert {:ok, admitted} = ModelSocket.handle_info(:retry_model_create, waiting)
+        assert_receive {:forwarded, {:text, ^frame}}
+        assert [lease] = admitted.ledger.pending[nil]
+        send(upstream, :close)
+        assert ModelPermits.cancel(lease) == :ok
+      else
+        revoked = %{waiting | authorize: fn -> {:error, :model_grant_refused} end}
+        assert {:stop, :normal, _, _} = ModelSocket.handle_info(:retry_model_create, revoked)
+        refute_received {:forwarded, _}
+      end
+
+      assert {:ok, %{active: 0}} = ModelPermits.capacity("claude@work")
+    end
+  end
+
   test "websocket terminal identity releases a permit while keeping its socket alive", %{
     certificate: certificate,
     request: request,

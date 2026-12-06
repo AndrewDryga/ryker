@@ -36,6 +36,57 @@ defmodule Ryker.Work.SubmissionBuilderTest do
        |> DateTime.truncate(:second)
        |> Map.put(:microsecond, {0, 6})
 
+  test "resolving a review thread and editing its description can finish silently" do
+    # Two accepted review decisions were echoed after the validator rejected
+    # silent completion of these human-authored GitHub lifecycle events.
+    claim = claim_episode!("review-metadata", "Review this pull request.")
+
+    item = fn event, payload ->
+      %{
+        "current" => true,
+        "actor_ref" => "github:user:github-user:42",
+        "content" => %{
+          "source" => %{"kind" => "github"},
+          "content" => %{"event_name" => event, "payload" => payload}
+        }
+      }
+    end
+
+    resolved = item.("pull_request_review_thread", %{"action" => "resolved"})
+
+    edit =
+      item.("pull_request", %{
+        "action" => "edited",
+        "changes" => %{"body" => %{"from" => "Old description"}},
+        "pull_request" => %{"body" => "Updated description"}
+      })
+
+    comment = item.("pull_request_review_comment", %{"action" => "created"})
+
+    addressed =
+      put_in(
+        edit,
+        ["content", "content", "payload", "pull_request", "body"],
+        "@reviewer please check again"
+      )
+
+    explicit = put_in(resolved, ["content", "content", "request"], "Review this pull request.")
+
+    required? = fn items ->
+      turn = %{
+        claim.turn
+        | submission: %{"context" => %{"mode" => "full", "inputs" => %{"items" => items}}}
+      }
+
+      Ryker.Work.ValidationContext.build(claim.episode, turn)["visible_reply_required"]
+    end
+
+    refute required?.([resolved, edit])
+    assert required?.([resolved, comment])
+    assert required?.([addressed])
+    assert required?.([explicit])
+  end
+
   test "Work can read only the skill revision saved with its own briefing" do
     claim = claim_episode!("skills", "Verify the rollout.")
     actor = "control-plane:local"
@@ -178,6 +229,36 @@ defmodule Ryker.Work.SubmissionBuilderTest do
     membership |> Ecto.Changeset.change(private: true) |> Repo.update!()
     assert {:ok, private} = Inspectors.submission(%{claim | episode: episode, session: session})
     refute Map.has_key?(private["context"], "publication_source_url")
+  end
+
+  test "a scheduled follow-up recalls its thread without pulling in other conversations" do
+    # A DNS timer's operational instructions matched sixteen unrelated topics.
+    claim =
+      claim_episode_payload!("timer-memory", %{
+        "source" => %{"kind" => "system", "ref" => "ryker"},
+        "content" => %{
+          "kind" => "timer_due",
+          "event_wait_ref" => "record:event_wait:case",
+          "verification" => "Check draft-ai-suggestions once more on the listed nodes."
+        }
+      })
+
+    elsewhere = %{claim.episode | destination_thread_ref: "different-thread"}
+    {_source, foreign} = KnowledgeFixtures.learn!(elsewhere, claim.session.repository_ref)
+
+    {_source, local} =
+      KnowledgeFixtures.learn!(claim.episode, claim.session.repository_ref, "local-rollout-check")
+
+    assert {:ok, submission} = Inspectors.submission(claim)
+
+    refs =
+      Enum.map(
+        get_in(submission, ["context", "operator_context", "continuity", "knowledge"]) || [],
+        & &1["source_ref"]
+      )
+
+    assert local["source_ref"] in refs
+    refute foreign["source_ref"] in refs
   end
 
   test "a later rollout notification recalls the correction from an earlier review" do

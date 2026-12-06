@@ -1109,10 +1109,17 @@ defmodule Ryker.Work.SubmissionBuilder do
     repository = pinned_repository || trusted_repository(events)
     # Only inputs advanced into this turn may influence its topic selection.
     # Queued future instructions and unrelated recent topics are not a briefing.
+    inputs =
+      for event <- snapshot.active, current_input?(event, episode), do: event.payload["payload"]
+
+    # A timer resumes a known conversation. Its operating instructions name
+    # hosts, deadlines and checks that are poor subjects for workspace search.
+    authored = Enum.reject(inputs, &event_wait_wakeup?/1)
+
     input_texts =
-      for event <- snapshot.active,
-          current_input?(event, episode),
-          do: Ingress.RecallText.from(event.payload["payload"])
+      if inputs != [] and authored == [],
+        do: :current_thread,
+        else: Enum.map(authored, &Ingress.RecallText.from/1)
 
     operator_ref = asker(snapshot)
 
@@ -1123,6 +1130,14 @@ defmodule Ryker.Work.SubmissionBuilder do
     |> Map.put("continuity", Continuity.model_context(episode, repository, input_texts))
     |> put_person_asking(operator_ref, episode.destination_conversation_ref)
   end
+
+  defp event_wait_wakeup?(%{
+         "source" => %{"kind" => "system", "ref" => "ryker"},
+         "content" => %{"kind" => kind, "event_wait_ref" => ref}
+       })
+       when is_binary(ref) and kind in ~w(timer_due poll_fallback_due deadline_elapsed), do: true
+
+  defp event_wait_wakeup?(_input), do: false
 
   # Whom this turn answers: the sender of its newest input, or, for a turn with
   # no new input such as one an awaited event resumed, the last person who

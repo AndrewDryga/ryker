@@ -5,7 +5,7 @@ defmodule Ryker.CoopFleet.ModelSocket do
 
   defmodule State do
     @moduledoc false
-    @derive {Inspect, except: [:authorize, :binding]}
+    @derive {Inspect, except: [:authorize, :binding, :waiting]}
     defstruct [
       :upstream,
       :monitor,
@@ -14,6 +14,7 @@ defmodule Ryker.CoopFleet.ModelSocket do
       :provider,
       :account,
       :binding,
+      :waiting,
       ledger: %ModelSocketLedger{}
     ]
   end
@@ -45,8 +46,35 @@ defmodule Ryker.CoopFleet.ModelSocket do
     :exit, _closed -> {:stop, :normal, {1011, "provider unavailable"}, state}
   end
 
+  defp forward_request(%{waiting: waiting} = state, %{kind: :create}, _data)
+       when not is_nil(waiting),
+       do: {:stop, :normal, {1013, "model request still waiting"}, state}
+
   defp forward_request(state, %{kind: :create, lane: lane}, data) do
-    case ModelPermits.reserve(state.binding, state.authorize, :websocket) do
+    create(state, lane, data, ModelPermits.wait_deadline(state.binding))
+  end
+
+  defp forward_request(
+         %{waiting: waiting, ledger: %{active: active}} = state,
+         %{kind: :interrupt},
+         _data
+       )
+       when not is_nil(waiting) and map_size(active) == 0,
+       do: {:stop, :normal, {1000, "waiting request interrupted"}, state}
+
+  defp forward_request(state, %{kind: :interrupt}, data) do
+    case ModelSocketUpstream.send_frame(state.upstream, {:text, data}) do
+      :ok -> {:ok, state}
+      _closed -> {:stop, :normal, {1011, "provider unavailable"}, state}
+    end
+  end
+
+  defp create(state, lane, data, deadline) do
+    case ModelPermits.reserve_or_wait(state.binding, state.authorize, :websocket, deadline) do
+      {:wait, delay} ->
+        Process.send_after(self(), :retry_model_create, delay)
+        {:ok, %{state | waiting: {lane, data, deadline}}}
+
       {:ok, lease} ->
         with {:ok, _remaining} <- ModelPermits.activate(lease, state.upstream),
              :ok <- ModelSocketUpstream.send_frame(state.upstream, {:text, data}) do
@@ -60,9 +88,9 @@ defmodule Ryker.CoopFleet.ModelSocket do
 
         event = %{
           type: "error",
-          status: if(reason == :unresolved_requests, do: 503, else: 429),
+          status: ModelPermits.limit_status(reason),
           error: %{
-            type: "rate_limit_error",
+            type: if(reason == :provider_cooldown, do: "rate_limit_error", else: "server_error"),
             code: "coop_model_#{reason}",
             message: "This model account cannot accept another inference request yet.",
             headers: %{"retry-after" => Integer.to_string(retry)}
@@ -77,14 +105,13 @@ defmodule Ryker.CoopFleet.ModelSocket do
     end
   end
 
-  defp forward_request(state, %{kind: :interrupt}, data) do
-    case ModelSocketUpstream.send_frame(state.upstream, {:text, data}) do
-      :ok -> {:ok, state}
-      _closed -> {:stop, :normal, {1011, "provider unavailable"}, state}
-    end
+  @impl true
+  def handle_info(:retry_model_create, %{waiting: {lane, data, deadline}} = state) do
+    create(%{state | waiting: nil}, lane, data, deadline)
+  catch
+    :exit, _closed -> {:stop, :normal, {1011, "provider unavailable"}, state}
   end
 
-  @impl true
   def handle_info(:check_model_authority, state) do
     case state.authorize.() do
       {:ok, _current} ->

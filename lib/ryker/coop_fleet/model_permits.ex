@@ -17,6 +17,42 @@ defmodule Ryker.CoopFleet.ModelPermits do
     end
   end
 
+  # Short bursts shared one slot across admission, Work and learning. Several
+  # clients exhausted their own retries before the first request completed.
+  def limit_status(:provider_cooldown), do: 429
+  def limit_status(_local_capacity), do: 503
+
+  def wait_deadline(binding) do
+    timeout = get_in(binding.job, ["limits", "turn_timeout_ms"])
+    System.monotonic_time(:millisecond) + min(timeout || 0, 30_000)
+  end
+
+  def reserve_or_wait(binding, authorize, kind, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:error, {:model_limited, :concurrency, nil}}
+    else
+      case reserve(binding, authorize, kind) do
+        {:error, {:model_limited, :concurrency, nil}} -> {:wait, min(remaining, 500)}
+        result -> result
+      end
+    end
+  end
+
+  def await_http(binding, authorize), do: await_http(binding, authorize, wait_deadline(binding))
+
+  defp await_http(binding, authorize, deadline) do
+    case reserve_or_wait(binding, authorize, :http, deadline) do
+      {:wait, delay} ->
+        Process.sleep(delay)
+        await_http(binding, authorize, deadline)
+
+      result ->
+        result
+    end
+  end
+
   defp reserve_row(binding, authorize, kind, bucket, duration) do
     Repo.transaction(fn ->
       lock!(bucket)
@@ -59,6 +95,9 @@ defmodule Ryker.CoopFleet.ModelPermits do
     cond do
       policy.blocked_until && DateTime.compare(policy.blocked_until, now) == :gt ->
         Repo.rollback({:model_limited, :provider_cooldown, policy.blocked_until})
+
+      policy.concurrency == 0 ->
+        Repo.rollback({:model_limited, :paused, nil})
 
       length(holds) >= policy.concurrency ->
         reason = if Enum.any?(holds, &unresolved?/1), do: :unresolved_requests, else: :concurrency

@@ -13,6 +13,7 @@ defmodule Ryker.Work.ValidationContext do
   alias Ryker.Artifacts
   alias Ryker.Delivery
   alias Ryker.Episodes
+  alias Ryker.GitHub
   alias Ryker.GitHubActions
   alias Ryker.Records
   alias Ryker.Work
@@ -44,7 +45,7 @@ defmodule Ryker.Work.ValidationContext do
       "slack_mentions" => Custody.Delivery.answer_mentions(episode, turn),
       "visible_reply_required" =>
         episode.execution_mode == :live and not saved_issue_reply and
-          Enum.any?(items, &human_input?/1),
+          Enum.any?(items, &reply_required?/1),
       "workspace" => nil
     })
   end
@@ -60,8 +61,14 @@ defmodule Ryker.Work.ValidationContext do
 
   defp current_inputs(_context), do: []
 
-  defp human_input?(%{"actor_ref" => actor_ref}) when is_binary(actor_ref),
+  defp reply_required?(%{
+         "actor_ref" => "github:user:" <> _,
+         "content" => %{"source" => %{"kind" => "github"}, "content" => content}
+       }),
+       do: not GitHub.Input.passive_review_update?(content)
+
+  defp reply_required?(%{"actor_ref" => actor_ref}) when is_binary(actor_ref),
     do: String.contains?(actor_ref, ":user:")
 
-  defp human_input?(_input), do: false
+  defp reply_required?(_input), do: false
 end

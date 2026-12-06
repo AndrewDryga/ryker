@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.26
+
+- Resolving a review thread or updating a PR description can finish quietly when the existing review already answers it.
+- Learned topics must match the subject of a request. Scheduled follow-ups recall topics supported by their own thread.
+- Inference requests briefly wait for a busy account slot. The worker can inspect large dirty workspaces and preserve them for review.
+
 ## 0.11.25
 
 - In proactive Slack channels, Ryker can run an isolated check against the affected repository when an incident points to a testable cause. The investigation receives the measurements and can start a focused fix when the result supports it. Blocked and inconclusive checks return to the investigation for follow-up.

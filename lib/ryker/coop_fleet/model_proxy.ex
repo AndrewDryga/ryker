@@ -67,7 +67,7 @@ defmodule Ryker.CoopFleet.ModelProxy do
 
       permit =
         if ModelRequest.inference?(conn.method, path),
-          do: ModelPermits.reserve(binding, authorize),
+          do: ModelPermits.await_http(binding, authorize),
           else: {:ok, nil}
 
       case permit do
@@ -322,12 +322,12 @@ defmodule Ryker.CoopFleet.ModelProxy do
 
   defp limited(conn, reason, until) do
     retry = if until, do: max(1, DateTime.diff(until, Ryker.Repo.now!(), :second)), else: 1
-    status = if reason == :unresolved_requests, do: 503, else: 429
+    status = ModelPermits.limit_status(reason)
 
     body =
       Jason.encode!(%{
         error: %{
-          type: "rate_limit_error",
+          type: if(reason == :provider_cooldown, do: "rate_limit_error", else: "server_error"),
           code: "coop_model_#{reason}",
           message: "This model account cannot accept another inference request yet."
         }

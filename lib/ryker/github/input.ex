@@ -148,6 +148,32 @@ defmodule Ryker.GitHub.Input do
   def review_requested?(event_name, payload, _binding),
     do: Labels.review_request?(event_name, payload)
 
+  @doc "Whether this human-authored GitHub change can be handled without a public reply."
+  def passive_review_update?(%{"request" => _}), do: false
+  def passive_review_update?(%{"prior_review_id" => _}), do: false
+
+  def passive_review_update?(%{
+        "event_name" => "pull_request_review_thread",
+        "payload" => %{"action" => "resolved"}
+      }),
+      do: true
+
+  def passive_review_update?(%{
+        "event_name" => "pull_request",
+        "payload" => %{
+          "action" => "edited",
+          "changes" => %{"body" => _} = changes,
+          "pull_request" => %{"body" => body}
+        }
+      })
+      when is_binary(body) and map_size(changes) == 1 do
+    # An edit can also ask someone to act. Keep addressed descriptions and
+    # questions reply-required, including those on previously saved inputs.
+    not String.contains?(body, ["@", "?"])
+  end
+
+  def passive_review_update?(_content), do: false
+
   @doc "A GitHub review decision whose contents do not ask for more work."
   def review_notice?(%{
         "event_name" => "pull_request_review",

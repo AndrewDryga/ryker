@@ -510,6 +510,45 @@ defmodule Ryker.Knowledge.KnowledgeTest do
     assert Knowledge.context(entry, "tenant-infra", {:related, question}) == []
   end
 
+  test "automatic recall matches the subject of a topic across a shared site or repository" do
+    # A DNS follow-up received sixteen unrelated topics. A photo review also
+    # received a load-harness sign-in procedure from the same repository.
+    cases = [
+      {"Regional proxy reload burst warnings", "proxy-reload-burst",
+       "More than 10 proxy configuration reloads on node-01 through node-05.",
+       "Recheck bridge DNS on node-01 through node-05 for the forwarding limit.",
+       "What caused the proxy reload burst?"},
+      {"Load harness email-code sign-in and turn request limits", "load-harness-email-code",
+       "The sample app server PR proposes load-harness scripts to sign existing accounts in.",
+       "The creator's photo becomes the player's chosen face. Sample app server",
+       "How does load harness sign-in work?"}
+    ]
+
+    for {{title, key, summary, unrelated, related}, n} <- Enum.with_index(cases, 1) do
+      note = %{"summary" => summary, "topics" => ["Sample app server"]}
+      entry = input!(n, note)
+      decision = decision!(note)
+      knowledge = Map.merge(decision.knowledge, %{"title" => title, "topic_key" => key})
+
+      assert {:ok, _} =
+               Ryker.Fixtures.Knowledge.commit_topic(
+                 context!(entry),
+                 %{decision | knowledge: knowledge},
+                 key
+               )
+
+      refute Enum.any?(
+               Knowledge.context(entry, "tenant-infra", {:related, unrelated}),
+               &(&1["topic_key"] == key)
+             )
+
+      assert Enum.any?(
+               Knowledge.context(entry, "tenant-infra", {:related, related}),
+               &(&1["topic_key"] == key)
+             )
+    end
+  end
+
   for boundary <- [:text, :attachments, :batch] do
     test "#{boundary} recalls a relevant older topic ahead of unrelated recent knowledge" do
       first = input!(1, @resolved)

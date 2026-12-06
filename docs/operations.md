@@ -70,7 +70,7 @@ configure their limits to fit that organization's allowance. Remaining provider 
 as unknown unless authoritative evidence is available; adding VMs does not add provider quota.
 
 A real provider 429 imposes shared cooldown using Retry-After (30 seconds if valid advice is
-absent). Local concurrency contention is reported separately and does not create provider cooldown.
+absent). Requests wait up to 30 seconds for another inference to release its slot. If the account stays busy or is paused, the proxy returns a local capacity error (503). Only a provider throttle establishes a shared cooldown.
 HTTP requests hold capacity until their upstream request stops; WebSocket requests hold it per
 response.create until the matching terminal response or confirmed socket teardown. Provider
 background inference is refused because it could continue after the local request ends.
