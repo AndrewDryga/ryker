@@ -93,6 +93,15 @@ defmodule Ryker.Publication.FixLoop do
       when rounds < @rounds,
       do: Review.remedy(review) == :fix
 
+  # A maintainer deciding whether to send the last failed candidate to CI
+  # needs the output from that candidate, even after its repair rounds ran out.
+  def gate_output_wanted?(
+        _publication,
+        %Work.Session{publication_target: %{"kind" => "existing_pull_request"}},
+        %{"gate" => "failed"}
+      ),
+      do: true
+
   def gate_output_wanted?(_publication, _session, _review), do: false
 
   @doc "The round's own fields, set with the delivery that starts it."
@@ -167,13 +176,35 @@ defmodule Ryker.Publication.FixLoop do
   """
   @spec admit_in_transaction(Publication.t(), DateTime.t()) :: :ok | {:error, term()}
   def admit_in_transaction(%Publication{} = publication, now) do
+    round_ref = "#{publication.id}:g#{publication.review_generation}"
+    admit(publication, round_ref, content(publication), now)
+  end
+
+  @doc "Resumes the task once for the maintainer's answer to this specific PR question."
+  def admit_requested_in_transaction(publication, offer_id, actor, now) do
+    round_ref = "push-offer:#{offer_id}"
+
+    details = %{
+      "kind" => "publication_review_retry_requested",
+      "correction_request" =>
+        "Continue trying to fix the local check on the reviewed change. Follow the maintainer's request and report what you tried and what failed. Commit the changes locally for review.",
+      "maintainer_reply" => actor[:instruction],
+      "actor_id" => actor.id,
+      "committed_change" => publication.review_document["candidate_head"],
+      "causes" => Review.refusal(publication.review_document)
+    }
+
+    admit(publication, round_ref, details, now)
+  end
+
+  defp admit(publication, round_ref, details, now) do
+    identity = "#{@source}:#{round_ref}"
     episode = Repo.fetch!(Episodes.Episode.Query.by_id(publication.episode_id))
-    identity = "#{@source}:#{publication.id}:g#{publication.review_generation}"
 
     with {:ok, input} <-
            Ingress.Input.new(%{
              actor: %{kind: :system, ref: @source},
-             content: content(publication),
+             content: details,
              destination: Completion.reply_destination(publication, episode),
              event_kind: :event,
              event_ref: identity,
@@ -196,7 +227,7 @@ defmodule Ryker.Publication.FixLoop do
         occurred_at: input.occurred_at,
         payload: Ingress.Input.document(input),
         revision: input.revision,
-        turn_ref: "turn:publication-fix:#{publication.id}:g#{publication.review_generation}"
+        turn_ref: "turn:publication-fix:#{round_ref}"
       })
     end
   end

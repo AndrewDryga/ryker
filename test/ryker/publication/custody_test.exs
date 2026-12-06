@@ -1215,7 +1215,7 @@ defmodule Ryker.Publication.CustodyTest do
     assert publication.approved_by_actor_ref == "slack:user:U-confirmer"
     refute Review.publishable?(publication.review_document)
     assert Review.draft_shareable?(publication.review_document)
-    assert PublicationCustody.publication_authorized?(publication)
+    assert PublicationCustody.publication_authority(publication) == {:ok, nil}
   end
 
   # A load-test metrics change had a saved commit and passing focused tests,
@@ -1266,7 +1266,7 @@ defmodule Ryker.Publication.CustodyTest do
     assert {:ok, %Publication{status: :publish_pending} = approved} =
              PublicationCustody.settle_task_phase(publication.ref, review_result.lease_ref)
 
-    assert PublicationCustody.publication_authorized?(approved)
+    assert PublicationCustody.publication_authority(approved) == {:ok, nil}
 
     assert {:ok, publish} = PublicationCustody.claim_next("publication:create-draft", 60)
 
@@ -1360,7 +1360,7 @@ defmodule Ryker.Publication.CustodyTest do
     assert {:ok, approved} =
              PublicationCustody.settle_task_phase(publication.ref, result.lease_ref)
 
-    assert PublicationCustody.publication_authorized?(approved)
+    assert PublicationCustody.publication_authority(approved) == {:ok, nil}
 
     episode = Repo.get!(Episodes.Episode, work.episode.id)
 
@@ -1373,7 +1373,8 @@ defmodule Ryker.Publication.CustodyTest do
                reason: "The requester closed this task."
              })
 
-    refute PublicationCustody.publication_authorized?(approved)
+    assert PublicationCustody.publication_authority(approved) ==
+             {:error, :publication_not_authorized}
   end
 
   test "task progress preserves a changed or unverified target after a real push receipt" do
@@ -1475,6 +1476,7 @@ defmodule Ryker.Publication.CustodyTest do
 
     assert publication.status == :blocked
     assert publication.approval_ref == nil
+    refute PublicationCustody.approvable?(publication)
     assert PublicationCustody.claim_next("no-unverified-existing-push", 60) == {:ok, nil}
   end
 

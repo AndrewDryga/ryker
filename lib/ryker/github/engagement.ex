@@ -172,7 +172,8 @@ defmodule Ryker.GitHub.Engagement do
 
   defp mentioned?(_input, _bot_login), do: false
 
-  defp strip_quoted_and_code(text) do
+  @doc "The comment author’s own words, excluding Markdown blockquotes and code."
+  def strip_quoted_and_code(text) do
     text
     |> String.replace(~r/```.*?```/s, "")
     |> String.replace(~r/`[^`]*`/, "")

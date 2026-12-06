@@ -221,6 +221,13 @@ defmodule Ryker.Admission.Prompt do
   already pinned.
   """
 
+  @push_offer """
+  A human PR comment with a host-attached push_offer may be answering a specific question about
+  publishing a saved commit. Route a response to that question into Work to interpret and apply
+  the person's intent. A short affirmative can be a consequential answer. Use the surrounding
+  discussion to distinguish replies on other subjects.
+  """
+
   @repository_choices """
   repository_choices lists the repositories of the environment this event runs in, each by its ref
   and, when the operator wrote one, a description of what it holds. On start_episode, repository is
@@ -448,6 +455,7 @@ defmodule Ryker.Admission.Prompt do
     actions = document["allowed_actions"]
 
     [
+      {is_map(get_in(document, ["input", "content", "push_offer"])), @push_offer},
       {Map.has_key?(document, "slack_addressing"), @addressing},
       {Map.has_key?(document, "batch_inputs"),
        "batch_inputs are later messages from the same sender in this thread, received before routing began. Decide the opening input on its own authority. For work you start, continue or send to Work to answer, put only the IDs that clarify that same request in same_request_inputs. Leave distinct questions, acknowledgments and withdrawals for separate routing. Leave the list empty for quick replies, reactions or silence."},

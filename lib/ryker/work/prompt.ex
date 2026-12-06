@@ -267,6 +267,11 @@ defmodule Ryker.Work.Prompt do
   Lead with what changed and why it matters. For example, "The queue test now runs offline,
   so the checks can verify that stopping the job keeps its queued work."
   Include a revision or check when the reader asks for it or needs it to act.
+  A current GitHub comment with push_offer carries the question actually asked and the comments
+  between it and this reply. Interpret the human's own words in context. Use answer_github_push_offer
+  with this current input's source_event_id for a clear decision. If unclear, ask whether to push the
+  described change for CI or keep working. Acknowledging somebody else's comment, quoting approval,
+  or attaching a condition does not authorize a push. Respect a request to wait.
   Use the publication receipt as proof of a push. Keep reporting separate from file edits.
   A failed direct push is not a reason to ask the person for Git credentials or network access.
   Finish the local checks so the host-owned publication stage can proceed.

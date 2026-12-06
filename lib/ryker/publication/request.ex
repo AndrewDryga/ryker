@@ -8,7 +8,7 @@ defmodule Ryker.Publication.Request do
   alias Ryker.CanonicalJSON
   alias Ryker.GitHub
   alias Ryker.GitObject
-  alias Ryker.Publication.{Publication, Review}
+  alias Ryker.Publication.{CheckOverride, Publication, Review}
 
   @enforce_keys [
     :approval_ref,
@@ -22,13 +22,14 @@ defmodule Ryker.Publication.Request do
     :review,
     :title
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [check_override_target: nil]
 
   @type t :: %__MODULE__{
           approval_ref: String.t(),
           approved_at: DateTime.t(),
           approved_by_actor_ref: String.t(),
           body: String.t(),
+          check_override_target: nil | map(),
           existing_pull_request: nil | map(),
           publication_ref: String.t(),
           recovery_generation: pos_integer(),
@@ -61,9 +62,10 @@ defmodule Ryker.Publication.Request do
          :ok <- text(request.title, 120, :title),
          :ok <- text(request.body, 8_000, :body),
          :ok <- validate_existing_pull_request(request.existing_pull_request),
-         true <- is_map(request.review) and Review.draft_shareable?(request.review),
+         {:ok, offer} <- CheckOverride.approved(publication),
+         true <- is_map(offer) or Review.draft_shareable?(request.review),
          :ok <- CanonicalJSON.validate(document(request), max_bytes: 512 * 1_024) do
-      {:ok, request}
+      {:ok, %{request | check_override_target: offer && offer.target}}
     else
       false -> {:error, {:invalid_publication_request, :identity}}
       {:error, reason} -> {:error, reason}
@@ -94,8 +96,8 @@ defmodule Ryker.Publication.Request do
     with {:ok, ^target} <- Ryker.Work.PublicationTarget.parse(target),
          true <- target["repository_ref"] == request.repository,
          true <- request.review["parent_head"] == target["head_commit"],
-         true <- request.review["gate"] == "passed" and request.review["publishable"] == true,
-         {:ok, body} <- worker_body(request, repositories, nil) do
+         true <- target_review?(request, target),
+         {:ok, body} <- publication_body(request, repositories) do
       {:ok,
        Map.merge(body, %{
          "mode" => "existing_pull_request",
@@ -103,13 +105,31 @@ defmodule Ryker.Publication.Request do
          "base_branch" => String.replace_prefix(target["base_ref"], "refs/heads/", ""),
          "expected_head" => target["head_commit"],
          "pull_request_number" => target["number"]
-       })}
+       })
+       |> override_flag(request)}
     else
       _invalid -> {:error, :invalid_publication_target}
     end
   end
 
-  def worker_body(%__MODULE__{} = request, repositories, nil) do
+  def worker_body(%__MODULE__{check_override_target: nil} = request, repositories, nil),
+    do: publication_body(request, repositories)
+
+  def worker_body(%__MODULE__{}, _repositories, _target),
+    do: {:error, :invalid_publication_target}
+
+  defp target_review?(%{check_override_target: nil, review: review}, _target),
+    do: review["gate"] == "passed" and Review.publishable?(review)
+
+  defp target_review?(%{check_override_target: target, review: review}, target),
+    do: Review.checks_only?(review)
+
+  defp target_review?(_request, _target), do: false
+
+  defp override_flag(body, %{check_override_target: nil}), do: body
+  defp override_flag(body, _request), do: Map.put(body, "check_override", true)
+
+  defp publication_body(request, repositories) do
     case repositories[request.repository] do
       %{base_branch: base, branch_prefix: prefix} ->
         existing = request.existing_pull_request || request.review["pull_request"]

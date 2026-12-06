@@ -191,6 +191,21 @@ defmodule Ryker.Ingress.Input do
 
   defp trim_text(content), do: content
 
+  # A large GitHub issue description can take the entire preview. Keep the matched
+  # question, intervening discussion and actual human reply together for routing.
+  defp model_content(%{
+         "event_name" => "issue_comment",
+         "push_offer" => offer,
+         "payload" => %{"comment" => %{"body" => text}, "issue" => %{"number" => number}}
+       }) do
+    %{
+      "event_name" => "issue_comment",
+      "number" => number,
+      "push_offer" => offer,
+      "text" => text
+    }
+  end
+
   defp model_content(content) do
     encoded = CanonicalJSON.encode!(content)
 

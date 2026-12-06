@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When a local check blocks an update to an existing pull request, Ryker explains what changed, which check failed, and what it tried. A repository maintainer can reply in their own words or react with 👍 to let Ryker push that revision for CI, or ask it to keep working.
+
 ## 0.11.28
 
 - Workers keep receiving commands when tool output contains a NUL byte. Repeated reports preserve the original result and appear once in the task history.

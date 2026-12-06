@@ -209,6 +209,8 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
       "Posts a short update in this conversation right away, before the answer.",
     "offer_github_issue_actions" =>
       "Offers issue plan and build controls without starting code changes.",
+    "answer_github_push_offer" =>
+      "Applies a maintainer’s answer to a question about pushing a saved change.",
     "save_github_issue_plan" =>
       "Saves an editable issue plan for a repository writer to approve.",
     "prepare_github_issue_triage" =>

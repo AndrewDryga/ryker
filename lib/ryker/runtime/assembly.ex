@@ -925,6 +925,8 @@ defmodule Ryker.Runtime.Assembly do
              action_base_url: github_action_base_url(bootstrap, settings, name),
              api: GitHub.Client,
              client: item.client,
+             access_http: item.access_http,
+             trusted_binding: item.trusted_binding,
              ci_cancel_client: item.ci_cancel_client,
              ci_client: item.ci_client,
              ci_rerun_client: item.ci_rerun_client,
@@ -977,6 +979,17 @@ defmodule Ryker.Runtime.Assembly do
         app_id: settings.github.app_id,
         onboarding: %{},
         labels: %{bindings: github_label_bindings(prepared)},
+        push_offers: %{
+          bindings:
+            Map.new(prepared, fn {name, item} ->
+              {name,
+               Map.merge(delivery_binding.bindings[name], %{
+                 binding: item.trusted_binding,
+                 read: item.client,
+                 access_http: item.access_http
+               })}
+            end)
+        },
         ci_repairs: %{
           bindings:
             Map.new(prepared, fn {name, item} ->
@@ -1019,6 +1032,7 @@ defmodule Ryker.Runtime.Assembly do
           port: bootstrap.github_listener.port,
           repository_access: repository_access(prepared),
           review_reply: review_reply(prepared),
+          push_offer_reply: push_offer_reply(prepared),
           outstanding_review:
             review_lookup(
               prepared,
@@ -1097,6 +1111,22 @@ defmodule Ryker.Runtime.Assembly do
 
     fn binding, number, head ->
       lookup.(Map.fetch!(clients, binding.name), binding, login, number, head)
+    end
+  end
+
+  defp push_offer_reply(prepared) do
+    clients = Map.new(prepared, fn {name, item} -> {name, item.client} end)
+
+    fn input, binding ->
+      GitHub.PushOfferReplies.attach(input, binding, &GitHub.PushOffers.fetch_open/5, fn offer,
+                                                                                         reply ->
+        GitHub.Client.PushReplyDiscussion.read(
+          Map.fetch!(clients, binding.name),
+          binding.repository_full_name,
+          offer,
+          reply
+        )
+      end)
     end
   end
 
