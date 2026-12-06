@@ -76,14 +76,26 @@ defmodule Ryker.Records.Outcomes do
     projection(turn, event, records, state)
   end
 
+  @doc "Project the exact verification turn and its cited records under ordinary outcome custody."
+  def verification(turn, records, state) do
+    projection(
+      turn,
+      trigger_event(turn.episode_id),
+      Enum.map(records, &record_document/1),
+      state
+    )
+  end
+
   @doc false
   def projection(turn, event, records, state) do
+    producer = Repo.peek(Work.Session.Query.by_id(turn.session_id))
+
     %{
       "blocker" =>
         if(state == "blocked", do: get_in(turn.cancellation_intent || %{}, ["reason"])),
       "episode_ref" => turn.episode_id,
-      "environment_ref" => producer_environment(turn),
-      "finished_at" => finished_at(turn),
+      "environment_ref" => Work.EnvironmentContext.ref(producer),
+      "finished_at" => finished_at(turn, producer),
       "records" => records,
       "result" => CanonicalJSON.bounded(turn.delivery_document, @result_bytes),
       "state" => state,
@@ -92,13 +104,6 @@ defmodule Ryker.Records.Outcomes do
       "trigger" => if(event, do: CanonicalJSON.bounded(event.payload["payload"], @trigger_bytes)),
       "verified" => state == "complete" and explicitly_verified?(records)
     }
-  end
-
-  defp producer_environment(turn) do
-    turn.session_id
-    |> Work.Session.Query.by_id()
-    |> Repo.peek()
-    |> Work.EnvironmentContext.ref()
   end
 
   defp outcome_records(episode_id) do
@@ -139,7 +144,14 @@ defmodule Ryker.Records.Outcomes do
     end)
   end
 
-  defp finished_at(turn) do
+  # A verification can return before Slack confirms its delivery. Its frozen
+  # outcome must still validate after that receipt is persisted.
+  defp finished_at(%{accepted_at: %DateTime{} = accepted}, %{
+         workspace_task: %{"return_to_incident" => true}
+       }),
+       do: DateTime.to_iso8601(accepted)
+
+  defp finished_at(turn, _producer) do
     (turn.delivered_at || turn.accepted_at || turn.cancelled_at || turn.inserted_at)
     |> DateTime.to_iso8601()
   end

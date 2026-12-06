@@ -13,7 +13,40 @@ defmodule Ryker.Evals.WorldInputs do
   alias Ryker.Ingress.Input
   alias Ryker.Repo
   alias Ryker.RepositoryKnowledge
-  alias Ryker.Slack.ChannelMembership
+  alias Ryker.Settings
+  alias Ryker.Slack.{ChannelConfiguration, ChannelMembership}
+
+  @doc "Recreate the incident channel's captured participation setting in its disposable world."
+  def seed_participation(%WorldCase{world: %{"proactive_channel" => ref}}, now) do
+    with {:ok, workspace, channel} <- Ryker.ConversationRef.parse_slack(ref),
+         {:ok, settings} <- Settings.initialize("control-plane:local"),
+         {:ok, _} <-
+           Settings.save_slack(
+             %{
+               enabled: true,
+               workspace_ref: workspace,
+               bot_ref: "A0123456789",
+               bot_user_ref: "U0123456789",
+               operators: ["UOPERATOR"]
+             },
+             settings.installation.revision,
+             "control-plane:local"
+           ) do
+      Repo.insert!(%ChannelConfiguration{
+        workspace_ref: workspace,
+        channel_ref: channel,
+        participation: :proactive,
+        alert_policy: :reply,
+        revision: 1,
+        actor_ref: "control-plane:local",
+        saved_at: now
+      })
+
+      :ok
+    end
+  end
+
+  def seed_participation(_scenario, _now), do: :ok
 
   @doc "Seeds the repository document that was present in the captured Work submission."
   def seed_repository_knowledge(

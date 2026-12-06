@@ -1,0 +1,1 @@
+The decision point comes from the December 5 batch-service incident. Names and source identities are pseudonyms. The repository file summarizes the observed handler, and the user question and metric readings are from the investigation. This counterfactual uses the later comparison build and its measured local result as a control. It is a separate scenario.

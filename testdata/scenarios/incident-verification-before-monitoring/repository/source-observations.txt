@@ -1,0 +1,1 @@
+Pinned service revision. The request handler locks one shared collection of batches. It holds the guard while writing and compressing events for each event type. The health endpoint on the same runtime returns an empty successful response.

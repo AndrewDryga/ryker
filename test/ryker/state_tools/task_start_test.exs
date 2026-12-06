@@ -191,6 +191,223 @@ defmodule Ryker.StateTools.TaskStartTest do
     assert session.workspace_task["purpose"] == "verification"
   end
 
+  # Seven automatic repairs were counted while the suspected serialization bottleneck
+  # had no executable check. The check needs its result delivered to the investigation.
+  test "a proactive incident can run a disposable check and receive its result" do
+    request = request!(actor_kind: :bot)
+    proactive_channel!(request, :proactive)
+
+    check =
+      request
+      |> put_in([:arguments, "purpose"], "verification")
+      |> put_in([:arguments, "return_to_incident"], true)
+
+    assert {:ok, started} = call(check)
+    offer = Repo.get_by!(Record, ref: started["record_ref"])
+    session = Repo.get_by!(Session, episode_id: offer.confirmed_episode_id)
+    assert session.workspace_task["return_to_incident"] == true
+    assert session.workspace_task["purpose"] == "verification"
+    assert {:ok, ^started} = call(check)
+    assert Repo.aggregate(TaskCard, :count) == 1
+  end
+
+  # Repeated auto-repair checks were the only new inputs for much of the incident.
+  test "a timer can start only a bounded check under its original live proactive source" do
+    request = request!(actor_kind: :bot, repository_ref: "ryker")
+    channel = proactive_channel!(request, :proactive)
+    deadline = DateTime.add(Repo.now!(), 3600, :second)
+
+    {:ok, wait} =
+      Ryker.Records.create(request.binding.state_token, "incident-timer", "event_wait", %{
+        "deadline_at" => DateTime.to_iso8601(deadline),
+        "event_matcher" => %{
+          "type" => "after",
+          "delay" => "10m",
+          "on_timeout" => "Check backend health."
+        },
+        "kind" => "after",
+        "verification" => "Check backend health."
+      })
+
+    accepted =
+      Corrections.accept!(
+        request.binding,
+        incident_reply("Checking backend health.", [wait.ref]),
+        wait.continuation
+      )
+
+    Corrections.deliver!(request.binding, accepted)
+    assert {:ok, _} = Ryker.Waits.EventWaits.resume_at(wait.id, wait.episode_id, deadline)
+    resumed = incident_claim!(wait.episode_id)
+    [input] = Ryker.Records.TaskInstruction.current_inputs(resumed)
+
+    fix =
+      %{request | binding: resumed}
+      |> put_in([:arguments, "instruction_ref"], input["source_event_id"])
+
+    assert {:error, _} = call(fix)
+
+    check =
+      fix
+      |> put_in([:arguments, "purpose"], "verification")
+      |> put_in([:arguments, "return_to_incident"], true)
+
+    assert {:ok, started} = call(check)
+    record = Repo.get_by!(Record, ref: started["record_ref"])
+    assert record.payload["instruction_ref"] == request.arguments["instruction_ref"]
+    channel |> Ecto.Changeset.change(participation: :mentions) |> Repo.update!()
+    assert {:error, _} = call(check)
+  end
+
+  for {finding_status, state} <- [
+        {"explained", "complete"},
+        {"unexplained", "complete"},
+        {"unexplained", "blocked"}
+      ] do
+    @finding_status finding_status
+    @state state
+    test "the incident acts on a #{@state} check with an #{@finding_status} finding under current authority" do
+      request = request!(actor_kind: :bot, repository_ref: "ryker")
+      channel = proactive_channel!(request, :proactive)
+
+      check =
+        request
+        |> put_in([:arguments, "purpose"], "verification")
+        |> put_in([:arguments, "return_to_incident"], true)
+
+      assert {:ok, started} = call(check)
+      offer = Repo.get_by!(Record, ref: started["record_ref"])
+
+      parent_receipt =
+        Corrections.accept!(
+          request.binding,
+          incident_reply("Checking the batching path.", [offer.ref])
+        )
+
+      Corrections.deliver!(request.binding, parent_receipt)
+
+      child = incident_claim!(offer.confirmed_episode_id)
+      token = Ryker.Records.token(child.turn)
+      # The measured time waiting for the global lock came from the retained benchmark.
+      assert {:ok, evidence} =
+               Ryker.Records.create(token, "check-measurement", "evidence", %{
+                 "claim_id" => "append-time",
+                 "source_type" => "repository",
+                 "source_name" => "Isolated check",
+                 "observation" => "Measured global lock wait was 46.754 seconds."
+               })
+
+      assert {:ok, finding} =
+               Ryker.Records.create(token, "check-finding", "finding", %{
+                 "status" => @finding_status,
+                 "what" => "Concurrent batch append timing",
+                 "cause_evidence" =>
+                   if(@finding_status == "explained", do: [evidence.ref], else: [])
+               })
+
+      settled =
+        Corrections.accept!(
+          child,
+          put_in(
+            incident_reply("Concurrent batch append timing.", [finding.ref]),
+            ["outcome", "state"],
+            @state
+          )
+        )
+
+      resumed = incident_claim!(request.binding.episode.id)
+      Corrections.deliver!(child, settled)
+      [input] = Ryker.Records.TaskInstruction.current_inputs(resumed)
+      assert input["content"]["incident_verification"]["turn_id"] == child.turn.id
+
+      assert Map.keys(input["content"]["incident_verification"]) |> Enum.sort() ==
+               ~w(offer_ref state turn_id)
+
+      [outcome] = resumed.turn.submission["context"]["related_outcomes"]
+      assert outcome["source_turn_ref"] == child.turn.id
+      assert outcome["state"] == @state
+      assert outcome["result"]["message"] == "Concurrent batch append timing."
+      assert Enum.any?(outcome["records"], &(&1["ref"] == finding.ref))
+
+      fix =
+        %{request | binding: resumed}
+        |> put_in([:arguments, "instruction_ref"], input["source_event_id"])
+
+      assert {:error, _} = call(put_in(fix.arguments["repository"], "unrelated"))
+
+      if @finding_status == "explained" do
+        assert {:error, _} = call(put_in(fix.arguments["purpose"], "verification"))
+        assert {:error, _} = call(put_in(fix.arguments["offer_ref"], offer.ref))
+        assert Enum.any?(outcome["records"], &(&1["ref"] == evidence.ref))
+        assert {:ok, first_fix} = call(fix)
+        assert first_fix["record_ref"] != offer.ref
+        assert {:ok, ^first_fix} = call(fix)
+        assert Repo.aggregate(TaskCard, :count) == 2
+        inaccessible_session = %{resumed.session | repository_ref: nil, repository_context: nil}
+
+        assert [] ==
+                 Ryker.Records.DerivedContext.filter(
+                   [Ryker.Records.DerivedContext.outcome(outcome)],
+                   resumed.episode,
+                   nil,
+                   inaccessible_session
+                 )
+
+        hidden_mount = %{
+          "context_ref" => "test",
+          "primary_repository" => "ryker",
+          "read_only_repositories" => ["restricted"],
+          "parallel_goal_limit" => 1
+        }
+
+        Repo.update!(Ecto.Changeset.change(child.session, repository_context: hidden_mount))
+        assert {:error, _} = call(fix)
+        Repo.update!(Ecto.Changeset.change(Repo.reload!(child.session), repository_context: nil))
+        channel |> Ecto.Changeset.change(participation: :mentions) |> Repo.update!()
+        assert {:error, _} = call(fix)
+        channel |> Ecto.Changeset.change(participation: :proactive) |> Repo.update!()
+
+        {1, _} =
+          evidence.id
+          |> Record.Query.by_id()
+          |> Record.Query.transition(:dismissed)
+          |> Repo.update_all([])
+
+        assert {:error, _} = call(fix)
+      else
+        assert {:error, _} = call(fix)
+        assert Repo.aggregate(TaskCard, :count) == 1
+      end
+    end
+  end
+
+  defp incident_reply(message, refs) do
+    %{
+      "delivery" => "reply",
+      "decision_reason" => nil,
+      "message" => message,
+      "outcome" => %{"state" => "complete", "record_refs" => refs, "artifact_refs" => []}
+    }
+  end
+
+  defp incident_claim!(episode_id) do
+    assert {:ok, claim} = Ryker.Work.Custody.claim_next("incident-check", 60, :work)
+    assert claim.episode.id == episode_id
+    :ok = Ryker.Knowledge.KnowledgeSnapshot.expose(claim, [])
+    {:ok, submission} = Ryker.Inspectors.submission(claim)
+
+    {:ok, turn} =
+      Ryker.Work.Custody.freeze_submission(
+        episode_id,
+        claim.turn.turn_ref,
+        claim.lease_ref,
+        submission,
+        selected_input_refs: claim.episode.active_input_refs
+      )
+
+    claim |> Map.put(:turn, turn) |> Map.put(:state_token, Ryker.Records.token(turn))
+  end
+
   test "a selected review action freezes its exact findings and PR head in the linked task" do
     target = Ryker.Fixtures.GitHubActions.publication_target()
     reference = "github-action:" <> Ecto.UUID.generate()

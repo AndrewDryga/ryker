@@ -5,21 +5,112 @@ defmodule Ryker.Records.TaskInstruction do
   alias Ryker.GitHub
   alias Ryker.Ingress
   alias Ryker.Memories
-  alias Ryker.Records.IncidentInstruction
+  alias Ryker.Records.{IncidentInstruction, Record}
   alias Ryker.Repo
   alias Ryker.RoutingExamples
   alias Ryker.Slack
   alias Ryker.Waits
+  alias Ryker.Work
 
   @doc "Resolve a frozen current input to its authenticated ingress and task grant."
-  def fetch(binding, reference, assignment_ref, repository) do
-    with {:ok, {entry, event}} <- fetch_source(binding, reference) do
-      authority(binding, entry, event, assignment_ref, repository)
+  def fetch(binding, payload, offer_ref) do
+    with {:ok, event} <- current_event(binding, payload["instruction_ref"]) do
+      resolve_event(binding, event, payload, offer_ref)
     end
+  end
+
+  defp resolve_event(binding, event, payload, offer_ref) do
+    if is_nil(offer_ref) and is_nil(payload["assignment_ref"]) and
+         payload["return_to_incident"] == true and
+         payload["purpose"] == "verification" and timer?(event) do
+      with {:ok, original} <- timer_origin(binding.episode.id, event),
+           {:ok, entry} <- source(binding, original),
+           true <- Slack.TaskAccess.proactive?(entry) do
+        {:ok, {entry, "system:proactive:" <> entry.destination_conversation_ref, original.id}}
+      else
+        _ -> {:error, :task_instruction_not_authorized}
+      end
+    else
+      implementation =
+        is_nil(offer_ref) and Map.get(payload, "purpose", "implementation") == "implementation"
+
+      with {:ok, {entry, actor}} <-
+             task_authority(
+               binding,
+               event,
+               payload["assignment_ref"],
+               payload["repository"],
+               implementation
+             ),
+           do: {:ok, {entry, actor, event.id}}
+    end
+  end
+
+  # A timer carries no grant. Walk only the host's answered wait and its one
+  # frozen current input, then reauthorize the original Slack source. Repeated
+  # wakeups share the original task identity even when the check is retried.
+  defp timer?(%{payload: %{"actor_ref" => "system:system:event-wait-" <> kind}}),
+    do: kind in ~w(timer deadline poll_fallback)
+
+  defp timer?(_event), do: false
+
+  defp timer_origin(episode_id, event) do
+    with %{
+           "payload" => %{
+             "source" => %{"kind" => "system", "ref" => "ryker"},
+             "content" => %{"event_wait_ref" => ref}
+           }
+         }
+         when is_binary(ref) <- event.payload,
+         true <- event.payload["native_input_id"] == "state-event-wait:" <> ref,
+         {:ok, %{episode_id: ^episode_id, kind: "event_wait", status: :answered} = record} <-
+           Repo.fetch(Record.Query.by_ref(ref)),
+         {:ok, %{episode_id: ^episode_id, accepted_at: at} = turn} when not is_nil(at) <-
+           Repo.fetch(Work.Turn.Query.by_id(record.turn_id)),
+         [%{"source_event_id" => id}] <- current_inputs(%{turn: turn}),
+         {:ok, source_id} <- Ecto.UUID.cast(id),
+         {:ok, %{kind: :input_admitted, episode_id: ^episode_id} = previous} <-
+           Repo.fetch(Episodes.Event.Query.by_id(source_id)),
+         true <- previous.sequence < event.sequence do
+      if timer?(previous), do: timer_origin(episode_id, previous), else: {:ok, previous}
+    else
+      _ -> {:error, :task_instruction_not_authorized}
+    end
+  end
+
+  defp task_authority(
+         binding,
+         %{payload: %{"payload" => %{"incident_verification" => _}}} = event,
+         nil,
+         repository,
+         true
+       ) do
+    with {:ok, original} <-
+           Ryker.Records.IncidentVerification.instruction(binding, event, repository),
+         {:ok, entry} <- source(binding, original),
+         true <- Slack.TaskAccess.proactive?(entry) do
+      {:ok, {entry, "system:proactive:" <> entry.destination_conversation_ref}}
+    else
+      _invalid -> {:error, :task_instruction_not_authorized}
+    end
+  end
+
+  defp task_authority(_, %{payload: %{"payload" => %{"incident_verification" => _}}}, _, _, _),
+    do: {:error, :task_instruction_not_authorized}
+
+  defp task_authority(binding, event, assignment_ref, repository, _) do
+    with {:ok, entry} <- source(binding, event),
+         do: authority(binding, entry, event, assignment_ref, repository)
   end
 
   @doc "Resolve a current frozen input without granting repository writes."
   def fetch_source(binding, reference) do
+    with {:ok, event} <- current_event(binding, reference),
+         {:ok, entry} <- source(binding, event),
+         do: {:ok, {entry, event}}
+  end
+
+  defp current_event(binding, reference) do
     inputs = current_inputs(binding)
 
     with true <- binding.episode.execution_mode == :live,
@@ -28,9 +119,8 @@ defmodule Ryker.Records.TaskInstruction do
          {:ok, %Episodes.Event{kind: :input_admitted} = event} <-
            Repo.fetch(Episodes.Event.Query.by_id(reference)),
          true <- event.episode_id == binding.episode.id,
-         true <- event.dedupe_key in binding.episode.active_input_refs,
-         {:ok, source} <- source(binding, event) do
-      {:ok, {source, event}}
+         true <- event.dedupe_key in binding.episode.active_input_refs do
+      {:ok, event}
     else
       _ -> {:error, :task_instruction_not_authorized}
     end

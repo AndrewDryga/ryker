@@ -269,7 +269,8 @@ defmodule Ryker.Publication.Completion do
     end
   end
 
-  defp resume_verification(turn, %{episode: episode, event: event}, command) do
+  @doc false
+  def resume_verification(turn, %{episode: episode, event: event}, command) do
     if turn_owns_verification_wait?(turn, episode) do
       case Episodes.apply_batch_in_transaction([
              %Episodes.Command.ResumeWait{

@@ -1,0 +1,1 @@
+Comparison build. Independent event types can append concurrently. A busy batch no longer holds the shared collection lock during compression.

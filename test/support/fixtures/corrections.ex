@@ -108,7 +108,11 @@ defmodule Ryker.Fixtures.Corrections do
     entry =
       Repo.update!(Ingress.Inbox.Entry.Changeset.decide(entry, decision, "decision:#{id}", id))
 
-    {:ok, _} = WorkSessions.pin_episode(id, "correction", String.duplicate("a", 64))
+    {:ok, _} =
+      WorkSessions.pin_episode(id, "correction", String.duplicate("a", 64),
+        repository_ref: options[:repository_ref]
+      )
+
     {:ok, claim} = Work.Custody.claim_next("correction:#{id}", 60, :work)
     :ok = Ryker.Knowledge.KnowledgeSnapshot.expose(claim, [])
     {:ok, submission} = Inspectors.submission(claim)
@@ -228,7 +232,11 @@ defmodule Ryker.Fixtures.Corrections do
       )
     end
 
-    {:ok, _} = WorkSessions.pin_episode(id, "correction", String.duplicate("a", 64))
+    {:ok, _} =
+      WorkSessions.pin_episode(id, "correction", String.duplicate("a", 64),
+        repository_ref: options[:repository_ref]
+      )
+
     {:ok, later} = Work.Custody.claim_next("later:#{id}", 60, :work)
     :ok = Ryker.Knowledge.KnowledgeSnapshot.expose(later, [])
     {:ok, submission} = Inspectors.submission(later)
@@ -310,7 +318,7 @@ defmodule Ryker.Fixtures.Corrections do
     })
   end
 
-  def accept!(binding, document) do
+  def accept!(binding, document, continuation \\ %{"kind" => "complete"}) do
     id = binding.episode.id
     ref = binding.turn.turn_ref
     lease = binding.lease_ref
@@ -343,7 +351,7 @@ defmodule Ryker.Fixtures.Corrections do
     candidate = Jason.encode!(document)
     digest = :crypto.hash(:sha256, candidate) |> Base.encode16(case: :lower)
     {:ok, _} = Work.Custody.stage_candidate(id, ref, lease, nil, nil, candidate, digest, 1)
-    {:ok, result} = Work.Result.new(:reply, document)
+    {:ok, result} = Work.Result.new(:reply, document, nil, continuation)
     {:ok, _} = Work.Custody.prepare_validation(id, ref, lease, digest, 1, :accept, result)
 
     {:ok, accepted} =

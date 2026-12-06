@@ -241,11 +241,9 @@ defmodule Ryker.Records.DerivedContext do
         receiving_session = %{session | repository_ref: repository}
 
         sources =
-          source_reader.(
-            destination,
-            receiving_session,
-            receiver
-          )
+          if verification_visible?(destination, session, receiver) do
+            source_reader.(destination, receiving_session, receiver)
+          end
 
         turn_ids = for {id, sid} <- owners, sid == session.id, do: id
 
@@ -268,6 +266,30 @@ defmodule Ryker.Records.DerivedContext do
   defp context(_documents, _destination, _repository, _receiver, _source_reader) do
     {:error, reason} = stale(:derived_context_arguments, %{})
     Repo.rollback(reason)
+  end
+
+  # A child runs with its own repository grant. Its observations can return only to
+  # the requesting episode while that repository is mounted in the receiving session.
+  defp verification_visible?(
+         destination,
+         %{workspace_task: %{"return_to_incident" => true}} = producer,
+         receiver
+       ) do
+    destination.id == producer.episode_id or
+      (match?(%Work.Session{}, receiver) and
+         mounts_visible?(producer, receiver) and
+         match?(
+           %Record{episode_id: id} when id == destination.id,
+           Repo.peek(Record.Query.task_offer_confirming(producer.episode_id))
+         ))
+  end
+
+  defp verification_visible?(_destination, _producer, _receiver), do: true
+
+  defp mounts_visible?(producer, receiver) do
+    mounted = Work.RepositoryContext.readable_repositories(producer)
+    readable = Work.RepositoryContext.readable_repositories(receiver)
+    mounted != [] and Enum.all?(mounted, &(&1 in readable))
   end
 
   defp eligible?(proof, sessions, destination, repository),
@@ -350,6 +372,15 @@ defmodule Ryker.Records.DerivedContext do
          "blocked"
        ),
        do: is_map(receipt)
+
+  defp outcome_state?(
+         %Work.Turn{
+           accepted_at: %DateTime{},
+           delivery_document: %{"outcome" => %{"state" => "blocked"}}
+         },
+         "blocked"
+       ),
+       do: true
 
   defp outcome_state?(_, _), do: false
 

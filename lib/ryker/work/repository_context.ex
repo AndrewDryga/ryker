@@ -115,6 +115,15 @@ defmodule Ryker.Work.RepositoryContext do
       Enum.all?(repositories, &Reference.valid?(&1, 1_024))
   end
 
+  @doc "Repositories available in the pinned session."
+  def readable_repositories(session) do
+    case restore(session.repository_context, session.repository_ref) do
+      {:ok, nil} -> List.wrap(session.repository_ref)
+      {:ok, context} -> [context.primary_repository | context.read_only_repositories]
+      {:error, :invalid} -> []
+    end
+  end
+
   @doc """
   The repository the work's Coop job checks out as its working copy: the
   primary one of its context, or its own repository without one.
