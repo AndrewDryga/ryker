@@ -159,7 +159,7 @@ defmodule Ryker.Evals.LearningRunnerTest do
           %{
             "action" => if(old, do: "update", else: "create"),
             "topic_key" => constructed_topic_key(input, old, knowledge),
-            "title" => "Structural topic fixture",
+            "title" => source_title(input["content"], summary),
             "summary" => summary,
             "topics" => [],
             "anchors" => [],
@@ -169,6 +169,18 @@ defmodule Ryker.Evals.LearningRunnerTest do
           }
         ]
       })
+    end
+
+    # Work selects topics by subject. Give the offline learner a title from the
+    # recorded alert or reply, without access to the held-out question.
+    defp source_title(content, summary) do
+      subject =
+        case content["attachments"] do
+          [%{"text" => detail} | _] -> "#{summary} #{detail}"
+          _ -> summary |> String.split("\n\n", trim: true) |> List.last()
+        end
+
+      subject |> String.split() |> Enum.join(" ") |> Ryker.Text.characters(160)
     end
 
     defp constructed_topic_key(input, old, knowledge) do
