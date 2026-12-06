@@ -52,6 +52,8 @@ defmodule Ryker.Evals.OperatorTaskTest do
                "maintenance-window-errors-are-expected",
                "material-rollout-choice-asks-once",
                "human-takeover-settles-ambient-setup",
+               "incident-verification-before-monitoring",
+               "incident-verification-control",
                "interrupted-candidate-verification-continues",
                "later-iam-audit-reaches-the-requester",
                "missing-project-answer-is-remembered",

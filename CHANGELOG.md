@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.24
+## 0.11.25
 
 - In proactive Slack channels, Ryker can run an isolated check against the affected repository when an incident points to a testable cause. The investigation receives the measurements and can start a focused fix when the result supports it. Blocked and inconclusive checks return to the investigation for follow-up.
 
