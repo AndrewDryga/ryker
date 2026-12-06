@@ -52,13 +52,22 @@ defmodule Ryker.Work.SubmissionBuilderTest do
       }
     end
 
-    resolved = item.("pull_request_review_thread", %{"action" => "resolved"})
+    pr = %{"number" => 12, "head" => %{"sha" => String.duplicate("a", 40)}}
+    repo = %{"id" => 42}
+
+    resolved =
+      item.("pull_request_review_thread", %{
+        "action" => "resolved",
+        "pull_request" => pr,
+        "repository" => repo
+      })
 
     edit =
       item.("pull_request", %{
         "action" => "edited",
         "changes" => %{"body" => %{"from" => "Old description"}},
-        "pull_request" => %{"body" => "Updated description"}
+        "repository" => repo,
+        "pull_request" => Map.put(pr, "body", "Updated description")
       })
 
     comment = item.("pull_request_review_comment", %{"action" => "created"})
@@ -83,7 +92,17 @@ defmodule Ryker.Work.SubmissionBuilderTest do
 
     refute required?.([resolved, edit])
     assert required?.([resolved, comment])
-    assert required?.([addressed])
+    assert required?.([edit])
+    assert required?.([resolved, addressed])
+
+    imperative =
+      put_in(
+        edit,
+        ["content", "content", "payload", "pull_request", "body"],
+        "Please rerun the tests and report what happens."
+      )
+
+    assert required?.([resolved, imperative])
     assert required?.([explicit])
   end
 

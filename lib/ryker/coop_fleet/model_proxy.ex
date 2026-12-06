@@ -67,7 +67,7 @@ defmodule Ryker.CoopFleet.ModelProxy do
 
       permit =
         if ModelRequest.inference?(conn.method, path),
-          do: ModelPermits.await_http(binding, authorize),
+          do: ModelPermits.reserve(binding, authorize),
           else: {:ok, nil}
 
       case permit do

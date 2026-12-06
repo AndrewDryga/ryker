@@ -40,19 +40,6 @@ defmodule Ryker.CoopFleet.ModelPermits do
     end
   end
 
-  def await_http(binding, authorize), do: await_http(binding, authorize, wait_deadline(binding))
-
-  defp await_http(binding, authorize, deadline) do
-    case reserve_or_wait(binding, authorize, :http, deadline) do
-      {:wait, delay} ->
-        Process.sleep(delay)
-        await_http(binding, authorize, deadline)
-
-      result ->
-        result
-    end
-  end
-
   defp reserve_row(binding, authorize, kind, bucket, duration) do
     Repo.transaction(fn ->
       lock!(bucket)

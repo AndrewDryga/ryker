@@ -45,7 +45,7 @@ defmodule Ryker.Work.ValidationContext do
       "slack_mentions" => Custody.Delivery.answer_mentions(episode, turn),
       "visible_reply_required" =>
         episode.execution_mode == :live and not saved_issue_reply and
-          Enum.any?(items, &reply_required?/1),
+          reply_required?(items),
       "workspace" => nil
     })
   end
@@ -61,14 +61,29 @@ defmodule Ryker.Work.ValidationContext do
 
   defp current_inputs(_context), do: []
 
-  defp reply_required?(%{
+  defp reply_required?(items) do
+    resolved =
+      for item <- items,
+          content = github_content(item),
+          GitHub.Input.passive_review_update?(content),
+          head = GitHub.Input.review_head(content),
+          into: MapSet.new(),
+          do: head
+
+    Enum.any?(items, fn item ->
+      content = github_content(item)
+
+      String.contains?(item["actor_ref"] || "", ":user:") and
+        not GitHub.Input.passive_review_update?(content) and
+        not MapSet.member?(resolved, GitHub.Input.description_update_head(content))
+    end)
+  end
+
+  defp github_content(%{
          "actor_ref" => "github:user:" <> _,
          "content" => %{"source" => %{"kind" => "github"}, "content" => content}
        }),
-       do: not GitHub.Input.passive_review_update?(content)
+       do: content
 
-  defp reply_required?(%{"actor_ref" => actor_ref}) when is_binary(actor_ref),
-    do: String.contains?(actor_ref, ":user:")
-
-  defp reply_required?(_input), do: false
+  defp github_content(_other), do: nil
 end

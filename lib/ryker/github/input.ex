@@ -158,21 +158,36 @@ defmodule Ryker.GitHub.Input do
       }),
       do: true
 
-  def passive_review_update?(%{
-        "event_name" => "pull_request",
-        "payload" => %{
-          "action" => "edited",
-          "changes" => %{"body" => _} = changes,
-          "pull_request" => %{"body" => body}
-        }
-      })
+  def passive_review_update?(_content), do: false
+
+  @doc "A description update that accompanies a resolution on the same reviewed revision."
+  def description_update_head(
+        %{
+          "event_name" => "pull_request",
+          "payload" => %{
+            "action" => "edited",
+            "changes" => %{"body" => _} = changes,
+            "pull_request" => %{"body" => body}
+          }
+        } = content
+      )
       when is_binary(body) and map_size(changes) == 1 do
-    # An edit can also ask someone to act. Keep addressed descriptions and
-    # questions reply-required, including those on previously saved inputs.
-    not String.contains?(body, ["@", "?"])
+    unless Map.has_key?(content, "request") or Map.has_key?(content, "prior_review_id") or
+             Regex.match?(~r/@|\?|\bplease\b/iu, body),
+           do: review_head(content)
   end
 
-  def passive_review_update?(_content), do: false
+  def description_update_head(_content), do: nil
+
+  def review_head(%{
+        "payload" => %{
+          "repository" => %{"id" => repo},
+          "pull_request" => %{"number" => number, "head" => %{"sha" => sha}}
+        }
+      })
+      when is_integer(repo) and is_integer(number) and is_binary(sha), do: {repo, number, sha}
+
+  def review_head(_content), do: nil
 
   @doc "A GitHub review decision whose contents do not ask for more work."
   def review_notice?(%{

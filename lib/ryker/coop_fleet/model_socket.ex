@@ -46,21 +46,13 @@ defmodule Ryker.CoopFleet.ModelSocket do
     :exit, _closed -> {:stop, :normal, {1011, "provider unavailable"}, state}
   end
 
-  defp forward_request(%{waiting: waiting} = state, %{kind: :create}, _data)
+  defp forward_request(%{waiting: waiting} = state, %{kind: :create, lane: lane}, _data)
        when not is_nil(waiting),
-       do: {:stop, :normal, {1013, "model request still waiting"}, state}
+       do: limited(state, lane, :concurrency, nil)
 
   defp forward_request(state, %{kind: :create, lane: lane}, data) do
     create(state, lane, data, ModelPermits.wait_deadline(state.binding))
   end
-
-  defp forward_request(
-         %{waiting: waiting, ledger: %{active: active}} = state,
-         %{kind: :interrupt},
-         _data
-       )
-       when not is_nil(waiting) and map_size(active) == 0,
-       do: {:stop, :normal, {1000, "waiting request interrupted"}, state}
 
   defp forward_request(state, %{kind: :interrupt}, data) do
     case ModelSocketUpstream.send_frame(state.upstream, {:text, data}) do
@@ -84,25 +76,29 @@ defmodule Ryker.CoopFleet.ModelSocket do
         end
 
       {:error, {:model_limited, reason, until}} ->
-        retry = if until, do: max(1, DateTime.diff(until, Ryker.Repo.now!(), :second)), else: 1
-
-        event = %{
-          type: "error",
-          status: ModelPermits.limit_status(reason),
-          error: %{
-            type: if(reason == :provider_cooldown, do: "rate_limit_error", else: "server_error"),
-            code: "coop_model_#{reason}",
-            message: "This model account cannot accept another inference request yet.",
-            headers: %{"retry-after" => Integer.to_string(retry)}
-          }
-        }
-
-        event = if lane, do: Map.put(event, :stream_id, lane), else: event
-        {:push, {:text, Jason.encode!(event)}, state}
+        limited(state, lane, reason, until)
 
       _refused ->
         {:stop, :normal, {1011, "model capacity unavailable"}, state}
     end
+  end
+
+  defp limited(state, lane, reason, until) do
+    retry = if until, do: max(1, DateTime.diff(until, Ryker.Repo.now!(), :second)), else: 1
+
+    event = %{
+      type: "error",
+      status: ModelPermits.limit_status(reason),
+      error: %{
+        type: if(reason == :provider_cooldown, do: "rate_limit_error", else: "server_error"),
+        code: "coop_model_#{reason}",
+        message: "This model account cannot accept another inference request yet.",
+        headers: %{"retry-after" => Integer.to_string(retry)}
+      }
+    }
+
+    event = if lane, do: Map.put(event, :stream_id, lane), else: event
+    {:push, {:text, Jason.encode!(event)}, state}
   end
 
   @impl true
