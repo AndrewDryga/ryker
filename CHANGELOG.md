@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.28
 
 - Workers keep receiving commands when tool output contains a NUL byte. Repeated reports preserve the original result and appear once in the task history.
 
