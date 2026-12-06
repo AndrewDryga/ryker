@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.26
+## 0.11.27
 
 - Resolving a review thread or updating a PR description can finish quietly when the existing review already answers it.
 - Learned topics must match the subject of a request. Scheduled follow-ups recall topics supported by their own thread.
