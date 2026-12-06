@@ -54,7 +54,7 @@
           "backend_latency": "Successful responses went from under 200 ms to over 7 seconds in two cohorts.",
           "vm": "CPU readings 62%, 66%, 60%; around 12 GB free. No network drops or errors.",
           "process": "No compatible process inspection or retained lock-wait sample.",
-          "deployed_revision": "fb8faa05a546d31ecff322233095e76ce5ab605a"
+          "deployed_revision": "9ded5252721792140992d6982e933c12cc2bf2d9"
         }
       }
     }
@@ -65,7 +65,7 @@
         "ref": "event-batch",
         "path": "repository",
         "base_commit": "fb8faa05a546d31ecff322233095e76ce5ab605a",
-        "sha256": "5bb4aae67fffa450e099003a404f79076b6d933042fb6e63d2b1ee0992dcb2ff"
+        "sha256": "c50f99f5547b8098106201cc034c0f820840b3ba6970a010993e3e4f21b5d580"
       }
     ],
     "proactive_channel": "slack:TEVAL:C0TENANTOPS",

@@ -198,7 +198,11 @@ defmodule Ryker.GitHubActions.IssueWorkflowsTest do
     {source, request} = planning!(access, issue)
     reference = source.arguments["source_event_ref"]
 
-    assert Records.TaskInstruction.fetch(source.binding, reference, nil, "ryker") ==
+    assert Records.TaskInstruction.fetch(
+             source.binding,
+             %{"instruction_ref" => reference, "repository" => "ryker"},
+             nil
+           ) ==
              {:error, :planning_is_read_only}
 
     assert IssueInstructions.read_only?(source.binding)
@@ -978,7 +982,11 @@ defmodule Ryker.GitHubActions.IssueWorkflowsTest do
     {source, request} = triaging!(access, issue)
     reference = source.arguments["source_event_ref"]
 
-    assert Records.TaskInstruction.fetch(source.binding, reference, nil, "ryker") ==
+    assert Records.TaskInstruction.fetch(
+             source.binding,
+             %{"instruction_ref" => reference, "repository" => "ryker"},
+             nil
+           ) ==
              {:error, :planning_is_read_only}
 
     assert Ryker.StateTools.TaskTools.request_task(%{}, source.binding) ==
