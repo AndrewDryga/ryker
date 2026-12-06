@@ -18,7 +18,8 @@ defmodule Ryker.Continuity.Relevance do
   @type request :: %{
           required(:identifiers) => MapSet.t(String.t()),
           required(:words) => MapSet.t(String.t()),
-          optional(:qualifiers) => MapSet.t(String.t())
+          optional(:qualifiers) => MapSet.t(String.t()),
+          optional(:operation) => String.t()
         }
 
   @spec request([String.t()]) :: request()
@@ -44,7 +45,9 @@ defmodule Ryker.Continuity.Relevance do
         ""
       end
 
-    [text, operation] |> request() |> Map.put(:qualifiers, qualifiers(text))
+    [text, operation]
+    |> request()
+    |> Map.merge(%{qualifiers: qualifiers(text), operation: operation})
   end
 
   defp qualifiers(text) do

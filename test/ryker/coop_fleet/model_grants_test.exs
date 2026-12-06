@@ -383,6 +383,94 @@ defmodule Ryker.CoopFleet.ModelGrantsTest do
     assert {:ok, %{active: 0}} = ModelPermits.capacity("claude@alias")
   end
 
+  test "HTTP callers can retry local contention without entering provider cooldown",
+       %{certificate: certificate, request: request, session: session} do
+    {:ok, grant} = ModelGrants.issue(certificate, session.external_ref, request)
+
+    {:ok, binding} =
+      ModelGrants.authorize(certificate, session.external_ref, "claude", grant["token"])
+
+    {:ok, held} = ModelPermits.reserve(binding, fn -> {:ok, binding} end)
+
+    response =
+      conn(:post, "/models?beta=true", ~s({"model":"claude-sonnet-5-5","messages":[]}))
+      |> Plug.Conn.put_req_header("x-coop-model-grant", grant["token"])
+      |> ModelProxy.call(
+        certificate,
+        session.external_ref,
+        "claude",
+        "api.anthropic.com",
+        "/v1/messages",
+        []
+      )
+
+    assert response.status == 503
+    assert Plug.Conn.get_resp_header(response, "retry-after") == ["1"]
+    assert %{"error" => %{"code" => "coop_model_concurrency"}} = Jason.decode!(response.resp_body)
+    assert {:ok, %{active: 1, blocked_until: nil}} = ModelPermits.capacity("claude@work")
+    assert ModelPermits.cancel(held) == :ok
+  end
+
+  test "a waiting socket rechecks authority before forwarding its first inference",
+       %{certificate: cert, request: request, session: session} do
+    {binding, authorize} =
+      permit_binding(%{certificate: cert, request: request, session: session})
+
+    owner = self()
+
+    upstream =
+      spawn(fn ->
+        receive do
+          {:"$gen_call", from, {:send, frame}} ->
+            send(owner, {:forwarded, frame})
+            GenServer.reply(from, :ok)
+
+            receive do
+              :close -> :ok
+            end
+        end
+      end)
+
+    state = %ModelSocket.State{
+      binding: binding,
+      authorize: authorize,
+      upstream: upstream,
+      provider: "codex",
+      account: "work",
+      job: %{"targets" => ["codex:gpt-6.2-sol/medium@work"]}
+    }
+
+    frame = ~s({"type":"response.create","model":"gpt-6.2-sol"})
+
+    for permitted <- [false, true] do
+      {:ok, held} = ModelPermits.reserve(binding, authorize)
+      assert {:ok, waiting} = ModelSocket.handle_in({frame, opcode: :text}, state)
+      extra = ~s({"type":"response.create","model":"gpt-6.2-sol","stream_id":"another"})
+
+      assert {:push, {:text, error}, ^waiting} =
+               ModelSocket.handle_in({extra, opcode: :text}, waiting)
+
+      assert %{"status" => 503, "stream_id" => "another"} = Jason.decode!(error)
+      assert {:ok, %{active: 1, blocked_until: nil}} = ModelPermits.capacity("claude@work")
+      assert ModelPermits.cancel(held) == :ok
+      assert_receive :retry_model_create, 2_000
+
+      if permitted do
+        assert {:ok, admitted} = ModelSocket.handle_info(:retry_model_create, waiting)
+        assert_receive {:forwarded, {:text, ^frame}}
+        assert [lease] = admitted.ledger.pending[nil]
+        send(upstream, :close)
+        assert ModelPermits.cancel(lease) == :ok
+      else
+        revoked = %{waiting | authorize: fn -> {:error, :model_grant_refused} end}
+        assert {:stop, :normal, _, _} = ModelSocket.handle_info(:retry_model_create, revoked)
+        refute_received {:forwarded, _}
+      end
+
+      assert {:ok, %{active: 0}} = ModelPermits.capacity("claude@work")
+    end
+  end
+
   test "websocket terminal identity releases a permit while keeping its socket alive", %{
     certificate: certificate,
     request: request,

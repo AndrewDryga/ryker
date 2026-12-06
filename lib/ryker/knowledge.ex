@@ -672,8 +672,20 @@ defmodule Ryker.Knowledge do
   defp rank_related(:learning_related, candidates, _text, _limit), do: candidates
 
   defp rank_related(:related, candidates, text, limit) do
+    request = Continuity.Relevance.topic_request(text)
+
+    operation = Continuity.Relevance.request([request.operation])
+
+    # A summary may mention the same host or repository while explaining a
+    # different decision. Exact source anchors are selected separately.
     candidates
-    |> Continuity.Relevance.rank(Continuity.Relevance.topic_request(text), fn topic ->
+    |> Enum.filter(fn topic ->
+      subject = Enum.join([topic.state["title"], topic.topic_key], " ")
+
+      Continuity.Relevance.related?(subject, request) or
+        Continuity.Relevance.related?(topic.state["summary"], operation)
+    end)
+    |> Continuity.Relevance.rank(request, fn topic ->
       Enum.join([topic.state["title"], topic.state["summary"] | topic.state["topics"] || []], " ")
     end)
     |> Enum.take(limit)

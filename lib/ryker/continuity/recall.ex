@@ -29,16 +29,20 @@ defmodule Ryker.Continuity.Recall do
   summary, related summaries, rollups, and any knowledge and observations that
   bear on the input texts. An unresolvable destination yields empty context.
   """
-  @spec model_context(Episodes.Episode.t(), String.t() | nil, [String.t()]) :: map()
+  @spec model_context(Episodes.Episode.t(), String.t() | nil, [String.t()] | :current_thread) ::
+          map()
   def model_context(episode, repository_ref, input_texts \\ [])
 
   def model_context(%Episodes.Episode{} = episode, repository_ref, input_texts)
-      when (is_binary(repository_ref) or is_nil(repository_ref)) and is_list(input_texts) do
+      when (is_binary(repository_ref) or is_nil(repository_ref)) and
+             (is_list(input_texts) or input_texts == :current_thread) do
+    {search, input_texts} = knowledge_search(episode, input_texts)
+
     case Scope.destination_context(episode, repository_ref) do
       {:ok, context} ->
         context = Learning.LearningSources.with_input_boundary(context, episode)
         result = recall_context(context, Relevance.request(input_texts), counted?(episode))
-        knowledge = Knowledge.context(episode, repository_ref, {:related, input_texts})
+        knowledge = Knowledge.context(episode, repository_ref, search)
         result = if knowledge == [], do: result, else: Map.put(result, "knowledge", knowledge)
 
         case Learning.Observations.related_context(episode, repository_ref, input_texts) do
@@ -52,6 +56,11 @@ defmodule Ryker.Continuity.Recall do
   end
 
   def model_context(_episode, _repository_ref, _input_texts), do: empty_context()
+
+  defp knowledge_search(episode, :current_thread),
+    do: {{:threads, [episode.destination_thread_ref]}, []}
+
+  defp knowledge_search(_episode, texts), do: {{:related, texts}, texts}
 
   # A shadow turn reads what a live one would and counts no recall
   # (2026-10-04 review).
