@@ -247,20 +247,8 @@ defmodule Ryker.ControlPlane.FindingsPage do
         <.action_button path={action_path(@item.id, "ungroup")} label="Ungroup finding" />
       </section>
       <section :if={review = Map.get(@item, :diagnosis_review)} class="memory-section">
-        <Kit.section_head
-          title={
-            if review.action == "confirm-diagnosis",
-              do: "Review diagnosis",
-              else: "Operator-confirmed diagnosis"
-          }
-          lede={
-            if review.action == "confirm-diagnosis",
-              do:
-                "Check the cited observations. Confirming the cause makes it reusable in future investigations with the same access.",
-              else:
-                "A signed-in operator confirmed this cause for future investigations. Withdrawing the confirmation removes that decision."
-          }
-        >
+        <% {title, description} = diagnosis_review_text(review.action, @item) %>
+        <Kit.section_head title={title} lede={description}>
           <:actions>
             <.action_button
               path={action_path(@item.id, review.action)}
@@ -283,6 +271,21 @@ defmodule Ryker.ControlPlane.FindingsPage do
       />
     </div>
     """
+  end
+
+  defp diagnosis_review_text("confirm-diagnosis", _item) do
+    {"Review diagnosis",
+     "Check the cited observations. Confirming the cause makes it reusable in future investigations with the same access."}
+  end
+
+  defp diagnosis_review_text("withdraw-diagnosis", %{evidence_current: false}) do
+    {"Previous confirmation",
+     "The cited evidence changed. This finding can no longer support a reusable case. You can withdraw the earlier confirmation."}
+  end
+
+  defp diagnosis_review_text("withdraw-diagnosis", _item) do
+    {"Operator-confirmed diagnosis",
+     "A signed-in operator confirmed this cause for future investigations. Withdrawing the confirmation removes that decision."}
   end
 
   # How many findings the list holds, then how many are not explained yet.
@@ -356,6 +359,11 @@ defmodule Ryker.ControlPlane.FindingsPage do
 
   defp state(%{classification: "explained", evidence_current: false}),
     do: {:warn, "Evidence changed", "This finding's original explanation needs fresh evidence."}
+
+  defp state(%{classification: "explained", confirmed_diagnosis: true}) do
+    {:on, "Operator-confirmed diagnosis",
+     "A signed-in operator confirmed this diagnosis for future investigations."}
+  end
 
   defp state(%{classification: "explained", directly_observed: false}) do
     {:warn, "Reported explanation",

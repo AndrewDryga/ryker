@@ -269,6 +269,12 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
       evidence_after = Repo.get!(Record, evidence.id)
       assert evidence_after.payload == evidence.payload
       refute evidence_after.directly_observed
+
+      assert finding_badges(selected, session) == [
+               "Operator-confirmed diagnosis",
+               "Operator-confirmed diagnosis"
+             ]
+
       kept = current_case(claim)
       assert kept.cause =~ selected.payload["what"]
       assert kept.attempted_actions == []
@@ -290,6 +296,10 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
       old_inverse = confirmation!(inverse, session)
       # A retained citation can be withdrawn while a confirmation page is open.
       Repo.update_all(Record.Query.by_id(evidence.id), set: [status: :dismissed])
+      assert finding_badges(selected, session) == ["Evidence changed", "Evidence changed"]
+      changed_detail = request(:get, "/memory/findings?finding=#{selected.id}", session)
+      assert changed_detail.resp_body =~ "This finding can no longer support a reusable case."
+      assert changed_detail.resp_body =~ "Withdraw confirmation"
       assert request(:post, inverse, session, old_inverse).status == 409
       assert request(:post, inverse, session, confirmation!(inverse, session)).status == 303
       refute current_case(claim)
@@ -325,6 +335,7 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
       assert request(:post, path, session, confirmation!(path, session)).status == 303
       inverse = diagnosis_path(finding, "withdraw-diagnosis")
       assert request(:post, inverse, session, confirmation!(inverse, session)).status == 303
+      assert finding_badges(finding, session) == ["Reported explanation", "Reported explanation"]
       refute current_case(claim)
       fresh = confirmation!(path, session)
       assert request(:post, path, session, form).status == 409
@@ -384,6 +395,17 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
       refute current_case(next)
       refute Repo.get!(Record, evidence.id).directly_observed
     end)
+  end
+
+  defp finding_badges(record, session) do
+    for {path, selector} <- [
+          {"/memory/findings", "#finding-#{record.id} .state-word"},
+          {"/memory/findings?finding=#{record.id}", "#finding-status .state-word"}
+        ] do
+      page = request(:get, path, session)
+      assert page.status == 200
+      page.resp_body |> LazyHTML.from_document() |> LazyHTML.query(selector) |> LazyHTML.text()
+    end
   end
 
   defp diagnosis_path(record, action), do: "/actions/finding/#{record.id}/#{action}"

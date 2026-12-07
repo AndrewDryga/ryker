@@ -168,6 +168,16 @@ defmodule Ryker.Records.Record.Query do
     |> without_corrected_evidence()
   end
 
+  @doc "IDs of findings whose original citations remain available and current."
+  def supported_finding_ids(ids) do
+    ids
+    |> by_ids()
+    |> by_kind("finding")
+    |> with_current_citations()
+    |> without_corrected_evidence()
+    |> select([episode_state_records: r], r.id)
+  end
+
   defp with_current_citations(query) do
     where(
       query,

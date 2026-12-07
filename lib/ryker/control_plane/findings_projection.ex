@@ -45,6 +45,7 @@ defmodule Ryker.ControlPlane.FindingsProjection do
         page_size: @page_size
       )
 
+    current_ids = current_explanation_ids(page.items)
     view_counts = Map.put(view_counts(findings), "filed", Repo.aggregate(filed, :count))
     secrets = InspectionRedactor.configured_secrets()
 
@@ -58,7 +59,7 @@ defmodule Ryker.ControlPlane.FindingsProjection do
       unexplained: Map.get(view_counts, "unexplained", 0),
       page: page.page,
       pages: page.pages,
-      items: Enum.map(page.items, &row(&1, secrets))
+      items: Enum.map(page.items, &row(&1, secrets, current_ids))
     }
   end
 
@@ -123,8 +124,13 @@ defmodule Ryker.ControlPlane.FindingsProjection do
   defp view_of(:open, classification), do: classification
   defp view_of(_superseded, _classification), do: nil
 
+  defp current_explanation_ids(items) do
+    ids = for {%{id: id, payload: %{"status" => "explained"}}, _episode_id} <- items, do: id
+    if ids == [], do: [], else: Repo.all(Records.Record.Query.supported_finding_ids(ids))
+  end
+
   # A row of the list: the conclusion, how it stands, its scope and when.
-  defp row({record, _episode_id}, secrets) do
+  defp row({record, _episode_id}, secrets, current_ids) do
     payload = InspectionRedactor.document(record.payload, secrets)
 
     %{
@@ -132,6 +138,7 @@ defmodule Ryker.ControlPlane.FindingsProjection do
       at: record.inserted_at,
       what: payload["what"] || "Finding content is unavailable",
       confirmed_diagnosis: not is_nil(record.diagnosis_confirmed_by),
+      evidence_current: if(payload["status"] == "explained", do: record.id in current_ids),
       directly_observed: record.directly_observed,
       classification: payload["status"],
       status: record.status,

@@ -172,6 +172,8 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
     {_claim, options} = claim!()
     open = finding!(options, "What caused the restart?", "unexplained")
     first = supported_finding!(options)
+    assert first.directly_observed and is_nil(first.diagnosis_reviewed_at)
+    assert state(findings(), first.id) == "Explained"
     [old_ref] = first.payload["cause_evidence"]
 
     assert {:ok, %{"record_ref" => ref}} =
@@ -229,6 +231,7 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
     assert {:ok, %{evidence_current: false, evidence: [%{path: path, text: text}]}} =
              FindingsProjection.fetch(first.id)
 
+    assert state(findings(), first.id) == "Evidence changed"
     assert path =~ "/timeline/"
     assert text =~ "corrected"
   end
