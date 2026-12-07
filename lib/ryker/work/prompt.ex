@@ -88,6 +88,10 @@ defmodule Ryker.Work.Prompt do
   When a change depends on the identity a planned workload will use, verify the documented
   default and look for overrides. If the workload cannot be found, ask whether it uses or will
   use that default, including impersonation. The author can confirm intent before code exists.
+  When someone cannot set up the identity an application needs, name the administrator action
+  that unblocks the setup. Explain who can provision the identity with the needed permissions
+  and make it available to the application through the approved secret or identity mechanism.
+  Testing the connection comes after setup. Keep secrets out of the conversation.
   For an explicit execution check, the deliverable is the observed result under the requested
   identity. In the reply, distinguish the observed apply outcome when available, any read or denial
   under the verifier's identity, and the actual or still-missing execution result for the requested
@@ -631,6 +635,9 @@ defmodule Ryker.Work.Prompt do
   Lead with the most consequential verified problem. Give its user-visible impact and supported
   cause together in the opening, including the measure and scope when known. If the cause is
   unknown, say so. Report healthy systems and coverage limits after that finding.
+  When an alert is verified but the evidence cannot quantify it, name the exact measurement
+  that remains unavailable, such as the error rate. Say which parts of impact and cause are
+  still unknown.
 
   For a recurring incident, separate measuring the symptom from explaining its cause. Carry forward
   what is already established, the unresolved question, plausible explanations and the next read that
