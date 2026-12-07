@@ -14,6 +14,31 @@ defmodule Ryker.Evals.WorldCassetteTest do
     %{cassette: cassette}
   end
 
+  test "public DNS evidence requires a hostname identified by the inventory" do
+    # A deep check could get a healthy answer for an empty or guessed hostname.
+    {:ok, scenario} = WorldCase.fetch("deep-check-finds-its-sources-through-search")
+    {:ok, cassette} = start_supervised({WorldCassette, scenario})
+    lookup = %{"action_id" => "net.dig_record"}
+
+    for args <- [%{}, %{"name" => "website"}] do
+      assert {:error, %{"code" => "unmatched_fabricated_tool_call"}} =
+               WorldCassette.call(cassette, "run_action", Map.put(lookup, "args", args))
+    end
+
+    assert {:ok, %{"runs" => [%{"structured_output" => %{"zones" => zones}}]}} =
+             WorldCassette.call(cassette, "run_action", %{"action_id" => "bunny.list_pull_zones"})
+
+    assert [%{"hostname" => hostname}, %{"name" => "website"} = website] = zones
+    refute Map.has_key?(website, "hostname")
+
+    assert {:ok, %{"runs" => [%{"structured_output" => %{"answers" => ["203.0.113.10"]}}]}} =
+             WorldCassette.call(
+               cassette,
+               "run_action",
+               Map.put(lookup, "args", %{"name" => hostname})
+             )
+  end
+
   test "specific metric observations remain reachable before the empty-series fallback" do
     # Two full-world observations lost alert inventory and resource evidence:
     # their valid queries reached the alphabetically earlier catch-all instead.

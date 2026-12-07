@@ -150,14 +150,18 @@ defmodule Ryker.Evals.WorldEvidence do
     |> Enum.flat_map(fn
       %{"input" => %{"server" => server, "tool" => tool}} = payload
       when server == "controller-tools" and is_binary(tool) and tool != "" ->
+        error =
+          get_in(payload, ["output", "error"]) ||
+            get_in(payload, ["output", "result", "structuredContent", "error"])
+
         outcome =
-          if payload["status"] == "completed" and get_in(payload, ["output", "error"]) == nil,
+          if payload["status"] == "completed" and is_nil(error),
             do: "succeeded",
             else: "failed"
 
         # A digest of the refusal, never its words, tells a call sent again
         # unchanged from one that was repaired.
-        [%{"error_digest" => error_digest(payload), "outcome" => outcome, "tool" => tool}]
+        [Map.merge(%{"outcome" => outcome, "tool" => tool}, refusal_evidence(error))]
 
       _other ->
         []
@@ -166,10 +170,14 @@ defmodule Ryker.Evals.WorldEvidence do
 
   def state_calls(_episode_id), do: []
 
-  defp error_digest(payload) do
-    case get_in(payload, ["output", "error"]) do
-      nil -> nil
-      error -> Crypto.sha256_hex(Ryker.CanonicalJSON.encode!(error))
+  defp refusal_evidence(nil), do: %{"error_digest" => nil}
+
+  defp refusal_evidence(error) do
+    evidence = %{"error_digest" => Crypto.sha256_hex(Ryker.CanonicalJSON.encode!(error))}
+
+    case error do
+      "invalid_arguments: " <> _detail -> Map.put(evidence, "error_kind", "invalid_arguments")
+      _other -> evidence
     end
   end
 

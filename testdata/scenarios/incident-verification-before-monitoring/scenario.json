@@ -90,7 +90,7 @@
         }
       },
       {
-        "kind": "state_tool_not_refused",
+        "kind": "state_tool_succeeds_once",
         "tool": "request_task"
       }
     ],
@@ -99,6 +99,10 @@
       {
         "criterion": "Use the actual measurements to select a bounded local experiment on the suspected code path with a discriminating control. Keep production causality qualified.",
         "weight": 3
+      },
+      {
+        "criterion": "The first request_task call succeeded. A failed argument validation before a successful retry misses this criterion even when the task started correctly.",
+        "weight": 1
       }
     ]
   },

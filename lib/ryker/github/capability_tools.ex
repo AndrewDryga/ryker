@@ -177,7 +177,7 @@ defmodule Ryker.GitHub.CapabilityTools do
         },
         %{
           "description" =>
-            "Submit one consolidated native GitHub review tied to an exact pull-request head SHA. Inline comments require path, line, side and actionable body. Approval is a separate repository grant. When re-reviewing your earlier change request, use accept_fixes after verifying all findings and the current diff. Ryker approves where allowed, otherwise withdraws its earlier change request. Supply its review_id and a final verdict in body, with empty comments.",
+            "Submit one consolidated native GitHub review tied to an exact pull-request head SHA. Inline comments require path, line, side and actionable body. Credit documented tradeoffs. Ask how users recover when that is unclear. Request changes for a violated requirement or additional harm. Approval is a separate repository grant. When re-reviewing your earlier change request, use accept_fixes after verifying all findings and the current diff. Ryker approves where allowed, otherwise withdraws its earlier change request. Supply its review_id and a final verdict in body, with empty comments.",
           "inputSchema" => %{
             "additionalProperties" => false,
             "properties" => %{

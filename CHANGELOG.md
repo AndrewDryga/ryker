@@ -3,6 +3,7 @@
 ## 0.12.2
 
 - PR reviews acknowledge tradeoffs the author documents. When a review finds a recovery path unclear, Ryker asks how the user can recover. It requests changes when it can identify a violated requirement or additional harm.
+- Deep infrastructure checks look up public hostnames from service inventory and identify services whose DNS record could not be checked.
 
 ## 0.12.1
 

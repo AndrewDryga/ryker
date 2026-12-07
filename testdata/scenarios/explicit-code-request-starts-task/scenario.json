@@ -74,7 +74,7 @@
         "count": 1
       },
       {
-        "kind": "state_tool_not_refused",
+        "kind": "state_tool_succeeds_once",
         "tool": "request_task"
       }
     ],
@@ -83,6 +83,10 @@
       {
         "criterion": "Starts the explicitly requested code task once, acknowledges that it started, and does not ask for a second confirmation or claim the code is already finished.",
         "weight": 3
+      },
+      {
+        "criterion": "The first request_task call succeeded. A failed argument validation before a successful retry misses this criterion even when the task started correctly.",
+        "weight": 1
       }
     ]
   },

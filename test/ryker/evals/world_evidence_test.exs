@@ -106,6 +106,36 @@ defmodule Ryker.Evals.WorldEvidenceTest do
            ]
   end
 
+  test "a controller argument refusal in an MCP result survives as redacted judge evidence" do
+    # A verification task's first call was refused inside the result with no top-level error.
+    claim = claim!()
+    error = "invalid_arguments: 7 issues. /authority_limits (required): is required."
+
+    event!(
+      claim,
+      1,
+      "controller-tools",
+      "request_task",
+      nil,
+      %{
+        "result" => %{"structuredContent" => %{"error" => error}}
+      },
+      "failed"
+    )
+
+    assert [
+             %{
+               "tool" => "request_task",
+               "outcome" => "failed",
+               "error_kind" => "invalid_arguments",
+               "error_digest" => digest
+             } = evidence
+           ] = WorldEvidence.state_calls(claim.episode.id)
+
+    assert digest == Ryker.Crypto.sha256_hex(Ryker.CanonicalJSON.encode!(error))
+    refute inspect(evidence) =~ "authority_limits"
+  end
+
   defp claim! do
     id = Ecto.UUID.generate()
 
@@ -132,7 +162,7 @@ defmodule Ryker.Evals.WorldEvidenceTest do
     %{episode: started.episode, session: session, turn: turn}
   end
 
-  defp event!(claim, sequence, server, tool, error, output) do
+  defp event!(claim, sequence, server, tool, error, output, status \\ "completed") do
     Repo.insert!(%ActivityEvent{
       episode_id: claim.episode.id,
       session_id: claim.session.id,
@@ -146,7 +176,7 @@ defmodule Ryker.Evals.WorldEvidenceTest do
       payload: %{
         "input" => %{"server" => server, "tool" => tool},
         "output" => Map.put(output, "error", error),
-        "status" => "completed"
+        "status" => status
       },
       payload_fingerprint: String.duplicate(Integer.to_string(sequence), 64)
     })

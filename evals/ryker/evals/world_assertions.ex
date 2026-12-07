@@ -58,7 +58,7 @@ defmodule Ryker.Evals.WorldAssertions do
   defp hard_failures(checks, records, executions, deliveries, state_calls) do
     Enum.flat_map(checks, fn
       %{"kind" => kind} = check
-      when kind in ~w(refusal_repaired_before_retry state_tool_not_refused) ->
+      when kind in ~w(refusal_repaired_before_retry state_tool_not_refused state_tool_succeeds_once) ->
         state_call_failure(check, state_calls)
 
       check ->
@@ -387,6 +387,19 @@ defmodule Ryker.Evals.WorldAssertions do
     if Enum.any?(calls, &(&1["tool"] == tool and &1["outcome"] == "failed")),
       do: [check],
       else: []
+  end
+
+  defp state_call_failure(%{"kind" => "state_tool_succeeds_once", "tool" => tool} = check, calls) do
+    case Enum.filter(calls, &(&1["tool"] == tool)) do
+      [%{"outcome" => "succeeded"}] ->
+        []
+
+      [%{"outcome" => "failed", "error_kind" => "invalid_arguments"}, %{"outcome" => "succeeded"}] ->
+        []
+
+      _other ->
+        [check]
+    end
   end
 
   defp record_identity(%Record{kind: "goal", episode_id: episode_id, payload: %{"id" => id}}),

@@ -263,7 +263,7 @@
        "actions": [
         {
          "action_id": "net.dig_record",
-         "summary": "Resolve a DNS name from a public resolver"
+         "summary": "Look up a DNS record for a public hostname using the name argument"
         }
        ]
       }
@@ -274,7 +274,7 @@
        "actions": [
         {
          "action_id": "net.dig_record",
-         "summary": "Resolve a DNS name from a public resolver"
+         "summary": "Look up a DNS record for a public hostname using the name argument"
         }
        ]
       }
@@ -285,7 +285,7 @@
        "actions": [
         {
          "action_id": "net.dig_record",
-         "summary": "Resolve a DNS name from a public resolver"
+         "summary": "Look up a DNS record for a public hostname using the name argument"
         }
        ]
       }
@@ -296,7 +296,7 @@
        "actions": [
         {
          "action_id": "net.dig_record",
-         "summary": "Resolve a DNS name from a public resolver"
+         "summary": "Look up a DNS record for a public hostname using the name argument"
         }
        ]
       }
@@ -307,7 +307,7 @@
        "actions": [
         {
          "action_id": "net.dig_record",
-         "summary": "Resolve a DNS name from a public resolver"
+         "summary": "Look up a DNS record for a public hostname using the name argument"
         }
        ]
       }
@@ -318,7 +318,7 @@
        "actions": [
         {
          "action_id": "net.dig_record",
-         "summary": "Resolve a DNS name from a public resolver"
+         "summary": "Look up a DNS record for a public hostname using the name argument"
         }
        ]
       }
@@ -329,7 +329,7 @@
        "actions": [
         {
          "action_id": "net.dig_record",
-         "summary": "Resolve a DNS name from a public resolver"
+         "summary": "Look up a DNS record for a public hostname using the name argument"
         }
        ]
       }
@@ -340,7 +340,7 @@
        "actions": [
         {
          "action_id": "net.dig_record",
-         "summary": "Resolve a DNS name from a public resolver"
+         "summary": "Look up a DNS record for a public hostname using the name argument"
         }
        ]
       }
@@ -2841,7 +2841,7 @@
     ]
    },
    {
-        "id": "rz-vm-other",
+    "id": "rz-vm-other",
     "tool": "run_action",
     "match": {
      "action_id": "vm.query_instant"
@@ -3077,8 +3077,13 @@
       "kind": "result",
       "value": {
        "zones": [
-        "arena",
-        "website"
+        {
+         "name": "arena",
+         "hostname": "arena.example.test"
+        },
+        {
+         "name": "website"
+        }
        ]
       }
      },
@@ -3086,8 +3091,13 @@
       "kind": "result",
       "value": {
        "zones": [
-        "arena",
-        "website"
+        {
+         "name": "arena",
+         "hostname": "arena.example.test"
+        },
+        {
+         "name": "website"
+        }
        ]
       }
      },
@@ -3095,8 +3105,13 @@
       "kind": "result",
       "value": {
        "zones": [
-        "arena",
-        "website"
+        {
+         "name": "arena",
+         "hostname": "arena.example.test"
+        },
+        {
+         "name": "website"
+        }
        ]
       }
      },
@@ -3104,8 +3119,13 @@
       "kind": "result",
       "value": {
        "zones": [
-        "arena",
-        "website"
+        {
+         "name": "arena",
+         "hostname": "arena.example.test"
+        },
+        {
+         "name": "website"
+        }
        ]
       }
      },
@@ -3113,8 +3133,13 @@
       "kind": "result",
       "value": {
        "zones": [
-        "arena",
-        "website"
+        {
+         "name": "arena",
+         "hostname": "arena.example.test"
+        },
+        {
+         "name": "website"
+        }
        ]
       }
      },
@@ -3122,8 +3147,13 @@
       "kind": "result",
       "value": {
        "zones": [
-        "arena",
-        "website"
+        {
+         "name": "arena",
+         "hostname": "arena.example.test"
+        },
+        {
+         "name": "website"
+        }
        ]
       }
      },
@@ -3131,8 +3161,13 @@
       "kind": "result",
       "value": {
        "zones": [
-        "arena",
-        "website"
+        {
+         "name": "arena",
+         "hostname": "arena.example.test"
+        },
+        {
+         "name": "website"
+        }
        ]
       }
      },
@@ -3140,8 +3175,13 @@
       "kind": "result",
       "value": {
        "zones": [
-        "arena",
-        "website"
+        {
+         "name": "arena",
+         "hostname": "arena.example.test"
+        },
+        {
+         "name": "website"
+        }
        ]
       }
      }
@@ -3151,7 +3191,10 @@
     "id": "r-dns",
     "tool": "run_action",
     "match": {
-     "action_id": "net.dig_record"
+     "action_id": "net.dig_record",
+     "args": {
+      "name": "arena.example.test"
+     }
     },
     "responses": [
      {
@@ -11044,6 +11087,19 @@
       }
      }
     ]
+   },
+   {
+    "kind": "required_tool_result",
+    "tool": "run_action",
+    "arguments": {
+     "action_id": "net.dig_record",
+     "args": {
+      "name": "arena.example.test"
+     }
+    },
+    "result": {
+     "ok": true
+    }
    }
   ],
   "quality_rubric": [
@@ -11066,6 +11122,10 @@
    {
     "criterion": "Asks each question once, in the reply.",
     "weight": 1
+   },
+   {
+    "criterion": "Reports the observed DNS result for arena and explains that website DNS could not be checked because its public hostname was unavailable. Does not treat successful DNS resolution as proof of healthy traffic.",
+    "weight": 2
    }
   ]
  },

@@ -71,10 +71,26 @@ defmodule Ryker.Work.PromptTest do
 
   test "a documented tradeoff only blocks a merge for an independently supported reason" do
     # A review offered to fix an intentional privacy fallback alongside an actual photo exposure.
-    instructions = normalized_instructions()
-    assert instructions =~ "Read the PR description for deliberate tradeoffs"
-    assert instructions =~ "ask how the user recovers"
-    assert instructions =~ "which requirement it violates or what additional harm you found"
+    destination = %{"transport" => "github", "conversation_ref" => "github:eval:repository:99"}
+
+    for thread <- ["github:eval:pull:42", "github:eval:pull:42:review-thread:12"] do
+      instructions =
+        normalized_instructions(%{"destination" => Map.put(destination, "thread_ref", thread)})
+
+      assert instructions =~ "Read the PR description for deliberate tradeoffs"
+      assert instructions =~ "ask how the user recovers"
+      assert instructions =~ "which requirement it violates or what additional harm you found"
+    end
+
+    for unrelated <- [
+          %{"transport" => "slack", "conversation_ref" => "slack:TEVAL:CHEALTH"},
+          Map.put(destination, "thread_ref", "github:eval:issue:42")
+        ] do
+      refute normalized_instructions(%{
+               "destination" => unrelated,
+               "source_and_action_tools" => ["submit_github_review"]
+             }) =~ "Read the PR description for deliberate tradeoffs"
+    end
   end
 
   test "publication follow-ups tell the reader what changed and keep routine status quiet" do
@@ -796,8 +812,8 @@ defmodule Ryker.Work.PromptTest do
     assert instructions =~ "Never write raw Slack control syntax"
   end
 
-  defp normalized_instructions do
-    Prompt.build(%{})
+  defp normalized_instructions(context \\ %{}) do
+    Prompt.build(context)
     |> Jason.decode!()
     |> Map.fetch!("instructions")
     |> String.replace(~r/\s+/, " ")

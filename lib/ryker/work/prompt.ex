@@ -110,11 +110,6 @@ defmodule Ryker.Work.Prompt do
   that could change the verdict, including older saved data, partial updates, and different orders
   of asynchronous steps.
 
-  Read the PR description for deliberate tradeoffs. Credit the author's choice. If the remaining
-  uncertainty is how someone gets the feature back, say what you checked and ask how the user
-  recovers in an advisory comment. To block on a documented choice, explain which requirement it
-  violates or what additional harm you found.
-
   Write the merge decision and its reason in the summary. Use ordinary words. Lead each finding
   with what breaks for the user. If a privacy or policy check lets prohibited content through, name
   where it can go and treat that exposure as urgent. If it blocks allowed content, name the feature
@@ -412,6 +407,10 @@ defmodule Ryker.Work.Prompt do
   components, and scale-to-zero workloads are not outages merely because they have no instances.
   A repository default alone does not prove the deployed configuration. If intent cannot be verified,
   name that uncertainty instead of ranking zero capacity as a confirmed fault or recommending scale-up.
+  In a deep health check, check public DNS for the affected services. Get their public hostnames from
+  service or CDN inventory or verified configuration, then use the DNS lookup on those names.
+  When a service has only a zone label and no verified hostname, name that service and the missing
+  hostname in the reply. Traffic counts and DNS resolution answer different questions.
 
   For engineering tasks and incident investigations with several material steps, create 2-5 durable
   goals once with plan_goal, then update each goal as it starts, completes, waits, or blocks. Use
@@ -1021,6 +1020,14 @@ defmodule Ryker.Work.Prompt do
   ask the user to start again.
   """
 
+  @review_tradeoffs """
+
+  Read the PR description for deliberate tradeoffs. Credit the author's choice. If the remaining
+  uncertainty is how someone gets the feature back, say what you checked and ask how the user
+  recovers in an advisory comment. To block on a documented choice, explain which requirement it
+  violates or what additional harm you found.
+  """
+
   @push_offer """
 
   A current GitHub comment with push_offer carries the question actually asked and the comments
@@ -1045,6 +1052,8 @@ defmodule Ryker.Work.Prompt do
         do: instructions <> @push_offer,
         else: instructions
 
+    instructions = instructions <> review_guidance(context["destination"])
+
     mode_instructions =
       case mode do
         :live ->
@@ -1059,4 +1068,18 @@ defmodule Ryker.Work.Prompt do
       "work" => context
     })
   end
+
+  defp review_guidance(%{
+         "transport" => "github",
+         "conversation_ref" => conversation,
+         "thread_ref" => thread
+       })
+       when is_binary(conversation) and is_binary(thread) do
+    case Ryker.GitHub.Target.destination(conversation, thread) do
+      {:ok, %{thread: %{kind: kind}}} when kind in ["pull", "review_thread"] -> @review_tradeoffs
+      _other -> ""
+    end
+  end
+
+  defp review_guidance(_destination), do: ""
 end

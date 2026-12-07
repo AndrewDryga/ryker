@@ -93,6 +93,29 @@ defmodule Ryker.Evals.WorldAssertionsTest do
     assert failures(scenario, repaired) == []
   end
 
+  test "one repaired argument error still starts exactly one verification task" do
+    # A rejected empty request followed by one confirmed task blocked an entire release.
+    kind = "state_tool_succeeds_once"
+    scenario = scenario([%{"kind" => kind, "tool" => "request_task"}])
+    success = call("request_task", "succeeded", nil)
+    refusal = call("request_task", "failed", "denied")
+    invalid = Map.put(refusal, "error_kind", "invalid_arguments")
+
+    assert failures(scenario, report(calls: [success])) == []
+    assert failures(scenario, report(calls: [invalid, success])) == []
+
+    for calls <- [
+          [],
+          [invalid],
+          [success, success],
+          [invalid, invalid, success],
+          [refusal, success],
+          [success, invalid]
+        ] do
+      assert kinds(failures(scenario, report(calls: calls))) == [kind]
+    end
+  end
+
   test "a clarification after an attempted push still fails the approval scenario" do
     {:ok, scenario} = WorldCase.fetch("pr-push-offer-asks-for-clarification")
 
