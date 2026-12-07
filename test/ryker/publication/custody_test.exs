@@ -1215,7 +1215,7 @@ defmodule Ryker.Publication.CustodyTest do
     assert publication.approved_by_actor_ref == "slack:user:U-confirmer"
     refute Review.publishable?(publication.review_document)
     assert Review.draft_shareable?(publication.review_document)
-    assert PublicationCustody.publication_authorized?(publication)
+    assert PublicationCustody.publication_authority(publication) == {:ok, nil}
   end
 
   # A load-test metrics change had a saved commit and passing focused tests,
@@ -1266,7 +1266,7 @@ defmodule Ryker.Publication.CustodyTest do
     assert {:ok, %Publication{status: :publish_pending} = approved} =
              PublicationCustody.settle_task_phase(publication.ref, review_result.lease_ref)
 
-    assert PublicationCustody.publication_authorized?(approved)
+    assert PublicationCustody.publication_authority(approved) == {:ok, nil}
 
     assert {:ok, publish} = PublicationCustody.claim_next("publication:create-draft", 60)
 
@@ -1289,6 +1289,22 @@ defmodule Ryker.Publication.CustodyTest do
 
     assert Repo.get!(Episodes.Episode, work.episode.id).state == :working
     assert Repo.exists?(Followup.Query.by_publication_id(publication.id))
+  end
+
+  test "a saved update parked at local verification on an existing PR still goes to review" do
+    # Ryker can save the implementation before discovering the lack of a local
+    # check. That must not leave the task waiting on the staging step forever.
+    suffix = "existing-pr-local-check-blocked"
+    %{claim: claim} = task_episode!(suffix)
+    target = Ryker.Fixtures.GitHubActions.publication_target()
+    session = claim.session |> Ecto.Changeset.change(publication_target: target) |> Repo.update!()
+    %{turn: turn} = blocked_candidate!(%{claim | session: session}, suffix)
+
+    assert {:ok, %{publication: publication, session: %{publication_target: ^target}}} =
+             PublicationCustody.claim_next("publication:ci-only-blocked", 60)
+
+    assert publication.review_request_ref == "task-readiness:#{turn.id}"
+    assert publication.status == :review_pending
   end
 
   test "incomplete implementation or an absent saved commit cannot start a draft review" do
@@ -1360,7 +1376,7 @@ defmodule Ryker.Publication.CustodyTest do
     assert {:ok, approved} =
              PublicationCustody.settle_task_phase(publication.ref, result.lease_ref)
 
-    assert PublicationCustody.publication_authorized?(approved)
+    assert PublicationCustody.publication_authority(approved) == {:ok, nil}
 
     episode = Repo.get!(Episodes.Episode, work.episode.id)
 
@@ -1373,7 +1389,8 @@ defmodule Ryker.Publication.CustodyTest do
                reason: "The requester closed this task."
              })
 
-    refute PublicationCustody.publication_authorized?(approved)
+    assert PublicationCustody.publication_authority(approved) ==
+             {:error, :publication_not_authorized}
   end
 
   test "task progress preserves a changed or unverified target after a real push receipt" do
@@ -1465,7 +1482,64 @@ defmodule Ryker.Publication.CustodyTest do
     assert Records.TaskProgress.read(task) == %{"status" => "building"}
   end
 
-  test "selected fixes with unavailable checks leave the existing PR untouched" do
+  test "an authorized existing PR uses CI automatically when it has no local check" do
+    target = Ryker.Fixtures.GitHubActions.publication_target()
+
+    %{publication: publication} =
+      task_reviewed_publication!("existing-no-gate",
+        confirmed_repository: "ryker",
+        gate: "none",
+        publication_target: target,
+        worker_check_override: true
+      )
+
+    assert publication.status == :publish_pending
+    assert publication.approved_by_actor_ref == "slack:user:U-confirmer"
+    assert {:ok, %{target: ^target}} = PublicationCustody.publication_authority(publication)
+    assert {:ok, request} = Ryker.Publication.Request.new(publication)
+
+    assert {:ok, %{"check_override" => true, "expected_head" => head}} =
+             Ryker.Publication.Request.worker_body(
+               request,
+               %{"ryker" => %{base_branch: "main", branch_prefix: "ryker"}},
+               target
+             )
+
+    assert head == target["head_commit"]
+
+    assert {:ok, publish} = PublicationCustody.claim_next("ci-only:publish", 60)
+
+    receipt = %{
+      "repository" => "ryker",
+      "branch_ref" => target["head_ref"],
+      "candidate_tree" => publication.review_document["candidate_tree"],
+      "commit_sha" => publication.review_document["candidate_head"],
+      "pull_request_number" => target["number"],
+      "pull_request_url" => "https://github.com/example/repository/pull/7"
+    }
+
+    assert {:ok, _} =
+             PublicationCustody.store_publication(publication.ref, publish.lease_ref, receipt)
+
+    assert {:ok, result} = PublicationCustody.claim_next("ci-only:result", 60)
+    assert {:ok, request} = PublicationCustody.delivery_request(result.publication)
+
+    assert {:ok, delivery} =
+             DeliveryReceipt.new(
+               request.ref,
+               request.transport,
+               request.conversation_ref,
+               request.thread_ref,
+               "message:ci-only-result"
+             )
+
+    assert {:ok, %{status: :published}} =
+             PublicationCustody.confirm_delivery(publication.ref, result.lease_ref, delivery)
+
+    assert Repo.exists?(Followup.Query.by_publication_id(publication.id))
+  end
+
+  test "selected fixes with a configured check that cannot start wait for a decision" do
     %{publication: publication} =
       task_reviewed_publication!("existing-unverified",
         confirmed_repository: "ryker",
@@ -1475,6 +1549,7 @@ defmodule Ryker.Publication.CustodyTest do
 
     assert publication.status == :blocked
     assert publication.approval_ref == nil
+    refute PublicationCustody.approvable?(publication)
     assert PublicationCustody.claim_next("no-unverified-existing-push", 60) == {:ok, nil}
   end
 
@@ -3098,10 +3173,17 @@ defmodule Ryker.Publication.CustodyTest do
   end
 
   defp task_reviewed_publication!(suffix, options) do
-    %{claim: claim, offer: offer, offer_receipt: receipt, task: task} =
-      delivered_offer!(suffix, task_repository: Keyword.fetch!(options, :confirmed_repository))
+    repository = if options[:worker_check_override], do: options[:confirmed_repository]
 
-    if target = Keyword.get(options, :publication_target) do
+    %{claim: claim, offer: offer, offer_receipt: receipt, task: task} =
+      delivered_offer!(suffix,
+        repository: repository,
+        task_repository: Keyword.fetch!(options, :confirmed_repository)
+      )
+
+    target = Keyword.get(options, :publication_target)
+
+    if target do
       claim.session |> Ecto.Changeset.change(publication_target: target) |> Repo.update!()
     end
 
@@ -3129,6 +3211,18 @@ defmodule Ryker.Publication.CustodyTest do
         "policy_findings" => findings,
         "publishable" => gate == "passed" and findings == []
       })
+
+    review =
+      if options[:worker_check_override] do
+        Ryker.Fixtures.PushOffer.place_review!(frozen, target)
+
+        Map.merge(review, %{
+          "parent_head" => target["head_commit"],
+          "not_publishable_reasons" => ["gate_not_configured"]
+        })
+      else
+        review
+      end
 
     assert {:ok, _ready} =
              PublicationCustody.store_review(

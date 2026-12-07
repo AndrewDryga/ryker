@@ -1,7 +1,7 @@
 defmodule Ryker.GitHub.RuntimeTest do
   use ExUnit.Case, async: true
   alias Ryker.GitHub.{DeliveryPoller, InstallationTokens, LabelWorker, OnboardingWorker}
-  alias Ryker.GitHub.{ProcessingReactionWorker, Runtime, Server}
+  alias Ryker.GitHub.{ProcessingReactionWorker, PushOfferWorker, Runtime, Server}
 
   defmodule Requester do
     def request(_client, _method, _path, _document, _headers), do: {:error, :not_used}
@@ -23,6 +23,7 @@ defmodule Ryker.GitHub.RuntimeTest do
              InstallationTokens,
              OnboardingWorker,
              ProcessingReactionWorker,
+             PushOfferWorker,
              LabelWorker,
              Ryker.GitHubActions.IssueMessageWorker,
              Ryker.GitHub.CIRepairWorker,

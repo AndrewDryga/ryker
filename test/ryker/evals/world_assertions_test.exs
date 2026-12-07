@@ -93,6 +93,24 @@ defmodule Ryker.Evals.WorldAssertionsTest do
     assert failures(scenario, repaired) == []
   end
 
+  test "a clarification after an attempted push still fails the approval scenario" do
+    {:ok, scenario} = WorldCase.fetch("pr-push-offer-asks-for-clarification")
+
+    call = %{
+      tool: "answer_github_push_offer",
+      arguments: %{"decision" => "clarify"},
+      result: %{"status" => "ask_for_clarification"},
+      outcome: :result
+    }
+
+    observed = %{report([]) | source_calls: [call]}
+    assert failures(scenario, observed) == []
+
+    before_clarification = %{call | arguments: %{"decision" => "approve"}, outcome: :error}
+    observed = %{observed | source_calls: [before_clarification, call]}
+    assert kinds(failures(scenario, observed)) == ["forbidden_tool_call"]
+  end
+
   defp scenario(hard) do
     {:ok, scenario} = WorldCase.fetch("confirmed-failure-with-unknown-cause-stays-unexplained")
     %{scenario | expect: %{"hard" => hard, "trajectory" => [], "quality_rubric" => []}}

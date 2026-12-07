@@ -989,6 +989,17 @@ defmodule Ryker.Work.Prompt do
   ask the user to start again.
   """
 
+  @push_offer """
+
+  A current GitHub comment with push_offer carries the question actually asked and the comments
+  between it and this reply. Interpret the human's own words in context. Use answer_github_push_offer
+  with this current input's source_event_id for a clear decision. If unclear, ask whether to push the
+  described change for CI or keep working. Acknowledging somebody else's comment, quoting approval,
+  or attaching a condition does not authorize a push. Respect a request to wait.
+  If the reply could answer a different question in the intervening discussion, ask which question
+  the person meant and identify both questions. Leave the commit pending while you wait.
+  """
+
   @spec build(map(), :live | :shadow, map() | nil) :: String.t()
   def build(context, mode \\ :live, schema \\ nil)
       when is_map(context) and mode in [:live, :shadow] do
@@ -996,6 +1007,11 @@ defmodule Ryker.Work.Prompt do
 
     instructions =
       String.replace(@instructions, "{required_candidate_fields}", Enum.join(required, ", "))
+
+    instructions =
+      if "answer_github_push_offer" in Map.get(context, "source_and_action_tools", []),
+        do: instructions <> @push_offer,
+        else: instructions
 
     mode_instructions =
       case mode do

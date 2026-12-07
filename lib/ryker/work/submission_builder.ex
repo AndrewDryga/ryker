@@ -282,7 +282,7 @@ defmodule Ryker.Work.SubmissionBuilder do
              mode,
              reactions
            ) and
-             StateTools.ToolVisibility.discoverable?(name, claim)
+             StateTools.ToolVisibility.discoverable?(name, Map.put(claim, :active_events, active))
          end)}
 
       :error ->

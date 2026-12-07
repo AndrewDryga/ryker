@@ -59,6 +59,7 @@ defmodule Ryker.GitHub.Router do
         |> Enum.max(fn -> Binding.default_max_body_bytes() end),
       repository_access: repository_access,
       request_feedback: request_feedback,
+      push_offer_reply: Keyword.get(options, :push_offer_reply, fn _, _ -> :none end),
       review_reply: review_reply,
       outstanding_review: Keyword.get(options, :outstanding_review, fn _, _, _ -> {:ok, nil} end),
       secret: secret
@@ -418,6 +419,19 @@ defmodule Ryker.GitHub.Router do
 
   defp authorize_engagement(_reason, _input, _binding, _options), do: :ok
 
+  defp offer_reply_or_record(conn, input, binding, options) do
+    case options.push_offer_reply.(input, binding) do
+      {:ok, enriched} ->
+        record_engaged(conn, enriched, binding, options, {:yes, :push_offer_reply})
+
+      :none ->
+        observe_and_record(conn, input, binding, options)
+
+      {:error, reason} ->
+        route_record_error(conn, reason)
+    end
+  end
+
   defp observe_and_record(conn, input, binding, options) do
     case Publication.Followups.observe_github_feedback(input) do
       {:ok, subscription} -> record_or_subscribe(conn, input, binding, subscription, options)
@@ -428,7 +442,7 @@ defmodule Ryker.GitHub.Router do
   defp confirm_or_record(conn, input, binding, options) do
     case Confirmations.apply(input, options.confirmations) do
       {:ok, :not_confirmation} ->
-        observe_and_record(conn, input, binding, options)
+        offer_reply_or_record(conn, input, binding, options)
 
       {:ok, %{"status" => status} = confirmation} ->
         result = options.request_feedback.(binding, input, {:confirmation, status})

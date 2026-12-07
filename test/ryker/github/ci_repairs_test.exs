@@ -200,6 +200,85 @@ defmodule Ryker.GitHub.CIRepairsTest do
     assert Repo.one!(CIRepair).revision == repair.revision
   end
 
+  test "CI-only publication grants repair on its own pushed revision" do
+    # A missing local gate stranded already authorized PR changes. Their CI
+    # failure belongs to the task even with standing repo-wide repair off.
+    {:ok, _settings} =
+      Settings.put_repository(
+        %{ref: "widget", github_ci_repair: :off},
+        Settings.fetch!().installation.revision,
+        @actor
+      )
+
+    %{publication: publication, receipt: receipt} =
+      Ryker.Fixtures.Publication.published!("ci-only-push",
+        repository: "widget",
+        github_repository: "acme/widget",
+        pull_request_number: 12
+      )
+
+    target =
+      Ryker.Fixtures.GitHubActions.publication_target(%{
+        "repository_ref" => "widget",
+        "repository_id" => 99,
+        "app_actor_id" => 4321,
+        "binding_ref" => "widget-app",
+        "number" => 12,
+        "head_ref" => "refs/heads/fix"
+      })
+
+    Repo.get!(Work.Session, publication.session_id)
+    |> Ecto.Changeset.change(publication_target: target)
+    |> Repo.update!()
+
+    publication
+    |> Ecto.Changeset.change(
+      approval_ref: "host:publication:draft:#{publication.id}",
+      branch_ref: target["head_ref"],
+      review_document:
+        Map.merge(publication.review_document, %{
+          "gate" => "none",
+          "publishable" => false,
+          "not_publishable_reasons" => ["gate_not_configured"]
+        }),
+      publication_receipt: Map.put(receipt, "branch_ref", target["head_ref"])
+    )
+    |> Repo.update!()
+
+    assert CIRepairs.nudge(runtime_binding(), 12, @third) == {:ok, :ignored}
+
+    payload = %{
+      "installation" => %{"id" => 41},
+      "repository" => %{"id" => 99, "full_name" => "acme/widget"},
+      "sha" => publication.commit_sha
+    }
+
+    pending = put_in(snapshot(publication.commit_sha), ["checks", "state"], "none")
+
+    {:ok, agent} =
+      Agent.start_link(fn ->
+        %{pull: pending, marker: nil, body: nil, creates: 0, updates: 0, lose_response: false}
+      end)
+
+    assert GitHub.CIRepairSignals.observe(runtime_binding(), "status", payload) == :ok
+    assert GitHub.CIRepairWorker.run_once(worker_options(agent)) == {:ok, :updated}
+    assert Repo.one!(CIRepair).status == "waiting_for_ci"
+    assert Repo.one!(CIRepair).next_attempt_at == nil
+    assert Repo.aggregate(CIRepairRound, :count) == 0
+
+    Agent.update(agent, &%{&1 | pull: snapshot(publication.commit_sha)})
+    assert GitHub.CIRepairSignals.observe(runtime_binding(), "status", payload) == :ok
+    assert GitHub.CIRepairWorker.run_once(worker_options(agent)) == {:ok, :updated}
+    assert Repo.one!(CIRepair).status == "running"
+    round = Repo.one!(CIRepairRound)
+    assert round.snapshot["task_actor"] == target["authorization"]
+    assert {:ok, _, _} = CIRepairAuthority.current(round.snapshot["target"])
+    assert {:ok, _} = CIRepairs.nudge(runtime_binding(), 12, @third)
+    moved = evaluate!(snapshot(@third))
+    refute moved.repair.allowed
+    assert Repo.aggregate(CIRepairRound, :count) == 1
+  end
+
   test "a PR stays silent until an automatic repair starts" do
     # A human PR received a repair announcement before CI finished under Ryker-only policy.
     {:ok, _settings} =

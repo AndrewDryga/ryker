@@ -85,7 +85,9 @@ defmodule Ryker.Publication.Publication.Query do
     where(
       queryable,
       [blocked_session: s, confirmed_task: r],
-      not is_nil(s.coop_session_id) and is_nil(s.publication_target) and
+      not is_nil(s.coop_session_id) and
+        (is_nil(s.publication_target) or
+           fragment("?::jsonb #> '{check,argv}' = '[]'::jsonb", s.worker_job_document)) and
         fragment("?::jsonb->>'purpose' IS DISTINCT FROM 'verification'", s.workspace_task) and
         r.kind == "task_offer" and r.status == :confirmed and
         fragment("?::jsonb->>'repository' = ?", r.payload, s.repository_ref)
@@ -471,6 +473,26 @@ defmodule Ryker.Publication.Publication.Query do
 
   def published(queryable),
     do: where(queryable, [episode_publications: p], p.status == :published)
+
+  def ci_only_targets(queryable \\ all(), repository, github_repository, head) do
+    queryable
+    |> published()
+    |> where(
+      [episode_publications: p],
+      p.repository == ^repository and p.github_repository == ^github_repository and
+        p.commit_sha == ^head and
+        is_nil(p.expected_remote_head_sha) and
+        fragment("? = 'host:publication:draft:' || ?::text", p.approval_ref, p.id) and
+        fragment("?::jsonb->>'gate' = 'none'", p.review_document) and
+        fragment("?::jsonb->>'commit_sha' = ?", p.publication_receipt, ^head) and
+        fragment("?::jsonb->'target_observation' IS NULL", p.publication_receipt)
+    )
+    |> join(:inner, [episode_publications: p], s in Work.Session,
+      as: :ci_only_session,
+      on: s.id == p.session_id
+    )
+    |> select([ci_only_session: s], s.publication_target)
+  end
 
   def published_after(queryable, at),
     do: where(queryable, [episode_publications: p], p.published_at > ^at)

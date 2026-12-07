@@ -5,11 +5,11 @@ defmodule Ryker.CoopFleet.PublicationGrantsTest do
   import Plug.Conn
   import Plug.Test
   alias Ecto.Adapters.SQL.Sandbox
-  alias Ryker.CoopFleet.{ControlPlane, PublicationGrants, Router}
+  alias Ryker.CoopFleet.{ControlPlane, PublicationGrants, Router, Worker}
   alias Ryker.Fixtures.CoopWorkers
   alias Ryker.Fixtures.Publication, as: PublicationFixture
-  alias Ryker.GitHub.InstallationTokens
-  alias Ryker.Publication.{Custody, Executor, Request}
+  alias Ryker.GitHub.{InstallationTokens, PushOffer, PushOffers}
+  alias Ryker.Publication.{Custody, Executor, Request, Review}
   alias Ryker.{Repo, Settings}
 
   @fixture Path.expand("../../../testdata/protocol/coop-worker-v2.json", __DIR__)
@@ -28,6 +28,27 @@ defmodule Ryker.CoopFleet.PublicationGrantsTest do
       receive do
         {:person, id} ->
           {:ok, %{status: 200, body: %{"permission" => "write", "user" => %{"id" => id}}}}
+      after
+        5_000 -> {:error, :test_permission_not_released}
+      end
+    end
+
+    def request(
+          _http,
+          :get,
+          "/repos/example/repository/collaborators/pr-maintainer/permission",
+          nil,
+          _headers
+        ) do
+      send(Process.get(:permission_owner), {:approver_permission, self()})
+
+      receive do
+        {:role, role} ->
+          {:ok,
+           %{
+             status: 200,
+             body: %{"role_name" => role, "permission" => "write", "user" => %{"id" => 900}}
+           }}
       after
         5_000 -> {:error, :test_permission_not_released}
       end
@@ -336,6 +357,106 @@ defmodule Ryker.CoopFleet.PublicationGrantsTest do
     assert authority(certificate, session, request) == {:error, :publication_grant_denied}
   end
 
+  # A local check stopped the exact retained fix on an existing PR. Only the
+  # maintainer's delivered offer permits that specific change to reach CI.
+  test "a check override follows its approved commit and approver all the way to the worker grant",
+       %{
+         certificate: certificate,
+         command: command,
+         publication: publication,
+         review: review,
+         request: request,
+         session: session
+       } do
+    {offer, blocked, session} = open_check_offer!(publication, review, session)
+    actor = %{login: "pr-maintainer", id: 900}
+    target = offer.target
+
+    assert PushOffers.decide(offer, :approve, actor) == :ok
+    assert PushOffers.decide(offer, :approve, actor) == :ok
+    approved = Repo.reload!(blocked)
+    assert approved.status == :publish_pending
+    assert approved.approved_by_actor_ref == "github-user:900"
+
+    assert {:ok, intent} = Request.new(approved)
+    repos = %{"ryker" => %{base_branch: "main", branch_prefix: "ryker"}}
+    assert Request.worker_body(intent, repos) == {:error, :invalid_publication_target}
+    assert {:ok, %{"check_override" => true} = body} = Request.worker_body(intent, repos, target)
+
+    assert Request.worker_body(intent, repos, Map.put(target, "number", 8)) ==
+             {:error, :invalid_publication_target}
+
+    request = Map.put(request, "request", body)
+    command |> change(payload: Map.put(command.payload, "body", body)) |> Repo.update!()
+    assert {:ok, %{override_actor: %{"id" => 900}}} = authority(certificate, session, request)
+
+    assert authority(
+             certificate,
+             session,
+             Map.put(request, "request", Map.delete(body, "check_override"))
+           ) == {:error, :publication_grant_denied}
+
+    provider = provider!()
+
+    for role <- ["maintain", "write"] do
+      owner = self()
+
+      task =
+        Task.async(fn ->
+          Process.put(:permission_owner, owner)
+
+          receive do
+            :begin ->
+              PublicationGrants.publication_grant(
+                certificate,
+                session.external_ref,
+                request,
+                provider,
+                requester: Requester
+              )
+          end
+        end)
+
+      Sandbox.allow(Repo, self(), task.pid)
+      send(task.pid, :begin)
+      assert_receive {:mint, minter, :post, "/app/installations/41/access_tokens", _}, 5_000
+      send(minter, :complete)
+      assert_receive {:permission, checker, _}, 5_000
+      send(checker, {:person, 123})
+      assert_receive {:approver_permission, checker}, 5_000
+      send(checker, {:role, role})
+
+      if role == "maintain",
+        do: assert({:ok, _} = Task.await(task)),
+        else: assert(Task.await(task) == {:error, :publication_grant_denied})
+    end
+
+    approved |> change(recovery_generation: approved.recovery_generation + 1) |> Repo.update!()
+    assert authority(certificate, session, request) == {:error, :publication_grant_denied}
+  end
+
+  test "asking for another fix gives the original words to Work exactly once without authorizing a push",
+       %{publication: publication, review: review, session: session} do
+    {offer, blocked, _session} = open_check_offer!(publication, review, session)
+    actor = %{login: "pr-maintainer", id: 900, instruction: "Could you try this on Linux first?"}
+
+    assert PushOffers.decide(offer, :keep_trying, actor) == :ok
+    assert PushOffers.decide(offer, :keep_trying, actor) == :ok
+    assert Repo.reload!(blocked).approval_ref == nil
+    assert Repo.reload!(offer).status == :closed
+
+    [event] =
+      blocked.episode_id
+      |> Ryker.Episodes.Event.Query.by_episode_id()
+      |> Ryker.Episodes.Event.Query.by_native_input_id(
+        "publication-review:push-offer:#{offer.id}"
+      )
+      |> Ryker.Episodes.Event.Query.by_kind(:input_admitted)
+      |> Repo.all()
+
+    assert event.payload["payload"]["content"]["maintainer_reply"] == actor.instruction
+  end
+
   # A review waits for a person; its placement's lease does not. Once a publish could follow the
   # session to a newer placement on the worker holding it (2026-09-30), the grant still demanded
   # the review's own placement, so both waiting publications came back as
@@ -492,6 +613,88 @@ defmodule Ryker.CoopFleet.PublicationGrantsTest do
     put_permissions!(%{})
     send(minter, :complete)
     assert Task.await(task) == {:error, :publication_grant_unavailable}
+  end
+
+  defp open_check_offer!(publication, review, session) do
+    {:ok, settings} = Settings.fetch()
+
+    {:ok, _settings} =
+      Settings.save_github(
+        %{enabled: true, app_id: 1234, app_slug: "ryker-test"},
+        settings.installation.revision,
+        "control-plane:local"
+      )
+
+    target =
+      Ryker.Fixtures.GitHubActions.publication_target(%{
+        "head_commit" => session.worker_job_document["source"]["binding"]["selected_commit"]
+      })
+
+    session = session |> change(publication_target: target) |> Repo.update!()
+
+    document =
+      Map.merge(publication.review_document, %{
+        "parent_head" => target["head_commit"],
+        "gate" => "failed",
+        "publishable" => false,
+        "not_publishable_reasons" => ["gate_failed"]
+      })
+
+    blocked =
+      publication
+      |> change(
+        status: :blocked,
+        approval_ref: nil,
+        approved_at: nil,
+        approved_by_actor_ref: nil,
+        lease_ref: nil,
+        lease_owner: nil,
+        lease_expires_at: nil,
+        next_attempt_at: nil,
+        review_document: document,
+        review_fingerprint: Review.fingerprint(document)
+      )
+      |> Repo.update!()
+
+    review
+    |> change(payload: Map.put(review.payload, "parent_head", target["head_commit"]))
+    |> Repo.update!()
+
+    refute Custody.push_offer_eligible?(blocked, target)
+    worker = Repo.fetch!(Worker.Query.by_id(review.worker_id))
+
+    worker
+    |> change(
+      capabilities: [
+        %{"name" => "existing-pr-check-override", "version" => "1"} | worker.capabilities
+      ]
+    )
+    |> Repo.update!()
+
+    assert Custody.push_offer_eligible?(blocked, target)
+    now = Repo.now!()
+
+    offer =
+      Repo.insert!(%PushOffer{
+        publication_id: blocked.id,
+        publication_ref: blocked.ref,
+        generation: blocked.review_generation,
+        recovery_generation: blocked.recovery_generation,
+        review_fingerprint: blocked.review_fingerprint,
+        expected_head: target["head_commit"],
+        candidate_head: document["candidate_head"],
+        candidate_tree: document["candidate_tree"],
+        binding_ref: target["binding_ref"],
+        repository_id: target["repository_id"],
+        number: target["number"],
+        target: target,
+        comment_id: 802,
+        offered_at: now,
+        question: "Should I push this exact commit?",
+        status: :open
+      })
+
+    {offer, blocked, session}
   end
 
   defp put_permissions!(permissions) do

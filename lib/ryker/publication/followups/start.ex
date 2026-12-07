@@ -20,8 +20,15 @@ defmodule Ryker.Publication.Followups.Start do
 
   def arm_published_in_transaction(%Publication{status: :published} = publication, now) do
     case Repo.peek(Work.Session.Query.by_id(publication.session_id)) do
-      %Work.Session{publication_target: %{"kind" => "existing_pull_request"}} -> :ok
-      _ordinary -> arm_owned_publication(publication, now)
+      %Work.Session{publication_target: %{"kind" => "existing_pull_request"}} ->
+        if publication.approval_ref == "host:publication:draft:#{publication.id}" and
+             publication.review_document["gate"] == "none" and
+             is_nil(publication.publication_receipt["target_observation"]),
+           do: arm_owned_publication(publication, now),
+           else: :ok
+
+      _ordinary ->
+        arm_owned_publication(publication, now)
     end
   end
 

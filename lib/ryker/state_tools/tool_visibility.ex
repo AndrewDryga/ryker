@@ -1,11 +1,13 @@
 defmodule Ryker.StateTools.ToolVisibility do
   @moduledoc false
   alias Ryker.Episodes
+  alias Ryker.Records
   alias Ryker.Slack
   alias Ryker.Work
 
   @tool_transports %{
     "offer_github_issue_actions" => MapSet.new(["github"]),
+    "answer_github_push_offer" => MapSet.new(["github"]),
     "save_github_issue_plan" => MapSet.new(["github"]),
     "read_github_conversation" => MapSet.new(["github"]),
     "read_github_pull_request" => MapSet.new(["control_plane", "github", "slack"]),
@@ -54,6 +56,19 @@ defmodule Ryker.StateTools.ToolVisibility do
 
   @doc "Whether an otherwise visible platform tool should be advertised to this turn."
   @spec discoverable?(String.t(), term()) :: boolean()
+  def discoverable?("answer_github_push_offer", %{active_events: active}) do
+    Enum.any?(active, &is_map(get_in(&1.payload, ["payload", "content", "push_offer"])))
+  end
+
+  def discoverable?("answer_github_push_offer", %{turn: _turn} = binding) do
+    Enum.any?(
+      Records.TaskInstruction.current_inputs(binding),
+      &is_map(get_in(&1, ["content", "content", "push_offer"]))
+    )
+  end
+
+  def discoverable?("answer_github_push_offer", _binding), do: false
+
   def discoverable?("search_slack", %{episode: %{destination_transport: "slack"}} = binding),
     do: Slack.search_available?(binding)
 

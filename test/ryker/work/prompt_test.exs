@@ -2,6 +2,18 @@ defmodule Ryker.Work.PromptTest do
   use ExUnit.Case, async: true
   alias Ryker.Work.{Final, Prompt}
 
+  test "only work that can answer a PR push offer receives its approval instructions" do
+    # A PR approval question should not change how the model answers an unrelated investigation.
+    ordinary = Prompt.build(%{"source_and_action_tools" => []}) |> Jason.decode!()
+    refute ordinary["instructions"] =~ "answer_github_push_offer"
+
+    offered =
+      Prompt.build(%{"source_and_action_tools" => ["answer_github_push_offer"]})
+      |> Jason.decode!()
+
+    assert offered["instructions"] =~ "Interpret the human's own words in context"
+  end
+
   test "historical diagnostics correlate resource evidence before requesting another archive" do
     # A recovered investigation read 3,620 log entries, then asked for archived
     # console logs while retained memory showed a sharp rise near the failure.

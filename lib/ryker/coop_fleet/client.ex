@@ -861,7 +861,7 @@ defmodule Ryker.CoopFleet.Client do
 
         identity =
           if saved["mode"] == "existing_pull_request",
-            do: identity ++ ~w(branch base_branch),
+            do: identity ++ ~w(branch base_branch check_override),
             else: identity
 
         if command.worker_id == owner.worker_id and command.session_id == owner.session_id and

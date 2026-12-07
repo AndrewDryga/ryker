@@ -1,7 +1,7 @@
 defmodule Ryker.GitHub.CIRepairAuthority do
   @moduledoc "Local host custody and fresh GitHub checks behind an automatic repair grant."
   alias Ryker.Episodes
-  alias Ryker.GitHub.{CIRepair, CIRepairPolicy, CIRepairRound, Client}
+  alias Ryker.GitHub.{Binding, CIRepair, CIRepairPolicy, CIRepairRound, Client, RepositoryAccess}
   alias Ryker.Ingress
   alias Ryker.Repo
   alias Ryker.Settings
@@ -66,8 +66,14 @@ defmodule Ryker.GitHub.CIRepairAuthority do
              binding.installation_id == repair.installation_id and
              binding.repository_ref == repair.repository_ref,
          true <- binding.ryker_actor_id == target["app_actor_id"],
-         :ok <- CIRepairPolicy.eligibility(repository, binding, round.snapshot["pull"]) do
-      {:ok, repair, %{binding: binding, repository: repository}}
+         :ok <-
+           CIRepairPolicy.round_eligibility(
+             round.snapshot,
+             repository,
+             binding,
+             round.snapshot["pull"]
+           ) do
+      {:ok, repair, %{binding: binding, repository: repository, snapshot: round.snapshot}}
     else
       _revoked -> {:error, :ci_repair_revoked}
     end
@@ -115,11 +121,18 @@ defmodule Ryker.GitHub.CIRepairAuthority do
              repair.repository_id,
              repair.number
            ),
-         :ok <- CIRepairPolicy.eligibility(configured.repository, configured.binding, pull),
+         :ok <-
+           CIRepairPolicy.round_eligibility(
+             configured.snapshot,
+             configured.repository,
+             configured.binding,
+             pull
+           ),
          true <-
            pull["head"] == target["head_commit"] and
              "refs/heads/" <> pull["branch"] == target["head_ref"] and
              "refs/heads/" <> pull["base_branch"] == target["base_ref"],
+         :ok <- task_actor_access(configured, client),
          {:ok, _repair, _configured} <- current(target) do
       :ok
     else
@@ -130,6 +143,8 @@ defmodule Ryker.GitHub.CIRepairAuthority do
              :closed,
              :fork,
              :not_owned,
+             :head_changed,
+             :actor_not_authorized,
              :default_branch,
              :ci_repair_revoked
            ] ->
@@ -142,4 +157,25 @@ defmodule Ryker.GitHub.CIRepairAuthority do
         {:error, :publication_grant_unavailable}
     end
   end
+
+  defp task_actor_access(%{snapshot: %{"task_actor" => actor}} = configured, client) do
+    sender = %{"type" => "User", "id" => actor["id"], "login" => actor["login"]}
+
+    with {:ok, binding} <-
+           Binding.new(%{
+             name: configured.binding.name,
+             repository_full_name: configured.repository.github_repository,
+             installation_id: configured.binding.installation_id,
+             repository_id: configured.binding.repository_id,
+             ryker_actor_id: configured.binding.ryker_actor_id,
+             work_profile: nil
+           }) do
+      RepositoryAccess.authorize(binding, %{"sender" => sender}, client.http,
+        requester: client.requester,
+        expected_actor_id: actor["id"]
+      )
+    end
+  end
+
+  defp task_actor_access(_configured, _client), do: :ok
 end

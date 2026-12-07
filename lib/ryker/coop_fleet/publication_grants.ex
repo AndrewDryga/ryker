@@ -27,6 +27,7 @@ defmodule Ryker.CoopFleet.PublicationGrants do
              authority.workflows_write?
            ),
          :ok <- authorize_target_actor(authority, token, options),
+         :ok <- authorize_override_actor(authority, token, options),
          {:ok, current} <- publication_grant_authority(certificate, job_ref, request) do
       if current == authority do
         {:ok,
@@ -84,7 +85,7 @@ defmodule Ryker.CoopFleet.PublicationGrants do
     source = job && job["source"]
 
     with true <- Maps.exact_keys?(request, @request),
-         true <- Maps.exact_keys?(body, request_fields(session)),
+         true <- is_map(body),
          true <- is_binary(body["base_branch"]) and is_binary(body["authorization_ref"]),
          {:ok, ^session} <- JobAuthority.validate(session),
          true <- exact_job?(request, job_ref, session),
@@ -94,7 +95,9 @@ defmodule Ryker.CoopFleet.PublicationGrants do
              GitHub.CIRepairAuthority.ordinary_publication_allowed?(session),
          [%Publication.Publication{} = publication] <-
            publications(session.id, body["authorization_ref"]),
-         true <- Publication.Custody.publication_authorized?(publication),
+         {:ok, offer} <- Publication.Custody.publication_authority(publication),
+         true <- Maps.exact_keys?(body, request_fields(session, offer)),
+         true <- exact_check_authority?(offer, session.publication_target, body),
          true <- exact_review?(publication, session, request),
          true <- exact_commands?(publication, session, placement, command, request),
          %{repository_id: repository_id} = binding <-
@@ -118,6 +121,7 @@ defmodule Ryker.CoopFleet.PublicationGrants do
            {publication.approval_ref, publication.approved_by_actor_ref, publication.approved_at},
          review: publication.review_fingerprint,
          target: session.publication_target,
+         override_actor: override_actor(offer),
          api_url: snapshot.github.api_url,
          github_repository: github_repository
        }}
@@ -126,8 +130,16 @@ defmodule Ryker.CoopFleet.PublicationGrants do
     end
   end
 
-  defp request_fields(%{publication_target: nil}), do: @body
-  defp request_fields(_session), do: ["mode" | @body]
+  defp override_actor(%{actor_id: id, actor_login: login}), do: %{"id" => id, "login" => login}
+  defp override_actor(_exception), do: nil
+
+  defp request_fields(%{publication_target: nil}, nil), do: @body
+  defp request_fields(_session, nil), do: ["mode" | @body]
+  defp request_fields(_session, _offer), do: ["check_override", "mode" | @body]
+
+  defp exact_check_authority?(nil, _target, _body), do: true
+  defp exact_check_authority?(%{target: target}, target, body), do: body["check_override"] == true
+  defp exact_check_authority?(_offer, _target, _body), do: false
 
   defp exact_target?(%{publication_target: nil, worker_job_document: job}, body),
     do: "refs/heads/" <> body["base_branch"] == job["source"]["binding"]["default_ref"]
@@ -184,7 +196,15 @@ defmodule Ryker.CoopFleet.PublicationGrants do
          do: GitHub.CIRepairAuthority.fresh(authority.target, client)
   end
 
-  defp authorize_target_actor(%{target: %{"authorization" => actor}} = authority, token, options) do
+  defp authorize_target_actor(%{target: %{"authorization" => actor}} = authority, token, options),
+    do: authorize_person(authority, actor, :write, token, options)
+
+  defp authorize_override_actor(%{override_actor: nil}, _token, _options), do: :ok
+
+  defp authorize_override_actor(%{override_actor: actor} = authority, token, options),
+    do: authorize_person(authority, actor, :maintain, token, options)
+
+  defp authorize_person(authority, actor, minimum_role, token, options) do
     with {:ok, binding} <-
            GitHub.Binding.new(
              Map.put(authority.binding, :repository_full_name, authority.github_repository)
@@ -201,7 +221,7 @@ defmodule Ryker.CoopFleet.PublicationGrants do
              binding,
              %{"sender" => %{"id" => actor["id"], "login" => actor["login"], "type" => "User"}},
              http,
-             Keyword.put(options, :expected_actor_id, actor["id"])
+             Keyword.merge(options, expected_actor_id: actor["id"], minimum_role: minimum_role)
            ) do
       :ok
     else
@@ -240,15 +260,17 @@ defmodule Ryker.CoopFleet.PublicationGrants do
         "candidate_head" => body["candidate_head"],
         "candidate_tree" => body["candidate_tree"]
       } and
-      exact_review_parent?(session.publication_target, review) and
+      exact_review_parent?(session.publication_target, review, body) and
       publication.repository == request["repository"]["repository_ref"]
   end
 
-  defp exact_review_parent?(nil, _review), do: true
+  defp exact_review_parent?(nil, _review, _body), do: true
 
-  defp exact_review_parent?(%{"head_commit" => head}, review) do
-    review["parent_head"] == head and review["gate"] == "passed" and
-      review["publishable"] == true
+  defp exact_review_parent?(%{"head_commit" => head}, review, %{"check_override" => true}),
+    do: review["parent_head"] == head and Publication.Review.checks_only?(review)
+
+  defp exact_review_parent?(%{"head_commit" => head}, review, _body) do
+    review["parent_head"] == head and review["gate"] == "passed" and review["publishable"] == true
   end
 
   defp exact_commands?(publication, session, placement, command, request) do

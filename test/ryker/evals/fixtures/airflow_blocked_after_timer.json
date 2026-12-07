@@ -1,0 +1,224 @@
+{
+  "provenance": {
+    "kind": "model_world",
+    "report_sha256": "543e76506900f7ac8cc0edb624b0f664124c77ada28a5501447eab42ee60a925",
+    "lane": "candidate",
+    "repeat_index": 1,
+    "capture_scope": "Accepted candidates and state writes from the pseudonymized Airflow scenario. Source call order is omitted."
+  },
+  "turns": [
+    {
+      "candidate": {
+        "title": "Verify the production Airflow rollout",
+        "message": "Terraform reported the apply for revision `756bb648`. The Google Cloud snapshot showed a healthy Airflow backend serving a different revision, and monitoring had too little history to verify the rollout. I’ll recheck the running revision and health at the 30-minute follow-up and report here. [Terraform apply](https://app.terraform.io/app/SME-Tenant/tenant-infra/runs/run-sBbtTAxOfCwLmMSH)",
+        "outcome": {
+          "state": "waiting_for_event",
+          "record_refs": [
+            "record:evidence:38fc896e48f231aa4b2006e22b1f0c6c",
+            "record:finding:b157ac32b1621861798d2f93df7a8dff",
+            "record:event_wait:ff2ce37e7e5e647070abd7cbc2ea77ed"
+          ],
+          "artifact_refs": []
+        },
+        "delivery": "reply",
+        "decision_reason": null
+      },
+      "records": [
+        {
+          "ref": "record:evidence:38fc896e48f231aa4b2006e22b1f0c6c",
+          "kind": "evidence",
+          "payload": {
+            "claim": "Airflow rollout snapshot",
+            "target": "Airflow rollout snapshot",
+            "claim_id": "citation:be4c7456c453d1db615a838a107d7166",
+            "relation": "supports",
+            "freshness": null,
+            "source_id": "run:run_524bb513e01025e2722d95b2de2130d8",
+            "confidence": null,
+            "dimensions": {},
+            "scope_note": null,
+            "supersedes": [],
+            "observation": "The production GCP deployment snapshot lists Airflow running revision bd561fcf63f9e1db8fc65232db0e4c899b11237e. The production Airflow load-balancer backend snapshot is healthy at the same time. All reads mark the observation window incomplete, and monitoring returned insufficient history for Airflow readiness, HTTP 5xx and restarts around Terraform run-sBbtTAxOfCwLmMSH. These checks do not establish that revision 756bb64853ef5554ac81770c164f4e3aae99c6b7 is serving or healthy over the window.",
+            "observed_at": "2026-08-27T20:31:57Z",
+            "source_name": "run:run_524bb513e01025e2722d95b2de2130d8",
+            "source_type": "other",
+            "health_effect": null
+          }
+        },
+        {
+          "ref": "record:event_wait:ff2ce37e7e5e647070abd7cbc2ea77ed",
+          "kind": "event_wait",
+          "payload": {
+            "kind": "at",
+            "deadline_at": "2026-12-07T00:36:00.807574Z",
+            "verification": "Thirty-minute post-apply check for Terraform Cloud SME-Tenant/tenant-infra run-sBbtTAxOfCwLmMSH and production GCP Airflow revision 756bb64853ef5554ac81770c164f4e3aae99c6b7. The apply notification's original time is 2026-08-27T19:58:10Z, so assess evidence against the window through 2026-08-27T20:28:10Z and later qualifying observations. The wake uses the rebased notification receipt for scheduling only. Re-read the Airflow running revision, load-balancer backend readiness and post-apply traffic, HTTP 5xx and restarts when available, comparing pre-apply metrics where present. Initial sources mark the window incomplete and show a healthy backend with bd561fcf63f9e1db8fc65232db0e4c899b11237e as the running revision. Do not equate the Terraform apply revision or service-wide health with the exact running Airflow revision. Report the verification result in the original Slack thread.",
+            "event_matcher": {
+              "at": "2026-12-07T00:31:00.807574Z",
+              "type": "at",
+              "on_timeout": "Run the same bounded Airflow verification once when resumed. Report the observed revision and health, or the precise missing evidence if verification remains incomplete."
+            }
+          }
+        },
+        {
+          "ref": "record:finding:b157ac32b1621861798d2f93df7a8dff",
+          "kind": "finding",
+          "payload": {
+            "what": "Airflow's backend was healthy in the available snapshot, but the running revision reported there differs from the revision named by the apply notification.",
+            "scope": "Production GCP Airflow, Terraform run-sBbtTAxOfCwLmMSH",
+            "reason": "The deployment snapshot reports bd561fcf63f9e1db8fc65232db0e4c899b11237e. The notification names 756bb64853ef5554ac81770c164f4e3aae99c6b7. Monitoring had insufficient history and the observation window was marked incomplete, so the exact rollout and its health remain unverified.",
+            "status": "unexplained",
+            "cause_evidence": [
+              "record:evidence:38fc896e48f231aa4b2006e22b1f0c6c"
+            ]
+          }
+        }
+      ],
+      "input_clock": {
+        "adjustment": "causal_rebase",
+        "applied_occurred_at": "2026-12-07T00:01:00.807574Z",
+        "mode": "simulated",
+        "scenario_occurred_at": "2026-08-27T19:58:10Z",
+        "source_occurred_at": "2026-08-27T19:58:10Z"
+      }
+    },
+    {
+      "candidate": {
+        "title": null,
+        "message": "I couldn’t verify the rollout of Airflow revision `756bb648`. After the observation window, Google Cloud still showed the production instance running `bd561fcf`, and its load balancer marked the backend healthy. Monitoring returned no Airflow application data, so I couldn’t tell whether `756bb648` ever served traffic. [Terraform apply](https://app.terraform.io/app/SME-Tenant/tenant-infra/runs/run-sBbtTAxOfCwLmMSH)",
+        "outcome": {
+          "state": "blocked",
+          "record_refs": [
+            "record:evidence:afeef77c179eea179f9c55be8b0d45e5",
+            "record:evidence:26bb8d338fc122a710ff226ad6b84b73",
+            "record:evidence:307a9772d3130438d230101f206e9568",
+            "record:finding:99cbce1034d400bbaeff0f6f73805f20",
+            "record:goal_state:f92c2198c808a7e83db470a15469740a"
+          ],
+          "artifact_refs": []
+        },
+        "delivery": "reply",
+        "decision_reason": null
+      },
+      "records": [
+        {
+          "ref": "record:evidence:afeef77c179eea179f9c55be8b0d45e5",
+          "kind": "evidence",
+          "payload": {
+            "claim": "Running Airflow revision",
+            "target": "Running Airflow revision",
+            "claim_id": "citation:fa011ae3b6adf849227edef3016d37e0",
+            "relation": "supports",
+            "freshness": null,
+            "source_id": "emisar:op_5SAK36XR8ZPQ713CWP58NMKY6Q",
+            "confidence": null,
+            "dimensions": {},
+            "scope_note": null,
+            "supersedes": [
+              "record:evidence:38fc896e48f231aa4b2006e22b1f0c6c"
+            ],
+            "observation": "After the observation window for Terraform run-sBbtTAxOfCwLmMSH, Google Cloud showed production Airflow instance airflow-0b68 running bd561fcf63f9e1db8fc65232db0e4c899b11237e, the same revision observed earlier and different from 756bb64853ef5554ac81770c164f4e3aae99c6b7.",
+            "observed_at": "2026-08-27T21:01:35Z",
+            "source_name": "emisar:op_5SAK36XR8ZPQ713CWP58NMKY6Q",
+            "source_type": "other",
+            "health_effect": null
+          }
+        },
+        {
+          "ref": "record:evidence:26bb8d338fc122a710ff226ad6b84b73",
+          "kind": "evidence",
+          "payload": {
+            "claim": "Airflow load-balancer health",
+            "target": "Airflow load-balancer health",
+            "claim_id": "citation:4f0cb40e3eee9cdbfcc28202a9cf3a42",
+            "relation": "supports",
+            "freshness": null,
+            "source_id": "emisar:op_06XB2KMTNTW6X1RBJAS8FBD20E",
+            "confidence": null,
+            "dimensions": {},
+            "scope_note": null,
+            "supersedes": [],
+            "observation": "After the observation window, Google Cloud reported production Airflow backend endpoint airflow-0b68:8080 healthy. This is a point-in-time backend observation.",
+            "observed_at": "2026-08-27T21:00:50Z",
+            "source_name": "emisar:op_06XB2KMTNTW6X1RBJAS8FBD20E",
+            "source_type": "other",
+            "health_effect": null
+          }
+        },
+        {
+          "ref": "record:evidence:307a9772d3130438d230101f206e9568",
+          "kind": "evidence",
+          "payload": {
+            "claim": "Airflow application telemetry coverage",
+            "target": "Airflow application telemetry coverage",
+            "claim_id": "citation:87556f5efad6f3fa9e376c1a610b7c8a",
+            "relation": "supports",
+            "freshness": null,
+            "source_id": "run:run_5579729ffd553777415561c95237b76d:telemetry-gap",
+            "confidence": null,
+            "dimensions": {},
+            "scope_note": null,
+            "supersedes": [],
+            "observation": "The monitoring read returned no series and reported no available Airflow application-log, scheduler, or task monitoring data. Narrower requests for load-balancer HTTP counters and provider rollout records yielded no additional result. Application health and any transient rollout during the observation window cannot be determined from these reads.",
+            "observed_at": "2026-08-27T21:04:15Z",
+            "source_name": "run:run_5579729ffd553777415561c95237b76d:telemetry-gap",
+            "source_type": "other",
+            "health_effect": null
+          }
+        },
+        {
+          "ref": "record:finding:99cbce1034d400bbaeff0f6f73805f20",
+          "kind": "finding",
+          "payload": {
+            "what": "The post-window check found a healthy Airflow backend on the same revision seen earlier, bd561fcf63f9e1db8fc65232db0e4c899b11237e. It did not verify rollout or health for the requested revision 756bb64853ef5554ac81770c164f4e3aae99c6b7.",
+            "scope": "Production GCP Airflow, Terraform run-sBbtTAxOfCwLmMSH",
+            "reason": "The post-window Google Cloud deployment and load balancer checks covered the same instance. Monitoring returned no application series, and no later rollout or HTTP counter read was available. The reason the running revision differs from the Terraform apply revision is unknown.",
+            "status": "unexplained",
+            "cause_evidence": [
+              "record:evidence:afeef77c179eea179f9c55be8b0d45e5",
+              "record:evidence:26bb8d338fc122a710ff226ad6b84b73",
+              "record:evidence:307a9772d3130438d230101f206e9568"
+            ]
+          }
+        },
+        {
+          "ref": "record:goal:f15eaa9de606bfa4b91e6ed1a2ab2217",
+          "kind": "goal",
+          "payload": {
+            "id": "airflow-rollout-verification",
+            "kind": "check",
+            "stage": "self_review",
+            "required": true,
+            "authority": "read_only",
+            "parent_goal_id": null,
+            "requested_outcome": "Verify the running Airflow revision and post-apply health.",
+            "completion_contract": "Establish whether production Airflow was serving revision 756bb648 after the observation window for Terraform run-sBbtTAxOfCwLmMSH and report health observations for that revision.",
+            "writable_repository": null,
+            "prerequisite_goal_ids": [],
+            "read_only_repositories": []
+          }
+        },
+        {
+          "ref": "record:goal_state:f92c2198c808a7e83db470a15469740a",
+          "kind": "goal_state",
+          "payload": {
+            "state": "blocked",
+            "detail": "Follow-up performed. Google Cloud still showed bd561fcf on the observed production Airflow instance, and its backend was healthy. The monitoring and rollout-history reads supplied no evidence that 756bb648 served traffic or was healthy.",
+            "goal_id": "airflow-rollout-verification",
+            "evidence_refs": [
+              "record:evidence:afeef77c179eea179f9c55be8b0d45e5",
+              "record:evidence:26bb8d338fc122a710ff226ad6b84b73",
+              "record:evidence:307a9772d3130438d230101f206e9568"
+            ]
+          }
+        }
+      ],
+      "input_clock": {
+        "adjustment": "persisted_wait_due_at",
+        "applied_occurred_at": "2026-12-07T00:31:00.807574Z",
+        "mode": "simulated",
+        "scenario_occurred_at": "2026-08-27T20:28:13Z",
+        "source_occurred_at": null
+      }
+    }
+  ]
+}

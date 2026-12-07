@@ -17,8 +17,8 @@ defmodule Ryker.Publication.Custody do
   alias Ryker.GitObject
   alias Ryker.Lease
   alias Ryker.Maps
-  alias Ryker.Publication.{Card, Completion, ConflictReceipt, FixLoop, Followup, Followups}
-  alias Ryker.Publication.{GateOutput, Publication, Receipt, Review}
+  alias Ryker.Publication.{Card, CheckOverride, Completion, ConflictReceipt}
+  alias Ryker.Publication.{FixLoop, Followup, Followups, GateOutput, Publication, Receipt, Review}
   alias Ryker.Records
   alias Ryker.Reference
   alias Ryker.Repo
@@ -69,10 +69,40 @@ defmodule Ryker.Publication.Custody do
         settling_ref
       )
       when is_binary(repository) and is_binary(session.coop_session_id) do
-    queue_task_review(episode, session, turn, settling_ref)
+    with :ok <- queue_task_review(episode, session, turn, settling_ref),
+         do: finish_unchanged_pr_repair(episode, session, turn, settling_ref)
   end
 
   def ensure_task_review_in_transaction(_episode, _session, _turn, _settling_ref), do: :ok
+
+  # A repair that ended with the same checkpoint does not arm a new review.
+  # Its original retained commit still needs a decision once the repair stops.
+  defp finish_unchanged_pr_repair(
+         episode,
+         %Work.Session{publication_target: %{"kind" => "existing_pull_request"}} = session,
+         %Work.Turn{} = turn,
+         nil
+       ) do
+    with {:ok, %Publication{status: :blocked} = publication} <-
+           fetch_and_lock_episode_publication(episode.id),
+         true <- session.id == publication.session_id,
+         {:ok, generation} <- GitHub.PushOffers.completed_repair_generation(publication, turn),
+         true <-
+           __MODULE__.push_offer_eligible?(
+             %{publication | fix_review_generation: nil},
+             session.publication_target
+           ) do
+      now = Repo.now!()
+
+      publication
+      |> update!(%{fix_review_generation: nil, recovery_generation: generation}, now)
+      |> GitHub.PushOffers.record_in_transaction(now)
+    end
+
+    :ok
+  end
+
+  defp finish_unchanged_pr_repair(_episode, _session, _turn, _settling_ref), do: :ok
 
   defp queue_task_review(
          episode,
@@ -442,7 +472,7 @@ defmodule Ryker.Publication.Custody do
       payload = %{
         "title" => task.payload["title"],
         "body" =>
-          "Local verification is incomplete. This draft lets repository CI check the change.\n\n" <>
+          "Local verification is incomplete. GitHub CI can check the change.\n\n" <>
             "Ryker saved implementation commit `#{commit}`."
       }
 
@@ -534,22 +564,37 @@ defmodule Ryker.Publication.Custody do
 
   @spec delivery_request(Publication.t()) :: {:ok, Delivery.Request.t()} | {:error, term()}
   def delivery_request(%Publication{status: :review_ready} = publication) do
+    ci_only? = is_map(CheckOverride.ci_only(publication))
+
     authorized? =
-      Review.publishable?(publication.review_document) and
+      (Review.publishable?(publication.review_document) or ci_only?) and
         is_binary(draft_grant(publication))
 
     # A refusal the task's own work is about to fix is news, not a question:
     # the card asked the reader to relay the review to the agent, which is
     # the step the fix round takes for them.
-    if fix_round?(publication) do
-      delivery_request(publication, review_delivery_ref(publication), FixLoop.notice(publication))
-    else
-      delivery_request(
-        publication,
-        review_delivery_ref(publication),
-        review_delivery_message(publication, authorized?),
-        Card.review(publication, authorized?)
-      )
+    cond do
+      ci_only? and authorized? ->
+        delivery_request(
+          publication,
+          review_delivery_ref(publication),
+          "No local check is configured. I'm updating the existing pull request and will follow GitHub CI."
+        )
+
+      fix_round?(publication) ->
+        delivery_request(
+          publication,
+          review_delivery_ref(publication),
+          FixLoop.notice(publication)
+        )
+
+      true ->
+        delivery_request(
+          publication,
+          review_delivery_ref(publication),
+          review_delivery_message(publication, authorized?),
+          Card.review(publication, authorized?)
+        )
     end
   end
 
@@ -1576,7 +1621,7 @@ defmodule Ryker.Publication.Custody do
           now
         )
 
-      Review.publishable?(publication.review_document) ->
+      publish_after_review?(publication) ->
         update!(publication, reviewed_or_authorized_draft(publication, delivered, now), now)
 
       # The notice just delivered said the task's work is fixing it; its round
@@ -1599,11 +1644,13 @@ defmodule Ryker.Publication.Custody do
       # draft under the same grant, marked unverified on the PR and the card;
       # without a grant it still waits for a person.
       Review.draft_shareable?(publication.review_document) ->
-        update!(publication, unverified_draft(publication, delivered, now), now)
+        publication
+        |> update!(unverified_draft(publication, delivered, now), now)
+        |> GitHub.PushOffers.record_in_transaction(now)
 
       true ->
         blocked = Map.put(delivered, :status, :blocked)
-        update!(publication, blocked, now)
+        publication |> update!(blocked, now) |> GitHub.PushOffers.record_in_transaction(now)
     end
   end
 
@@ -1668,6 +1715,11 @@ defmodule Ryker.Publication.Custody do
     )
   end
 
+  defp publish_after_review?(publication) do
+    Review.publishable?(publication.review_document) or
+      (is_map(CheckOverride.ci_only(publication)) and is_binary(draft_grant(publication)))
+  end
+
   defp host_draft_approval(publication, actor_ref, now) do
     %{
       approval_ref: "host:publication:draft:#{publication.id}",
@@ -1705,24 +1757,74 @@ defmodule Ryker.Publication.Custody do
   defp fix_round?(publication),
     do: FixLoop.round_due?(publication) and is_binary(draft_grant(publication))
 
-  @doc false
-  def publication_authorized?(%Publication{status: :publish_pending} = publication) do
-    approved =
-      is_binary(publication.approval_ref) and
-        is_binary(publication.approved_by_actor_ref) and
-        is_struct(publication.approved_at, DateTime)
+  @doc "Whether this blocked PR review can become a one-time offer to run CI."
+  defdelegate push_offer_eligible?(publication, target), to: CheckOverride, as: :eligible?
 
-    if publication.approval_ref == "host:publication:draft:#{publication.id}" do
-      approved and draft_grant(publication) == publication.approved_by_actor_ref and
-        (Review.publishable?(publication.review_document) or
-           Review.draft_shareable?(publication.review_document))
+  @doc "Applies the trusted PR decision while the offer and publication are locked."
+  def apply_push_decision_in_transaction(publication, offer, decision, actor, now) do
+    with true <- CheckOverride.eligible?(publication, offer.target),
+         true <- CheckOverride.matches?(publication, offer),
+         true <-
+           offer.decision == decision and offer.actor_id == actor.id and
+             offer.actor_login == actor.login,
+         true <- GitHub.id?(actor.id) and GitHub.login?(actor.login) do
+      apply_checked_decision(publication, offer, decision, actor, now)
     else
-      approved and draft_candidate_current?(publication) and
-        Review.draft_shareable?(publication.review_document)
+      _changed -> {:error, :publication_push_offer_changed}
     end
   end
 
-  def publication_authorized?(_publication), do: false
+  defp apply_checked_decision(publication, offer, :approve, actor, now) do
+    update!(
+      publication,
+      %{
+        approval_ref: CheckOverride.approval_ref(offer),
+        approved_at: now,
+        approved_by_actor_ref: "github-user:#{actor.id}",
+        next_attempt_at: now,
+        status: :publish_pending
+      },
+      now
+    )
+
+    :ok
+  end
+
+  defp apply_checked_decision(publication, offer, :keep_trying, actor, now) do
+    FixLoop.admit_requested_in_transaction(publication, offer.id, actor, now)
+  end
+
+  @doc "Returns the exact authority for a pending publish, including who approved a local-check exception."
+  def publication_authority(%Publication{status: :publish_pending} = publication) do
+    with true <-
+           is_binary(publication.approval_ref) and is_binary(publication.approved_by_actor_ref),
+         true <- is_struct(publication.approved_at, DateTime),
+         {:ok, offer} <- CheckOverride.approved(publication),
+         true <- approved_review?(publication, offer) do
+      {:ok, offer}
+    else
+      _unproven -> {:error, :publication_not_authorized}
+    end
+  end
+
+  def publication_authority(_publication), do: {:error, :publication_not_authorized}
+
+  defp approved_review?(publication, %{target: _target} = exception)
+       when not is_map_key(exception, :actor_id),
+       do: draft_grant(publication) == publication.approved_by_actor_ref
+
+  defp approved_review?(_publication, %{actor_id: _actor}), do: true
+
+  defp approved_review?(publication, nil) do
+    if publication.approval_ref == "host:publication:draft:#{publication.id}" do
+      draft_grant(publication) == publication.approved_by_actor_ref and
+        (Review.publishable?(publication.review_document) or
+           Review.draft_shareable?(publication.review_document))
+    else
+      draft_candidate_current?(publication) and
+        Review.draft_shareable?(publication.review_document)
+    end
+  end
 
   defp approve_locked(attributes) do
     case fetch_and_lock_publication(attributes.publication_ref) do
@@ -1775,8 +1877,12 @@ defmodule Ryker.Publication.Custody do
   def approvable?(%Publication{status: :reviewed, review_document: review} = publication),
     do: draft_candidate_current?(publication) and Review.publishable?(review)
 
-  def approvable?(%Publication{status: :blocked, review_document: review} = publication),
-    do: draft_candidate_current?(publication) and Review.draft_shareable?(review)
+  def approvable?(%Publication{status: :blocked, review_document: review} = publication) do
+    # An existing PR needs the maintainer's exact GitHub offer. A generic
+    # "publish draft" approval used to leave these changes stuck at dispatch.
+    Review.draft_shareable?(review) and not existing_pull_request?(publication) and
+      draft_candidate_current?(publication)
+  end
 
   defp exact_approval?(publication, attributes) do
     publication.approval_ref == attributes.approval_ref and
@@ -1961,6 +2067,9 @@ defmodule Ryker.Publication.Custody do
 
   defp recovery_action(_action),
     do: {:error, {:invalid_publication, :recovery_action}}
+
+  @doc "Whether publication stopped at a conflict that an automatic retry cannot resolve."
+  def publication_conflict?(code), do: code in @publication_conflicts
 
   defp publication_conflict(code) when is_atom(code) do
     code = Atom.to_string(code)

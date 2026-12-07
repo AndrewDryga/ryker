@@ -4,6 +4,7 @@ defmodule Ryker.Work.Turn.Query do
   alias Ryker.BrowserTests
   alias Ryker.ConversationRef
   alias Ryker.Episodes
+  alias Ryker.GitHub
   alias Ryker.Records
   alias Ryker.Work.{Session, Turn}
 
@@ -87,6 +88,77 @@ defmodule Ryker.Work.Turn.Query do
       order_by: [desc: t.accepted_at, desc: t.id],
       limit: 1,
       select: {t, s}
+    )
+  end
+
+  # A queued input may run under a system-generated turn ref. The host's
+  # admission and the selected source keys still identify its actual work.
+  defp with_repair_source(queryable) do
+    from(t in queryable,
+      left_join: e in Episodes.Event,
+      as: :repair_input,
+      on:
+        e.episode_id == t.episode_id and e.kind == :input_admitted and
+          fragment("? = ANY(?)", e.dedupe_key, t.selected_input_refs) and
+          fragment(
+            "?::jsonb #>> '{payload,source,kind}' = 'system' AND ?::jsonb #>> '{payload,source,ref}' = 'publication-review'",
+            e.payload,
+            e.payload
+          )
+    )
+  end
+
+  @doc "The completed round, including a later continuation of its accepted wait."
+  def returned_publication_repair(turn, source) do
+    ref = "turn:publication-fix:" <> source
+    input = "publication-review:" <> source
+
+    from([episode_work_turns: t, repair_input: e] in with_repair_source(all()),
+      where:
+        t.session_id == ^turn.session_id and t.episode_id == ^turn.episode_id and
+          t.accepted_at <= ^turn.accepted_at,
+      where: t.id == ^turn.id or fragment("?::jsonb ->> 'kind' = 'wait'", t.continuation),
+      where:
+        t.turn_ref == ^ref or fragment("?::jsonb ->> 'native_input_id' = ?", e.payload, ^input)
+    )
+  end
+
+  @doc "Accepted reports from this publication's repair attempts through the current decision."
+  def publication_fix_summaries(publication_id, episode_id, at) do
+    ref = "turn:publication-fix:#{publication_id}:g%"
+    input = "publication-review:#{publication_id}:g%"
+
+    from([episode_work_turns: t, repair_input: e] in with_repair_source(all()),
+      left_join: offer in GitHub.PushOffer,
+      on:
+        offer.publication_id == ^publication_id and
+          fragment(
+            "(? = 'turn:publication-fix:push-offer:' || ?::text OR ?::jsonb ->> 'native_input_id' = 'publication-review:push-offer:' || ?::text)",
+            t.turn_ref,
+            offer.id,
+            e.payload,
+            offer.id
+          ),
+      left_join: r in Records.Record,
+      on:
+        r.turn_id == t.id and r.kind == "publication_offer" and
+          r.operation_id == "host:publication:ready",
+      where: t.episode_id == ^episode_id and t.accepted_at <= ^at,
+      where:
+        like(t.turn_ref, ^ref) or
+          fragment("?::jsonb ->> 'native_input_id' LIKE ?", e.payload, ^input) or
+          not is_nil(offer.id),
+      where: not is_nil(t.delivery_document) or not is_nil(r.id),
+      distinct: true,
+      order_by: [desc: t.accepted_at, desc: t.id],
+      limit: 3,
+      select:
+        {t.accepted_at, t.id,
+         fragment(
+           "COALESCE(?::jsonb ->> 'body', ?::jsonb ->> 'message')",
+           r.payload,
+           t.delivery_document
+         )}
     )
   end
 

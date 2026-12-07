@@ -1,7 +1,7 @@
 defmodule Ryker.GitHub.CIRepairSignals do
   @moduledoc "Verified GitHub signals select candidate PRs; fresh reads decide every repair."
   alias Ryker.Config
-  alias Ryker.GitHub.{Binding, CIRepairs, Client}
+  alias Ryker.GitHub.{Binding, CIRepairPolicy, CIRepairs, Client}
   alias Ryker.GitObject
   alias Ryker.Publication
   alias Ryker.Repo
@@ -43,14 +43,23 @@ defmodule Ryker.GitHub.CIRepairSignals do
 
   defp checks(binding, sha, pulls) do
     with true <- GitObject.id?(sha),
-         {:ok, configured} <- CIRepairs.configuration(binding.name),
-         true <- configured.repository.github_ci_repair != :off do
-      with {:ok, numbers} <- numbers(binding, sha, pulls),
+         {:ok, configured} <- CIRepairs.configuration(binding.name) do
+      with {:ok, numbers} <- check_numbers(configured, binding, sha, pulls),
            do: nudge(binding, numbers, sha, false)
     else
       _ignored -> :ok
     end
   end
+
+  defp check_numbers(
+         %{repository: %{github_ci_repair: :off} = repository},
+         binding,
+         head,
+         _pulls
+       ),
+       do: {:ok, CIRepairPolicy.task_numbers(repository, binding, head)}
+
+  defp check_numbers(_configured, binding, head, pulls), do: numbers(binding, head, pulls)
 
   defp numbers(_binding, _sha, [_first | _rest] = pulls) when length(pulls) <= 20 do
     numbers =

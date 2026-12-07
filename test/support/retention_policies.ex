@@ -538,6 +538,12 @@ defmodule Ryker.RetentionPolicies do
       why: "review and publication evidence attached to an episode"
     },
     %{
+      table: "github_push_offers",
+      class: :cascade,
+      why:
+        "the PR question and maintainer decision expire with the publication that owns the commit"
+    },
+    %{
       table: "episode_schedule_occurrences",
       class: :episode_history,
       why: "the account of each durable schedule firing"

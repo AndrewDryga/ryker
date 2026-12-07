@@ -9,7 +9,7 @@ defmodule Ryker.GitHub.Runtime do
   use Supervisor
   alias Ryker.GitHub.{CIRepairWorker, DeliveryPoller, InstallationTokens, IssueTriageWorker}
   alias Ryker.GitHub.LabelWorker
-  alias Ryker.GitHub.{OnboardingWorker, ProcessingReactionWorker, Server}
+  alias Ryker.GitHub.{OnboardingWorker, ProcessingReactionWorker, PushOfferWorker, Server}
   alias Ryker.GitHubActions
   alias Ryker.Options
 
@@ -39,6 +39,7 @@ defmodule Ryker.GitHub.Runtime do
       app_id: app_id,
       onboarding: onboarding,
       server: server,
+      push_offers: PushOfferWorker.options!(Map.get(configuration, :push_offers, %{})),
       tokens: tokens,
       issue_triage: IssueTriageWorker.options!(Map.get(configuration, :issue_triage, %{})),
       ci_repairs: CIRepairWorker.options!(Map.get(configuration, :ci_repairs, %{})),
@@ -57,6 +58,7 @@ defmodule Ryker.GitHub.Runtime do
         {InstallationTokens, options.tokens},
         {OnboardingWorker, options.onboarding},
         {ProcessingReactionWorker, options.processing_reactions},
+        {PushOfferWorker, options.push_offers},
         {LabelWorker, options.labels},
         {GitHubActions.IssueMessageWorker, options.issue_messages},
         {CIRepairWorker, options.ci_repairs},
@@ -87,6 +89,7 @@ defmodule Ryker.GitHub.Runtime do
         :issue_triage,
         :onboarding,
         :processing_reactions,
+        :push_offers,
         :server,
         :tokens
       ],

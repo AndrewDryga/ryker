@@ -421,6 +421,11 @@ defmodule Ryker.Evals.WorldAssertions do
           do: [],
           else: [check]
 
+      %{"arguments" => arguments, "kind" => "forbidden_tool_call", "tool" => tool} = check ->
+        if Enum.any?(calls, &(&1.tool == tool and WorldMatch.matches?(arguments, &1.arguments))),
+          do: [check],
+          else: []
+
       %{
         "arguments" => arguments,
         "kind" => "required_tool_result",

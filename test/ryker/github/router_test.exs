@@ -175,6 +175,33 @@ defmodule Ryker.GitHub.RouterTest do
     assert Repo.aggregate(Ryker.Ingress.Inbox.Entry, :count) == 0
   end
 
+  test "a signed reply on a human-authored PR reaches Work with the pending push question" do
+    question = %{
+      "id" => Ecto.UUID.generate(),
+      "question" => "Push for CI?",
+      "comment_id" => 4,
+      "intervening_comments" => []
+    }
+
+    payload =
+      own_pull_comment(9002, "Let CI take it from here")
+      |> put_in(["issue", "user"], %{"id" => 12, "type" => "User"})
+
+    posted =
+      request(Jason.encode!(payload),
+        delivery_ref: "offer-response",
+        push_offer_reply: fn input, _binding ->
+          {:ok, %{input | content: Map.put(input.content, "push_offer", question)}}
+        end
+      )
+
+    assert posted.status == 202
+    assert {:ok, entry} = Inbox.fetch(Jason.decode!(posted.resp_body)["input_ref"])
+    assert entry.content["push_offer"] == question
+    assert entry.content["payload"]["comment"]["body"] == "Let CI take it from here"
+    assert entry.engagement_receipt["reason"] == "push_offer_reply"
+  end
+
   test "denied confirmations name Maintain access and never reach the inbox" do
     body =
       payload()
@@ -2141,6 +2168,7 @@ defmodule Ryker.GitHub.RouterTest do
     router_options = [
       bindings: bindings,
       bot_login: "ryker-test",
+      push_offer_reply: Keyword.get(options, :push_offer_reply, fn _, _ -> :none end),
       outstanding_review: Keyword.get(options, :outstanding_review, fn _, _, _ -> {:ok, nil} end),
       repository_access: repository_access,
       request_feedback: Keyword.get(options, :request_feedback, fn _, _, _ -> :ok end),

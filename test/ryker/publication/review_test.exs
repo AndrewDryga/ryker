@@ -32,6 +32,37 @@ defmodule Ryker.Publication.ReviewTest do
     end
   end
 
+  # A worker retained an existing PR fix but the missing local build left no way
+  # for a maintainer to send that exact change to GitHub CI.
+  test "only a retained change blocked solely by its local check can be offered to CI" do
+    for {gate, reason} <- [
+          {"failed", "gate_failed"},
+          {"none", "gate_not_configured"},
+          {"startup_error", "gate_startup_error"}
+        ] do
+      review =
+        Map.merge(review_document(), %{
+          "publishable" => false,
+          "gate" => gate,
+          "not_publishable_reasons" => [reason]
+        })
+
+      assert Review.checks_only?(review)
+
+      refute Review.checks_only?(%{
+               review
+               | "not_publishable_reasons" => [reason, "source_moved"]
+             })
+
+      refute Review.checks_only?(%{review | "not_publishable_reasons" => []})
+      refute Review.checks_only?(%{review | "candidate_retained" => false})
+      refute Review.checks_only?(%{review | "candidate_tree" => review["parent_tree"]})
+      refute Review.checks_only?(%{review | "policy_findings" => ["blocked"]})
+      refute Review.checks_only?(%{review | "rebase" => "conflict"})
+      refute Review.checks_only?(%{review | "gate" => "not_run"})
+    end
+  end
+
   test "publication retains metadata even when Coop includes a large truncated display preview" do
     document =
       review_document()

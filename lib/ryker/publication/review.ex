@@ -104,6 +104,26 @@ defmodule Ryker.Publication.Review do
   def publishable?(%{"publishable" => true}), do: true
   def publishable?(_document), do: false
 
+  @doc "An exact retained change whose only refusal was its local repository check."
+  @spec checks_only?(term()) :: boolean()
+  def checks_only?(
+        %{
+          "publishable" => false,
+          "rebase" => "clean",
+          "policy_findings" => [],
+          "gate" => gate,
+          "not_publishable_reasons" => [reason]
+        } = review
+      ) do
+    {gate, reason} in [
+      {"failed", "gate_failed"},
+      {"none", "gate_not_configured"},
+      {"startup_error", "gate_startup_error"}
+    ] and is_nil(snapshot_reason(review))
+  end
+
+  def checks_only?(_review), do: false
+
   @doc """
   Decides whether an exact snapshot is safe to share as a draft pull request.
 
