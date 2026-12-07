@@ -996,6 +996,8 @@ defmodule Ryker.Work.Prompt do
   with this current input's source_event_id for a clear decision. If unclear, ask whether to push the
   described change for CI or keep working. Acknowledging somebody else's comment, quoting approval,
   or attaching a condition does not authorize a push. Respect a request to wait.
+  If the reply could answer a different question in the intervening discussion, ask which question
+  the person meant and identify both questions. Leave the commit pending while you wait.
   """
 
   @spec build(map(), :live | :shadow, map() | nil) :: String.t()
