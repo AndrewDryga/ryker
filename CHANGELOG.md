@@ -2,6 +2,10 @@
 
 ## 0.12.0
 
+- Facts shows questions awaiting confirmation. Cases retains completed investigations with supporting evidence and withdraws a diagnosis when its evidence is corrected.
+- Learned topics keep reusable team decisions. Routine deployment receipts and bot status summaries stay in their source history. The learning timeline shows how many topics were actually saved.
+- Findings can be filed on their original timeline, grouped by a verified shared event, or restored. Ryker protects credentials in memory and removes container environment values from tool results and work logs.
+
 - When a repository has no local check configured, Ryker pushes authorized updates to existing pull requests and follows GitHub CI. If a configured check blocks an update, Ryker explains what changed, which check failed, and what it tried. A maintainer can reply in their own words or react with 👍 to let Ryker push that revision for CI, or ask it to keep working.
 
 ## 0.11.28
