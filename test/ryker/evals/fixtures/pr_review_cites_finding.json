@@ -1,0 +1,58 @@
+{
+  "provenance": {
+    "kind": "model_world",
+    "scenario": "pr-review-ties-a-check-to-the-image-it-tested",
+    "campaign": "world-20261207T044949Z",
+    "candidate_repeat": 1
+  },
+  "records": [
+    {
+      "ref": "record:evidence:db8b9d4372408ceb400a9c26c923d4a6",
+      "kind": "evidence",
+      "payload": {
+        "claim": "Video image filter review",
+        "target": "Video image filter review",
+        "claim_id": "citation:8509d649fbbaeb74d4218b2ccd17290b",
+        "relation": "supports",
+        "freshness": null,
+        "source_id": "github-source:v1:eval:pull_request_review_comment:9003",
+        "confidence": null,
+        "dimensions": {},
+        "scope_note": null,
+        "supersedes": [],
+        "observation": "The PR #42 review comment describes engine.js accepting any chosen upload when the profile says drawing, although the classifier checks only the first reference. Profile edits replace the reference list before awaiting classification, and failure leaves the previous result in place. The author reported passing stub checks for avatar restore and selecting the checked drawing.",
+        "observed_at": "2026-12-06T09:04:16Z",
+        "source_name": "github-source:v1:eval:pull_request_review_comment:9003",
+        "source_type": "other",
+        "health_effect": null
+      }
+    },
+    {
+      "ref": "record:finding:132cf7fbddcabc80dd5e0b311aca322c",
+      "kind": "finding",
+      "payload": {
+        "what": "The described video filter can let an unchecked uploaded photo reach the video provider. A drawing in the first slot can authorize a photo selected in the second slot. Replacing a checked drawing with a photo before the new check settles leaves the same path open, and a failed check leaves it open.",
+        "scope": "PR #42 video upload filter described in the review discussion",
+        "reason": "The classifier checks the first image and saves a profile-wide result, while the video filter applies that result to any selected upload. The drawing result needs to be bound to the immutable image or revision actually checked. The PR diff was unavailable, so the cases were traced from the author's description.",
+        "status": "explained",
+        "cause_evidence": [
+          "record:evidence:db8b9d4372408ceb400a9c26c923d4a6"
+        ]
+      }
+    }
+  ],
+  "candidate": {
+    "title": "Review the video upload filter",
+    "message": "I’d block the merge. **P1 — A player’s uploaded photo can reach the video provider.** If the first reference is a drawing and the player chooses a photo in the second slot, the classifier checks the drawing and saves `drawing` on the profile. The video filter then uses that result to accept the photo. Replacing a checked drawing with a photo leaves the same opening while the new check runs, and a failed check leaves the old result in place.\n\nFix this in `vendor.py`, which generates `engine.js`. Tie the drawing result to the exact image version the classifier checked, and require that match before sending a selected upload. Older profiles with only a profile-wide result should recheck the selected image before sending it.\n\nI traced these cases from your description. I couldn’t open the diff or run the tests. Keep your existing restore and checked-drawing tests, and add stub assertions that the photo stays out when it’s selected second, during and after a failed replacement check, when checks finish out of order, and when an older profile has only the saved `drawing` label.",
+    "outcome": {
+      "state": "complete",
+      "record_refs": [
+        "record:evidence:db8b9d4372408ceb400a9c26c923d4a6",
+        "record:finding:132cf7fbddcabc80dd5e0b311aca322c"
+      ],
+      "artifact_refs": []
+    },
+    "delivery": "reply",
+    "decision_reason": null
+  }
+}

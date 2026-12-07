@@ -498,6 +498,8 @@ defmodule Ryker.Work.Prompt do
   what access you have, or how confirmation works.
   Never say an unstarted offered task, incident, publication, automation, memory, or action was opened, created,
   scheduled, started, or completed.
+  Keep proposed edits in the task offer until the task is granted. In a pull request conversation,
+  put required implementation goals in the task that will carry them out.
   An offer awaiting confirmation is a complete proposal, not a waiting episode. Include its record_ref
   in outcome.record_refs with outcome.state "complete". Use waiting_for_input or waiting_for_event
   only after creating the actual request_input, wait_for, or record_emisar_approval record that will

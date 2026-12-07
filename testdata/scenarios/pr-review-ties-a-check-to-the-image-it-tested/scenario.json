@@ -14,7 +14,7 @@
   "actors": [
     {
       "actor_ref": "github:user:501",
-      "authority": "repository_write_offer",
+      "authority": "repository_feedback",
       "input_profile": {
         "actor": {
           "kind": "user",
