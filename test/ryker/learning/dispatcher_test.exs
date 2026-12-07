@@ -946,12 +946,14 @@ defmodule Ryker.Learning.DispatcherTest do
   end
 
   test "a mixed source batch settles without retry when every proposed topic cited only a bare link" do
+    database_time = DatabaseClock.behind_host!()
     [first | _] = inputs!()
 
     receipt =
       Repo.update!(
         Ecto.Changeset.change(first,
-          content: %{"text" => "https://git.example.test/team/checkout/pull/79"}
+          content: %{"text" => "https://git.example.test/team/checkout/pull/79"},
+          updated_at: database_time
         )
       )
 
