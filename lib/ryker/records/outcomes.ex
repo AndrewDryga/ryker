@@ -125,7 +125,8 @@ defmodule Ryker.Records.Outcomes do
   defp record_document(record) do
     %{
       "kind" => record.kind,
-      "payload" => CanonicalJSON.bounded(record.payload, @record_bytes),
+      "payload" =>
+        CanonicalJSON.bounded(Record.public_payload(record.kind, record.payload), @record_bytes),
       "ref" => record.ref
     }
   end

@@ -129,13 +129,7 @@ defmodule Ryker.Slack.WorkRecord do
 
     shown =
       snapshot.records
-      |> Enum.map(
-        &Records.DerivedContext.record(%{
-          "kind" => &1.kind,
-          "payload" => &1.payload,
-          "ref" => &1.ref
-        })
-      )
+      |> Enum.map(&Records.DerivedContext.record(Records.Record.document(&1)))
       |> Records.DerivedContext.filter(snapshot.episode, repository, session)
       |> MapSet.new(& &1["document"]["ref"])
 

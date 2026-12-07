@@ -404,11 +404,13 @@ defmodule Ryker.Records.DerivedContext do
   defp record_projection?(document, record) do
     # Status is host lifecycle state and may advance after the briefing freezes;
     # only immutable identity/content defines this source-backed projection.
+    payload = Record.public_payload(record.kind, record.payload)
+
     Maps.only_keys?(document, ~w(kind payload ref status)) and
       document["kind"] == record.kind and
       document["status"] in [nil | ~w(open confirmed answered dismissed superseded)] and
-      is_map(record.payload) and
-      document["payload"] in [record.payload, record_payload(record.payload)]
+      is_map(payload) and
+      document["payload"] in [payload, record_payload(payload)]
   end
 
   defp same_conversation?(left, right) do

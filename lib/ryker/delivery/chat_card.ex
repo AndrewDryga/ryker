@@ -63,11 +63,13 @@ defmodule Ryker.Delivery.ChatCard do
   # Legacy findings and observations stay readable on their original timeline.
   # Current writes reject credential material before reaching the journal.
   defp display_payload(record) do
-    case Records.RecordPayload.prepare(record.kind, record.payload, record.ref) do
+    payload = Records.Record.public_payload(record.kind, record.payload)
+
+    case Records.RecordPayload.prepare(record.kind, payload, record.ref) do
       {:error, {:invalid_state_record, :credential_material}}
       when record.kind in ["finding", "evidence"] ->
         redacted =
-          InspectionRedactor.redact(record.payload, InspectionRedactor.configured_secrets())
+          InspectionRedactor.redact(payload, InspectionRedactor.configured_secrets())
 
         with {:ok, payload} <- Records.InvestigationPayload.prepare(record.kind, redacted) do
           {:ok, %{payload: payload}}

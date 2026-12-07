@@ -117,6 +117,80 @@ defmodule Ryker.Delivery.PresentationTest do
     assert ReplyRecords.fetch(claim.episode.id, [action.action_ref]) == {:ok, []}
   end
 
+  test "referenced tool evidence with a stored source receipt can be delivered at every destination" do
+    for transport <- ["slack", "github", "control_plane"] do
+      claim = claim!("cited-observation-#{transport}", transport)
+      assert Ryker.Knowledge.KnowledgeSnapshot.expose(claim, []) == :ok
+      excerpt = "connection attempt exhausted its deadline"
+      source = Ryker.Fixtures.Cases.read_log!(claim.turn, excerpt)
+
+      payload = %{
+        "claim_id" => "timeout",
+        "source_type" => "emisar",
+        "source_name" => "Worker log",
+        "source_id" => source,
+        "source_excerpt" => excerpt,
+        "observation" => "The worker timed out."
+      }
+
+      state_token = Records.token(claim.turn)
+      assert {:ok, evidence} = Records.create(state_token, "probe", "evidence", payload)
+      digest = Ryker.Crypto.sha256_hex(excerpt)
+      assert evidence.payload["source_excerpt_digest"] == digest
+      assert evidence.directly_observed
+
+      assert Records.create(
+               state_token,
+               "forged",
+               "evidence",
+               Map.put(payload, "source_excerpt_digest", digest)
+             ) == {:error, {:invalid_state_record, :fields}}
+
+      assert Presentation.validate(claim.episode, claim.turn, final!(:reply, [evidence.ref])) ==
+               :ok
+
+      [document] = ReplyRecords.documents(transport, claim.episode.id, [evidence])
+      assert document["payload"]["observation"] == payload["observation"]
+      refute Map.has_key?(document["payload"], "source_excerpt_digest")
+      refute Jason.encode!(document) =~ excerpt
+      refute Jason.encode!(document) =~ digest
+      assert {:ok, card} = Ryker.Delivery.ChatCard.project(evidence)
+      assert card.summary == payload["observation"]
+      refute inspect(card) =~ digest
+      outcome = Records.Outcomes.verification(claim.turn, [evidence], "complete")
+      assert [historical] = outcome["records"]
+      assert historical["payload"] == document["payload"]
+
+      resolve = fn candidate ->
+        Repo.transaction(fn ->
+          Records.DerivedContext.resolve(
+            [Records.DerivedContext.record(candidate)],
+            claim.episode,
+            claim.session.repository_ref,
+            claim.session
+          )
+        end)
+      end
+
+      assert {:ok, {:ok, _}} = resolve.(historical)
+      tampered = put_in(historical, ["payload", "observation"], "An unsupported claim.")
+      assert {:ok, {:error, _}} = resolve.(tampered)
+      assert {:ok, {:error, _}} = resolve.(Map.put(historical, "payload", evidence.payload))
+
+      # An already materialized reply can contain the former stored-row projection.
+      frozen = Map.put(Record.document(evidence), "payload", evidence.payload)
+
+      for renderer <- [Ryker.Slack.Renderer, Ryker.GitHub.Renderer] do
+        assert {:ok, rendered} =
+                 renderer.render(%{"message" => "Checked.", "records" => [frozen]})
+
+        refute Jason.encode!(rendered) =~ digest
+        invalid = put_in(frozen, ["payload", "unexpected"], true)
+        assert {:error, _} = renderer.render(%{"message" => "Checked.", "records" => [invalid]})
+      end
+    end
+  end
+
   test "audit retention does not spend Slack interactive-card capacity or force a retry" do
     claim = claim!("slack-block-limit", "slack")
 

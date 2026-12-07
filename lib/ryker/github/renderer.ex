@@ -81,6 +81,8 @@ defmodule Ryker.GitHub.Renderer do
        )
        when map_size(record) == 4 and is_binary(kind) and is_map(payload) and is_binary(ref) and
               status in ["open", "confirmed"] do
+    payload = Records.Record.public_payload(kind, payload)
+
     case Records.RecordPayload.prepare(kind, payload, ref) do
       {:ok, %{payload: prepared}} -> record_markdown(kind, prepared, ref, status, offer_base)
       _invalid -> {:error, {:invalid_github_render, :record}}

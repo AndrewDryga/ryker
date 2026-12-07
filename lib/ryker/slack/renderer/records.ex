@@ -333,6 +333,8 @@ defmodule Ryker.Slack.Renderer.Records do
        )
        when map_size(record) == 4 and kind in @investigation_kinds and
               status in ["open", "confirmed", "superseded", "dismissed"] do
+    payload = Records.Record.public_payload(kind, payload)
+
     with :ok <- reference(ref),
          {:ok, _prepared} <- Records.RecordPayload.prepare(kind, payload, ref) do
       {:ok, []}

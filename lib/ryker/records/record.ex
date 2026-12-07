@@ -66,12 +66,19 @@ defmodule Ryker.Records.Record do
           confirmed_at: DateTime.t() | nil
         }
 
+  @doc "The source excerpt and its verification digest stay private when evidence is displayed."
+  @spec public_payload(String.t(), term()) :: term()
+  def public_payload("evidence", %{} = payload),
+    do: Map.drop(payload, ~w(source_excerpt source_excerpt_digest))
+
+  def public_payload(_kind, payload), do: payload
+
   @doc "The record as the model and Slack's cards read it: its kind, payload, ref and status."
   @spec document(t()) :: map()
   def document(%__MODULE__{} = record) do
     %{
       "kind" => record.kind,
-      "payload" => record.payload,
+      "payload" => public_payload(record.kind, record.payload),
       "ref" => record.ref,
       "status" => Atom.to_string(record.status)
     }
