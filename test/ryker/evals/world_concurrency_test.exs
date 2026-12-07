@@ -6,7 +6,7 @@ defmodule Ryker.Evals.WorldConcurrencyTest do
   alias Ryker.Delivery.Dispatcher, as: DeliveryDispatcher
   alias Ryker.Episodes
   alias Ryker.Episodes.{Command, Episode, Event}
-  alias Ryker.Evals.{SlackDeliveryPublisher, WorldCase}
+  alias Ryker.Evals.{SlackDeliveryPublisher, WorldCase, WorldDriver}
   alias Ryker.Fixtures.WorkSessions
   alias Ryker.Repo
   alias Ryker.TestSupport.{FakeWorkCoopAPI, WorldHostReplay}
@@ -135,6 +135,100 @@ defmodule Ryker.Evals.WorldConcurrencyTest do
       end
 
       refute Repo.exists?(from(usage in Execution, where: usage.episode_id == ^episode_id))
+    end)
+  end
+
+  test "a yielded model turn survives evidence holding its episode during the next claim" do
+    Sandbox.unboxed_run(Repo, fn ->
+      id = Ecto.UUID.generate()
+
+      command =
+        Ryker.Fixtures.Episodes.admit_input(%{episode_id: id, episode_key: "eval:reclaim:#{id}"})
+
+      clean_up_on_exit(fn ->
+        Repo.delete_all(from(t in Turn, where: t.episode_id == ^id))
+        Repo.delete_all(from(s in Session, where: s.episode_id == ^id))
+        Repo.delete_all(from(e in Event, where: e.episode_id == ^id))
+        Repo.delete_all(from(e in Episode, where: e.id == ^id))
+      end)
+
+      assert {:ok, _} = Episodes.apply(command)
+      assert {:ok, _} = WorkSessions.pin_episode(id, "world-eval-read-only", @policy_digest)
+      assert {:ok, original} = Custody.claim_next("eval:reclaim:original", 300, :work)
+      %{turn: %{turn_ref: ref}, lease_ref: lease} = original
+
+      assert {:ok, submission} =
+               Submission.new(
+                 %{},
+                 "Inspect the evidence.",
+                 %{"type" => "object"},
+                 "work-final-live-v3"
+               )
+
+      assert {:ok, _} =
+               Custody.freeze_submission(id, ref, lease, submission,
+                 selected_input_refs: original.episode.active_input_refs
+               )
+
+      assert {:ok, _} = Custody.bind_session(id, ref, lease, 1, 1, "coop:original-session")
+      assert {:ok, _} = Custody.bind_turn(id, ref, lease, 1, 1, "coop:original-turn")
+      assert {:ok, %{work_attempt_count: 0}} = Custody.yield_progress(id, ref, lease, 1)
+
+      Repo.update_all(from(t in Turn, where: t.id == ^original.turn.id),
+        set: [next_attempt_at: Repo.now!()]
+      )
+
+      parent = self()
+
+      holder =
+        unboxed_task(fn ->
+          Repo.transaction(fn ->
+            id |> Episode.Query.by_id() |> Episode.Query.lock_for_update() |> Repo.one!()
+            send(parent, {:citation_locked, backend_pid()})
+            receive do: (:release -> :ok)
+          end)
+        end)
+
+      assert_receive {:citation_locked, holder_backend}, 5_000
+      assert Custody.claim_next("eval:ordinary-poll", 300, :work) == {:ok, nil}
+
+      timeout =
+        assert_raise Postgrex.Error, fn ->
+          WorldDriver.reclaim_owner(id, ref, "eval:reclaim:timeout")
+        end
+
+      assert timeout.postgres.code == :lock_not_available
+
+      retrier =
+        unboxed_task(fn ->
+          send(parent, {:reclaiming, backend_pid()})
+          WorldDriver.reclaim_owner(id, ref, "eval:reclaim:replacement")
+        end)
+
+      try do
+        assert_receive {:reclaiming, retry_backend}, 5_000
+        await_blocked_by_any(retry_backend, [holder_backend])
+        send(holder.pid, :release)
+        assert {:ok, resumed} = Task.await(retrier)
+        assert resumed.turn.id == original.turn.id
+        assert resumed.turn.coop_turn_id == "coop:original-turn"
+        assert resumed.session.coop_session_id == "coop:original-session"
+        assert resumed.lease_ref != lease
+
+        assert {:ok, _} = Custody.yield_progress(id, ref, resumed.lease_ref, 1)
+
+        Repo.update_all(from(t in Turn, where: t.id == ^original.turn.id),
+          set: [next_attempt_at: Repo.now!()]
+        )
+
+        assert WorldDriver.reclaim_owner(id, "a-different-owner", "eval:wrong-owner") ==
+                 {:error, :work_retry_not_claimable}
+
+        assert Repo.get!(Turn, original.turn.id).lease_ref == nil
+      after
+        send(holder.pid, :release)
+        stop_tasks([holder, retrier])
+      end
     end)
   end
 

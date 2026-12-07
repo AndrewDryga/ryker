@@ -578,16 +578,36 @@ defmodule Ryker.Evals.WorldDriver do
   defp follow_transfer(execution, _settings, _index, _left), do: {:ok, execution}
 
   defp retry_owner(episode_id, turn_ref, settings, index, left, interrupt) do
-    case Custody.claim_next("#{settings.worker_ref}:work:#{index}:#{6 - left}", 300, :work) do
-      {:ok, %{episode: %{id: ^episode_id}, turn: %{turn_ref: ^turn_ref}} = retried} ->
-        execute_claim(retried, settings, index, left - 1, interrupt)
+    worker = "#{settings.worker_ref}:work:#{index}:#{6 - left}"
 
-      {:ok, _other} ->
-        {:error, :work_retry_not_claimable}
-
-      {:error, reason} ->
-        {:error, reason}
+    with {:ok, retried} <- reclaim_owner(episode_id, turn_ref, worker) do
+      execute_claim(retried, settings, index, left - 1, interrupt)
     end
+  end
+
+  @doc "Reclaims this observation’s exact owner after a dispatcher yield."
+  @spec reclaim_owner(Ecto.UUID.t(), String.t(), String.t()) ::
+          {:ok, Custody.claim()} | {:error, term()}
+  def reclaim_owner(episode_id, turn_ref, worker) do
+    # The production queue skips busy rows and polls again. During a world
+    # retry we already know the owner: a citation can hold its episode row
+    # while the remote turn is still running. Wait for that write to finish
+    # before invoking the normal claim inside the same transaction.
+    Repo.transaction(fn ->
+      Repo.lock_timeout!(1_000)
+      episode = episode_id |> Episode.Query.by_id() |> Episode.Query.lock_for_update()
+
+      with {:ok, %Episode{state: :working, owner_kind: :turn, owner_ref: ^turn_ref}} <-
+             Repo.fetch(episode),
+           {:ok, %{episode: %{id: ^episode_id}, turn: %{turn_ref: ^turn_ref}} = claim} <-
+             Custody.claim_next(worker, 300, :work) do
+        claim
+      else
+        {:error, :not_found} -> Repo.rollback(:work_retry_not_claimable)
+        {:error, reason} -> Repo.rollback(reason)
+        _changed_owner -> Repo.rollback(:work_retry_not_claimable)
+      end
+    end)
   end
 
   # A retried turn is claimable at its next attempt time; the world does not wait
