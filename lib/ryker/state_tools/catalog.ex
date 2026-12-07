@@ -150,10 +150,10 @@ defmodule Ryker.StateTools.Catalog do
   defp record_finding_tool do
     tool(
       "record_finding",
-      "Save a useful investigation conclusion, not one record per alert. Each record has one status, so conclusions with different statuses are separate records. This does not send a message, change infrastructure or open an incident. cause_evidence takes at most ten refs returned by cite_source in this episode: the ones the conclusion rests on. status says what that evidence establishes. explained: it shows why this happened. unexplained: the problem is confirmed but its cause is not established; evidence of the problem itself, such as an alert, an error rate or a running allocation, does not explain it. expected: it shows the behavior is intended or normal; say how in reason. out_of_scope: it lies outside this request; say why in reason. Distinguish checked-out intent from verified deployed state.",
+      "Classify each observation. checkpoint: routine rollout readiness, normal job completion, repeated health checks or simple status updates belong on the request timeline. Use explained, unexplained, expected or out_of_scope only for a material investigation conclusion that changes what someone would do or check. Each record has one status, so conclusions with different statuses are separate records. This does not send a message, change infrastructure or open an incident. cause_evidence takes at most ten refs returned by cite_source in this episode: the ones the conclusion rests on. status says what that evidence establishes. explained: it shows why this happened. unexplained: the problem is confirmed but its cause is not established; evidence of the problem itself, such as an alert, an error rate or a running allocation, does not explain it. expected: it shows the behavior is intended or normal; say how in reason. out_of_scope: it lies outside this request; say why in reason. Distinguish checked-out intent from verified deployed state.",
       %{
         "what" => text(4_000),
-        "status" => enum(~w(unexplained explained expected out_of_scope)),
+        "status" => enum(~w(unexplained explained expected out_of_scope checkpoint)),
         "cause_evidence" => array(reference(256), 0, 10),
         "reason" => JSONSchema.nullable(text(2_000)),
         "scope" => JSONSchema.nullable(text(2_000))

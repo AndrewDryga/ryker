@@ -47,9 +47,6 @@ defmodule Ryker.Learning.EmptyChatTest do
 
     refute EmptyChat.message?(%Entry{content: %{"text" => "ok", "bot_id" => "B123"}})
     refute EmptyChat.message?(%Entry{content: %{"text" => "ok", "subtype" => "bot_message"}})
-    refute EmptyChat.all?([])
-    refute EmptyChat.all?([entry("hi"), entry("the database is on pg18 now")])
-    assert EmptyChat.all?([entry("hi"), entry("thanks")])
   end
 
   # Learning reads a reply with the thread it answers, so a reply's "yes" can

@@ -62,13 +62,17 @@ defmodule Ryker.ControlPlane.FindingsPage do
   def render(assigns) do
     assigns =
       assigns
+      |> assign(:filed_count, get_in(assigns.view, [:views, "filed"]) || 0)
       |> assign(:q, Map.get(assigns.view, :q, ""))
       |> assign(:selected, Map.get(assigns.view, :view))
 
     ~H"""
     <div class="memory-view memory-findings">
       <Kit.counts label="Findings" items={counts(@view, @q, @selected)} />
-      <Kit.toolbar :if={@view.total > 0 or @q != "" or @selected}>
+      <Kit.toolbar :if={
+        @view.total > 0 or @q != "" or not is_nil(@selected) or
+          @filed_count > 0
+      }>
         <.filter_toolbar
           id="findings-search"
           path={path_for(nil, "", nil)}
@@ -107,8 +111,15 @@ defmodule Ryker.ControlPlane.FindingsPage do
       <Kit.empty
         :if={@view.items == [] and @q == "" and is_nil(@selected)}
         icon={:book}
-        title="No findings yet"
-        text="When Ryker investigates a problem, it saves what it concluded here, with the evidence behind it."
+        title={
+          if @filed_count > 0, do: "All findings are filed on timelines", else: "No findings yet"
+        }
+        text={
+          if @filed_count > 0,
+            do: "Open Filed on timeline to review or restore them.",
+            else:
+              "When Ryker investigates a problem, it saves what it concluded here, with the evidence behind it."
+        }
       />
       <Kit.empty
         :if={@view.items == [] and @q == "" and not is_nil(@selected)}
@@ -152,6 +163,26 @@ defmodule Ryker.ControlPlane.FindingsPage do
           <div class="memory-topic-text">{MemoryFormat.inline(@item.what)}</div>
         </div>
       </article>
+      <p :if={@item.status == :answered && !Map.get(@item, :resolution)}>
+        {if Map.get(@item, :resolution_recorded),
+          do: "The supporting finding is no longer available.",
+          else: "This finding was marked explained without recording what happened."}
+      </p>
+      <section :if={Map.get(@item, :resolution)} class="memory-section">
+        <h3>Recorded explanation</h3>
+        <a href={path(@item.resolution.id)}>{MemoryFormat.inline(@item.resolution.what)}</a>
+        <p>The linked finding contains the supporting evidence.</p>
+      </section>
+      <section
+        :if={Map.get(@item, :related_to) || Map.get(@item, :occurrences, []) != []}
+        class="memory-section"
+      >
+        <h3>Related findings</h3>
+        <a :if={@item.related_to} href={path(@item.related_to)}>Open the grouped finding</a>
+        <p :for={related <- @item.occurrences}>
+          <a href={path(related.id)}>{MemoryFormat.inline(related.what)}</a>
+        </p>
+      </section>
       <section :if={@item.evidence != []} id="evidence" class="memory-section">
         <Kit.section_head
           title="Evidence"
@@ -167,7 +198,10 @@ defmodule Ryker.ControlPlane.FindingsPage do
         </div>
       </section>
       <section
-        :if={@item.status == :open and @item.classification == "unexplained"}
+        :if={
+          @item.status == :open and @item.classification == "unexplained" and
+            !Map.get(@item, :timeline_only)
+        }
         id="mark-explained"
         class="kit-card"
         aria-label="Mark explained"
@@ -180,10 +214,33 @@ defmodule Ryker.ControlPlane.FindingsPage do
             <.action_button
               path={action_path(@item.id, "mark-explained")}
               label="Mark explained"
+              modal={false}
               tone={:primary}
             />
           </:actions>
         </Kit.section_head>
+      </section>
+      <section
+        :if={@item.status == :open && Map.get(@item, :timeline_only) == false}
+        class="memory-section"
+      >
+        <.action_button path={action_path(@item.id, "timeline")} label="Keep on timeline only" />
+      </section>
+      <section
+        :if={@item.status == :open && Map.has_key?(@item, :related_to) && !@item.related_to}
+        class="memory-section"
+      >
+        <.action_button
+          path={action_path(@item.id, "group")}
+          label="Group with related finding"
+          modal={false}
+        />
+      </section>
+      <section :if={@item.status == :open && Map.get(@item, :filed)} class="memory-section">
+        <.action_button path={action_path(@item.id, "restore")} label="Restore to Findings" />
+      </section>
+      <section :if={@item.status == :open && Map.get(@item, :related_to)} class="memory-section">
+        <.action_button path={action_path(@item.id, "ungroup")} label="Ungroup finding" />
       </section>
       <Kit.remove_card
         :if={@item.status == :open}
@@ -234,6 +291,7 @@ defmodule Ryker.ControlPlane.FindingsPage do
   defp view_label("explained"), do: "Explained"
   defp view_label("expected"), do: "Expected"
   defp view_label("out_of_scope"), do: "Out of scope"
+  defp view_label("filed"), do: "Filed on timeline"
   defp view_label("forgotten"), do: "Forgotten"
 
   defp path_for(view, search, page) do
@@ -251,6 +309,9 @@ defmodule Ryker.ControlPlane.FindingsPage do
 
   # What a person settled comes first; otherwise how Ryker classified it. Each
   # says what it means on hover and focus.
+  defp state(%{timeline_only: true}),
+    do: {:off, "Timeline only", "This observation is kept with the original investigation."}
+
   defp state(%{status: :dismissed}) do
     {:off, "Forgotten",
      "Someone forgot this finding, so Ryker no longer uses it. The investigation keeps it in its history."}
@@ -260,6 +321,9 @@ defmodule Ryker.ControlPlane.FindingsPage do
     {:on, "Marked explained",
      "Someone marked this finding explained, so Ryker no longer treats it as an open question."}
   end
+
+  defp state(%{classification: "explained", evidence_current: false}),
+    do: {:warn, "Evidence changed", "This finding's original explanation needs fresh evidence."}
 
   defp state(%{classification: "unexplained"}),
     do: {:warn, "Not explained yet", "Ryker could not say why this happened yet."}

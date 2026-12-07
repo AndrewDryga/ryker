@@ -175,6 +175,14 @@ defmodule Ryker.Records.OutcomesTest do
                  "Exact current production engine stderr contains at least two V8 fatal JavaScript heap out-of-memory failures."
              })
 
+    assert {:ok, _earlier} =
+             Records.create(Records.token(producer.turn), "unrelated-note", "finding", %{
+               "status" => "explained",
+               "what" => "A different worker restarted during its planned upgrade.",
+               "reason" => "The scheduler replaced its allocation.",
+               "cause_evidence" => [evidence.ref]
+             })
+
     assert {:ok, finding} =
              Records.create(Records.token(producer.turn), "heap-finding", "finding", %{
                "status" => "explained",
@@ -182,6 +190,13 @@ defmodule Ryker.Records.OutcomesTest do
                "reason" => limitation,
                "cause_evidence" => [evidence.ref],
                "scope" => "Production engine"
+             })
+
+    assert {:ok, original} =
+             Records.create(Records.token(producer.turn), "crash-unexplained", "finding", %{
+               "status" => "unexplained",
+               "what" => "The process restarted.",
+               "reason" => "Its cause was initially unknown."
              })
 
     complete!(producer, cause <> " " <> limitation)
@@ -197,9 +212,121 @@ defmodule Ryker.Records.OutcomesTest do
     assert {:ok, submission} = Inspectors.submission(reader)
     assert submission["prompt"] =~ cause
     assert submission["prompt"] =~ limitation
-    assert {:ok, retained} = Ryker.Memories.Cases.capture(producer.episode.id)
-    assert retained.cause == cause
+    retained = Repo.get_by!(Ryker.Memories.CaseRecord, episode_id: producer.episode.id)
+    assert retained.cause == cause <> " " <> limitation
     assert retained.outcome =~ limitation
+
+    assert {:ok, _closed} =
+             Ryker.Records.Findings.mark_explained(original.id, finding.id, "test-operator")
+
+    assert Repo.get!(Ryker.Memories.CaseRecord, retained.id).current
+    assert {:ok, _forgotten} = Ryker.Records.Findings.forget(finding.id)
+    refute Repo.get!(Ryker.Memories.CaseRecord, retained.id).current
+  end
+
+  test "a reopened investigation cannot revive a retained case from corrected evidence" do
+    producer =
+      claim_episode!("corrected-case", "Find the cause of dropped requests", "slack:TOUTCOME:CA")
+
+    token = Records.token(producer.turn)
+    cause = "The old link reset the connection."
+
+    evidence = %{
+      "claim_id" => "connection-reset",
+      "source_name" => "Gateway log",
+      "source_type" => "monitoring",
+      "target" => "gateway",
+      "observation" => "The log recorded a reset."
+    }
+
+    assert {:ok, original} = Records.create(token, "original-observation", "evidence", evidence)
+
+    assert {:ok, old} =
+             Records.create(token, "old-cause", "finding", %{
+               "what" => cause,
+               "status" => "explained",
+               "cause_evidence" => [original.ref]
+             })
+
+    complete!(producer, cause)
+    retained = Repo.get_by!(Ryker.Memories.CaseRecord, episode_id: producer.episode.id)
+    assert retained.current and retained.cause == cause
+
+    assert {:ok, _} =
+             Episodes.apply(
+               EpisodeFixtures.admit_input(%{
+                 destination: destination(producer),
+                 episode_id: producer.episode.id,
+                 episode_key: producer.episode.key,
+                 native_input_id: "source:case-correction",
+                 occurred_at: DateTime.add(@now, 10, :second),
+                 payload: %{"text" => "That log came from a different request."},
+                 turn_ref: "turn:case-correction"
+               })
+             )
+
+    refute Repo.get!(Ryker.Memories.CaseRecord, retained.id).current
+    assert {:ok, next} = Custody.claim_next("worker:case-correction", 60)
+    next = bind_remote!(next, :fixture)
+    token = Records.token(next.turn)
+
+    assert {:ok, corrected} =
+             Records.create(
+               token,
+               "correct-observation",
+               "evidence",
+               %{
+                 evidence
+                 | "claim_id" => "other-request",
+                   "observation" => "An unrelated request produced the reset."
+               }
+               |> Map.put("supersedes", [original.ref])
+             )
+
+    second = "The retry occurred in a different request."
+
+    assert {:ok, _} =
+             Records.create(token, "current-finding", "finding", %{
+               "what" => second,
+               "status" => "explained",
+               "cause_evidence" => [corrected.ref]
+             })
+
+    # A still valid second conclusion cannot bring the unsupported first one back in the answer.
+    complete!(next, cause <> " " <> second)
+    refute Repo.get!(Ryker.Memories.CaseRecord, retained.id).current
+
+    refute Repo.exists?(
+             Ryker.Records.Record.Query.supported_explanations(producer.episode.id)
+             |> Ryker.Records.Record.Query.by_id(old.id)
+           )
+
+    reader = claim_episode!("corrected-reader", "Why were requests dropped?", "slack:TOUTCOME:CA")
+    assert Outcomes.recall(reader.episode) == []
+  end
+
+  test "a report that contains a credential is withheld even with a cited diagnosis" do
+    claim = claim_episode!("sensitive-case", "Investigate the replica", "slack:TOUTCOME:CHEAP")
+    cause = "The volume reached its hard limit."
+
+    {:ok, ev} =
+      Records.create(Records.token(claim.turn), "size", "evidence", %{
+        "claim_id" => "volume-limit",
+        "observation" => "No more space",
+        "source_name" => "Metrics",
+        "source_type" => "monitoring"
+      })
+
+    {:ok, _finding} =
+      Records.create(Records.token(claim.turn), "size-cause", "finding", %{
+        "status" => "explained",
+        "what" => cause,
+        "reason" => "The writes were rejected.",
+        "cause_evidence" => [ev.ref]
+      })
+
+    complete!(claim, cause <> " RYKER_CHECKPOINT_KEY=" <> String.duplicate("q", 36))
+    refute Repo.get_by(Ryker.Memories.CaseRecord, episode_id: claim.episode.id)
   end
 
   test "foreign history cannot crowd an older local outcome out of the candidate limit" do
@@ -276,6 +403,9 @@ defmodule Ryker.Records.OutcomesTest do
              )
 
     complete!(completed, "Checkout recovered after the pool ceiling changed.")
+
+    assert Repo.get_by!(Ryker.Memories.CaseRecord, episode_id: completed.episode.id).cause ==
+             "The payments gateway connection pool was exhausted."
 
     blocked = claim_episode!("blocked", "worker is failing health checks", "slack:TOUTCOME:CA")
 

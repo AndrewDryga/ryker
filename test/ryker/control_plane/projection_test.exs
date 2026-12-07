@@ -1595,7 +1595,7 @@ defmodule Ryker.ControlPlane.ProjectionTest do
              items: [],
              q: "",
              view: nil,
-             views: %{},
+             views: %{"filed" => 0},
              total: 0,
              unexplained: 0,
              page: 1,
@@ -2395,8 +2395,6 @@ defmodule Ryker.ControlPlane.ProjectionTest do
   # the same payload straight off the row, so a credential someone asked Ryker
   # to remember rendered in full on one page and as `[redacted]` on the next.
   test "operational memory is redacted like every other retained text" do
-    Config.put_override(:memory_redaction_probe, %{api_token: "remembered-credential-9f3"})
-
     id = Ecto.UUID.generate()
 
     payload = %{
@@ -2434,6 +2432,8 @@ defmodule Ryker.ControlPlane.ProjectionTest do
                })
              )
 
+    # Model an existing row whose value is later configured as a credential.
+    Config.put_override(:memory_redaction_probe, %{api_token: "remembered-credential-9f3"})
     snapshot = MemoryProjection.fetch()
     assert [memory] = Enum.filter(snapshot.memories, &(&1.ref == "memory:#{id}"))
     assert memory.value == "use [redacted] for the portal"

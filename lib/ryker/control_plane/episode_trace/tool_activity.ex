@@ -677,7 +677,8 @@ defmodule Ryker.ControlPlane.EpisodeTrace.ToolActivity do
          %Work.ActivityEvent{episode_id: ^episode_id, kind: kind, payload: %{} = payload}
          when kind in ["tool.started", "tool.completed"] <-
            Repo.peek(Work.ActivityEvent.Query.by_id(event_id)),
-         {_label, value} when not is_nil(value) <- shown_artifact(payload, key, key),
+         safe = InspectionRedactor.tool_display(payload),
+         {_label, value} when not is_nil(value) <- shown_artifact(safe, key, key),
          %{state: :retained, text: text} when is_binary(text) <-
            InspectionRedactor.artifact(value, max_bytes: 20_000, disclosed: true) do
       {:ok, text}

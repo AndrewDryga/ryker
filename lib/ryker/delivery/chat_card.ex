@@ -47,7 +47,7 @@ defmodule Ryker.Delivery.ChatCard do
   """
   @spec project(Records.Record.t()) :: {:ok, map()} | :none | :ignore
   def project(%Records.Record{} = record) do
-    case Records.RecordPayload.prepare(record.kind, record.payload, record.ref) do
+    case display_payload(record) do
       {:ok, %{payload: payload}} ->
         case card(record, payload) do
           %{} = card -> {:ok, card}
@@ -57,6 +57,24 @@ defmodule Ryker.Delivery.ChatCard do
 
       {:error, _reason} ->
         diagnostic_card(record)
+    end
+  end
+
+  # Legacy findings and observations stay readable on their original timeline.
+  # Current writes reject credential material before reaching the journal.
+  defp display_payload(record) do
+    case Records.RecordPayload.prepare(record.kind, record.payload, record.ref) do
+      {:error, {:invalid_state_record, :credential_material}}
+      when record.kind in ["finding", "evidence"] ->
+        redacted =
+          InspectionRedactor.redact(record.payload, InspectionRedactor.configured_secrets())
+
+        with {:ok, payload} <- Records.InvestigationPayload.prepare(record.kind, redacted) do
+          {:ok, %{payload: payload}}
+        end
+
+      result ->
+        result
     end
   end
 

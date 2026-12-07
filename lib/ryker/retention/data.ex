@@ -86,7 +86,7 @@ defmodule Ryker.Retention.Data do
   # goes on: chained, one failing phase stopped every later one on every pass,
   # deleting the examples a person turned off included. The pass still
   # reports which phases failed.
-  @phases ~w(expiring reviews operational closed_work history audit examples)a
+  @phases ~w(expiring reviews cases operational closed_work history audit examples)a
 
   defp prune_in_transactions(settings) do
     {result, failed} =
@@ -117,6 +117,8 @@ defmodule Ryker.Retention.Data do
   # Reviews open one workspace per transaction (`Reviews.refresh_all_reviews/1`),
   # so a pass holds the review lock no longer than one workspace takes.
   defp in_transactions(:reviews, phase), do: phase.()
+  # Review receipts commit per episode; a later failure must not undo earlier progress.
+  defp in_transactions(:cases, phase), do: {:ok, phase.()}
   defp in_transactions(_phase, phase), do: Repo.transaction(phase)
 
   defp phase_failed(phase, reason) do
@@ -131,6 +133,11 @@ defmodule Ryker.Retention.Data do
   defp prune_phase(:reviews, result, settings) do
     seconds = min(settings.conversation_memory_seconds, @memory_review_seconds)
     with {:ok, _created} <- Memories.Reviews.refresh_all_reviews(seconds), do: {:ok, result}
+  end
+
+  defp prune_phase(:cases, result, _settings) do
+    Memories.Cases.review_pending()
+    result
   end
 
   defp prune_phase(:operational, result, settings), do: prune_operational(result, settings)
@@ -691,6 +698,10 @@ defmodule Ryker.Retention.Data do
     FROM episode_work_turns AS turn
     JOIN episode_work_sessions AS session ON session.id = turn.session_id
     WHERE turn.operational_pruned_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM episode_kernel_episodes episode
+        WHERE episode.id = turn.episode_id AND episode.state = 'complete' AND NOT episode.case_reviewed
+      )
       AND turn.status = ANY($1)
       AND turn.updated_at < (SELECT clock_timestamp() - ($2 * interval '1 second'))
       AND #{@session_discarded}
@@ -1004,6 +1015,7 @@ defmodule Ryker.Retention.Data do
   FROM episode_kernel_episodes AS episode
   WHERE episode.state = ANY($1)
     AND episode.history_pruned_at IS NULL
+    AND (episode.state = 'cancelled' OR episode.case_reviewed)
     AND episode.updated_at < (SELECT clock_timestamp() - ($2 * interval '1 second'))
     AND NOT EXISTS (
       SELECT 1 FROM episode_work_sessions session
@@ -1139,11 +1151,6 @@ defmodule Ryker.Retention.Data do
     standing_runs = prune_aged(@finished_standing_runs, settings)
     rule_inventories = prune_aged(@finished_rule_inventories, settings)
     ids = history_candidates(settings.episode_history_seconds)
-
-    # The compact case is written before its raw episode is reclaimed, so a
-    # pending lesson review is never the reason the useful part of an incident
-    # disappears at the history horizon.
-    _cases = Memories.Cases.capture_many(ids)
 
     dispatched_schedule_runs = prune_history_ids(ids)
 

@@ -21,6 +21,13 @@ defmodule Ryker.Continuity.ConversationSummaryStateTest do
            ) == {:error, {:invalid_conversation_summary, "evidence_refs"}}
   end
 
+  test "refuses credential material in a new handover" do
+    assert ConversationSummaryState.prepare(
+             state(%{"decisions" => ["RYKER_CHECKPOINT_KEY=synthetic-example"]})
+           ) ==
+             {:error, {:invalid_conversation_summary, :credential_material}}
+  end
+
   defp state(fields) do
     ConversationSummaryState.fields()
     |> Map.new(&{&1, if(&1 in ConversationSummaryState.list_fields(), do: [], else: nil)})

@@ -1342,7 +1342,8 @@ defmodule Ryker.Publication.FollowupsTest do
                result_ref: "result:review-case:bot"
              })
 
-    assert {:ok, %CaseRecord{status: :active}} = Cases.capture(episode.id)
+    assert Cases.capture(episode.id) == {:ok, :skipped}
+    refute Repo.get_by(CaseRecord, episode_id: episode.id)
   end
 
   test "authorized GitHub bot edits retain their actor and edit semantics on continuation" do

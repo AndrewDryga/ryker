@@ -176,6 +176,7 @@ defmodule Ryker.ControlPlane.MemoryPageTest do
     enabled: true,
     worker_running: true,
     counts: %{queued: 0, running: 0, applied: 1, no_change: 0, deferred: 1, superseded: 0},
+    waiting_for_work: 0,
     waiting_inputs: 25,
     oldest_waiting_at: nil,
     attention: %{items: [@deferred], page: 1, pages: 1, total: 1},
@@ -538,6 +539,16 @@ defmodule Ryker.ControlPlane.MemoryPageTest do
       assert heading.action == nil
 
       document = learned(view)
+
+      assert document
+             |> LazyHTML.query("form[action='/actions/knowledge/#{@topic_id}/archive'] button")
+             |> LazyHTML.text() == "Keep as history"
+
+      archived = %{view | items: [Map.put(hd(view.items), :history_only, true)]}
+
+      assert learned(archived)
+             |> LazyHTML.query("form[action='/actions/knowledge/#{@topic_id}/restore'] button")
+             |> LazyHTML.text() == "Use in briefings"
 
       # Forgetting it is the page's last card, as removing is on every
       # item's page; it asks first.

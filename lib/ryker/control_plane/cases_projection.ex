@@ -49,7 +49,11 @@ defmodule Ryker.ControlPlane.CasesProjection do
   @spec fetch(String.t()) :: {:ok, map()} | :error
   def fetch(id) do
     with {:ok, id} <- Ecto.UUID.cast(id),
-         {:ok, record} <- Repo.fetch(Memories.CaseRecord.Query.by_case_ref("case:" <> id)) do
+         {:ok, record} <-
+           Repo.fetch(
+             Memories.CaseRecord.Query.by_case_ref("case:" <> id)
+             |> Memories.CaseRecord.Query.current()
+           ) do
       {:ok, item(record)}
     else
       _missing -> :error
@@ -57,11 +61,32 @@ defmodule Ryker.ControlPlane.CasesProjection do
   end
 
   defp item(%Memories.CaseRecord{} = record) do
+    if Memories.CaseRecord.contains_credentials?(record) do
+      %{
+        id: record.episode_id,
+        ref: record.case_ref,
+        problem: "Case content withheld",
+        cause: nil,
+        outcome: nil,
+        checked: [],
+        links: [],
+        where: nil,
+        repository: nil,
+        shadow?: record.execution_mode == :shadow,
+        forgotten?: record.status == :deleted,
+        at: record.closed_at
+      }
+    else
+      safe_item(record)
+    end
+  end
+
+  defp safe_item(record) do
     %{
       id: record.episode_id,
       ref: record.case_ref,
       problem: record.problem,
-      cause: record.cause,
+      cause: Memories.CaseRecord.reviewed_cause(record),
       outcome: record.outcome,
       checked: record.attempted_actions,
       links: links(record),

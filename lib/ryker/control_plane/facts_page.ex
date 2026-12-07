@@ -93,8 +93,31 @@ defmodule Ryker.ControlPlane.FactsPage do
         :if={@view.total == 0}
         icon={:book}
         title="No facts yet"
-        text="A fact appears here after someone asks Ryker to remember something and confirms what it proposes to save."
+        text="Confirm a proposed fact in its original conversation, or answer a question Ryker explicitly asks to remember. For example, tell Ryker which project your team calls the payments sandbox."
       />
+      <section :if={@view.proposals.total > 0} id="proposals" class="memory-section">
+        <Kit.section_head
+          title="Awaiting confirmation"
+          lede="Open the original request to review the proposed fact."
+        />
+        <Kit.entity_list label="Proposed facts">
+          <Kit.entity_row
+            :for={offer <- @view.proposals.items}
+            id={"proposal-" <> offer.id}
+            name={offer.subject}
+            href={Paths.request_attempt(offer.episode_id, offer.turn_id)}
+            link_row
+          />
+        </Kit.entity_list>
+        <.pager
+          page={@view.proposals.page}
+          pages={@view.proposals.pages}
+          path={&Paths.query("/memory", q: @view.q, page: @view.page.page, proposals_page: &1)}
+          label="Proposed fact pages"
+          earlier="Newer"
+          later="Older"
+        />
+      </section>
       <section :if={@view.reviews != []} id="review" class="memory-section">
         <Kit.section_head
           title="Needs review"
@@ -199,6 +222,7 @@ defmodule Ryker.ControlPlane.FactsPage do
       q: Map.get(snapshot, :q) || Search.term(params["q"]) || "",
       total: Map.get(snapshot, :memory_total, length(facts)),
       facts: Enum.map(facts, &fact/1),
+      proposals: Map.get(snapshot, :proposals, %{items: [], total: 0, page: 1, pages: 1}),
       page: Map.get(snapshot, :facts_page, %{page: 1, pages: 1, total: length(facts)}),
       reviews: Enum.map(reviews, &review/1),
       review_total: Map.get(snapshot, :review_total, length(reviews)),

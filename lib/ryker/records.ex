@@ -855,8 +855,16 @@ defmodule Ryker.Records do
       |> Record.Changeset.insert(Repo.now!())
       |> Repo.insert()
       |> persistence_result()
+      |> schedule_finding_group()
     end
   end
+
+  defp schedule_finding_group({:ok, %Record{kind: "finding"} = finding}) do
+    Repo.after_commit(fn -> Ryker.Records.Findings.group_exact_repeat(finding) end)
+    {:ok, finding}
+  end
+
+  defp schedule_finding_group(result), do: result
 
   defp guidance_result_authorized(turn, "guidance_result", payload),
     do: Work.GuidanceRequirements.authorize(turn, payload)

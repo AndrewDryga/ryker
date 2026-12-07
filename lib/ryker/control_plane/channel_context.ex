@@ -282,22 +282,13 @@ defmodule Ryker.ControlPlane.ChannelContext do
       |> Learning.Batch.Query.by_statuses([:deferred])
       |> Repo.aggregate(:count)
 
+    queue = LearningActivity.queue_status({"slack", scope.conversation_ref})
+
     %{
       enabled: not is_nil(Config.get_env(:learning)),
       needs_attention: needs_attention,
-      waiting: waiting_inputs(scope)
+      waiting: queue.waiting,
+      waiting_for_work: queue.held
     }
-  end
-
-  # Retained messages from this conversation that no settled batch has learned
-  # from yet: not yet grouped, or grouped into a batch still in progress.
-  defp waiting_inputs(scope) do
-    [LearningActivity.Query.unassigned_messages(), LearningActivity.Query.assigned_messages()]
-    |> Enum.map(fn query ->
-      query
-      |> LearningActivity.Query.sent_to("slack", scope.conversation_ref)
-      |> Repo.aggregate(:count)
-    end)
-    |> Enum.sum()
   end
 end

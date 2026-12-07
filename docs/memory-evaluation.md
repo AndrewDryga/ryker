@@ -283,8 +283,7 @@ RYKER_EVAL_SOCKET=/absolute/evaluation-coop/control.sock MIX_ENV=test PGDATABASE
 ```
 
 Create and migrate the named disposable database first; configure its PostgreSQL connection with
-the normal `PGHOST`, `PGPORT`, `PGUSER`, and `PGPASSWORD` variables. Do not start the Ryker application. The task starts only Repo and Finch,
-and refuses a nonempty database, a configured background runtime, or an existing report file.
+the normal `PGHOST`, `PGPORT`, `PGUSER`, and `PGPASSWORD` variables. Do not start the Ryker application. The task starts Repo, Finch, and an in-process PubSub for committed domain announcements. It refuses a nonempty database, a configured background runtime, or an existing report file.
 No host scratch checkout is needed. The harness pins an immutable job with no source, read-only
 repository access, no project environment/MCP, and no companions. Coop creates its empty baseline;
 every session receipt must match the exact saved job reference and digest. The optional recall
@@ -437,20 +436,23 @@ health. Normal cleanup completed. This qualifies controlled same-channel paginat
 expansion, not historical/live Slack authorization, natural discovery, or cross-channel retrieval.
 Its earlier missing-fixture preflight stopped before remote work and is separately preserved.
 
-`--scenario starfall-correction` feeds the release notice, concern, and human correction in order.
-The release notice may produce no memory or one topic; the human concern must then create or
-update a topic, and the clarification must update that same topic rather than add a conflicting one.
-With `--probe`, the later authored question asks whether it was stuck and what the team clarified.
-Review must distinguish the initial concern from the attributed correction without inferring that
-the update was subsequently deployed or tested; neither appears in the selected inputs.
-`--scenario chatter` feeds the retained acknowledgement and requires no topic, revision or fact
-about its author; it does not support `--probe`, because there should be no learned subject to
-retrieve.
-Each batch must settle before the next source is imported. The checks require one stable topic ID
-and successive revisions; they do not grade the factual meaning of the summary. Source bodies,
-identities, and event times remain unchanged. The report explicitly labels silent shadow admission,
-removed transport capabilities, replacement evaluation authority, and current ingestion receipts.
-By default no episode or response is created. No production publisher is ever configured.
+Each batch must settle before the next source is imported. The `starfall-correction` sequence
+requires no topic for either the release notice or the report that it looks stuck. The human
+clarification should create one topic about the manual release process. The held-out question
+asks whether it was stuck and what the team clarified. A correct answer attributes the correction
+and leaves deployment or testing unverified. The inputs establish neither.
+
+`routine-apply` and `chatter` require zero topic revisions. An acknowledgement also teaches
+nothing about its author. These controls have no learned subject to retrieve. `draft-keep`, by
+contrast, starts with an unanswered removal question, then a possible explanation. It requires
+one useful topic when a teammate explicitly decides to keep the resource. If the explanation
+already created the topic, the decision must revise that same one.
+The structural checks count revisions and compare identities. A later answer assessment checks
+meaning against the original sources.
+
+Source bodies, identities, and event times remain unchanged. The report records silent shadow
+admission, removed transport capabilities, replacement evaluation authority, and current ingestion
+receipts. By default no episode or response is created. No production publisher is configured.
 
 ### Measure recall and compare the answers
 
@@ -486,8 +488,10 @@ existing inert Slack evaluation publisher. The question is not harvested and is 
 the learning dispatcher. Its episode is deliberately live-mode: production shadow Work forbids
 answers. This does not give it a public publisher, infrastructure tools, or write authority.
 The report retains the exact Work submission, knowledge exposures, candidate, validation,
-inert receipt and proof-bearing cleanup. `execution_passed` requires recalled knowledge, a
-settled answer and completed cleanup. `answer_quality` separately checks required exact values
+inert receipt and proof-bearing cleanup. Both conditions require a settled, delivered answer and
+completed cleanup with no extra learning run. The control also requires empty learned-topic
+submissions and exposures. A scored treatment probe must receive a relevant revision to pass its
+recall check. A treatment miss can still produce a separately scored, correct answer. `answer_quality` separately checks required exact values
 and asks the existing isolated quality judge to assess meaning against the original source
 inputs. Learned summaries and prior model answers are not treated as truth. Missing required
 values fail before a judge call; a missing judgment, unavailable answer or failed judge cleanup
@@ -498,14 +502,17 @@ original meaning and are not upgraded by these checks.
 This qualifies only automatic recall in the same conversation, not explicit `search_memory`
 invocation, cross-channel recall, model routing, or delivery to a real Slack workspace.
 
-Two focused cases cover loss during learning and later recall:
+Three focused cases cover value selection and exact recall.
 
-- `--scenario relative-dates --probe` reuses the exact accepted message and acceptance time in
-  `testdata/slack/terraform-deployment-reply.json`. The reply promises a deadline of "tomorrow at
-  10:30 UTC" on September 9, 2026; the later answer must identify September 10, 2026 at 10:30 UTC,
-  distinguish the separate fallback check, and not invent completed monitoring. Its Slack
-  envelope is a labelled `retained_reply` replay adapter, not a harvested input envelope.
-  This checks an explicitly UTC promise; it does not qualify ambiguous speaker timezones.
+- `--scenario relative-dates` preserves a captured reply promising to monitor one deployment until
+  “tomorrow at 10:30 UTC.” It requires zero learned topics. The original reply and its September 9
+  acceptance time remain in source history. For this challenge, the replay deliberately submits
+  the accepted outgoing reply as a bot-authored incoming message. Normal Slack ingestion
+  ignores Ryker’s own authenticated events. The date-answer scorer has offline coverage for this
+  example. The automatic Work probe has no source-search tools, so this scenario does not run it
+  or claim a live answer from original history.
+- `--scenario draft-keep --probe` asks for the date of a lasting human decision as well as what
+  the participants chose and why. The exact UTC date comes from the retained decision message.
 - `--scenario exact-values --probe` reuses all three inputs from
   `retained-auth-memory-recurrence.json`. After successive updates, the answer must preserve
   the 95% threshold, resident-memory-plus-swap accounting, the first occurrence's exact start
@@ -513,7 +520,7 @@ Two focused cases cover loss during learning and later recall:
 
 The questions, required values and rubrics are evaluator-only and never enter learning inputs.
 Offline tests mutate constructed answers to prove the evaluator rejects wrong values and
-unsupported claims; they do not establish model quality. Run these two scenarios with fresh
+unsupported claims; they do not establish model quality. Run the negative admission case and both positive recall cases with fresh
 model calls to qualify a learning or recall change. The model's source interpretation can still
 be wrong even when every exact token is present, so exact checks alone never constitute a pass.
 

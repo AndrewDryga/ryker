@@ -16,7 +16,7 @@ defmodule Ryker.ControlPlane.FindingsProjection do
   @timeline_record_limit 500
   @page_size 30
 
-  @views ~w(unexplained explained expected out_of_scope forgotten)
+  @views ~w(unexplained explained expected out_of_scope forgotten filed)
 
   @doc "The views the Findings toggle offers, in its order."
   def views, do: @views
@@ -33,16 +33,19 @@ defmodule Ryker.ControlPlane.FindingsProjection do
 
     findings = search(Findings.Query.findings(), text)
 
+    filed = search(Findings.Query.filed(), text)
+    selected = if view == "filed", do: filed, else: in_view(findings, view)
+
     page =
       PagedRelation.read(
-        in_view(findings, view),
+        selected,
         [desc: :inserted_at, desc: :id],
         "page",
         params,
         page_size: @page_size
       )
 
-    view_counts = view_counts(findings)
+    view_counts = Map.put(view_counts(findings), "filed", Repo.aggregate(filed, :count))
     secrets = InspectionRedactor.configured_secrets()
 
     %{
@@ -70,13 +73,13 @@ defmodule Ryker.ControlPlane.FindingsProjection do
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, {%Records.Record{kind: "finding"} = record, episode_id}} <-
            Repo.fetch(Findings.Query.by_id_with_request(id)) do
-      refs = Map.get(record.payload, "cause_evidence", [])
+      refs = List.wrap(record.payload["cause_evidence"])
 
       evidence =
         record.episode_id
         |> Findings.Query.evidence(refs)
         |> Repo.all()
-        |> Map.new(&{{&1.episode_id, &1.ref}, &1})
+        |> Map.new(fn {row, current?} -> {row.ref, {row, current?}} end)
 
       visible = visible_episode_records([record.episode_id])
       secrets = InspectionRedactor.configured_secrets()
@@ -114,6 +117,7 @@ defmodule Ryker.ControlPlane.FindingsProjection do
       what: payload["what"] || "Finding content is unavailable",
       classification: payload["status"],
       status: record.status,
+      timeline_only: record.finding_timeline_at != nil or payload["status"] == "checkpoint",
       scope: payload["scope"]
     }
   end
@@ -138,7 +142,9 @@ defmodule Ryker.ControlPlane.FindingsProjection do
   defp finding_item({record, episode_id}, evidence, visible_records, secrets) do
     payload = InspectionRedactor.document(record.payload, secrets)
     path = Paths.request(episode_id)
-    refs = Map.get(record.payload, "cause_evidence", [])
+    refs = List.wrap(record.payload["cause_evidence"])
+
+    explanations = explanations(record, secrets)
 
     %{
       id: record.id,
@@ -146,16 +152,40 @@ defmodule Ryker.ControlPlane.FindingsProjection do
       what: payload["what"] || "Finding content is unavailable",
       classification: payload["status"],
       status: record.status,
+      filed: not is_nil(record.finding_timeline_at),
+      revision: DateTime.to_iso8601(record.updated_at),
+      timeline_only: record.finding_timeline_at != nil or payload["status"] == "checkpoint",
+      resolutions: if(record.status == :open, do: explanations, else: []),
+      resolution_recorded: not is_nil(record.resolution_finding_id),
+      resolution: Enum.find(explanations, &(&1.id == record.resolution_finding_id)),
+      related_to: record.related_finding_id,
+      occurrences:
+        record.id
+        |> Records.Record.Query.related_to()
+        |> Records.Record.Query.reusable_finding()
+        |> Records.Record.Query.open()
+        |> Records.Record.Query.ordered_by_oldest()
+        |> Records.Record.Query.limit_to(100)
+        |> Repo.all()
+        |> Enum.map(&related_item(&1, secrets)),
       reason: payload["reason"],
       scope: payload["scope"],
       path: finding_record_path(path, record.id, visible_records),
+      evidence_current: Enum.all?(refs, &match?({_record, true}, Map.get(evidence, &1))),
       evidence:
         Enum.map(refs, fn ref ->
-          case Map.get(evidence, {record.episode_id, ref}) do
+          case Map.get(evidence, ref) do
             nil ->
               %{text: "Supporting evidence is no longer available.", path: nil, label: nil}
 
-            item ->
+            {item, false} ->
+              %{
+                text: "A later observation corrected this evidence.",
+                path: finding_record_path(path, item.id, visible_records),
+                label: "See original observation"
+              }
+
+            {item, true} ->
               %{
                 text:
                   InspectionRedactor.document(item.payload, secrets)["observation"] ||
@@ -170,5 +200,15 @@ defmodule Ryker.ControlPlane.FindingsProjection do
           end
         end)
     }
+  end
+
+  defp explanations(%{payload: %{"status" => "unexplained"}} = record, secrets) do
+    record |> Records.Findings.explanations() |> Enum.map(&related_item(&1, secrets))
+  end
+
+  defp explanations(_record, _secrets), do: []
+
+  defp related_item(record, secrets) do
+    %{id: record.id, what: InspectionRedactor.document(record.payload, secrets)["what"]}
   end
 end

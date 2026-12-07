@@ -2,7 +2,7 @@ defmodule Ryker.Learning.Dispatcher do
   @moduledoc "Dispatches exclusively assigned original inputs; replying is a separate decision."
   alias Ryker.Backoff
   alias Ryker.Learning
-  alias Ryker.Learning.{Batches, EmptyChat, Executor, FleetSession, LearningRun}
+  alias Ryker.Learning.{Batches, EmptyChat, Executor, FleetSession, LearningRun, ProviderReceipt}
   require Logger
 
   @maximum_reconciliations 12
@@ -96,10 +96,9 @@ defmodule Ryker.Learning.Dispatcher do
 
   defp prepare(claim, settings) do
     cond do
-      # Greetings, thanks and bare acknowledgements hold nothing a model could
-      # learn (`EmptyChat`), so they end here without a call. A relearning a
-      # person asked for always runs.
-      is_nil(claim.batch.rebuild_target_id) and EmptyChat.all?(claim.inputs) ->
+      # Original inputs remain searchable even when a batch has no lesson.
+      is_nil(claim.batch.rebuild_target_id) and
+          Enum.all?(claim.inputs, &(EmptyChat.message?(&1) or ProviderReceipt.only?(&1))) ->
         Batches.finish(claim, :no_change, "nothing_to_learn")
 
       # Every session this policy creates is refused before a message is sent,
@@ -305,7 +304,7 @@ defmodule Ryker.Learning.Dispatcher do
     %{"updates" => updates} = Jason.decode!(run.result)
 
     cond do
-      Enum.any?(updates, &(&1["action"] in ["create", "update"])) ->
+      applied_topics?(run, updates) ->
         Batches.finish(claim, :applied)
 
       Enum.any?(updates, &(&1["action"] == "defer")) ->
@@ -315,6 +314,12 @@ defmodule Ryker.Learning.Dispatcher do
         Batches.finish(claim, :no_change)
     end
   end
+
+  # Runs applied before host filtering used every non-deferred proposal.
+  defp applied_topics?(%{applied_topic_count: nil}, updates),
+    do: Enum.any?(updates, &(&1["action"] in ["create", "update"]))
+
+  defp applied_topics?(run, _updates), do: run.applied_topic_count > 0
 
   # The first tries and then every tenth, as repository knowledge does
   # (ffac2d7b): learning retried a step in silence (2026-10-04 review).

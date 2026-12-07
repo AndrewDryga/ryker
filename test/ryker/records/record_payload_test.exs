@@ -3,6 +3,33 @@ defmodule Ryker.Records.RecordPayloadTest do
   alias Ryker.Fixtures.TaskOffer
   alias Ryker.Records.RecordPayload
 
+  test "credential values cannot be filed as investigation evidence or proposed as reusable facts" do
+    text = "RYKER_CHECKPOINT_KEY=synthetic-example"
+
+    for {kind, payload} <- [
+          {"evidence",
+           %{
+             "claim_id" => "inspect",
+             "source_type" => "emisar",
+             "source_name" => "inspect",
+             "observation" => text
+           }},
+          {"memory_offer",
+           %{
+             "kind" => "alias",
+             "repository" => nil,
+             "scope" => "conversation",
+             "visibility" => "conversation",
+             "subject" => "Deployment",
+             "value" => text,
+             "expires_in" => "7d"
+           }}
+        ] do
+      assert RecordPayload.prepare(kind, payload, "record:test") ==
+               {:error, {:invalid_state_record, :credential_material}}
+    end
+  end
+
   test "a reusable question freezes the fact and its applicability, not a global default" do
     payload = %{
       "choices" => [],
@@ -14,6 +41,13 @@ defmodule Ryker.Records.RecordPayloadTest do
     }
 
     assert {:ok, prepared} = RecordPayload.prepare("input_request", payload, "record:input:1")
+
+    assert RecordPayload.prepare(
+             "input_request",
+             put_in(payload, ["remember", "subject"], "RYKER_CHECKPOINT_KEY=synthetic-example"),
+             "record:input:1"
+           ) == {:error, {:invalid_state_record, :credential_material}}
+
     assert prepared.payload == payload
     assert prepared.continuation["wait_kind"] == "input"
 

@@ -36,6 +36,8 @@ defmodule Ryker.People do
   alias Ryker.ConversationRef
   alias Ryker.Crypto
   alias Ryker.Ingress
+  alias Ryker.InspectionRedactor
+  alias Ryker.Knowledge
   alias Ryker.People.{FactWithdrawal, PersonFact}
   alias Ryker.Reference
   alias Ryker.Repo
@@ -68,7 +70,12 @@ defmodule Ryker.People do
   @spec learn_in_transaction([map()], [Ingress.Inbox.Entry.t()]) :: :ok
   def learn_in_transaction(items, entries) when is_list(items) and is_list(entries) do
     by_id = Map.new(entries, &{&1.id, &1})
-    statements = Enum.flat_map(items, &statement(&1, by_id))
+
+    statements =
+      InspectionRedactor.with_configured_secrets(fn ->
+        Enum.flat_map(items, &statement(&1, by_id))
+      end)
+
     :ok = lock_authors_in_transaction(entries)
     now = Repo.now!()
 
@@ -108,7 +115,8 @@ defmodule Ryker.People do
     with %Ingress.Inbox.Entry{} = entry <- by_id[id],
          person when is_binary(person) <- person_ref(entry),
          true <- is_binary(key) and Regex.match?(@key, key),
-         {:ok, fact} <- fact(fact) do
+         {:ok, fact} <- fact(fact),
+         true <- is_nil(fact) or Knowledge.safe_for_briefing?([key, fact]) do
       [%{entry: entry, person: person, key: key, fact: fact}]
     else
       _other -> []
@@ -315,9 +323,8 @@ defmodule Ryker.People do
   def about(person_ref, conversation_ref)
       when is_binary(person_ref) and person_ref != "" do
     person_ref
-    |> usable(conversation_ref)
-    |> PersonFact.Query.select_facts()
-    |> Repo.all()
+    |> usable_facts(conversation_ref)
+    |> Enum.map(& &1["fact"])
   end
 
   def about(_person_ref, _conversation_ref), do: []
@@ -336,7 +343,8 @@ defmodule Ryker.People do
   @spec valid_facts?(term()) :: boolean()
   def valid_facts?(facts) do
     is_list(facts) and length(facts) in 1..@maximum_recalled and
-      Enum.all?(facts, &(is_binary(&1) and String.length(&1) in 1..@maximum_fact))
+      Enum.all?(facts, &(is_binary(&1) and String.length(&1) in 1..@maximum_fact)) and
+      Knowledge.safe_for_briefing?(facts)
   end
 
   @doc """
@@ -360,9 +368,7 @@ defmodule Ryker.People do
     |> Enum.map_reduce(@maximum_known, fn {person, actor}, left ->
       facts =
         person
-        |> usable(conversation)
-        |> PersonFact.Query.select_keyed_facts()
-        |> Repo.all()
+        |> usable_facts(conversation)
         |> Enum.take(left)
 
       {{actor, facts}, left - length(facts)}
@@ -376,13 +382,23 @@ defmodule Ryker.People do
 
   def known_about_authors(_entries), do: []
 
-  defp usable(person_ref, conversation_ref) do
+  defp usable_facts(person_ref, conversation_ref) do
     person_ref
     |> PersonFact.Query.by_person()
     |> PersonFact.Query.kept()
     |> PersonFact.Query.usable_in(conversation_ref)
     |> PersonFact.Query.ordered_by_key()
-    |> PersonFact.Query.limit_to(@maximum_recalled)
+    |> PersonFact.Query.limit_to(@maximum_kept)
+    |> PersonFact.Query.select_keyed_facts()
+    |> Repo.all()
+    |> safe_facts()
+    |> Enum.take(@maximum_recalled)
+  end
+
+  defp safe_facts(facts) do
+    InspectionRedactor.with_configured_secrets(fn ->
+      Enum.filter(facts, &Knowledge.safe_for_briefing?/1)
+    end)
   end
 
   @doc """

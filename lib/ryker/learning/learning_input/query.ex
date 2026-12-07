@@ -15,6 +15,15 @@ defmodule Ryker.Learning.LearningInput.Query do
   stopped for a person. Learned then, a request is learned from before it ends.
   """
   def pending do
+    from(e in unassigned(), where: not exists(unfinished_work()))
+  end
+
+  @doc "Routed messages held for the Work they started to finish."
+  def waiting_for_work do
+    from(e in unassigned(), where: exists(unfinished_work()))
+  end
+
+  defp unassigned do
     from(e in Ingress.Inbox.Entry.Query.all(),
       where: e.status in [:decided, :superseded],
       where:
@@ -22,15 +31,13 @@ defmodule Ryker.Learning.LearningInput.Query do
           from(m in InputMembership,
             where: m.input_id == parent_as(:ingress_inbox_entries).id
           )
-        ),
-      where:
-        not exists(
-          from(work in subquery(Work.OwningTurn.Query.work_rest()),
-            where:
-              work.episode_id == parent_as(:ingress_inbox_entries).episode_id and
-                not work.settled
-          )
         )
+    )
+  end
+
+  defp unfinished_work do
+    from(work in subquery(Work.OwningTurn.Query.work_rest()),
+      where: work.episode_id == parent_as(:ingress_inbox_entries).episode_id and not work.settled
     )
   end
 
@@ -177,7 +184,8 @@ defmodule Ryker.Learning.LearningInput.Query do
   # decided it or, for one whose Work came to rest after that, when it did.
   # Counted from the question, the quiet time ran out while Work was still
   # answering it.
-  defp ready(pending) do
+  @doc "Each input and the time it became eligible after both routing and work completed."
+  def ready(pending) do
     from(e in pending,
       left_join: work in subquery(Work.OwningTurn.Query.work_rest()),
       on: work.episode_id == e.episode_id,

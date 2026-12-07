@@ -65,7 +65,6 @@ defmodule Ryker.People.PersonFact.Query do
 
   def ordered_by_key(queryable), do: order_by(queryable, [person_facts: f], asc: f.key)
   def limit_to(queryable, count), do: limit(queryable, ^count)
-  def select_facts(queryable), do: select(queryable, [person_facts: f], f.fact)
 
   def select_keyed_facts(queryable),
     do: select(queryable, [person_facts: f], %{"key" => f.key, "fact" => f.fact})

@@ -23,13 +23,22 @@ config :ryker, Ryker.Repo,
   database: System.get_env("PGDATABASE", "ryker_test"),
   hostname: System.get_env("PGHOST", "127.0.0.1"),
   log: false,
-  password: System.get_env("PGPASSWORD", "postgres"),
   pool: repo_pool,
   pool_size: repo_pool_size,
   port: String.to_integer(System.get_env("PGPORT", "5432")),
   queue_interval: 10_000,
   queue_target: 5_000,
   username: System.get_env("PGUSER", "postgres")
+
+# Postgrex can read the disposable server's public password directly. Keeping
+# "postgres" among the application's secrets made a real Terraform fixture
+# about va1-postgres impossible to cite. Private test-server credentials still
+# exercise the same redaction rule as an installation's database password.
+case System.get_env("PGPASSWORD") do
+  nil -> System.put_env("PGPASSWORD", "postgres")
+  "postgres" -> :ok
+  password -> config :ryker, Ryker.Repo, password: password
+end
 
 config :logger, level: :warning
 

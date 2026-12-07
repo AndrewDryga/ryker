@@ -37,6 +37,18 @@ defmodule Ryker.Memories.CasesConcurrencyTest do
 
       try do
         finished_work!(message_ref, episode_id)
+        # Legacy kept cases outlive their transcript and must still honor a racing withdrawal.
+        assert {:ok, %CaseRecord{}} = Ryker.Fixtures.Cases.capture(episode_id)
+
+        Repo.update_all(from(s in Ryker.Work.Session, where: s.episode_id == ^episode_id),
+          set: [
+            cleanup_status: :discarded,
+            discarded_at: @old,
+            cleanup_receipt: %{"kind" => "discarded"},
+            cleanup_receipt_fingerprint: Ryker.CanonicalJSON.digest(%{"kind" => "discarded"})
+          ]
+        )
+
         parent = self()
 
         # Retention has written the case and reclaimed the work's history,
@@ -109,7 +121,7 @@ defmodule Ryker.Memories.CasesConcurrencyTest do
 
       try do
         finished_work!(message_ref, episode_id)
-        assert {:ok, %CaseRecord{status: :active}} = Cases.capture(episode_id)
+        assert {:ok, %CaseRecord{status: :active}} = Ryker.Fixtures.Cases.capture(episode_id)
         rewritable_case!(case_ref)
         parent = self()
 
@@ -119,7 +131,7 @@ defmodule Ryker.Memories.CasesConcurrencyTest do
             pause!(parent, :case_read, &(&1 =~ ~s("episode_case_records")))
 
             try do
-              Cases.capture(episode_id)
+              Ryker.Fixtures.Cases.capture(episode_id)
             after
               :telemetry.detach({__MODULE__, self()})
             end
@@ -301,6 +313,9 @@ defmodule Ryker.Memories.CasesConcurrencyTest do
     Repo.delete_all(from(origin in Origin, where: origin.episode_id == ^episode_id))
     Repo.delete_all(from(digest in RoutingDigest, where: digest.episode_id == ^episode_id))
     Repo.delete_all(from(event in Event, where: event.episode_id == ^episode_id))
+    Repo.delete_all(from(r in Ryker.Records.Record, where: r.episode_id == ^episode_id))
+    Repo.delete_all(from(t in Ryker.Work.Turn, where: t.episode_id == ^episode_id))
+    Repo.delete_all(from(s in Ryker.Work.Session, where: s.episode_id == ^episode_id))
     Repo.delete_all(from(episode in Episode, where: episode.id == ^episode_id))
 
     delete_entries!(

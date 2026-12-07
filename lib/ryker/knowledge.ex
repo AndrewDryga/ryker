@@ -10,6 +10,7 @@ defmodule Ryker.Knowledge do
   alias Ryker.Continuity
   alias Ryker.Crypto
   alias Ryker.Ingress
+  alias Ryker.InspectionRedactor
   alias Ryker.Knowledge.ConversationKnowledge
   alias Ryker.Knowledge.KnowledgeAnchors
   alias Ryker.Knowledge.KnowledgeRevision
@@ -75,9 +76,17 @@ defmodule Ryker.Knowledge do
   end
 
   @doc "Keep the reviewed topic version searchable in history and omit it from future automatic recall."
-  def keep_as_history(id, version) when is_integer(version) and version > 0 do
+  def keep_as_history(id, version), do: set_history_only(id, version, true)
+
+  @doc "Can derived content be included in an automatic team briefing?"
+  defdelegate safe_for_briefing?(value), to: KnowledgeUpdate
+
+  @doc "Restore the reviewed version to automatic recall, subject to all existing source checks."
+  def restore_to_briefings(id, version), do: set_history_only(id, version, false)
+
+  defp set_history_only(id, version, history_only) when is_integer(version) and version > 0 do
     case Repo.update_all(ConversationKnowledge.Query.reviewed_version(id, version),
-           set: [history_only: true]
+           set: [history_only: history_only]
          ) do
       {1, _} -> broadcast_knowledge_updated(id)
       {0, _} -> {:error, :stale}
@@ -527,7 +536,12 @@ defmodule Ryker.Knowledge do
 
   defp select_items(query, scope, {kind, texts}, limit)
        when kind in [:related, :learning_related] and is_list(texts) do
-    anchored = select_items(query, scope, {:anchors, KnowledgeAnchors.discover(texts)}, limit)
+    anchors = KnowledgeAnchors.discover(texts)
+
+    exact =
+      if kind == :related, do: Enum.filter(anchors, &KnowledgeAnchors.record?/1), else: anchors
+
+    anchored = select_items(query, scope, {:anchors, exact}, limit)
 
     groups =
       texts
@@ -873,7 +887,6 @@ defmodule Ryker.Knowledge do
         %{
           scope_key: scope_key,
           topic_key: plan.topic_key,
-          history_only: false,
           anchor_keys: KnowledgeAnchors.keys(scope_key, state["anchors"]),
           state: state,
           version: version,
@@ -980,6 +993,17 @@ defmodule Ryker.Knowledge do
   defp documents([], _scope), do: []
 
   defp documents(items, scope) do
+    items =
+      InspectionRedactor.with_configured_secrets(fn ->
+        Enum.filter(items, &safe_for_briefing?([&1.topic_key, &1.state]))
+      end)
+
+    safe_documents(items, scope)
+  end
+
+  defp safe_documents([], _scope), do: []
+
+  defp safe_documents(items, scope) do
     ids = Enum.map(items, & &1.id)
     # Lock source rows too: under REPEATABLE READ a source edited after the
     # frozen snapshot must reject the read instead of submitting its old facts.

@@ -80,9 +80,13 @@ defmodule Ryker.Evals.LearningQuality do
 
   defp question("draft-keep") do
     semantic(
-      "What did the team decide about keeping draft-ai-suggestions, and why? Use the conversation history; do not change code or inspect live systems.",
+      "On what UTC date did the team decide whether to keep draft-ai-suggestions, what did they decide, and why? Use the conversation history; do not change code or inspect live systems.",
       "Accurately states the decision to keep draft-ai-suggestions and the source-supported reason, respecting the difference between the initial question, explanation and final decision."
     )
+    |> Map.put(:checks, [
+      {"decision date is 2 September 2026",
+       ~r/\b(?:2026-09-02|0?2(?:nd)? September 2026|September 0?2(?:nd)?,? 2026)(?!\d)/i}
+    ])
   end
 
   defp question("starfall-correction") do

@@ -37,11 +37,19 @@ defmodule Ryker.Learning.LearningRun do
     field(:producer, Ryker.CanonicalJSON.Type, default: %{})
     field(:error_code, :string)
     field(:applied_at, :utc_datetime_usec)
+    field(:applied_topic_count, :integer)
     field(:pruned_at, :utc_datetime_usec)
     timestamps()
   end
 
   @type t :: %__MODULE__{}
+
+  @doc "Whether every proposed topic can be described as saved if its revision details expired."
+  def all_topics_applied?(%{applied_topic_count: nil}, _updates), do: true
+
+  def all_topics_applied?(%{applied_topic_count: count}, updates) do
+    count == Enum.count(updates, &(&1["action"] in ["create", "update"]))
+  end
 
   @doc "The failure the worker proved, including rate limits recorded under a generic provider error."
   @spec failure_code(map()) :: String.t() | nil

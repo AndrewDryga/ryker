@@ -127,6 +127,14 @@ defmodule Ryker.TestSupport.EmisarMCP do
       ),
       do: respond(200, %{"result" => tool_answer(name, params["arguments"], token)}, id)
 
+  defp tool_answer("wait_for_run", %{"run_id" => "privacy-test"}, _token) do
+    receive do
+      {:synthetic_run_result, response} -> response
+    after
+      0 -> raise "missing synthetic tool response"
+    end
+  end
+
   # Emisar's ActionTools answer for a key its policy lets read but not dispatch.
   defp tool_answer("run_action", _arguments, "viewer-" <> _token) do
     fixed_result(

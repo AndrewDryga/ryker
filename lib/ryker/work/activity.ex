@@ -222,6 +222,7 @@ defmodule Ryker.Work.Activity do
       |> ActivityEvent.Query.limit_to(@projection_limit * min(max(pages, 1), @maximum_pages))
       |> Repo.all()
       |> Enum.reverse()
+      |> Enum.map(&safe_tool_display/1)
 
     Map.merge(totals, %{
       events: events,
@@ -232,6 +233,11 @@ defmodule Ryker.Work.Activity do
 
   def page_for_episode(_episode_id, _pages),
     do: %{events: [], shown: 0, tool_calls: 0, total: 0, truncated: false}
+
+  defp safe_tool_display(%ActivityEvent{kind: "tool.completed"} = event),
+    do: %{event | payload: InspectionRedactor.tool_display(event.payload)}
+
+  defp safe_tool_display(event), do: event
 
   defp sync_pages(_session_id, _remote_id, _cursor, _api, _client, _inserted, 0),
     do: {:error, :coop_activity_more_pages}
@@ -780,6 +786,7 @@ defmodule Ryker.Work.Activity do
   defp enrich_tool(base, payload) do
     evidence =
       payload
+      |> InspectionRedactor.tool_display()
       |> Map.put("path_context", ActivityPaths.sanitize(payload["path_context"]))
       |> Map.take(~w(title kind input output content locations error path_context withheld))
       |> Map.reject(fn {_key, value} -> is_nil(value) end)

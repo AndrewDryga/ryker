@@ -13,7 +13,7 @@ defmodule Ryker.Learning do
   alias Ryker.Ingress
   alias Ryker.JSONSchema
   alias Ryker.Knowledge
-  alias Ryker.Learning.{Batches, FleetSession, Rebuilds}
+  alias Ryker.Learning.{Batches, FleetSession, ProviderReceipt, Rebuilds}
   alias Ryker.Learning.LearningRun
   alias Ryker.Learning.LearningSources
   alias Ryker.Learning.Observations
@@ -34,7 +34,7 @@ defmodule Ryker.Learning do
   # Keep a bounded receipt large enough for Unicode and JSON escaping as well.
   @max_result 524_288
   @contract_feedback "The previous result did not match the output contract. Return one JSON object matching the attached schema. " <>
-                       "Use exact offered IDs in source_input_ids, include each subject once, and use an empty updates list if the messages support no update."
+                       "Use exact offered IDs in source_input_ids, include each subject once, and omit contact details and credentials, and use an empty updates list if there is no supported lesson."
   @retry_instructions %{
     "knowledge_anchor_not_sourced" =>
       "An anchor was not present in the selected message content or offered target's anchors. " <>
@@ -51,12 +51,22 @@ defmodule Ryker.Learning do
     "output_contract_failed" => @contract_feedback
   }
   @topic_value """
-  Keep a topic when it will help a teammate answer a later question: a capability people can
+  A topic must help someone make a future decision or investigation. For each one, say in the
+  result reason what a teammate would do differently and what the cited evidence establishes
+  beyond looking up a date, link, status, or event. If you cannot answer both, omit the topic.
+  A plausible recommendation that you derived from a status report is not evidence that anyone
+  made that decision or established a cause. A generated report can corroborate a decision someone
+  actually expressed or a diagnosis with independent evidence. By itself, it remains history.
+  Examples include a capability people can
   use, a design decision and its reason, a lasting constraint, an unresolved material problem,
   or a diagnosis with evidence someone can check again. Name the behavior in ordinary language.
-  Routine run IDs, hashes, deploy pins and successful pipeline transitions belong to the provider
-  history. Return no update when those receipts add only bookkeeping. When a receipt establishes
-  delivery of an already identified change, update that subject with the verified environment.
+  GitHub, tool runs, alert and conversation histories already preserve what happened. Keep a
+  decision and its reason, a lasting exception, or what the evidence taught someone to check
+  next time. Skip PR open/closed state, hashes, pins, deploy results, point-in-time measurements,
+  support requests and alert lifecycles when a lookup answers the whole question. Sources and
+  links already travel with a topic. When later evidence settles an existing durable topic,
+  revise its actual lesson and remove obsolete present-tense claims. Do not create a topic
+  solely to announce settlement. A person's contact details never belong in an automatic team topic.
   A proposal, merge, queued deployment and verified rollout establish different facts. Never
   invent the feature behind a hash or infer production delivery from a successful merge.
   Repeated alert notifications belong in the monitoring history when only the timestamps change.
@@ -74,8 +84,10 @@ defmodule Ryker.Learning do
   step lists and temporary execution constraints already live in the input and episode; do not
   create a topic merely to restate them as an unresolved intention. Retain substantive decisions,
   ongoing project questions, intended configuration and corrections even when phrased as requests.
-  A person's report on the state of a service, release or system (that it looks stuck, down or
-  slow) is worth keeping, attributed to them with its time, until a later message settles it.
+  A report that service looks slow belongs with its request. If the investigation shows that a
+  retry replays a charge after a timeout, the cause and the safe retry procedure can change the
+  next response. Keep those only when established by the evidence. Attribute a correction and
+  remove the superseded claim. Never invent a reason merely to justify storing a topic.
   Omit greetings, duplicate boilerplate and transient noise. It is valid to return no updates.
   Each input's event_kind is message for a message as it was sent, and edit for a message whose
   author changed it afterwards: its content is then the message's current words. revision only
@@ -133,7 +145,8 @@ defmodule Ryker.Learning do
   working hours, favourite things, family or pets they mention. Give that message's
   source_input_id; Ryker attributes the fact to its author. Only what the author states about
   themselves: never about someone else, never guessed, and nothing sensitive (health, beliefs,
-  politics, sexuality, money) or said in confidence. key names the kind of fact in lowercase
+  politics, sexuality, money) or said in confidence. Do not keep contact details or credentials.
+  key names the kind of fact in lowercase
   hyphenated words (birthday, preferred-name, favourite-tv-show); reuse the key
   known_about_authors already has for that kind. fact is one short sentence, such as "Birthday is
   12 March." When an author corrects one or takes it back ("forget my birthday"), return its key
@@ -1393,6 +1406,7 @@ defmodule Ryker.Learning do
         Repo.update!(
           Ecto.Changeset.change(run,
             status: :applied,
+            applied_topic_count: Enum.count(updates, &(&1["action"] != "defer")),
             applied_at: Repo.now!(),
             error_code: nil
           )
@@ -1411,6 +1425,7 @@ defmodule Ryker.Learning do
          {:ok, entries, thread} <- authorize_run(run),
          readable = entries ++ thread,
          {:ok, updates} <- parse_updates(run.result, readable),
+         updates = supported_updates(updates, readable),
          :ok <- check_targets(run, readable, updates) do
       {:ok, entries, readable, updates}
     end
@@ -1423,6 +1438,17 @@ defmodule Ryker.Learning do
       :ok -> :ok
       {:error, {:admission_rejected, :context_stale}} -> {:error, :learning_context_stale}
     end
+  end
+
+  # A mixed batch may hold both a decision and a successful CI notification.
+  # Quoting only the receipt cannot support an independent learned topic.
+  defp supported_updates(updates, entries) do
+    support = entries |> Enum.filter(&ProviderReceipt.independent?/1) |> MapSet.new(& &1.id)
+
+    Enum.reject(updates, fn update ->
+      update["action"] != "defer" and
+        not Enum.any?(update["source_input_ids"], &MapSet.member?(support, &1))
+    end)
   end
 
   defp check_targets(%{rebuild: nil} = run, entries, updates),
@@ -1840,7 +1866,13 @@ defmodule Ryker.Learning do
           "maxItems" => @max_inputs,
           "items" => %{"oneOf" => [item, deferred]}
         },
-        "reason" => %{"type" => "string", "minLength" => 1, "maxLength" => 1200},
+        "reason" => %{
+          "type" => "string",
+          "minLength" => 1,
+          "maxLength" => 1200,
+          "description" =>
+            "For each saved topic, state the future decision it changes and the supporting evidence beyond a source lookup. Otherwise explain why no topic was saved."
+        },
         "people" => people_schema(entries)
       }
     }

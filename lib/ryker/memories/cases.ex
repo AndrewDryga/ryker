@@ -2,6 +2,10 @@ defmodule Ryker.Memories.Cases do
   @moduledoc """
   Durable custody for completed cases.
 
+  A completed investigation can supply a supported diagnosis and an accepted
+  outcome as soon as its final turn and delivery have committed. Older retained
+  requests are reviewed in bounded batches before transcript cleanup.
+
   Everything Ryker learned from an incident used to expire with the raw
   transcript that produced it, so a matching outage a year later started from
   nothing. A case is captured from the episode's own retained evidence before
@@ -26,6 +30,7 @@ defmodule Ryker.Memories.Cases do
   alias Ryker.Continuity
   alias Ryker.Episodes
   alias Ryker.Memories.{CaseRecord, MemorySearchPage}
+  alias Ryker.Memories.Cases.Diagnosis
   alias Ryker.Records
   alias Ryker.Repo
   alias Ryker.Work
@@ -44,42 +49,102 @@ defmodule Ryker.Memories.Cases do
   @maximum_occurrences 64
   @maximum_links 32
   @maximum_anchors 64
-  @terminal_states [:complete, :cancelled]
   @recall_limit 5
   @redacted "(deleted)"
 
-  @doc """
-  Captures or refreshes the compact case for each finished episode.
+  @doc "Schedules capture after all the accepted turn and delivery rows commit."
+  def transition_in_transaction(previous, %Episodes.Episode{state: :complete, id: id}) do
+    if is_nil(previous) or previous.state != :complete do
+      Repo.after_commit(fn -> capture(id) end)
+    end
 
-  Retention calls this before the raw episode rows become eligible for
-  cleanup, so the useful part of an incident never disappears at the history
-  horizon.
-  """
-  @spec capture_many([Ecto.UUID.t()]) :: non_neg_integer()
-  def capture_many([]), do: 0
-
-  # In episode order, the order a withdrawal takes the cases of the work a
-  # message joined in, so the two never wait on each other's cases.
-  def capture_many(episode_ids) do
-    episode_ids
-    |> Enum.sort()
-    |> Enum.map(&capture/1)
-    |> Enum.count(&match?({:ok, _case}, &1))
+    :ok
   end
 
-  @doc "Captures one finished episode; unfinished work has no case yet."
-  @spec capture(Ecto.UUID.t()) :: {:ok, CaseRecord.t()} | {:error, term()}
-  def capture(episode_id) do
-    case Repo.fetch(Episodes.Episode.Query.by_id(episode_id)) do
-      {:ok, %Episodes.Episode{state: state} = episode} when state in @terminal_states ->
-        persist(episode)
+  def transition_in_transaction(%Episodes.Episode{state: previous}, %Episodes.Episode{
+        id: id,
+        state: current
+      })
+      when previous in [:complete, :cancelled] and previous != current, do: invalidate(id)
 
-      {:ok, %Episodes.Episode{}} ->
-        {:error, :case_episode_active}
+  def transition_in_transaction(_previous, _episode), do: :ok
 
-      {:error, :not_found} ->
-        {:error, :case_episode_not_found}
+  @doc "A resolved, forgotten, or filed finding changes what this request can still teach."
+  def refresh_after_finding_change(id) do
+    invalidate(id)
+    Repo.after_commit(fn -> capture(id) end)
+  end
+
+  defp invalidate(id) do
+    Episodes.Episode.Query.by_id(id) |> Repo.update_all(set: [case_reviewed: false])
+    query = CaseRecord.Query.by_case_ref("case:" <> id) |> CaseRecord.Query.active()
+
+    case Repo.update_all(query, set: [current: false]) do
+      {0, _} -> :ok
+      {_hidden, _} -> Ryker.Memories.broadcast_memory_updated(id)
     end
+  end
+
+  @doc "Reviews a bounded batch, including a receipt for each request deliberately skipped."
+  def review_pending(limit \\ 32) do
+    limit |> Episodes.Episode.Query.pending_case_reviews() |> Repo.all() |> Enum.each(&capture/1)
+  end
+
+  @doc "Reviews one request at most once per closure or source amendment."
+  def capture(id) do
+    Repo.transaction(fn ->
+      query = id |> Episodes.Episode.Query.by_id() |> Episodes.Episode.Query.lock_for_update()
+
+      case Repo.peek(query) do
+        %Episodes.Episode{state: :complete, history_pruned_at: nil, case_reviewed: false} =
+            episode ->
+          stored = capture_resolution(episode)
+          Episodes.Episode.Query.by_id(id) |> Repo.update_all(set: [case_reviewed: true])
+          stored
+
+        %Episodes.Episode{state: :complete} ->
+          visible_case(id)
+
+        _active_or_gone ->
+          :skipped
+      end
+    end)
+  end
+
+  defp capture_resolution(episode) do
+    answer = Repo.peek(Work.Turn.Query.latest_answer_document(episode.id))
+
+    with {turn_id, %{"message" => text} = document} when is_binary(text) and text != "" <- answer,
+         {:kept, cause} <- Diagnosis.read(episode.id, turn_id, document),
+         true <- complete_lineage?(episode) do
+      {:ok, stored} = persist(episode, text, cause)
+      if stored == :skipped, do: skip_case(episode.id), else: stored
+    else
+      _ineligible -> skip_case(episode.id)
+    end
+  end
+
+  # Don't publish a mixed-conversation case under its destination alone or retain
+  # words from a message whose identity cannot fit the withdrawal index.
+  defp complete_lineage?(episode) do
+    scopes = episode.id |> Episodes.Origin.Query.conversation_refs() |> Repo.all()
+
+    scopes == [episode.destination_conversation_ref] and
+      length(all_source_refs(episode.id)) <= 64 and
+      length(Repo.all(Work.Session.Query.case_scopes(episode.id))) == 1
+  end
+
+  defp skip_case(id) do
+    CaseRecord.Query.by_case_ref("case:#{id}")
+    |> CaseRecord.Query.active()
+    |> Repo.update_all(set: [current: false])
+
+    visible_case(id)
+  end
+
+  defp visible_case(id) do
+    "case:#{id}" |> CaseRecord.Query.by_case_ref() |> CaseRecord.Query.current() |> Repo.peek() ||
+      :skipped
   end
 
   @doc """
@@ -101,6 +166,7 @@ defmodule Ryker.Memories.Cases do
       |> CaseRecord.Query.matching_terms(terms)
       |> CaseRecord.Query.limit_to(limit)
       |> Repo.all()
+      |> Enum.reject(&CaseRecord.contains_credentials?/1)
       |> Enum.map(&document/1)
     else
       _nothing_to_recall -> []
@@ -108,7 +174,8 @@ defmodule Ryker.Memories.Cases do
   end
 
   @doc "One `search_memory` page over the retained cases `episode` may see."
-  @spec search_page(Episodes.Episode.t(), String.t() | nil, map()) :: {:ok, map(), list()} | :done
+  @spec search_page(Episodes.Episode.t(), String.t() | nil, map()) ::
+          {:ok, map(), list()} | {:skip, list()} | :done
   def search_page(%Episodes.Episode{} = episode, repository_ref, page) do
     case Continuity.Scope.destination_context(episode, repository_ref) do
       {:ok, scope} ->
@@ -118,14 +185,19 @@ defmodule Ryker.Memories.Cases do
         |> CaseRecord.Query.recallable(episode.execution_mode)
         |> CaseRecord.Query.within_scope(scope, page.scope)
         |> MemorySearchPage.one(page, fields.text, fields.changed, fields.source)
-        |> case do
-          {:ok, record, position} -> {:ok, document(record), position}
-          :done -> :done
-        end
+        |> search_result()
 
       {:error, _reason} ->
         :done
     end
+  end
+
+  defp search_result(:done), do: :done
+
+  defp search_result({:ok, record, position}) do
+    if CaseRecord.contains_credentials?(record),
+      do: {:skip, position},
+      else: {:ok, document(record), position}
   end
 
   @doc """
@@ -151,8 +223,8 @@ defmodule Ryker.Memories.Cases do
   Routine expiry of a transcript is not a withdrawal, and a case exists exactly
   so it can outlive one. Taking the words back is different: no derived record
   may keep quoting what the person removed, so the case is redacted rather than
-  revalidated into silence later. A case is kept only once its work's history
-  is reclaimed, so the message is traced two ways. Work it joined that has no
+  revalidated into silence later. A case can outlive its source history,
+  so the message is traced two ways. Work it joined that has no
   case yet keeps a withdrawn one, which capture never rebuilds, so a typo fixed
   while the work runs gives up that work's case. A case already kept is found
   by the message identities it keeps (`source_refs`) and redacted.
@@ -192,7 +264,7 @@ defmodule Ryker.Memories.Cases do
     |> Enum.each(&withdraw_work!/1)
 
     kept
-    |> CaseRecord.Query.active()
+    |> CaseRecord.Query.kept()
     |> CaseRecord.Query.ordered_by_case_ref()
     |> CaseRecord.Query.lock_for_update()
     |> Repo.all()
@@ -257,6 +329,7 @@ defmodule Ryker.Memories.Cases do
       problem: @redacted,
       search_text: "",
       status: :deleted,
+      current: true,
       anchor_keys: []
     )
     |> Repo.update!()
@@ -271,14 +344,21 @@ defmodule Ryker.Memories.Cases do
   # a forget that committed between the read and the rewrite came partly
   # undone: every word that had changed since was written back into the
   # forgotten case.
-  defp persist(%Episodes.Episode{} = episode) do
-    attributes = attributes(episode)
+  defp persist(%Episodes.Episode{} = episode, outcome, cause) do
+    attributes = attributes(episode, outcome, cause)
 
+    if CaseRecord.contains_credentials?(attributes),
+      do: {:ok, :skipped},
+      else: store(episode, attributes)
+  end
+
+  defp store(episode, attributes) do
     Repo.transaction(fn ->
       now = Repo.now!()
 
       case fetch_and_lock_case(attributes.case_ref) do
-        {:ok, %CaseRecord{content_fingerprint: same} = record}
+        {:ok,
+         %CaseRecord{current: true, cause_reviewed: true, content_fingerprint: same} = record}
         when same == :erlang.map_get(:content_fingerprint, attributes) ->
           record
 
@@ -338,18 +418,18 @@ defmodule Ryker.Memories.Cases do
 
   defp announce_case(_not_written), do: :ok
 
-  defp attributes(%Episodes.Episode{} = episode) do
+  defp attributes(%Episodes.Episode{} = episode, outcome, cause) do
     digest = Repo.peek(Episodes.RoutingDigest.Query.by_episode_id(episode.id))
     problem = bounded(digest_problem(digest, episode), @problem_bytes)
-    checked = Enum.flat_map(records(episode.id, "evidence"), &checked/1)
+    checked = Enum.flat_map(checked_evidence(episode.id), &checked/1)
 
     content = %{
       environment_ref: Work.EnvironmentContext.ref(episode),
       environment_known: true,
       attempted_actions: attempted_actions(checked),
-      cause: bounded(cause(records(episode.id, "finding")), @cause_bytes),
+      cause: bounded(cause, @cause_bytes),
       occurrence_refs: occurrence_refs(episode.id),
-      outcome: bounded(outcome(episode.id), @outcome_bytes),
+      outcome: bounded(outcome, @outcome_bytes),
       problem: problem
     }
 
@@ -373,6 +453,8 @@ defmodule Ryker.Memories.Cases do
       source_refs: source_refs(episode.id),
       conversation_refs: conversation_refs(episode.id),
       status: :active,
+      current: true,
+      cause_reviewed: true,
       transport: episode.destination_transport,
       workspace_ref: Episodes.Scope.workspace_ref(episode)
     })
@@ -409,28 +491,13 @@ defmodule Ryker.Memories.Cases do
     |> Enum.join("\n")
   end
 
-  defp outcome(episode_id), do: Repo.peek(Work.Turn.Query.latest_answer_message(episode_id))
-
-  # What the work still stands by: a replaced record, and a finding a person
-  # forgot or marked explained (`Ryker.Records.Findings`), are left out.
-  defp records(episode_id, kind) do
+  defp checked_evidence(episode_id) do
     episode_id
-    |> Records.Record.Query.by_episode_id()
-    |> Records.Record.Query.by_kind(kind)
-    |> Records.Record.Query.in_use()
+    |> Records.Record.Query.current_evidence()
     |> Records.Record.Query.ordered_by_oldest()
     |> Records.Record.Query.limit_to(32)
     |> Records.Record.Query.select_payloads()
     |> Repo.all()
-  end
-
-  # The cause is what the work found and explained; an unexplained, expected
-  # or out-of-scope finding is not one, and none is better than a guess.
-  defp cause(findings) do
-    Enum.find_value(findings, fn
-      %{"status" => "explained", "what" => what} when is_binary(what) and what != "" -> what
-      _finding -> nil
-    end)
   end
 
   # What was tried is what the work checked, and where.
@@ -485,15 +552,10 @@ defmodule Ryker.Memories.Cases do
   # Lineage is kept by the source identity the adapter issued, not by this
   # episode's event key, so an explicit withdrawal of that exact message can
   # still find every record derived from it after the transcript is gone.
-  defp source_refs(episode_id) do
-    episode_id
-    |> Episodes.Origin.Query.by_episode_id()
-    |> Episodes.Origin.Query.ordered_by_occurred_at()
-    |> Episodes.Origin.Query.select_native_input_ids()
-    |> Repo.all()
-    |> Enum.uniq()
-    |> Enum.take(64)
-  end
+  defp source_refs(episode_id), do: Enum.take(all_source_refs(episode_id), 64)
+
+  defp all_source_refs(episode_id),
+    do: episode_id |> Episodes.Origin.Query.case_sources() |> Repo.all()
 
   defp repository_ref(episode_id),
     do: Repo.peek(Work.Turn.Query.latest_repository_ref(episode_id))
@@ -502,7 +564,7 @@ defmodule Ryker.Memories.Cases do
     %{
       "attempted_actions" => record.attempted_actions,
       "case_ref" => record.case_ref,
-      "cause" => record.cause,
+      "cause" => CaseRecord.reviewed_cause(record),
       "closed_at" => DateTime.to_iso8601(record.closed_at),
       "conversation_ref" => record.conversation_ref,
       "environment_ref" => record.environment_ref,

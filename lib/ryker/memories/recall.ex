@@ -8,6 +8,7 @@ defmodule Ryker.Memories.Recall do
   edited while the read waited is neither disclosed nor counted.
   """
   alias Ryker.Episodes
+  alias Ryker.InspectionRedactor
   alias Ryker.Maps
   alias Ryker.Memories.MemoryEntry
   alias Ryker.Memories.MemorySearchPage
@@ -44,7 +45,9 @@ defmodule Ryker.Memories.Recall do
   def model_context(_episode, _repository), do: []
 
   defp recall_entries(context, limit) do
-    Repo.transaction(fn -> recall_locked(context, limit) end)
+    Repo.transaction(fn ->
+      InspectionRedactor.with_configured_secrets(fn -> recall_locked(context, limit) end)
+    end)
     |> case do
       {:ok, entries} -> entries
       {:error, _reason} -> []
@@ -55,6 +58,7 @@ defmodule Ryker.Memories.Recall do
     entries =
       context
       |> visible_entries()
+      |> Enum.reject(&sensitive_fact?/1)
       |> Enum.sort_by(&rank/1)
       |> Enum.take(limit)
 
@@ -86,13 +90,18 @@ defmodule Ryker.Memories.Recall do
   end
 
   defp account_search_result({:ok, entry, position}, context) do
-    case account_memory([entry], context) do
-      [document] -> {:ok, document, position}
-      [] -> {:skip, position}
+    with false <- sensitive_fact?(entry),
+         [document] <- account_memory([entry], context) do
+      {:ok, document, position}
+    else
+      _ -> {:skip, position}
     end
   end
 
   defp account_search_result(:done, _context), do: :done
+
+  defp sensitive_fact?(entry),
+    do: InspectionRedactor.contains_credentials?([entry.subject, entry.payload])
 
   # The thousand entries with the newest content this conversation may see. The
   # visibility rule is part of the query: with it applied afterwards, a

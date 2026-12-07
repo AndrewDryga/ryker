@@ -24,6 +24,7 @@ defmodule Ryker.Evals.LearningRunner do
   alias Ryker.People
   alias Ryker.People.PersonFact
   alias Ryker.Repo
+  alias Ryker.UTCDateTime
   alias Ryker.Work.Session
 
   @terminal [:applied, :no_change, :deferred, :superseded]
@@ -61,7 +62,7 @@ defmodule Ryker.Evals.LearningRunner do
     [
       %{
         input: retained_reply_input(fixture),
-        expectation: :new_topic,
+        expectation: :no_change,
         fixture: path,
         fixture_sha256: Crypto.sha256_hex(bytes),
         adapter: :retained_reply
@@ -85,7 +86,7 @@ defmodule Ryker.Evals.LearningRunner do
   end
 
   def recorded_sequence("draft-keep"),
-    do: sequence("retained-draft-keep-thread.json", [:new_topic, :same_topic, :same_topic])
+    do: sequence("retained-draft-keep-thread.json", [:no_change, :optional_topic, :decision])
 
   def recorded_sequence("unoffered-draft-match") do
     [first | _] = recorded_sequence("draft-keep")
@@ -102,9 +103,9 @@ defmodule Ryker.Evals.LearningRunner do
 
   def recorded_sequence("starfall-correction") do
     sequence("retained-starfall-manual-correction.json", [
-      :optional_topic,
-      :topic_progress,
-      :same_topic
+      :no_change,
+      :no_change,
+      :new_topic
     ])
   end
 
@@ -323,6 +324,7 @@ defmodule Ryker.Evals.LearningRunner do
              :same_topic,
              :no_change,
              :optional_topic,
+             :decision,
              :topic_progress,
              :later_occurrence,
              :matched_topic
@@ -621,7 +623,7 @@ defmodule Ryker.Evals.LearningRunner do
               status: :pending,
               actor_kind: enum!(raw["actor_kind"], [:user, :app, :bot, :system]),
               event_kind: enum!(raw["event_kind"], [:message, :edit, :delete, :event]),
-              occurred_at: source_time!(raw["occurred_at"]),
+              occurred_at: UTCDateTime.to_usec(source_time!(raw["occurred_at"])),
               occurred_at_source: :source,
               execution_mode: :shadow,
               source_capabilities: %{},
@@ -740,6 +742,11 @@ defmodule Ryker.Evals.LearningRunner do
 
   defp check(:new_topic, before, after_heads), do: length(after_heads) == length(before) + 1
   defp check(:no_change, before, after_heads), do: before == after_heads
+
+  # The historical purpose can already support one topic. The final human
+  # decision must create it or update that same topic.
+  defp check(:decision, [], after_heads), do: length(after_heads) == 1
+  defp check(:decision, before, after_heads), do: check(:same_topic, before, after_heads)
 
   defp check(:optional_topic, before, after_heads),
     do: check(:no_change, before, after_heads) or check(:new_topic, before, after_heads)

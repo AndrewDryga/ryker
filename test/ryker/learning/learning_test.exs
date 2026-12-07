@@ -124,6 +124,35 @@ defmodule Ryker.Learning.LearningTest do
 
   # Replaying all 1,034 decided inputs must not reroute them or create another
   # delivery. The actual firing/resolved pair is harvested from the private replay.
+  test "a mixed batch cannot turn a successful provider receipt into a topic of its own" do
+    [source, decision] = Fixtures.inputs!()
+
+    body =
+      "testdata/slack/terraform-deployment-lifecycles.json"
+      |> File.read!()
+      |> Jason.decode!()
+      |> Map.fetch!("controls")
+      |> List.last()
+
+    receipt =
+      source
+      |> Ecto.Changeset.change(content: body, actor_kind: :bot, actor_ref: body["bot_id"])
+      |> Repo.update!()
+
+    assert {:ok, run} = Learning.prepare([receipt.id, decision.id], @policy)
+    document = Jason.decode!(result([decision]))
+    [noise] = Jason.decode!(result([receipt]))["updates"]
+    noise = Map.put(noise, "topic_key", "routine-deploy")
+    candidate = Jason.encode!(Map.update!(document, "updates", &[noise | &1]))
+
+    assert {:ok, applied} = Fixtures.accept(run.id, candidate, %{})
+    assert applied.status == :applied
+    assert applied.applied_topic_count == 1
+    assert applied.result == candidate
+    assert Repo.aggregate(KnowledgeRevision, :count) == 1
+    refute Repo.get_by(Knowledge.ConversationKnowledge, topic_key: "routine-deploy")
+  end
+
   test "learning batches preserve source and execution history and reference their own saved result" do
     entries = Fixtures.inputs!()
     before = protected_rows()

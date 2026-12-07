@@ -555,6 +555,11 @@ defmodule Ryker.RetentionPolicies do
         "operator-confirmed recurring work; a finished schedule with no occurrence left goes at the history horizon"
     },
     %{
+      table: "finding_reviews",
+      class: :cascade,
+      why: "filing and grouping history belongs to its original investigation finding"
+    },
+    %{
       table: "episode_state_record_responses",
       class: :cascade,
       why: "an answer owned by one episode state record"

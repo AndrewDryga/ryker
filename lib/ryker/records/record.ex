@@ -16,6 +16,12 @@ defmodule Ryker.Records.Record do
     field(:operation_id, :string)
     field(:kind, :string)
     field(:status, Ecto.Enum, values: [:open, :confirmed, :answered, :dismissed, :superseded])
+    field(:resolution_finding_id, :binary_id)
+    field(:related_finding_id, :binary_id)
+    field(:finding_resolved_by, :string)
+    field(:finding_filed_by, :string)
+    field(:finding_linked_by, :string)
+    field(:finding_timeline_at, :utc_datetime_usec)
     field(:wait_error, :string)
     field(:subject_ref, :string)
     field(:payload, Ryker.CanonicalJSON.Type)
@@ -38,6 +44,12 @@ defmodule Ryker.Records.Record do
           operation_id: String.t() | nil,
           kind: String.t() | nil,
           status: :open | :confirmed | :answered | :dismissed | :superseded | nil,
+          resolution_finding_id: Ecto.UUID.t() | nil,
+          related_finding_id: Ecto.UUID.t() | nil,
+          finding_resolved_by: String.t() | nil,
+          finding_filed_by: String.t() | nil,
+          finding_linked_by: String.t() | nil,
+          finding_timeline_at: DateTime.t() | nil,
           wait_error: String.t() | nil,
           subject_ref: String.t() | nil,
           payload: map() | nil,

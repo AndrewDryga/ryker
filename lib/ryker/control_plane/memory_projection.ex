@@ -13,12 +13,13 @@ defmodule Ryker.ControlPlane.MemoryProjection do
   alias Ryker.ControlPlane.{PagedRelation, RepositoryNames, Search}
   alias Ryker.InspectionRedactor
   alias Ryker.Memories
+  alias Ryker.Records
   alias Ryker.Repo
 
   @reviews_shown 100
 
   @doc "The query keys the Facts page reads."
-  def query_keys, do: ["q", "page"]
+  def query_keys, do: ["q", "page", "proposals_page"]
 
   @doc "Every collection the Facts page shows, expiry applied at read time."
   def fetch(params \\ %{}) do
@@ -30,11 +31,19 @@ defmodule Ryker.ControlPlane.MemoryProjection do
       |> search(search)
       |> PagedRelation.read([desc: :updated_at, desc: :id], "page", params)
 
+    offers = Records.Record.Query.delivered_memory_offers()
+
+    proposals =
+      PagedRelation.read(offers, [desc: :inserted_at, desc: :id], "proposals_page", params)
+
+    subjects = Enum.map(proposals.items, &redact_fields(&1, [:subject], secrets))
+
     reviews = Memories.pending_reviews(@reviews_shown)
     names = names(facts.items, reviews)
 
     %{
       q: search,
+      proposals: %{proposals | items: subjects},
       memory_total: Repo.aggregate(active(), :count),
       memories: Enum.map(facts.items, &(&1 |> redact(secrets) |> named(names))),
       facts_page: Map.take(facts, [:page, :pages, :total]),

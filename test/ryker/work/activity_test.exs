@@ -108,6 +108,72 @@ defmodule Ryker.Work.ActivityTest do
            )
   end
 
+  test "a legacy worker cannot put container environment values back into its tool journal" do
+    {:ok, started} = Episodes.apply(EpisodeFixtures.admit_input())
+
+    {:ok, pin} =
+      WorkSessions.pin_episode(started.episode.id, "policy:journal", String.duplicate("b", 64))
+
+    {:ok, claim} = Custody.claim_next("inspect-journal", 60, :work)
+
+    {:ok, session} =
+      Custody.bind_session(
+        started.episode.id,
+        claim.turn.turn_ref,
+        claim.lease_ref,
+        pin.generation,
+        pin.create_generation,
+        "remote:inspect-journal"
+      )
+
+    secret = "journal-only-synthetic-1234"
+
+    inspected = %{
+      "action_id" => "docker.inspect",
+      "run_id" => "exact-id",
+      "output" => [%{"stream" => "stdout", "text" => secret}]
+    }
+
+    result = %{
+      "isError" => true,
+      "structuredContent" => %{"run" => inspected},
+      "content" => [%{"type" => "text", "text" => secret}]
+    }
+
+    raw = %{
+      "output" => %{"result" => result},
+      "content" => [%{"type" => "text", "text" => secret}],
+      "status" => "failed",
+      "tool_call_id" => "inspect-wait"
+    }
+
+    assert {:ok, %{inserted: 1}} =
+             Activity.ingest(session.id, [event(session, 1, "tool.completed", raw)])
+
+    [event] = Repo.all(Ryker.Work.ActivityEvent.Query.by_episode_id(started.episode.id))
+    assert event.payload["status"] == "failed"
+    assert get_in(event.payload, ["output", "result", "isError"])
+    assert inspect(event.payload) =~ "exact-id"
+    refute inspect(event.payload) =~ secret
+
+    assert {:ok, %{inserted: 0}} =
+             Activity.ingest(session.id, [event(session, 1, "tool.completed", raw)])
+
+    # Previously stored records retain their original fingerprint. Independently
+    # opened content still uses its sibling result to recognize the inspect run.
+    event |> Ecto.Changeset.change(payload: raw) |> Repo.update!()
+    [legacy] = Activity.page_for_episode(started.episode.id).events
+    refute inspect(legacy.payload) =~ secret
+
+    assert {:ok, text} =
+             Ryker.ControlPlane.EpisodeTrace.ToolActivity.disclosed_body(
+               "activity-#{event.id}-content",
+               started.episode.id
+             )
+
+    refute text =~ secret
+  end
+
   test "structured tool output with NUL retains redaction and distinct JSON keys" do
     output = %{
       "values" => [%{"key\0" => "one\0two", "key␀" => "literal"}],

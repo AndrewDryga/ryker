@@ -13,6 +13,7 @@ defmodule Ryker.Continuity.Recall do
   alias Ryker.Continuity.{Relevance, Scope}
   alias Ryker.ConversationRef
   alias Ryker.Episodes
+  alias Ryker.InspectionRedactor
   alias Ryker.Knowledge
   alias Ryker.Learning
   alias Ryker.Memories
@@ -71,7 +72,9 @@ defmodule Ryker.Continuity.Recall do
   # seconds (2026-11-03); past them the briefing raises rather than goes
   # without memory.
   defp recall_context(context, request, counted?) do
-    case Repo.transaction(fn -> recall_locked(context, request, counted?) end,
+    read = fn -> recall_locked(context, request, counted?) end
+
+    case Repo.transaction(fn -> InspectionRedactor.with_configured_secrets(read) end,
            timeout: Knowledge.KnowledgeSnapshot.authorization_timeout()
          ) do
       {:ok, result} -> result
@@ -120,7 +123,8 @@ defmodule Ryker.Continuity.Recall do
   end
 
   defp account_search_result({:ok, item, position}, kind, context, counted?) do
-    if continuity_search_candidate_visible?({kind, item}, context) do
+    if not InspectionRedactor.contains_credentials?(item.state) and
+         continuity_search_candidate_visible?({kind, item}, context) do
       cond do
         not counted? -> :ok
         kind == :summary -> mark_summaries_recalled([item], Repo.now!())
@@ -215,6 +219,7 @@ defmodule Ryker.Continuity.Recall do
     |> Enum.sort_by(&summary_rank(&1, context, request))
     |> Stream.map(&Repo.peek(ConversationSummary.Query.by_id(checked, &1.id)))
     |> Stream.reject(&is_nil/1)
+    |> Stream.filter(&Knowledge.safe_for_briefing?(&1.state))
     |> Stream.filter(&summary_visible?(&1, context))
     |> Enum.take(@maximum_related)
   end
@@ -240,6 +245,7 @@ defmodule Ryker.Continuity.Recall do
     |> Relevance.rank(request, &state_text(&1.state))
     |> Stream.map(&Repo.peek(ConversationRollup.Query.by_id(checked, &1.id)))
     |> Stream.reject(&is_nil/1)
+    |> Stream.filter(&Knowledge.safe_for_briefing?(&1.state))
     |> Stream.filter(&(rollup_visible?(&1, context) and derived_sources_valid?(&1, context)))
     |> Enum.take(@maximum_rollups)
   end
@@ -254,7 +260,8 @@ defmodule Ryker.Continuity.Recall do
   defp learning_visible(nil, _context), do: nil
 
   defp learning_visible(item, context) do
-    if derived_sources_valid?(item, context) and
+    if not InspectionRedactor.contains_credentials?(item.state) and
+         derived_sources_valid?(item, context) and
          Learning.LearningSources.in_environment?(
            item.source_dependencies,
            context.environment_ref

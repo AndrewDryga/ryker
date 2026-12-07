@@ -8,7 +8,7 @@ defmodule Ryker.Emisar.Tools do
   offers them through its state tools (`Ryker.StateTools.Router`): it reads
   the tools and instructions Emisar gives the environment's key
   (`initialize`, `tools/list`), offers exactly those, and forwards each call
-  (`tools/call`), returning Emisar's answer as it came. Emisar's policy
+  (`tools/call`), returning its answer with credentials and container environment values withheld. Emisar's policy
   decides what the key may do; Ryker adds no permission of its own.
 
   The key goes to Emisar in the authorization header and nowhere else. An
@@ -26,6 +26,7 @@ defmodule Ryker.Emisar.Tools do
   alias Ryker.Crypto
   alias Ryker.Delivery
   alias Ryker.Emisar.ToolCache
+  alias Ryker.InspectionRedactor
 
   @protocol_version "2025-11-25"
   @headers [
@@ -142,8 +143,8 @@ defmodule Ryker.Emisar.Tools do
   def read_only?(_tool), do: false
 
   @doc """
-  Sends one call to Emisar and returns its answer unchanged: the MCP tool
-  result, `isError` and all, since Emisar's refusal is Emisar's to word.
+  Sends one call to Emisar and preserves the MCP result and its failure status
+  while withholding credentials and container environment values.
   """
   @spec call(pin(), map(), term()) ::
           {:ok, map()}
@@ -171,12 +172,14 @@ defmodule Ryker.Emisar.Tools do
   defp call_headers(operation_id), do: [{"emisar-operation-id", operation_id} | @headers]
 
   defp call_answer({:ok, %{"result" => %{} = result}}, key, _operation_id),
-    do: withheld_or(result, key, {:ok, result})
+    do: withheld_or(result, key, {:ok, InspectionRedactor.tool_result(result)})
 
   # Emisar read the request and refused its shape before running anything.
   defp call_answer({:ok, %{"error" => %{"code" => code, "message" => message}}}, key, _operation)
-       when code in [-32_600, -32_601, -32_602] and is_binary(message),
-       do: withheld_or(message, key, {:error, {:rejected, String.slice(message, 0, 500)}})
+       when code in [-32_600, -32_601, -32_602] and is_binary(message) do
+    safe = message |> InspectionRedactor.tool_result() |> String.slice(0, 500)
+    withheld_or(message, key, {:error, {:rejected, safe}})
+  end
 
   defp call_answer({:error, {:turned_away, status}}, _key, _operation_id),
     do: {:error, {:rejected, turned_away(status)}}

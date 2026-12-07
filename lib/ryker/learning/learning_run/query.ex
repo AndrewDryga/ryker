@@ -146,6 +146,7 @@ defmodule Ryker.Learning.LearningRun.Query do
     select(queryable, [conversation_learning_runs: r], %{
       id: r.id,
       result: r.result,
+      applied_topic_count: r.applied_topic_count,
       inputs: r.inputs
     })
   end
@@ -166,6 +167,7 @@ defmodule Ryker.Learning.LearningRun.Query do
       at: r.inserted_at,
       error_code: r.error_code,
       pruned_at: r.pruned_at,
+      applied_topic_count: r.applied_topic_count,
       result: r.result,
       stop_receipt: r.stop_receipt,
       inputs: r.inputs,

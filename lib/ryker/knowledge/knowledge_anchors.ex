@@ -51,6 +51,15 @@ defmodule Ryker.Knowledge.KnowledgeAnchors do
 
   defp slack_message?(_), do: false
 
+  @doc "Whether the anchor identifies an individual record rather than a shared dashboard or repository."
+  def record?(value) do
+    uri = URI.parse(value)
+
+    Ecto.UUID.cast(value) == {:ok, value} or github_subject?(uri) or slack_message?(uri) or
+      (uri.scheme == "https" and uri.host == "app.terraform.io" and
+         Regex.match?(~r{\A/app/[^/]+/[^/]+/runs/run-[A-Za-z0-9]+/?\z}, uri.path || ""))
+  end
+
   def discover(texts) do
     texts
     |> Enum.filter(&is_binary/1)

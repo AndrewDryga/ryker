@@ -97,7 +97,12 @@ defmodule Ryker.Records.InvestigationPayload do
     with :ok <- fields(payload, ~w(status what), ~w(alternatives cause_evidence reason scope)),
          :ok <- text(payload["what"], 4_000, :what),
          :ok <- optional_text(payload, "scope", 2_000, :scope),
-         :ok <- enum(payload["status"], ~w(unexplained explained expected out_of_scope), :status),
+         :ok <-
+           enum(
+             payload["status"],
+             ~w(unexplained explained expected out_of_scope checkpoint),
+             :status
+           ),
          :ok <- optional_references(payload, "cause_evidence", 10, :cause_evidence),
          :ok <- alternatives(Map.get(payload, "alternatives", [])),
          :ok <- optional_text(payload, "reason", 2_000, :reason),

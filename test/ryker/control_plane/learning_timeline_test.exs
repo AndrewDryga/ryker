@@ -192,6 +192,32 @@ defmodule Ryker.ControlPlane.LearningTimelineTest do
     assert text(result, ".request-decision") =~ "Nothing saved"
   end
 
+  test "the timeline and learning detail show zero saved topics even when the model proposed one" do
+    [first | _] = entries = inputs!()
+
+    Repo.update!(
+      Ecto.Changeset.change(first,
+        actor_kind: :bot,
+        content: %{"text" => "The run currently reports normal conditions."}
+      )
+    )
+
+    run = learn!(entries, saved([first]))
+    assert run.applied_topic_count == 0
+
+    result =
+      timeline(first) |> chapter("Learning") |> LazyHTML.query("#learning-#{run.id}-result")
+
+    assert text(result, "h3") == "No change needed"
+    decision = text(result, ".request-decision")
+    assert decision =~ "Nothing saved"
+    refute decision =~ "Created topic"
+    refute decision =~ "Saved 1 topic update"
+    assert text(result, ".routing-evidence") =~ "website-haproxy-oom"
+    batch = LearningActivity.project(%{"batch" => run.batch_id}).selected
+    assert batch.learned.updates == []
+  end
+
   # Retention removes a learning attempt's prompt and response after the
   # memory limit. The receipt said so; a card that drew its briefing rows and
   # raw response anyway would show empty boxes that look like missing data.

@@ -23,6 +23,8 @@ defmodule Ryker.Memories.CaseRecord do
     field(:environment_known, :boolean, default: true)
     field(:problem, :string)
     field(:occurrence_refs, {:array, :string}, default: [])
+    field(:cause_reviewed, :boolean, default: true)
+    field(:current, :boolean, default: true)
     field(:cause, :string)
     field(:attempted_actions, {:array, :string}, default: [])
     field(:outcome, :string)
@@ -38,4 +40,30 @@ defmodule Ryker.Memories.CaseRecord do
   end
 
   @type t :: %__MODULE__{}
+
+  @doc "The cause, only after the evidence-based case review has checked it."
+  def reviewed_cause(%__MODULE__{cause_reviewed: true, cause: cause}), do: cause
+  def reviewed_cause(%__MODULE__{}), do: nil
+
+  @doc "Whether content from this case must be withheld from storage, recall and display."
+  def contains_credentials?(attributes) do
+    attributes
+    |> Map.take([
+      :problem,
+      :cause,
+      :outcome,
+      :attempted_actions,
+      :search_text,
+      :links,
+      :anchor_keys,
+      :occurrence_refs,
+      :source_refs,
+      :conversation_refs,
+      :episode_key,
+      :conversation_ref,
+      :repository_ref,
+      :environment_ref
+    ])
+    |> Ryker.InspectionRedactor.contains_credentials?()
+  end
 end

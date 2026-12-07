@@ -10,6 +10,7 @@ defmodule Ryker.PeopleTest do
   use Ryker.DataCase, async: false
   import Ecto.Query
   alias Ryker.CanonicalJSON
+  alias Ryker.Config
   alias Ryker.Ingress.Inbox
   alias Ryker.Ingress.Inbox.Entry
   alias Ryker.People
@@ -37,6 +38,43 @@ defmodule Ryker.PeopleTest do
 
     assert People.about("slack:user:UALICE", public) == ["Birthday is 12 March."]
     assert Enum.map(People.people(), & &1.person_ref) == ["slack:user:UALICE"]
+  end
+
+  test "automatic profiles retain preferences and withhold private contact or credentials, including old snapshots",
+       %{workspace: workspace, public: public} do
+    author =
+      said!(
+        workspace,
+        "CPUBLIC",
+        "UHELP",
+        "I'm on Lisbon time. My support address is reader@example.test"
+      )
+
+    person = People.person_ref(author)
+
+    learn!([author], [
+      item(author, "time-zone", "Works on Lisbon time."),
+      item(author, "support-contact", "Email reader@example.test."),
+      item(author, "support-password", "password=not-a-real-test-password")
+    ])
+
+    assert People.about(person, public) == ["Works on Lisbon time."]
+    [safe] = Repo.all(PersonFact)
+    assert {:ok, receipts} = People.FactSnapshot.authorize([safe.fact], person, public)
+    # A previously safe snapshot can become unsafe without any change to the
+    # row or its original receipt (a configured credential now matches it).
+    Config.put_override(:profile_test_token, safe.fact)
+
+    assert Repo.transaction(fn ->
+             People.FactSnapshot.authorize_receipts(receipts, person, public)
+           end) ==
+             {:ok, :error}
+
+    unsafe = Repo.update!(Ecto.Changeset.change(safe, fact: "Email reader@example.test."))
+    refute People.valid_facts?([unsafe.fact])
+    assert People.about(person, public) == []
+    assert People.known_about_authors([author]) == []
+    assert People.FactSnapshot.authorize([unsafe.fact], person, public) == :error
   end
 
   test "a later statement replaces an earlier one, and an earlier one changes nothing",

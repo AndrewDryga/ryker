@@ -3,6 +3,7 @@ defmodule Ryker.Records.RecordPayload do
   alias Ryker.CanonicalJSON
   alias Ryker.ConversationRef
   alias Ryker.Emisar
+  alias Ryker.InspectionRedactor
   alias Ryker.Maps
   alias Ryker.Records.InvestigationPayload
   alias Ryker.Reference
@@ -41,7 +42,8 @@ defmodule Ryker.Records.RecordPayload do
 
   def prepare(kind, payload, _ref)
       when kind in ~w(evidence coverage finding progress goal goal_state alert_assessment guidance_result) do
-    with {:ok, payload} <- InvestigationPayload.prepare(kind, payload) do
+    with {:ok, payload} <- InvestigationPayload.prepare(kind, payload),
+         :ok <- credential_free(payload) do
       {:ok, %{continuation: nil, payload: payload, subject_ref: subject_ref(kind, payload)}}
     end
   end
@@ -192,7 +194,8 @@ defmodule Ryker.Records.RecordPayload do
          :ok <- text(payload["value"], 4_000, :value),
          :ok <- scoped_repository(payload["scope"], payload["repository"]),
          :ok <- memory_visibility(payload["scope"], payload["visibility"]),
-         :ok <- canonical(payload) do
+         :ok <- canonical(payload),
+         :ok <- credential_free(payload) do
       {:ok, %{continuation: nil, payload: payload, subject_ref: nil}}
     end
   end
@@ -360,6 +363,7 @@ defmodule Ryker.Records.RecordPayload do
          :ok <- text(payload["question"], 8_100, :question),
          :ok <- choices(payload["choices"]),
          :ok <- remembered_fact(payload["remember"]),
+         :ok <- credential_free(payload["remember"]),
          :ok <- canonical(payload) do
       {:ok,
        %{
@@ -646,6 +650,12 @@ defmodule Ryker.Records.RecordPayload do
       {:ok, datetime} -> {:ok, datetime}
       {:error, _reason} -> {:error, {:invalid_state_record, :expires_at}}
     end
+  end
+
+  defp credential_free(payload) do
+    if InspectionRedactor.contains_credentials?(payload),
+      do: {:error, {:invalid_state_record, :credential_material}},
+      else: :ok
   end
 
   defp canonical(payload), do: canonical(payload, @maximum_payload_bytes)

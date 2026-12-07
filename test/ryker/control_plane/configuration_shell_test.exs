@@ -237,6 +237,7 @@ defmodule Ryker.ControlPlane.ConfigurationShellTest do
             enabled: false,
             worker_running: false,
             counts: %{queued: 0, running: 0, applied: 0, no_change: 0, deferred: 0, superseded: 0},
+            waiting_for_work: 0,
             waiting_inputs: 0,
             oldest_waiting_at: nil,
             attention: %{items: [], page: 1, pages: 1, total: 0},

@@ -1,10 +1,25 @@
 defmodule Ryker.Knowledge.KnowledgeUpdate do
   @moduledoc "Bounded proposal to maintain one topic; the host supplies ownership and sources."
+  alias Ryker.InspectionRedactor
   alias Ryker.JSONSchema
   alias Ryker.Maps
   alias Ryker.Reference
 
   @fields ~w(topic_key title summary topics anchors target_ref expected_version)
+
+  # Automatic team topics are an interpretation. Contact details belong to their
+  # source, or to a separately confirmed fact with an intentional audience.
+  @email ~r/[\p{L}\p{N}.!#$%&’'*+\/=^_`{|}~-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/u
+  def safe_for_briefing?(value),
+    do: not email?(value) and not InspectionRedactor.contains_credentials?(value)
+
+  defp email?(text) when is_binary(text), do: Regex.match?(@email, text)
+  defp email?(items) when is_list(items), do: Enum.any?(items, &email?/1)
+
+  defp email?(map) when is_map(map),
+    do: Enum.any?(map, fn {key, value} -> email?(key) or email?(value) end)
+
+  defp email?(_), do: false
 
   def prepare(nil), do: {:ok, nil}
 
@@ -17,7 +32,8 @@ defmodule Ryker.Knowledge.KnowledgeUpdate do
          true <- Reference.text?(value["summary"], 1200),
          true <- topics?(value["topics"]),
          true <- anchors?(value["anchors"]),
-         true <- target?(value["target_ref"], value["expected_version"]) do
+         true <- target?(value["target_ref"], value["expected_version"]),
+         true <- safe_for_briefing?(value) do
       {:ok, value}
     else
       _ -> {:error, {:invalid_decision, :knowledge}}

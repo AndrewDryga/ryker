@@ -1,7 +1,7 @@
 defmodule Ryker.ControlPlane.CasesPage do
   @moduledoc """
   Cases (`/memory/cases`): what Ryker kept of finished work, newest first. When
-  a request's history is cleaned up, Ryker keeps a short case of it: the
+  a request finishes with a supported diagnosis, Ryker keeps a short case of it: the
   problem, the cause it found, what it checked and how it ended, and a later
   request about the same problem reads it (`Ryker.Memories.Cases`). The list is
   one line a case; each row opens the case's own page (`?case=`), whose last
@@ -93,7 +93,7 @@ defmodule Ryker.ControlPlane.CasesPage do
         :if={@view.items == [] and @q == ""}
         icon={:book}
         title="No cases yet"
-        text="When a finished request's history is cleaned up, Ryker keeps its problem, the cause it found and how it ended. Later requests about the same problem read it."
+        text="When a request finishes with an evidence-backed diagnosis and a recorded outcome, Ryker keeps a case for later requests about the same problem."
       />
       <.pager page={@view.page} pages={@view.pages} path={&path_for(@q, &1)} label="Case pages" />
     </div>

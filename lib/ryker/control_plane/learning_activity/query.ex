@@ -11,20 +11,9 @@ defmodule Ryker.ControlPlane.LearningActivity.Query do
   alias Ryker.Learning
   alias Ryker.Work
 
-  @doc "The settled messages no batch holds yet."
-  def unassigned_messages do
-    from(e in Ingress.Inbox.Entry,
-      as: :input,
-      where: e.status in [:decided, :superseded],
-      where:
-        not exists(from(m in Learning.InputMembership, where: m.input_id == parent_as(:input).id))
-    )
-  end
-
   @doc "The messages a batch holds that has not finished, unless their source went away."
   def assigned_messages do
-    from(e in Ingress.Inbox.Entry,
-      as: :input,
+    from(e in Ingress.Inbox.Entry.Query.all(),
       join: m in Learning.InputMembership,
       on: m.input_id == e.id,
       join: b in Learning.Batch,
@@ -39,15 +28,18 @@ defmodule Ryker.ControlPlane.LearningActivity.Query do
   def sent_to(queryable, transport, conversation_ref) do
     where(
       queryable,
-      [input: e],
+      [ingress_inbox_entries: e],
       e.destination_transport == ^transport and
         e.destination_conversation_ref == ^conversation_ref
     )
   end
 
-  @doc "How many messages `queryable` holds and when the oldest last changed, as `{count, oldest}`."
-  def select_count_and_oldest(queryable),
-    do: select(queryable, [input: e], {count(e.id), min(e.updated_at)})
+  @doc "How many inputs are waiting and when the first one became eligible for learning."
+  def select_count_and_oldest(queryable) do
+    from(input in subquery(Learning.LearningInput.Query.ready(queryable)),
+      select: {count(input.id), type(min(input.ready_at), :utc_datetime_usec)}
+    )
+  end
 
   @doc "Accepted answers whose conversation summary could not be saved, with their request."
   def failed_handovers do

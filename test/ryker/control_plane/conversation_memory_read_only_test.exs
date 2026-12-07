@@ -3,7 +3,7 @@ defmodule Ryker.ControlPlane.ConversationMemoryReadOnlyTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias Ryker.Config
   alias Ryker.Continuity
-  alias Ryker.ControlPlane.ConversationMemory
+  alias Ryker.ControlPlane.{Actions, ConversationMemory, Router}
   alias Ryker.Episodes.Episode
   alias Ryker.Fixtures.Knowledge, as: Fixtures
   alias Ryker.Knowledge
@@ -56,6 +56,37 @@ defmodule Ryker.ControlPlane.ConversationMemoryReadOnlyTest do
       view = ConversationMemory.project(%{"kind" => "knowledge", "item" => f.local})
       assert [%{history_only: true, available: true}] = view.items
       assert [%{version: 1}] = view.history
+    end)
+  end
+
+  test "operator topic recall changes require a confirmation for that topic, action and version" do
+    with_topics(fn f ->
+      options =
+        Router.init(%{
+          csrf_secret: String.duplicate("x", 32),
+          projection: Ryker.ControlPlane.Projection.callbacks(),
+          actions: Map.take(Actions.callbacks(), [:set_topic_recall]),
+          observability: %{}
+        })
+
+      archive = "/actions/knowledge/#{f.local}/archive"
+      restore = "/actions/knowledge/#{f.local}/restore"
+
+      post = fn path, token ->
+        Plug.Test.conn(:post, path, URI.encode_query(%{"_token" => token}))
+        |> Map.put(:host, "localhost")
+        |> Plug.Conn.put_req_header("content-type", "application/x-www-form-urlencoded")
+        |> Router.call(options)
+      end
+
+      assert {:ok, question} = Router.question(archive, options)
+      assert post.(archive, "invalid").status == 403
+      assert post.(archive, question.token).status == 303
+      assert Repo.get!(ConversationKnowledge, f.local).history_only
+      assert {:ok, restore_question} = Router.question(restore, options)
+      assert post.(restore, question.token).status == 403
+      assert post.(restore, restore_question.token).status == 303
+      refute Repo.get!(ConversationKnowledge, f.local).history_only
     end)
   end
 

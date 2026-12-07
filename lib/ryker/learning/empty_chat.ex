@@ -27,11 +27,6 @@ defmodule Ryker.Learning.EmptyChat do
   # In a thread these answer the question above them.
   @answers MapSet.new(~w(yes yep yeah yup no nope sure))
 
-  @doc "Whether every message is empty chat; an empty list is not."
-  @spec all?([Ingress.Inbox.Entry.t()]) :: boolean()
-  def all?([_ | _] = entries), do: Enum.all?(entries, &message?/1)
-  def all?(_entries), do: false
-
   @doc "Whether one message is a greeting, thanks or bare acknowledgement with nothing attached."
   @spec message?(Ingress.Inbox.Entry.t()) :: boolean()
   def message?(%Ingress.Inbox.Entry{content: %{"text" => text} = content} = entry)

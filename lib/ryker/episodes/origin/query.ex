@@ -29,11 +29,18 @@ defmodule Ryker.Episodes.Origin.Query do
     )
   end
 
+  @doc "The first distinct source IDs in event order, including one overflow witness."
+  def case_sources(episode_id) do
+    from(o in by_episode_id(episode_id),
+      group_by: o.native_input_id,
+      order_by: [asc: min(o.occurred_at), asc: o.native_input_id],
+      select: o.native_input_id,
+      limit: 65
+    )
+  end
+
   def select_episode_ids(queryable),
     do: select(queryable, [episode_input_origins: o], o.episode_id)
-
-  def select_native_input_ids(queryable),
-    do: select(queryable, [episode_input_origins: o], o.native_input_id)
 
   def select_source_item_refs(queryable),
     do: select(queryable, [episode_input_origins: o], o.source_item_ref)

@@ -2,6 +2,7 @@ defmodule Ryker.Memories.MemoryEntry.Changeset do
   @moduledoc false
   use Ryker, :changeset
   alias Ryker.Crypto
+  alias Ryker.InspectionRedactor
   alias Ryker.Memories.MemoryEntry
 
   @insert_fields [
@@ -56,6 +57,8 @@ defmodule Ryker.Memories.MemoryEntry.Changeset do
     |> validate_length(:ref, min: 1, max: 256, count: :codepoints)
     |> validate_length(:workspace_ref, min: 1, max: 1_024, count: :codepoints)
     |> validate_length(:scope_ref, min: 1, max: 1_024, count: :codepoints)
+    |> validate_change(:payload, &credential_free/2)
+    |> validate_change(:subject, &credential_free/2)
     |> validate_length(:subject, min: 1, max: 120, count: :codepoints)
     |> validate_length(:confirmed_by_actor_ref, min: 1, max: 1_024, count: :codepoints)
     |> validate_length(:confirmation_ref, min: 1, max: 1_024, count: :codepoints)
@@ -134,6 +137,8 @@ defmodule Ryker.Memories.MemoryEntry.Changeset do
       :payload_fingerprint,
       :subject
     ])
+    |> validate_change(:payload, &credential_free/2)
+    |> validate_change(:subject, &credential_free/2)
     |> validate_length(:subject, min: 1, max: 120, count: :codepoints)
     |> validate_length(:edited_by_actor_ref, min: 1, max: 1_024, count: :codepoints)
     |> validate_length(:edit_review_ref, min: 1, max: 256, count: :codepoints)
@@ -141,5 +146,11 @@ defmodule Ryker.Memories.MemoryEntry.Changeset do
     |> unique_constraint(:subject, name: :operational_memory_active_identity)
     |> check_constraint(:edited_at, name: :operational_memory_edit_provenance_valid)
     |> check_constraint(:status, name: :operational_memory_entry_valid)
+  end
+
+  defp credential_free(field, value) do
+    if InspectionRedactor.contains_credentials?(value),
+      do: [{field, "contains credentials"}],
+      else: []
   end
 end

@@ -296,7 +296,10 @@ defmodule Ryker.Records.DerivedContext do
     do: authorize_proof(proof, sessions, destination, repository, %{}) == :ok
 
   defp proof(%{"kind" => "episode_record", "document" => document}, destination) do
-    with {:ok, %Record{} = record} <- Repo.fetch(Record.Query.by_ref(document["ref"])),
+    with {:ok, %Record{} = record} <-
+           Repo.fetch(
+             Record.Query.without_corrected_evidence(Record.Query.by_ref(document["ref"]))
+           ),
          true <- record.episode_id == destination.id,
          true <- record_projection?(document, record) do
       %{turn_ids: [record.turn_id], sources: []}
@@ -325,6 +328,7 @@ defmodule Ryker.Records.DerivedContext do
            get_uuid(&Work.Turn.Query.by_id/1, document["source_turn_ref"]),
          true <- turn_episode_id == episode.id,
          true <- outcome_state?(turn, document["state"]),
+         true <- answer_current?(turn),
          %Episodes.Event{episode_id: episode_id, kind: :input_admitted} = event <-
            get_uuid(&Episodes.Event.Query.by_id/1, document["source_event_ref"]),
          true <- episode_id == episode.id,
@@ -364,6 +368,19 @@ defmodule Ryker.Records.DerivedContext do
   end
 
   defp proof(_, _), do: nil
+
+  # The accepted words may repeat a corrected cause even after its record is filtered out.
+  defp answer_current?(turn) do
+    answer = turn.delivery_document || %{}
+    refs = get_in(answer, ["outcome", "record_refs"]) || []
+
+    query =
+      turn.episode_id
+      |> Record.Query.by_episode_id()
+      |> Record.Query.retired_case_findings(refs, answer["message"] || "")
+
+    not Repo.exists?(query)
+  end
 
   defp outcome_state?(%Work.Turn{result_ref: result}, "complete"), do: is_binary(result)
 

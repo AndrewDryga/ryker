@@ -17,7 +17,7 @@ defmodule Mix.Tasks.Ryker.LearningEval do
   are reported separately; a probe passes only when both do.
 
   Create and migrate the explicitly disposable database first. This task starts
-  only Repo and Finch, not Ryker workers or transports. It refuses nonempty
+  Repo, Finch, and local PubSub for committed domain announcements. It refuses nonempty
   databases and existing report files. Failed run custody remains in PostgreSQL;
   do not drop that database until outstanding remote work has been reconciled.
   """
@@ -93,8 +93,9 @@ defmodule Mix.Tasks.Ryker.LearningEval do
 
     unless scenario in LearningRunner.scenarios(), do: Mix.raise("unknown learning scenario")
 
-    if scenario in ["chatter", "routine-apply", "one-off-request", "people"] and options[:probe],
-      do: Mix.raise("#{scenario} has no learned topic to probe")
+    if scenario in ["chatter", "routine-apply", "one-off-request", "people", "relative-dates"] and
+         options[:probe],
+       do: Mix.raise("#{scenario} has no learned topic to probe")
 
     if scenario == "unoffered-draft-match" and options[:probe],
       do: Mix.raise("unoffered-draft-match qualifies retry judgment, not held-out recall")
@@ -112,6 +113,8 @@ defmodule Mix.Tasks.Ryker.LearningEval do
 
     {:ok, _} = Application.ensure_all_started(:ecto_sql)
     {:ok, _} = Application.ensure_all_started(:finch)
+    {:ok, _} = Application.ensure_all_started(:phoenix_pubsub)
+    {:ok, _} = Supervisor.start_link([Ryker.PubSub], strategy: :one_for_one)
     {:ok, _} = Repo.start_link(pool: DBConnection.ConnectionPool)
     {:ok, _} = Finch.start_link(name: Ryker.LearningEvalFinch)
     {:ok, job} = Job.new(:learning, options[:target])

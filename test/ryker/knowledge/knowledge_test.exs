@@ -105,6 +105,95 @@ defmodule Ryker.Knowledge.KnowledgeTest do
     assert_received {:knowledge_updated, ^id}
   end
 
+  test "a learned revision remains history only until the operator restores the reviewed version" do
+    first = input!(1, @firing)
+    learn!(first, @firing)
+    [original] = Knowledge.context(first, first.repository_ref)
+    id = Repo.one!(ConversationKnowledge).id
+
+    assert Knowledge.keep_as_history(id, 1) == :ok
+    second = input!(2, @resolved)
+    learn!(second, @resolved, nil, knowledge: false)
+    second = Repo.get!(Inbox.Entry, second.id)
+
+    writable =
+      Knowledge.context(
+        second,
+        second.repository_ref,
+        {:topic_keys, [original["topic_key"]]},
+        1,
+        "writable"
+      )
+
+    assert [^original] = writable
+
+    assert Repo.transaction(fn ->
+             Ryker.Fixtures.Knowledge.record_topic(
+               second,
+               decision!(@resolved, original).knowledge,
+               writable
+             )
+           end) == {:ok, :ok}
+
+    assert Knowledge.context(second, second.repository_ref) == []
+    assert Knowledge.restore_to_briefings(id, 1) == {:error, :stale}
+    assert Knowledge.restore_to_briefings(id, 2) == :ok
+    assert [%{"version" => 2}] = Knowledge.context(second, second.repository_ref)
+  end
+
+  test "a shared dashboard link does not make two different questions about the same subject" do
+    # One Grafana URL can be copied into every update in an incident room.
+    # The learner can use it to find earlier topics, but it cannot alone select a Work topic.
+    dashboard = "https://grafana.example.test/d/tenant/operations"
+    note = Map.update!(@firing, "summary", &(&1 <> " " <> dashboard))
+    entry = input!(1, note)
+    decision = decision!(note)
+    proposal = put_in(decision.knowledge["anchors"], [dashboard])
+
+    assert {:ok, _} =
+             Ryker.Fixtures.Knowledge.commit_topic(context!(entry), proposal, "dashboard")
+
+    assert [_] =
+             Knowledge.context(
+               entry,
+               entry.repository_ref,
+               {:related, "HAProxy memory limits " <> dashboard}
+             )
+
+    assert Knowledge.context(
+             entry,
+             entry.repository_ref,
+             {:related, "Investigate payment refunds " <> dashboard}
+           ) == []
+  end
+
+  test "an old contact hidden in team knowledge stays out of automatic briefs and observations" do
+    first = input!(1, @firing)
+    learn!(first, @firing)
+    original = Repo.one!(ConversationKnowledge)
+
+    private =
+      Map.put(original.state, "summary", "A payment support message named reader@example.test.")
+
+    Repo.update!(Ecto.Changeset.change(original, state: private))
+    assert Knowledge.context(first, first.repository_ref) == []
+
+    note = %{
+      "summary" => "Payment support identified reader@example.test.",
+      "topics" => ["payment support"]
+    }
+
+    second = input!(2, note)
+    learn!(second, note, nil, knowledge: false)
+    assert Observations.related_context(second, second.repository_ref, ["payment support"]) == []
+
+    assert Knowledge.KnowledgeUpdate.prepare(decision!(note).knowledge) ==
+             {:error, {:invalid_decision, :knowledge}}
+
+    refute Knowledge.safe_for_briefing?(%{"summary" => "password=example-secret-value"})
+    assert Knowledge.safe_for_briefing?("The checkout code requires email verification.")
+  end
+
   test "related matching does not disclose unrelated recent topics to fill empty slots" do
     # In the replay a new topic inherited 114 roots. Filling the candidate
     # budget with unrelated recent prose spreads those roots into every update.

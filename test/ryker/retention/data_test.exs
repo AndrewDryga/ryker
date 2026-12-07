@@ -1281,6 +1281,51 @@ defmodule Ryker.Retention.DataTest do
     # the raw transcript, the Coop workspace and the episode rows it came from
     # are disposable and must still be reclaimed on schedule.
     work = settled_work!("retained-case") |> discard_session!()
+    # A completed request from before the case review existed.
+    Repo.update_all(from(e in Episodes.Episode, where: e.id == ^work.episode.id),
+      set: [case_reviewed: false]
+    )
+
+    answer = "The stuck replica caught up after reclaiming its disk space."
+
+    {1, nil} =
+      Repo.update_all(from(t in Turn, where: t.id == ^work.turn.id),
+        set: [
+          delivery_document: %{
+            "message" => answer,
+            "outcome" => %{"record_refs" => ["finding:disk"]}
+          }
+        ]
+      )
+
+    for {kind, payload} <- [
+          {"evidence",
+           %{
+             "claim_id" => "disk",
+             "source_name" => "Metrics",
+             "observation" => "The log volume reached its limit."
+           }},
+          {"finding",
+           %{
+             "what" => "The replica log volume was full.",
+             "status" => "explained",
+             "cause_evidence" => ["evidence:disk"]
+           }}
+        ] do
+      Repo.insert!(%Record{
+        episode_id: work.episode.id,
+        turn_id: work.turn.id,
+        kind: kind,
+        ref: kind <> ":disk",
+        operation_id: kind,
+        status: :open,
+        payload: payload,
+        inserted_at: @old,
+        updated_at: @old,
+        payload_fingerprint: digest(kind)
+      })
+    end
+
     backdate_history!(work, 120)
 
     assert {:ok, result} =
@@ -1291,6 +1336,7 @@ defmodule Ryker.Retention.DataTest do
     retained = Repo.get_by!(CaseRecord, case_ref: "case:#{work.episode.id}")
     assert retained.status == :active
     assert retained.episode_key == work.episode.key
+    assert retained.outcome == answer
 
     # The audit horizon removes the episode row itself; the case does not
     # depend on it and survives with its own identity.

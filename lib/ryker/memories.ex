@@ -25,6 +25,7 @@ defmodule Ryker.Memories do
   alias Ryker.Crypto
   alias Ryker.Episodes
   alias Ryker.Ingress
+  alias Ryker.InspectionRedactor
   alias Ryker.Memories.Forgetting
   alias Ryker.Memories.GuidanceEdit
   alias Ryker.Memories.MemoryEntry
@@ -65,7 +66,7 @@ defmodule Ryker.Memories do
   @doc "Save only the normalized answer to an explicitly reusable, delivered question."
   def confirm_answer(binding, record_ref, value, authorize)
       when is_binary(record_ref) and is_binary(value) and is_function(authorize, 1) do
-    if Reference.valid?(value, 4_000) do
+    if Reference.valid?(value, 4_000) and not InspectionRedactor.contains_credentials?(value) do
       Repo.transaction(fn -> confirm_answer_locked(binding, record_ref, value, authorize) end)
     else
       {:error, :invalid_answer_memory}
@@ -127,7 +128,12 @@ defmodule Ryker.Memories do
 
   defp public_source(_entry), do: :ok
 
-  defp remember_intent(%Records.Record{payload: %{"remember" => %{} = intent}}), do: {:ok, intent}
+  defp remember_intent(%Records.Record{payload: %{"remember" => %{} = intent}}) do
+    if InspectionRedactor.contains_credentials?(intent),
+      do: {:error, :invalid_answer_memory},
+      else: {:ok, intent}
+  end
+
   defp remember_intent(_record), do: {:error, :answer_memory_not_requested}
 
   defp unrevised(entry),

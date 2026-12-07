@@ -15,7 +15,7 @@ defmodule Ryker.ControlPlane.LearnedPage do
   (`subscriptions/0`).
   """
   use Phoenix.Component
-  import Ryker.ControlPlane.Components, only: [filter_toolbar: 1, pager: 1]
+  import Ryker.ControlPlane.Components, only: [action_button: 1, filter_toolbar: 1, pager: 1]
   alias Phoenix.HTML.Safe
   alias Ryker.ControlPlane.{ConversationMemory, Kit, MemoryFormat, Paths, RelearnPanel}
   alias Ryker.Wording
@@ -263,6 +263,17 @@ defmodule Ryker.ControlPlane.LearnedPage do
           {MemoryFormat.markdown(@item.text, @item.workspace)}
         </div>
         <Kit.facts id="topic-facts" facts={topic_page_facts(@item)} />
+        <.action_button
+          :if={@item.available and is_nil(@item[:forgotten_at]) and !@item[:withheld]}
+          path={
+            Paths.action(
+              "knowledge",
+              @item.id,
+              if(@item[:history_only], do: "restore", else: "archive")
+            )
+          }
+          label={if @item[:history_only], do: "Use in briefings", else: "Keep as history"}
+        />
       </article>
       <%= if @view.rebuild do %>
         <.live_component
@@ -326,6 +337,11 @@ defmodule Ryker.ControlPlane.LearnedPage do
   defp topic_state(%{forgotten_at: %DateTime{}}) do
     {:off, "Forgotten",
      "Someone chose to forget it: its text and history are erased, and Ryker never learns from its messages again."}
+  end
+
+  defp topic_state(%{withheld: true}) do
+    {:off, "Private details",
+     "This topic contains contact details or credentials and is withheld from automatic recall."}
   end
 
   defp topic_state(%{available: false}) do

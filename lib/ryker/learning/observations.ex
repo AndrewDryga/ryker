@@ -4,6 +4,7 @@ defmodule Ryker.Learning.Observations do
   alias Ryker.Continuity
   alias Ryker.Episodes
   alias Ryker.Ingress
+  alias Ryker.InspectionRedactor
   alias Ryker.Knowledge
   alias Ryker.Learning
   alias Ryker.Learning.ConversationObservation
@@ -279,10 +280,13 @@ defmodule Ryker.Learning.Observations do
   def related_context(destination, repository_ref, input_texts) do
     request = Continuity.Relevance.request(input_texts)
 
-    destination
-    |> context(repository_ref, "", @related_candidates)
-    |> Continuity.Relevance.rank(request, &note_text/1)
-    |> Enum.take(@related_limit)
+    InspectionRedactor.with_configured_secrets(fn ->
+      destination
+      |> context(repository_ref, "", @related_candidates)
+      |> Continuity.Relevance.rank(request, &note_text/1)
+      |> Enum.filter(&Knowledge.safe_for_briefing?(note_text(&1)))
+      |> Enum.take(@related_limit)
+    end)
   end
 
   defp note_text(note), do: Enum.join([note["summary"] | List.wrap(note["topics"])], "\n")

@@ -23,7 +23,7 @@ defmodule Ryker.Memories.CasesTest do
   # it described. Losing that environment made a shared repository look product-wide.
   test "automatic cases stay local while explicit search identifies foreign history" do
     {producer, _turn} = finished_with_turn!("case:environment-producer", @outage, "product-a")
-    assert {:ok, record} = Cases.capture(producer.id)
+    assert {:ok, record} = Ryker.Fixtures.Cases.capture(producer.id)
     {foreign, _turn} = finished_with_turn!("case:environment-foreign", @outage, "product-b")
     assert Cases.recall(foreign) == []
 
@@ -39,35 +39,27 @@ defmodule Ryker.Memories.CasesTest do
     assert recalled["environment_ref"] == "product-a"
   end
 
-  test "recapturing unknown history without a retained producer never turns it into bare local history" do
+  test "an archived, unreviewed cause is withheld and still-retained work can be reviewed" do
     old = finished!("case:unknown-source", @outage)
-    assert {:ok, record} = Cases.capture(old.id)
+    assert {:ok, original} = Ryker.Fixtures.Cases.capture(old.id)
 
-    old_content =
-      record
-      |> Map.take([:attempted_actions, :cause, :occurrence_refs, :outcome, :problem])
-      |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
-
-    record
+    original
     |> Ecto.Changeset.change(
-      environment_known: false,
-      content_fingerprint: Ryker.CanonicalJSON.digest(old_content)
+      cause: "A checkpoint mislabeled as the cause.",
+      cause_reviewed: false
     )
     |> Repo.update!()
 
-    assert {:ok, kept} = Cases.capture(old.id)
-    refute kept.environment_known
-    current = finished!("case:unknown-reader", @outage)
-    assert Cases.recall(current) == []
-
-    assert {:ok, _} =
-             WorkSessions.pin_episode(old.id, "source-now-retained", String.duplicate("a", 64),
-               environment_ref: "product-a"
-             )
-
+    reader = finished!("case:unknown-reader", @outage)
+    assert [archived] = Cases.recall(reader)
+    assert archived["cause"] == nil
+    assert {:ok, detail} = Ryker.ControlPlane.CasesProjection.fetch(old.id)
+    assert detail.cause == nil
+    assert {:ok, _} = Repo.transaction(fn -> Cases.refresh_after_finding_change(old.id) end)
     assert {:ok, refreshed} = Cases.capture(old.id)
-    assert refreshed.environment_known
-    assert refreshed.environment_ref == "product-a"
+    assert refreshed.cause_reviewed
+    assert refreshed.cause =~ "log volume"
+    assert refreshed.id == original.id
   end
 
   test "a matching outage a year later recalls the old case" do
@@ -75,7 +67,7 @@ defmodule Ryker.Memories.CasesTest do
     # that produced it, so the same outage twelve months later started from
     # nothing and rediscovered the same fix from scratch.
     old = finished!("case:last-year", @outage)
-    assert {:ok, record} = Cases.capture(old.id)
+    assert {:ok, record} = Ryker.Fixtures.Cases.capture(old.id)
     age!(record, 365)
 
     current = finished!("case:this-year", "The #{@outage} again on pgsql-prod-01")
@@ -99,20 +91,40 @@ defmodule Ryker.Memories.CasesTest do
   test "a saved case keeps what was found to cause it and what was checked" do
     {old, turn} = finished_with_turn!("case:with-findings", @outage)
 
+    evidence =
+      record!(old, turn, "evidence", %{
+        "claim_id" => "wal-disk",
+        "observation" => "The WAL volume on pgsql-prod-01 was 100% full at 08:02.",
+        "source_name" => "Node exporter",
+        "source_type" => "monitoring"
+      })
+
+    cause = "Replication stalled because the WAL volume on pgsql-prod-01 filled up."
+
+    finding =
+      record!(old, turn, "finding", %{
+        "status" => "explained",
+        "what" => cause,
+        "reason" => "Disk usage reached 100% at 08:02, the minute replication stopped.",
+        "cause_evidence" => [evidence.ref]
+      })
+
     record!(old, turn, "finding", %{
       "status" => "explained",
-      "what" => "Replication stalled because the WAL volume on pgsql-prod-01 filled up.",
-      "reason" => "Disk usage reached 100% at 08:02, the minute replication stopped."
+      "what" => "An unrelated earlier observation",
+      "cause_evidence" => [evidence.ref]
     })
 
-    record!(old, turn, "evidence", %{
-      "claim_id" => "wal-disk",
-      "observation" => "The WAL volume on pgsql-prod-01 was 100% full at 08:02.",
-      "source_name" => "Node exporter",
-      "source_type" => "monitoring"
-    })
+    unresolved =
+      record!(old, turn, "finding", %{
+        "status" => "unexplained",
+        "what" => "Replication is stalled."
+      })
 
-    assert {:ok, record} = Cases.capture(old.id)
+    assert {:ok, _resolved} =
+             Ryker.Records.Findings.mark_explained(unresolved.id, finding.id, "test-operator")
+
+    assert {:ok, record} = Ryker.Fixtures.Cases.capture(old.id)
     assert record.cause =~ "WAL volume on pgsql-prod-01 filled up"
     assert Enum.any?(record.attempted_actions, &(&1 =~ "was 100% full at 08:02"))
 
@@ -141,7 +153,7 @@ defmodule Ryker.Memories.CasesTest do
       })
     end
 
-    assert {:ok, record} = Cases.capture(old.id)
+    assert {:ok, record} = Ryker.Fixtures.Cases.capture(old.id)
     assert length(record.occurrence_refs) == 64
     assert "deployment:run-070" in record.occurrence_refs
   end
@@ -161,7 +173,7 @@ defmodule Ryker.Memories.CasesTest do
       })
     end
 
-    assert {:ok, record} = Cases.capture(old.id)
+    assert {:ok, record} = Ryker.Fixtures.Cases.capture(old.id)
     assert byte_size(Ryker.CanonicalJSON.encode!(record.attempted_actions)) <= 16_384
     assert Enum.all?(record.attempted_actions, &(byte_size(&1) <= 1_024))
   end
@@ -171,7 +183,7 @@ defmodule Ryker.Memories.CasesTest do
   # case captured a moment before could fall after the cutoff.
   test "memory search finds a retained case in every scope" do
     old = finished!("case:searchable", @outage)
-    assert {:ok, record} = Cases.capture(old.id)
+    assert {:ok, record} = Ryker.Fixtures.Cases.capture(old.id)
 
     for scope <- ~w(workspace global current_channel) do
       assert found(old, scope) == [record.case_ref], scope
@@ -226,7 +238,7 @@ defmodule Ryker.Memories.CasesTest do
     finished = finish!(episode)
 
     assert {:ok, %CaseRecord{status: :deleted, problem: "(deleted)", search_text: ""}} =
-             Cases.capture(finished.id)
+             Ryker.Fixtures.Cases.capture(finished.id)
 
     assert Cases.recall(finished!("case:after-deletion", "The #{@outage} again")) == []
   end
@@ -240,7 +252,7 @@ defmodule Ryker.Memories.CasesTest do
     finished = finish!(episode)
 
     assert {:ok, %CaseRecord{status: :deleted, problem: "(deleted)", search_text: ""}} =
-             Cases.capture(finished.id)
+             Ryker.Fixtures.Cases.capture(finished.id)
   end
 
   # A case outlives its work's history, and with it the record of which work
@@ -279,7 +291,8 @@ defmodule Ryker.Memories.CasesTest do
     revise!(episode, :edit, %{"text" => @outage, "attachments" => [preview]})
     finished = finish!(episode)
 
-    assert {:ok, %CaseRecord{status: :active, problem: @outage}} = Cases.capture(finished.id)
+    assert {:ok, %CaseRecord{status: :active, problem: @outage}} =
+             Ryker.Fixtures.Cases.capture(finished.id)
   end
 
   # An alerting app updates its own message as the incident moves on. That is
@@ -292,7 +305,8 @@ defmodule Ryker.Memories.CasesTest do
     revise!(episode, :edit, %{"text" => "RESOLVED: #{@outage}"}, actor: alerting)
     finished = finish!(episode)
 
-    assert {:ok, %CaseRecord{status: :active, problem: @outage}} = Cases.capture(finished.id)
+    assert {:ok, %CaseRecord{status: :active, problem: @outage}} =
+             Ryker.Fixtures.Cases.capture(finished.id)
   end
 
   # Deleting a Slack channel takes back every message in it, as it erases the
@@ -329,13 +343,10 @@ defmodule Ryker.Memories.CasesTest do
     )
     |> finish!()
 
-    record = capture!(episode)
-    reclaim_history!(episode)
-
+    assert Ryker.Fixtures.Cases.capture(episode.id) == {:ok, :skipped}
+    refute Repo.get_by(CaseRecord, episode_id: episode.id)
     delete_channel!("CPAGES")
-
-    assert %CaseRecord{status: :deleted, problem: "(deleted)", search_text: ""} =
-             Repo.get_by!(CaseRecord, case_ref: record.case_ref)
+    assert %CaseRecord{status: :deleted} = Repo.get_by!(CaseRecord, episode_id: episode.id)
   end
 
   test "deleting a Slack channel withdraws the case of work still running there, so it is never built" do
@@ -345,7 +356,7 @@ defmodule Ryker.Memories.CasesTest do
     finished = finish!(episode)
 
     assert {:ok, %CaseRecord{status: :deleted, problem: "(deleted)", search_text: ""}} =
-             Cases.capture(finished.id)
+             Ryker.Fixtures.Cases.capture(finished.id)
   end
 
   test "repeated capture keeps one case per intended revision" do
@@ -353,8 +364,8 @@ defmodule Ryker.Memories.CasesTest do
     # row for each would grow a record that feeds on its own output.
     episode = finished!("case:repeat", @outage)
 
-    assert {:ok, first} = Cases.capture(episode.id)
-    assert {:ok, again} = Cases.capture(episode.id)
+    assert {:ok, first} = Ryker.Fixtures.Cases.capture(episode.id)
+    assert {:ok, again} = Ryker.Fixtures.Cases.capture(episode.id)
 
     assert again.id == first.id
     assert again.content_fingerprint == first.content_fingerprint
@@ -367,7 +378,54 @@ defmodule Ryker.Memories.CasesTest do
     record = finished!("case:deleted-then-captured", @outage) |> capture!()
     assert {:ok, %CaseRecord{status: :deleted}} = Cases.delete(record.case_ref)
 
-    assert {:ok, %CaseRecord{status: :deleted}} = Cases.capture(record.episode_id)
+    assert {:ok, %CaseRecord{status: :deleted}} = Ryker.Fixtures.Cases.capture(record.episode_id)
+  end
+
+  test "reopened work hides the previous case from the page and from later work" do
+    previous = finished!("case:reopen", @outage)
+    case_record = capture!(previous)
+    current = finished!("case:reader", @outage)
+    assert Enum.any?(Cases.recall(current), &(&1["case_ref"] == case_record.case_ref))
+    reopened = joined!(previous, slack_input!("The repair did not hold; investigate again."))
+    refute reopened.state == :complete
+    assert Ryker.ControlPlane.CasesProjection.fetch(previous.id) == :error
+    assert Cases.recall(current) == []
+    # An unrelated outcome on reclosure must not reintroduce the earlier conclusion.
+    finish!(reopened)
+    assert Cases.recall(current) == []
+    refute Repo.get!(CaseRecord, case_record.id).current
+  end
+
+  test "bounded catch-up advances beyond skipped routine requests and never publishes them" do
+    a = finished!("routine-a", "Check rollout status")
+    b = finished!("routine-b", "Check rollout status again")
+    ids = [a.id, b.id]
+    Repo.update_all(from(e in Episode, where: e.id in ^ids), set: [case_reviewed: false])
+    Cases.review_pending(1)
+
+    assert Repo.aggregate(from(e in Episode, where: e.id in ^ids and e.case_reviewed), :count) ==
+             1
+
+    Cases.review_pending(1)
+    Cases.review_pending(1)
+
+    assert Repo.aggregate(from(e in Episode, where: e.id in ^ids and e.case_reviewed), :count) ==
+             2
+
+    assert Repo.aggregate(CaseRecord, :count) == 0
+  end
+
+  test "sensitive legacy cases never expose their words through the page, recall, or search" do
+    prior = finished!("legacy-credential", @outage)
+    kept = capture!(prior)
+    secret = "RYKER_CHECKPOINT_KEY=" <> String.duplicate("q", 36)
+    Repo.update!(Ecto.Changeset.change(kept, outcome: secret))
+    reader = finished!("safe-reader", @outage)
+    assert Cases.recall(reader) == []
+    assert found(reader, "workspace") == []
+    assert {:ok, item} = Ryker.ControlPlane.CasesProjection.fetch(prior.id)
+    assert item.problem == "Case content withheld"
+    refute inspect(Ryker.ControlPlane.CasesProjection.list(%{})) =~ secret
   end
 
   # The person, or the `actor` given, edits or deletes the message the work
@@ -457,7 +515,7 @@ defmodule Ryker.Memories.CasesTest do
   end
 
   defp capture!(%Episode{} = episode) do
-    {:ok, record} = Cases.capture(episode.id)
+    {:ok, record} = Ryker.Fixtures.Cases.capture(episode.id)
     record
   end
 

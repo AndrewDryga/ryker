@@ -358,7 +358,7 @@ defmodule Ryker.Fixtures.ControlPlaneOptions do
                  link: "/activity?mode=all&usage_channel=slack:T123:C456&usage_window=7d",
                  usage_path: "/usage?mode=all&window=7d"
                },
-               learning: %{enabled: true, needs_attention: 0, waiting: 0}
+               learning: %{enabled: true, needs_attention: 0, waiting: 0, waiting_for_work: 0}
              }}
 
           _workspace, _channel, _params ->
@@ -907,6 +907,7 @@ defmodule Ryker.Fixtures.ControlPlaneOptions do
             enabled: true,
             worker_running: true,
             counts: %{queued: 0, running: 0, applied: 0, no_change: 0, deferred: 0, superseded: 0},
+            waiting_for_work: 0,
             waiting_inputs: 2,
             oldest_waiting_at: ~U[2026-08-28 12:00:00Z],
             attention: %{items: [], page: 1, pages: 1, total: 0},

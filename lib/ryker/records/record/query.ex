@@ -46,6 +46,28 @@ defmodule Ryker.Records.Record.Query do
     )
   end
 
+  @doc "Open fact proposals named in the reply that was delivered to their originating conversation."
+  def delivered_memory_offers do
+    from(r in open(),
+      join: turn in Work.Turn,
+      on: turn.id == r.turn_id and turn.episode_id == r.episode_id,
+      where: r.kind == "memory_offer" and not is_nil(turn.delivered_at),
+      where: fragment("?::jsonb->>'delivery' = 'reply'", turn.delivery_document),
+      where:
+        fragment(
+          "jsonb_exists(?::jsonb #> '{outcome,record_refs}', ?)",
+          turn.delivery_document,
+          r.ref
+        ),
+      select: %{
+        id: r.id,
+        episode_id: r.episode_id,
+        turn_id: r.turn_id,
+        subject: fragment("?::jsonb->>'subject'", r.payload)
+      }
+    )
+  end
+
   @doc "Question references included in a confirmed visible answer from this episode."
   def select_delivered_question_refs(queryable \\ all()) do
     from([episode_state_records: r] in queryable,
@@ -72,6 +94,93 @@ defmodule Ryker.Records.Record.Query do
 
   def finding(id),
     do: where(all(), [episode_state_records: r], r.id == ^id and r.kind == "finding")
+
+  def reusable_finding(queryable) do
+    where(
+      queryable,
+      [episode_state_records: r],
+      is_nil(r.finding_timeline_at) and
+        fragment("COALESCE(?::jsonb->>'status', '') <> 'checkpoint'", r.payload)
+    )
+  end
+
+  def related_to(id), do: where(all(), [episode_state_records: r], r.related_finding_id == ^id)
+
+  def ordered_by_id(queryable), do: order_by(queryable, [episode_state_records: r], asc: r.id)
+
+  def finding_producers(ids) do
+    from(r in by_ids(ids),
+      join: t in Work.Turn,
+      on: t.id == r.turn_id,
+      join: s in Work.Session,
+      on: s.id == t.session_id,
+      join: e in Episodes.Episode,
+      on: e.id == r.episode_id,
+      select:
+        {r.id,
+         %{
+           mode: e.execution_mode,
+           transport: e.destination_transport,
+           conversation: e.destination_conversation_ref,
+           thread: e.destination_thread_ref,
+           environment: s.environment_ref,
+           repository: s.repository_ref,
+           policy: s.policy_digest,
+           authority: s.authority_digest,
+           account: s.emisar_account_ref
+         }}
+    )
+  end
+
+  def repeated_findings(record) do
+    occurrences =
+      from(c in Episodes.CorrelationClaim,
+        join: mine in Episodes.CorrelationClaim,
+        on:
+          mine.episode_id == ^record.episode_id and mine.scope_ref == c.scope_ref and
+            mine.namespace == c.namespace and mine.occurrence_ref == c.occurrence_ref,
+        select: c.episode_id
+      )
+
+    from(r in reusable_finding(all()),
+      where:
+        r.id != ^record.id and r.kind == "finding" and r.status == :open and
+          is_nil(r.related_finding_id),
+      where: r.episode_id == ^record.episode_id or r.episode_id in subquery(occurrences),
+      where: fragment("?::jsonb->>'what' = ?", r.payload, ^record.payload["what"]),
+      order_by: [asc: r.id],
+      limit: 12
+    )
+  end
+
+  def supported_explanations(episode_id) do
+    from(r in reusable_finding(all()),
+      where: r.episode_id == ^episode_id and r.kind == "finding" and r.status == :open,
+      where:
+        fragment(
+          "?::jsonb->>'status' = 'explained' AND jsonb_array_length(NULLIF(?::jsonb->'cause_evidence', 'null'::jsonb)) > 0",
+          r.payload,
+          r.payload
+        ),
+      where:
+        fragment(
+          """
+          NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(NULLIF(?::jsonb->'cause_evidence', 'null'::jsonb)) AS citation(ref)
+            WHERE NOT EXISTS (
+              SELECT 1 FROM episode_state_records AS evidence
+              WHERE evidence.episode_id = ? AND evidence.ref = citation.ref AND evidence.kind = 'evidence'
+                AND evidence.status IN ('open', 'confirmed')
+            )
+          )
+          """,
+          r.payload,
+          r.episode_id
+        ),
+      order_by: [desc: r.sequence]
+    )
+    |> without_corrected_evidence()
+  end
 
   @doc "The update that moves the records `queryable` selects to `status`, by the database's clock."
   def transition(queryable, status) do
@@ -119,6 +228,68 @@ defmodule Ryker.Records.Record.Query do
 
   def by_kind(queryable, kind), do: where(queryable, [episode_state_records: r], r.kind == ^kind)
 
+  @doc "Filed, withdrawn or corrected conclusions still present in the accepted answer."
+  def retired_case_findings(queryable, refs, message) do
+    corrections = active_corrections()
+
+    from(r in queryable,
+      where:
+        ((r.kind == "finding" and
+            (r.status in [:dismissed, :superseded] or not is_nil(r.finding_timeline_at))) or
+           (r.kind in ["finding", "alert_assessment", "evidence"] and
+              exists(subquery(corrections)))) and
+          (r.ref in ^refs or
+             fragment(
+               "strpos(?, nullif(COALESCE(?::jsonb ->> 'what', ?::jsonb ->> 'cause', ?::jsonb ->> 'observation'), '')) > 0",
+               ^message,
+               r.payload,
+               r.payload,
+               r.payload
+             ))
+    )
+  end
+
+  @doc "Assessments accepted in this answer or produced by its own Work turn."
+  def case_assessments(queryable, turn_id, refs) do
+    turn_ids = List.wrap(turn_id)
+
+    from(r in queryable,
+      where:
+        r.kind == "alert_assessment" and r.status in [:open, :confirmed] and
+          (r.turn_id in ^turn_ids or r.ref in ^refs)
+    )
+  end
+
+  @doc "Current, operator-linked explanations within the same investigation."
+  def case_resolutions(queryable) do
+    from(r in queryable,
+      join: original in Record,
+      on: original.resolution_finding_id == r.id and original.episode_id == r.episode_id,
+      where:
+        original.kind == "finding" and original.status == :answered and
+          is_nil(original.finding_timeline_at) and
+          fragment("?::jsonb ->> 'status' = 'unexplained'", original.payload) and
+          r.kind == "finding" and r.status in [:open, :confirmed] and
+          is_nil(r.finding_timeline_at) and
+          fragment("?::jsonb ->> 'status' = 'explained'", r.payload),
+      distinct: true,
+      limit: 2
+    )
+  end
+
+  @doc "Explained findings cited or stated in the actual accepted answer, never an arbitrary earlier note."
+  def case_final_findings(queryable, refs, message) do
+    from(r in queryable,
+      where:
+        r.kind == "finding" and r.status in [:open, :confirmed] and is_nil(r.finding_timeline_at) and
+          fragment("?::jsonb ->> 'status' = 'explained'", r.payload) and
+          (r.ref in ^refs or
+             fragment("strpos(?, nullif(?::jsonb ->> 'what', '')) > 0", ^message, r.payload)),
+      order_by: [desc: r.sequence],
+      limit: 32
+    )
+  end
+
   def by_payload(queryable, payload),
     do: where(queryable, [episode_state_records: r], r.payload == ^payload)
 
@@ -154,12 +325,55 @@ defmodule Ryker.Records.Record.Query do
     })
   end
 
+  @doc "Evidence still supported by the investigation, including corrections recorded in later turns."
+  def current_evidence(episode_id) do
+    episode_id
+    |> by_episode_id()
+    |> by_kind("evidence")
+    |> in_use()
+    |> without_corrected_evidence()
+  end
+
+  def without_corrected_evidence(queryable) do
+    corrections = active_corrections()
+    where(queryable, [episode_state_records: r], not exists(subquery(corrections)))
+  end
+
+  # Corrections are append-only. The original remains open for the timeline, but
+  # neither it nor a finding or assessment that cites it can supply current proof.
+  defp active_corrections do
+    from(c in Record,
+      where:
+        c.episode_id == parent_as(:episode_state_records).episode_id and
+          c.kind == "evidence" and c.status in [:open, :confirmed],
+      where: fragment("?::jsonb -> 'supersedes' <> '[]'::jsonb", c.payload),
+      where:
+        fragment(
+          """
+          jsonb_exists_any(?::jsonb -> 'supersedes',
+            ARRAY[?::text] || ARRAY(SELECT jsonb_array_elements_text(
+               COALESCE(NULLIF(?::jsonb -> 'cause_evidence', 'null'::jsonb),
+                      NULLIF(?::jsonb -> 'evidence_refs', 'null'::jsonb), '[]'::jsonb))))
+          """,
+          c.payload,
+          parent_as(:episode_state_records).ref,
+          parent_as(:episode_state_records).payload,
+          parent_as(:episode_state_records).payload
+        ),
+      select: 1
+    )
+  end
+
   @doc "Current evidence taking the place of any of these exact references."
   def superseding_evidence(episode_id, references) do
     episode_id
     |> by_episode_id()
     |> by_kind("evidence")
     |> in_use()
+    |> where(
+      [episode_state_records: r],
+      fragment("?::jsonb -> 'supersedes' <> '[]'::jsonb", r.payload)
+    )
     |> where(
       [episode_state_records: r],
       fragment("jsonb_exists_any(?::jsonb -> 'supersedes', ?)", r.payload, ^references)
@@ -259,10 +473,14 @@ defmodule Ryker.Records.Record.Query do
       where:
         r.episode_id == ^episode_id and
           r.kind in ["evidence", "coverage", "finding", "progress", "alert_assessment"] and
-          r.status in [:open, :confirmed],
+          r.status in [:open, :confirmed] and
+          (r.kind != "finding" or
+             (is_nil(r.finding_timeline_at) and
+                fragment("COALESCE(?::jsonb->>'status', '') <> 'checkpoint'", r.payload))),
       order_by: [desc: r.sequence],
       limit: ^limit
     )
+    |> without_corrected_evidence()
   end
 
   def by_episode_id(queryable \\ all(), episode_id),
@@ -314,6 +532,7 @@ defmodule Ryker.Records.Record.Query do
     do: order_by(queryable, [episode_state_records: r], asc: r.inserted_at, asc: r.id)
 
   def select_rows(queryable), do: select(queryable, [episode_state_records: r], r)
+  def lock_for_share(queryable), do: lock(queryable, "FOR SHARE")
   def lock_for_update(queryable), do: lock(queryable, "FOR UPDATE")
 
   def by_kinds(queryable \\ all(), kinds),

@@ -47,6 +47,16 @@ defmodule Ryker.ControlPlane.ActionRefusal do
     "GitHub requests cannot be kept as eval cases yet: an eval case replays Slack and Chat messages. You can still dismiss it."
   end
 
+  def explain(:finding_review_stale),
+    do: "This finding changed. Reload its page before continuing."
+
+  def explain(:finding_relation_unproven) do
+    "Ryker could not establish that both findings concern the same occurrence with the same visibility, or one is already grouped elsewhere."
+  end
+
+  def explain(:finding_resolution_required),
+    do: "Choose an active finding from this investigation with evidence for the explanation."
+
   def explain(_reason),
     do: "Ryker did not do this. The page may be out of date: go back, reload it, and try again."
 end

@@ -13,6 +13,7 @@ defmodule Ryker.ControlPlane.Actions do
   alias Ryker.Improvement
   alias Ryker.Ingress
   alias Ryker.IntegrationSetup
+  alias Ryker.Knowledge
   alias Ryker.Maps
   alias Ryker.Memories
   alias Ryker.Operator
@@ -91,6 +92,7 @@ defmodule Ryker.ControlPlane.Actions do
       edit_lab_message: lab_message_editor(placements),
       drop_learning: &drop_learning/3,
       forget_memory: &Memories.forget/2,
+      set_topic_recall: &set_topic_recall/3,
       forget_knowledge: &Memories.Forgetting.forget_topic/1,
       forget_finding: &Records.Findings.forget/1,
       forget_case: &Memories.Cases.delete/1,
@@ -98,7 +100,11 @@ defmodule Ryker.ControlPlane.Actions do
       forget_person_fact: &People.forget_fact/2,
       accept_improvement: &Improvement.accept(&1, Actor.of(&2)),
       dismiss_improvement: &Improvement.dismiss(&1, Actor.of(&2)),
-      mark_finding_explained: &Records.Findings.mark_explained/1,
+      restore_finding: &Records.Findings.restore_to_findings(&1, &2, Actor.of(&3)),
+      ungroup_finding: &Records.Findings.unlink_related(&1, &2, Actor.of(&3)),
+      link_finding: &Records.Findings.link_related(&1, &2, Actor.of(&3)),
+      file_finding: &Records.Findings.file_on_timeline(&1, Actor.of(&2)),
+      mark_finding_explained: &Records.Findings.mark_explained(&1, &2, Actor.of(&3)),
       resolve_episode: &resolve_episode/2,
       resolve_memory_review: &resolve_memory_review/4,
       rearm_admission: &retry_failure("admission", &1, &2),
@@ -151,6 +157,18 @@ defmodule Ryker.ControlPlane.Actions do
 
   defp run_schedule(_policy_resolver) do
     fn _schedule_ref, _revision, _viewer -> {:error, :schedule_policy_unavailable} end
+  end
+
+  defp set_topic_recall(id, version, action) do
+    result =
+      if action == "archive",
+        do: Knowledge.keep_as_history(id, version),
+        else: Knowledge.restore_to_briefings(id, version)
+
+    case result do
+      :ok -> {:ok, id}
+      error -> error
+    end
   end
 
   defp resolve_memory_review(review_ref, action, replacement, viewer) do

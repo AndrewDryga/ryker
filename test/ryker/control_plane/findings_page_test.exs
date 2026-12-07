@@ -76,6 +76,234 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
     refute page =~ record.payload_fingerprint
   end
 
+  # Two release threads saved the same healthy 30-minute checkpoint as a finding.
+  test "a routine checkpoint stays on its request without becoming a reusable finding" do
+    {claim, options} = claim!()
+    row = finding!(options, "The rollout still passes readiness", "checkpoint")
+    assert FindingsProjection.list(%{}).total == 0
+    assert {:ok, %{what: "The rollout still passes readiness"}} = FindingsProjection.fetch(row.id)
+    assert Enum.any?(Records.retained_records(claim.episode.id), &(&1["ref"] == row.ref))
+
+    refute Enum.any?(
+             Records.Record.Query.outcome_records(claim.episode.id, 10) |> Repo.all(),
+             &(&1.id == row.id)
+           )
+  end
+
+  test "filing and grouping preserve original evidence and refuse unrelated requests" do
+    {claim, options} = claim!()
+    a = supported_finding!(options)
+    b = supported_finding!(options, "The limit stopped the workload")
+    c = supported_finding!(options, "The same memory-limit event caused shutdown")
+    {_other, foreign_options} = claim!()
+    foreign = supported_finding!(foreign_options)
+    assert Findings.link_related(a.id, foreign.id) == {:error, :finding_relation_unproven}
+    assert {:ok, linked} = Findings.link_related(b.id, a.id)
+    assert linked.related_finding_id == a.id
+    assert linked.payload == b.payload
+    assert Findings.link_related(b.id, a.id) == {:ok, linked}
+    assert Findings.link_related(a.id, b.id) == {:error, :finding_relation_unproven}
+    assert Findings.link_related(a.id, c.id) == {:error, :finding_relation_unproven}
+    assert {:ok, detail} = FindingsProjection.fetch(a.id)
+    assert Enum.map(detail.occurrences, & &1.id) == [b.id]
+    assert confirm("/actions/finding/#{c.id}/timeline").status == 303
+    assert {:ok, filed} = Findings.file_on_timeline(c.id)
+    assert Findings.file_on_timeline(c.id) == {:ok, filed}
+    refute c.id in Enum.map(FindingsProjection.list(%{}).items, & &1.id)
+    assert {:ok, %{timeline_only: true, evidence: [_]}} = FindingsProjection.fetch(c.id)
+
+    refute Enum.any?(
+             Records.Record.Query.outcome_records(claim.episode.id, 10) |> Repo.all(),
+             &(&1.id == c.id)
+           )
+  end
+
+  test "an operator can restore a filed finding and undo a grouping without rewriting either history" do
+    {_claim, options} = claim!()
+    original = supported_finding!(options)
+    other = supported_finding!(options, "A second description of the same recorded cause")
+
+    assert confirm("/actions/finding/#{other.id}/group", %{"related_id" => original.id}).status ==
+             303
+
+    assert Findings.unlink_related(other.id, DateTime.to_iso8601(other.updated_at), "operator") ==
+             {:error, :finding_review_stale}
+
+    assert confirm("/actions/finding/#{other.id}/ungroup").status == 303
+    assert Repo.get!(Records.Record, other.id).related_finding_id == nil
+    assert Repo.get!(Records.Record, other.id).payload == other.payload
+    assert confirm("/actions/finding/#{other.id}/timeline").status == 303
+    assert [%{id: filed_id}] = FindingsProjection.list(%{"view" => "filed"}).items
+    assert filed_id == other.id
+
+    assert Findings.restore_to_findings(
+             other.id,
+             DateTime.to_iso8601(other.updated_at),
+             "operator"
+           ) ==
+             {:error, :finding_review_stale}
+
+    assert confirm("/actions/finding/#{other.id}/restore").status == 303
+    reviews = Repo.all(Records.FindingReview) |> Enum.filter(&(&1.finding_id == other.id))
+    assert Enum.sort(Enum.map(reviews, & &1.action)) == ~w(group restore timeline ungroup)
+    assert FindingsProjection.list(%{}).total == 2
+    assert FindingsProjection.list(%{"view" => "filed"}).total == 0
+    assert Repo.get!(Records.Record, other.id).payload == other.payload
+    checkpoint = finding!(options, "Scheduled probes passed", "checkpoint")
+    assert confirmation("/actions/finding/#{checkpoint.id}/restore").status == 404
+  end
+
+  test "withdrawn evidence can no longer support a newly recorded resolution" do
+    {_claim, options} = claim!()
+    open = finding!(options, "Why was the request interrupted?", "unexplained")
+    cause = supported_finding!(options)
+    [ref] = cause.payload["cause_evidence"]
+    reference = Repo.get_by!(Records.Record, ref: ref)
+    Repo.update!(Ecto.Changeset.change(reference, status: :superseded))
+    assert {:ok, %{resolutions: []}} = FindingsProjection.fetch(open.id)
+
+    assert Findings.mark_explained(open.id, cause.id, "operator") ==
+             {:error, :finding_resolution_required}
+
+    assert Repo.get!(Records.Record, open.id).status == :open
+  end
+
+  test "a citation corrected by another source cannot settle a question or prove a repeat" do
+    {_claim, options} = claim!()
+    open = finding!(options, "What caused the restart?", "unexplained")
+    first = supported_finding!(options)
+    [old_ref] = first.payload["cause_evidence"]
+
+    assert {:ok, %{"record_ref" => ref}} =
+             Tools.call(
+               "record_finding",
+               %{
+                 "what" => "Another reading of the first report",
+                 "status" => "explained",
+                 "reason" => nil,
+                 "scope" => nil,
+                 "cause_evidence" => [old_ref]
+               },
+               options
+             )
+
+    other = Repo.get_by!(Records.Record, ref: ref)
+
+    assert {:ok, _} =
+             Tools.call(
+               "cite_source",
+               %{
+                 "subject" => "Corrected report",
+                 "observation" => "The kill was from an earlier event.",
+                 "source_ref" => "source:correction",
+                 "relation" => "contradicts",
+                 "supersedes" => [old_ref]
+               },
+               options
+             )
+
+    # Earlier callers could store an explicit JSON null for the optional citations.
+    historical = finding!(options, "No citations were recorded for this note", "expected")
+
+    Repo.update!(
+      Ecto.Changeset.change(historical,
+        payload: Map.put(historical.payload, "cause_evidence", nil)
+      )
+    )
+
+    assert Repo.exists?(
+             Records.Record.Query.by_id(historical.id)
+             |> Records.Record.Query.without_corrected_evidence()
+           )
+
+    assert {:ok, %{evidence: []}} = FindingsProjection.fetch(historical.id)
+    assert Repo.get_by!(Records.Record, ref: old_ref).status == :open
+    assert {:ok, %{resolutions: []}} = FindingsProjection.fetch(open.id)
+
+    assert Findings.mark_explained(open.id, first.id, "operator") ==
+             {:error, :finding_resolution_required}
+
+    assert Findings.link_related(other.id, first.id, "operator") ==
+             {:error, :finding_relation_unproven}
+
+    assert {:ok, %{evidence_current: false, evidence: [%{path: path, text: text}]}} =
+             FindingsProjection.fetch(first.id)
+
+    assert path =~ "/timeline/"
+    assert text =~ "corrected"
+  end
+
+  test "cross-request grouping needs one verified occurrence, matching visibility and matching environment" do
+    {original, original_options} = claim!("dev")
+    retired = claim_occurrence!(original.episode.id, "provider:123", :retired)
+    first = supported_finding!(original_options)
+    {next, next_options} = claim!("dev")
+    claim_occurrence!(next.episode.id, retired.occurrence_ref, :retired)
+    repeated = supported_finding!(next_options)
+    assert Repo.get!(Records.Record, repeated.id).related_finding_id == first.id
+    assert {:ok, %{occurrences: [%{id: id}]}} = FindingsProjection.fetch(first.id)
+    assert id == repeated.id
+
+    {prod, prod_options} = claim!("prod")
+    claim_occurrence!(prod.episode.id, retired.occurrence_ref, :retired)
+    different_env = supported_finding!(prod_options)
+
+    assert Findings.link_related(different_env.id, first.id) ==
+             {:error, :finding_relation_unproven}
+
+    {other, other_options} = claim!("dev", "1787832000.000201")
+    claim_occurrence!(other.episode.id, retired.occurrence_ref, :retired)
+    different_thread = supported_finding!(other_options)
+
+    assert Findings.link_related(different_thread.id, first.id) ==
+             {:error, :finding_relation_unproven}
+
+    claim_occurrence!(next.episode.id, "provider:other-occurrence", :retired)
+    ambiguous = supported_finding!(next_options, "A second request timed out")
+    assert Findings.link_related(ambiguous.id, first.id) == {:error, :finding_relation_unproven}
+  end
+
+  defp claim_occurrence!(episode_id, occurrence, status) do
+    Repo.insert!(%Episodes.CorrelationClaim{
+      episode_id: episode_id,
+      input_ref: "input:" <> episode_id,
+      scope_ref: "workspace:one",
+      namespace: "provider",
+      occurrence_ref: occurrence,
+      status: status,
+      lifecycle_state: :terminal,
+      established_at: Repo.now!()
+    })
+  end
+
+  test "explanation needs an active supported finding in the same investigation" do
+    {_claim, options} = claim!()
+    open = finding!(options, "Why did the service restart?", "unexplained")
+    unsupported = finding!(options, "Healthy after the run", "expected")
+    {_other, other_options} = claim!()
+    foreign = supported_finding!(other_options)
+    local = supported_finding!(options)
+    assert confirm("/actions/finding/#{open.id}/mark-explained").status in [400, 409, 422]
+
+    for target <- [unsupported, foreign] do
+      assert confirm("/actions/finding/#{open.id}/mark-explained", %{"resolution_id" => target.id}).status in [
+               409,
+               422
+             ]
+    end
+
+    assert confirm("/actions/finding/#{open.id}/mark-explained", %{"resolution_id" => local.id}).status ==
+             303
+
+    assert {:ok, resolved} = FindingsProjection.fetch(open.id)
+    assert resolved.status == :answered
+    assert resolved.resolution.id == local.id
+    assert resolved.resolution.what == local.payload["what"]
+    assert resolved.what == open.payload["what"]
+    assert {:ok, _} = Findings.forget(local.id)
+    assert {:ok, %{resolution: nil}} = FindingsProjection.fetch(open.id)
+  end
+
   test "findings lead with how many there are and how many are unexplained, and can be searched" do
     # QA, 2026-09-25: Findings had no counts row and no search, unlike every
     # other list, so the only way to find one was to scroll.
@@ -320,7 +548,8 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
            |> LazyHTML.attribute("value") == ["unexplained"]
 
     # Marked explained, it moves to Explained.
-    assert {:ok, _} = Findings.mark_explained(open.id)
+    answer = supported_finding!(options)
+    assert {:ok, _} = Findings.mark_explained(open.id, answer.id, "operator")
 
     assert findings(%{"view" => "unexplained"})
            |> LazyHTML.query("article.entity-row")
@@ -329,7 +558,7 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
     explained = findings(%{"view" => "explained"})
 
     assert explained |> LazyHTML.query("article.entity-row") |> LazyHTML.attribute("id") ==
-             ["finding-#{open.id}"]
+             ["finding-#{answer.id}", "finding-#{open.id}"]
   end
 
   test "the findings route carries its title and plain description, and no help" do
@@ -388,18 +617,16 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
   test "finding prose and linked evidence cross the redaction and escaping boundary" do
     {claim, options} = claim!()
 
-    assert {:ok, _} =
-             Tools.call(
-               "record_finding",
-               %{
-                 "what" => "<script>alert(1)</script> password=findings-hidden-secret",
-                 "status" => "unexplained",
-                 "reason" => nil,
-                 "scope" => nil,
-                 "cause_evidence" => []
-               },
-               options
-             )
+    original = finding!(options, "Inspect the existing report", "unexplained")
+
+    legacy =
+      Map.put(
+        original.payload,
+        "what",
+        "<script>alert(1)</script> password=findings-hidden-secret"
+      )
+
+    Repo.update!(Ecto.Changeset.change(original, payload: legacy))
 
     view = FindingsProjection.list(%{})
     refute inspect(view) =~ "findings-hidden-secret"
@@ -422,12 +649,27 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
 
     rows = findings()
     assert counts(rows) == ["2 findings", "1 not explained yet"]
-    assert actions(open.id) == ["Mark explained", "Forget finding"]
-    assert actions(wrong.id) == ["Forget finding"]
+
+    assert actions(open.id) == [
+             "Mark explained",
+             "Keep on timeline only",
+             "Group with related finding",
+             "Forget finding"
+           ]
+
+    assert actions(wrong.id) == [
+             "Keep on timeline only",
+             "Group with related finding",
+             "Forget finding"
+           ]
 
     # Each opens its confirmation first, and confirming comes back to the
     # finding's own page.
-    marked = confirm("/actions/finding/#{open.id}/mark-explained")
+    answer = supported_finding!(options)
+
+    marked =
+      confirm("/actions/finding/#{open.id}/mark-explained", %{"resolution_id" => answer.id})
+
     assert marked.status == 303
 
     assert Plug.Conn.get_resp_header(marked, "location") == [
@@ -437,7 +679,7 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
     assert confirm("/actions/finding/#{wrong.id}/forget").status == 303
 
     rows = findings()
-    assert counts(rows) == ["2 findings"]
+    assert counts(rows) == ["3 findings"]
     assert state(rows, open.id) == "Marked explained"
     assert state(rows, wrong.id) == "Forgotten"
     assert actions(open.id) == []
@@ -445,7 +687,11 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
 
     # Ryker no longer reads either: the investigation's own next turns and
     # the related outcomes of later requests read only what it stands by.
-    refute Enum.any?(Records.retained_records(claim.episode.id), &(&1["kind"] == "finding"))
+    refs =
+      for %{"kind" => "finding", "ref" => ref} <- Records.retained_records(claim.episode.id),
+          do: ref
+
+    assert refs == [answer.ref]
 
     # A settled finding is settled once; only one Ryker could not explain can
     # be marked explained; and its confirmation is gone.
@@ -453,7 +699,10 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
     assert confirmation("/actions/finding/#{open.id}/forget").status == 404
 
     explained = finding!(options, "The probe timeout is shorter than warm-up", "out_of_scope")
-    assert Findings.mark_explained(explained.id) == {:error, :finding_not_unexplained}
+
+    assert Findings.mark_explained(explained.id, answer.id, "operator") ==
+             {:error, :finding_not_unexplained}
+
     assert confirmation("/actions/finding/#{explained.id}/mark-explained").status == 404
   end
 
@@ -486,6 +735,36 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
 
     assert page_title(view) == "Checkout pods restart after every deploy · Ryker"
     assert has_element?(view, ".memory-topic-text strong", "Checkout")
+  end
+
+  defp supported_finding!(options, what \\ "The container hit its memory limit") do
+    assert {:ok, %{"record_ref" => evidence}} =
+             Tools.call(
+               "cite_source",
+               %{
+                 "subject" => "Restart event",
+                 "observation" => "The node recorded a memory-limit kill.",
+                 "source_ref" => "source:node-event",
+                 "relation" => "supports",
+                 "supersedes" => []
+               },
+               options
+             )
+
+    assert {:ok, %{"record_ref" => ref}} =
+             Tools.call(
+               "record_finding",
+               %{
+                 "what" => what,
+                 "status" => "explained",
+                 "cause_evidence" => [evidence],
+                 "scope" => nil,
+                 "reason" => nil
+               },
+               options
+             )
+
+    Repo.get_by!(Ryker.Records.Record, ref: ref)
   end
 
   defp finding!(options, what, status) do
@@ -537,12 +816,12 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
     |> Router.call(router())
   end
 
-  defp confirm(path) do
+  defp confirm(path, extra \\ %{}) do
     page = confirmation(path)
     assert page.status == 200, page.resp_body
     [_, token] = Regex.run(~r/name="_token" value="([^"]+)"/, page.resp_body)
 
-    Plug.Test.conn(:post, path, URI.encode_query(%{"_token" => token}))
+    Plug.Test.conn(:post, path, URI.encode_query(Map.put(extra, "_token", token)))
     |> Map.put(:host, "localhost")
     |> Plug.Conn.put_req_header("content-type", "application/x-www-form-urlencoded")
     |> Router.call(router())
@@ -561,7 +840,7 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
     render_component(&FindingsPage.render/1, view: view) |> LazyHTML.from_fragment()
   end
 
-  defp claim! do
+  defp claim!(environment \\ nil, thread \\ "1787832000.000100") do
     suffix = Ecto.UUID.generate()
 
     assert {:ok, transition} =
@@ -569,6 +848,11 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
                Fixtures.admit_input(%{
                  episode_id: Ecto.UUID.generate(),
                  episode_key: "finding-ui:#{suffix}",
+                 destination: %{
+                   transport: "slack",
+                   conversation_ref: Fixtures.conversation_ref(),
+                   thread_ref: thread
+                 },
                  native_input_id: "source:#{suffix}",
                  turn_ref: "turn:#{suffix}",
                  execution_mode: :shadow
@@ -580,7 +864,8 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
                transition.episode.id,
                "test-policy",
                String.duplicate("a", 64),
-               repository_ref: "ryker"
+               repository_ref: "ryker",
+               environment_ref: environment
              )
 
     assert {:ok, claim} = Custody.claim_next("worker:#{suffix}", 60)

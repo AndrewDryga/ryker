@@ -205,6 +205,7 @@ defmodule Ryker.Episodes do
          :ok <- release_occurrences(episode),
          :ok <- close_open_questions(episode),
          :ok <- RoutingDigests.refresh_in_transaction(episode, event) do
+      Ryker.Memories.Cases.transition_in_transaction(stored, episode)
       broadcast_episode_updated(episode)
       {:ok, %{transition | episode: episode, event: event}}
     end

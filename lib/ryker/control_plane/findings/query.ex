@@ -11,11 +11,27 @@ defmodule Ryker.ControlPlane.Findings.Query do
 
   @doc "Every finding with its request's id, as `{record, episode_id}`."
   def findings do
-    from([episode_state_records: record] in Records.Record.Query.all(),
+    from(
+      [episode_state_records: record] in Records.Record.Query.reusable_finding(
+        Records.Record.Query.all()
+      ),
       join: episode in Episodes.Episode,
       on: episode.id == record.episode_id,
-      where: record.kind == "finding",
+      left_join: parent in Records.Record,
+      on: parent.id == record.related_finding_id,
+      where:
+        record.kind == "finding" and
+          (is_nil(record.related_finding_id) or parent.status == :dismissed or
+             not is_nil(parent.finding_timeline_at) or
+             fragment("?::jsonb->>'status' = 'checkpoint'", parent.payload)),
       select: {record, episode.id}
+    )
+  end
+
+  def filed do
+    from(r in Records.Record.Query.all(),
+      where: r.kind == "finding" and not is_nil(r.finding_timeline_at) and r.status == :open,
+      select: {r, r.episode_id}
     )
   end
 
@@ -76,9 +92,19 @@ defmodule Ryker.ControlPlane.Findings.Query do
 
   @doc "The evidence records `refs` of `episode_id`."
   def evidence(episode_id, refs) do
-    from(item in Records.Record,
-      where: item.kind == "evidence" and item.ref in ^refs and item.episode_id == ^episode_id
-    )
+    originals =
+      episode_id
+      |> Records.Record.Query.by_episode_id()
+      |> Records.Record.Query.by_kind("evidence")
+      |> Records.Record.Query.by_refs(refs)
+      |> Records.Record.Query.in_use()
+
+    current =
+      from(record in Records.Record.Query.without_corrected_evidence(originals),
+        select: record.id
+      )
+
+    from(record in originals, select: {record, record.id in subquery(current)})
   end
 
   @doc "The ids of the newest `limit` records of each of `episode_ids`: the ones its timeline shows."

@@ -92,7 +92,26 @@ defmodule Ryker.ControlPlane.HTML do
     ]
   end
 
-  def confirmation(title, explanation, action, token, cancel_path) do
+  defp resolution_field(:group) do
+    ~s(<label>Related finding link or ID <input required name="related_id" maxlength="1024"></label><p>Choose a finding about the same occurrence. Both requests keep their original evidence.</p>)
+  end
+
+  defp resolution_field(:none), do: []
+
+  defp resolution_field({:resolution, []}),
+    do: "<p>No evidence-backed explanation has been recorded in this investigation yet.</p>"
+
+  defp resolution_field({:resolution, choices}) do
+    [
+      ~s(<label>Supporting finding <select name="resolution_id" required><option value="">Choose an explanation</option>),
+      Enum.map(choices, fn item ->
+        [~s(<option value="), escape(item.id), ~s(">), escape(item.what), "</option>"]
+      end),
+      "</select></label>"
+    ]
+  end
+
+  def confirmation(title, explanation, action, token, cancel_path, fields) do
     [
       "<section class=\"confirm\" aria-label=\"",
       escape(title),
@@ -102,7 +121,10 @@ defmodule Ryker.ControlPlane.HTML do
       escape(action),
       "\"><input type=\"hidden\" name=\"_token\" value=\"",
       escape(token),
-      "\"><button class=\"ui-button primary\" type=\"submit\" phx-disable-with=\"Working…\">Confirm</button> ",
+      "\">",
+      resolution_field(fields),
+      if(fields == {:resolution, []}, do: "<button disabled class=", else: "<button class="),
+      "\"ui-button primary\" type=\"submit\" phx-disable-with=\"Working…\">Confirm</button> ",
       "<a href=\"",
       escape(cancel_path),
       "\">Cancel</a></form></section>"

@@ -10,6 +10,7 @@ defmodule Ryker.Episodes.Episode do
   schema "episode_kernel_episodes" do
     field(:key, :string)
     field(:execution_mode, Ecto.Enum, values: [:live, :shadow], default: :live)
+    field(:case_reviewed, :boolean, default: false)
     field(:history_pruned_at, :utc_datetime_usec)
 
     field(:state, Ecto.Enum,

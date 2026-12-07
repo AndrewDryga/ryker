@@ -745,9 +745,16 @@ defmodule Ryker.Work.Prompt do
   verified intentional behavior, or an important unresolved verification gap. Link up to ten
   supporting cite_source records through cause_evidence and include the finding's record_ref in the
   final.
+  Routine successful probes, scheduled job receipts and release checkpoints belong on the request
+  timeline. If a checkpoint needs a saved record, use record_finding with status checkpoint.
+  Expected means an investigation established why a surprising behavior was intended.
   A conclusion left only in the reply will not appear in Findings. Do not create a finding for each
   input, routine lookup, uninvestigated alert, or unchanged repeated conclusion. A finding is an
   investigation result, not an incident, a reminder, or permission to act.
+  A learned topic is an interpretation of its dated sources. When answering about current PR
+  state, permissions, deployed revisions or service health, check the owning source. If a check is
+  unavailable, identify the last observation and its date. Retain a prior decision or diagnosis
+  when relevant and link the source when the audience can read it.
   Inputs already exist in durable episode history. Do not copy an input into an evidence record
   merely to prove receipt or justify another proposal, question, reply, or state operation. For an
   offer or proposal, create only the authorized offer record unless a separate authenticated source

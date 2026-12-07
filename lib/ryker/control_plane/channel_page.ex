@@ -776,7 +776,8 @@ defmodule Ryker.ControlPlane.ChannelPage do
     ~H"""
     <p
       :if={
-        !@learning.enabled or @learning.waiting > 0 or @learning.needs_attention > 0 or
+        !@learning.enabled or @learning.waiting > 0 or @learning.waiting_for_work > 0 or
+          @learning.needs_attention > 0 or
           @continuity.drafts > 0 or @continuity.handover_failures > 0
       }
       class="channel-health"
@@ -784,6 +785,13 @@ defmodule Ryker.ControlPlane.ChannelPage do
       <span :if={!@learning.enabled}>Learning is off</span>
       <span :if={@learning.waiting > 0}>
         {Wording.count(@learning.waiting, "message")} waiting to be learned from
+      </span>
+      <span :if={@learning.waiting_for_work > 0}>
+        {Wording.count(
+          @learning.waiting_for_work,
+          "message waiting for its request",
+          "messages waiting for their requests"
+        )} to finish
       </span>
       <span :if={@learning.needs_attention > 0}>
         {Wording.count(@learning.needs_attention, "learning batch needs", "learning batches need")} attention.

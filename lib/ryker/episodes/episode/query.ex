@@ -19,6 +19,16 @@ defmodule Ryker.Episodes.Episode.Query do
     )
   end
 
+  @doc "Unreviewed completed requests whose own source history still exists."
+  def pending_case_reviews(limit) do
+    from(e in all(),
+      where: e.state == :complete and is_nil(e.history_pruned_at) and not e.case_reviewed,
+      order_by: e.id,
+      limit: ^limit,
+      select: e.id
+    )
+  end
+
   def by_ids(queryable \\ all(), ids),
     do: where(queryable, [episode_kernel_episodes: e], e.id in ^ids)
 

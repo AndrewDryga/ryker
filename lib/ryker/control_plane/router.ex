@@ -516,7 +516,8 @@ defmodule Ryker.ControlPlane.Router do
           explanation,
           path,
           token,
-          back || action_return_path(kind, resource_ref, action, options)
+          back || action_return_path(kind, resource_ref, action, options),
+          confirmation_fields(canonical_action, resource_ref, options)
         )
       )
     else
@@ -531,7 +532,7 @@ defmodule Ryker.ControlPlane.Router do
     with {:ok, resource_ref} <- PathRef.reference(kind, segment, options.projection.request_key),
          {:ok, _title, _explanation, canonical_action, _tone} <-
            confirmation(kind, resource_ref, action, options),
-         {:ok, token, conn} <- form_token(conn),
+         {:ok, token, conn} <- action_form_token(conn, canonical_action),
          :ok <- confirmed(options.csrf_secret, canonical_action, resource_ref, token),
          return_path <- back(conn) || action_return_path(kind, resource_ref, action, options),
          {:ok, _resource} <-
@@ -572,7 +573,7 @@ defmodule Ryker.ControlPlane.Router do
   # page saying what happened (2026-10-04 review).
   @revisioned_actions ~w(schedule:run-now: learning:drop: work:retry: person-fact:forget: memory:forget:
     behavior:active: behavior:disabled: behavior:deleted: schedule:active: schedule:paused: schedule:deleted:
-    retention:discard_changes: retention:discard_unmerged:)
+    knowledge:archive: knowledge:restore: retention:discard_changes: retention:discard_unmerged:)
 
   defp confirmed(secret, canonical_action, resource_ref, token) do
     case CSRF.signed_action(secret, resource_ref, token) do
@@ -742,6 +743,38 @@ defmodule Ryker.ControlPlane.Router do
     end
   end
 
+  defp confirmation("knowledge", resource_ref, action, options)
+       when action in ["archive", "restore"] do
+    case options.projection.learned.(%{"item" => resource_ref}) do
+      %{
+        items: [
+          %{
+            id: ^resource_ref,
+            version: version,
+            available: true,
+            withheld: false,
+            history_only: history_only,
+            title: title
+          }
+        ]
+      }
+      when history_only == (action == "restore") ->
+        {question, detail} =
+          if history_only do
+            {"Use #{title} in briefings?",
+             "Ryker can include this topic when it helps answer a related question."}
+          else
+            {"Keep #{title} as history?",
+             "This topic stays searchable. Future updates stay out of automatic briefings until you restore it."}
+          end
+
+        {:ok, question, detail, "knowledge:#{action}:#{version}", :primary}
+
+      _unavailable ->
+        {:error, :not_found}
+    end
+  end
+
   # Forgetting a learned topic forgets the messages it came from, and what
   # else learning took from them; the question says all of it first.
   defp confirmation("knowledge", resource_ref, "forget", options) do
@@ -813,11 +846,48 @@ defmodule Ryker.ControlPlane.Router do
     end
   end
 
+  defp confirmation("finding", resource_ref, "group", options) do
+    case options.projection.finding.(resource_ref) do
+      {:ok, %{status: :open, related_to: nil} = finding} ->
+        {:ok, "Group this finding with another finding?", finding.what, "finding:group", :primary}
+
+      _other ->
+        {:error, :not_found}
+    end
+  end
+
+  defp confirmation("finding", resource_ref, action, options)
+       when action in ["restore", "ungroup"] do
+    case {action, options.projection.finding.(resource_ref)} do
+      {"restore", {:ok, %{status: :open, filed: true} = finding}} ->
+        {:ok, "Restore this finding?", finding.what, "finding:restore:" <> finding.revision,
+         :primary}
+
+      {"ungroup", {:ok, %{status: :open, related_to: id} = finding}} when is_binary(id) ->
+        {:ok, "Ungroup this finding?", finding.what, "finding:ungroup:" <> finding.revision,
+         :primary}
+
+      _unavailable ->
+        {:error, :not_found}
+    end
+  end
+
+  defp confirmation("finding", resource_ref, "timeline", options) do
+    case options.projection.finding.(resource_ref) do
+      {:ok, %{status: :open, timeline_only: false} = finding} ->
+        {:ok, "Keep this observation on its timeline?", finding.what, "finding:timeline",
+         :primary}
+
+      _other ->
+        {:error, :not_found}
+    end
+  end
+
   defp confirmation("finding", resource_ref, "mark-explained", options) do
     case options.projection.finding.(resource_ref) do
-      {:ok, %{status: :open, classification: "unexplained"} = finding} ->
+      {:ok, %{status: :open, classification: "unexplained", timeline_only: false} = finding} ->
         {:ok, "Mark \"#{finding.what}\" as explained?",
-         "It stops counting as not explained yet, and Ryker stops bringing it up as an open question in later requests. It stays in the investigation's history. You can't undo this.",
+         "Choose the finding whose evidence explains what happened. The investigation keeps both conclusions and when each was recorded.",
          "finding:mark-explained", :primary}
 
       _unavailable ->
@@ -1088,6 +1158,11 @@ defmodule Ryker.ControlPlane.Router do
   defp perform("work", resource_ref, "retry", "work:retry:" <> fingerprint, actions, conn),
     do: actions.retry_work.(resource_ref, fingerprint, conn.assigns.viewer)
 
+  defp perform("knowledge", ref, action, canonical, actions, _conn)
+       when action in ["archive", "restore"] do
+    actions.set_topic_recall.(ref, status_revision(canonical), action)
+  end
+
   defp perform("learning", resource_ref, "drop", "learning:drop:" <> version, actions, conn),
     do: actions.drop_learning.(resource_ref, String.to_integer(version), conn.assigns.viewer)
 
@@ -1143,6 +1218,32 @@ defmodule Ryker.ControlPlane.Router do
     actions.set_schedule_status.(resource_ref, status, revision)
   end
 
+  defp perform("finding", resource_ref, "restore", "finding:restore:" <> revision, actions, conn) do
+    actions.restore_finding.(resource_ref, revision, conn.assigns.viewer)
+  end
+
+  defp perform("finding", resource_ref, "ungroup", "finding:ungroup:" <> revision, actions, conn) do
+    actions.ungroup_finding.(resource_ref, revision, conn.assigns.viewer)
+  end
+
+  defp perform("finding", resource_ref, "group", "finding:group", actions, conn),
+    do: actions.link_finding.(resource_ref, conn.assigns.supporting_finding, conn.assigns.viewer)
+
+  defp perform(
+         "finding",
+         resource_ref,
+         "mark-explained",
+         "finding:mark-explained",
+         actions,
+         conn
+       ) do
+    actions.mark_finding_explained.(
+      resource_ref,
+      conn.assigns.supporting_finding,
+      conn.assigns.viewer
+    )
+  end
+
   defp perform(kind, resource_ref, action, _canonical_action, actions, conn),
     do: perform(kind, resource_ref, action, actions, conn.assigns.viewer)
 
@@ -1158,8 +1259,8 @@ defmodule Ryker.ControlPlane.Router do
   defp perform("person", resource_ref, "forget", actions, _viewer),
     do: actions.forget_person.(resource_ref)
 
-  defp perform("finding", resource_ref, "mark-explained", actions, _viewer),
-    do: actions.mark_finding_explained.(resource_ref)
+  defp perform("finding", resource_ref, "timeline", actions, viewer),
+    do: actions.file_finding.(resource_ref, viewer)
 
   defp perform("memory-review", resource_ref, action, actions, viewer)
        when action in ["keep", "merge", "forget"],
@@ -1322,6 +1423,10 @@ defmodule Ryker.ControlPlane.Router do
   defp action_return_path("slack_incident", resource_ref, "close", _options),
     do: Paths.incident_room(resource_ref)
 
+  defp action_return_path("knowledge", ref, action, _options)
+       when action in ["archive", "restore"],
+       do: ConversationMemory.topic_path(ref)
+
   defp action_return_path(kind, resource_ref, _action, options),
     do: action_return_path(kind, resource_ref, options)
 
@@ -1363,6 +1468,42 @@ defmodule Ryker.ControlPlane.Router do
 
   defp back_query(nil), do: ""
   defp back_query(back), do: "?" <> Paths.encode_query(%{"back" => back})
+
+  defp confirmation_fields("finding:mark-explained", ref, options) do
+    {:ok, finding} = options.projection.finding.(ref)
+    {:resolution, finding.resolutions}
+  end
+
+  defp confirmation_fields("finding:group", _ref, _options), do: :group
+  defp confirmation_fields(_action, _ref, _options), do: :none
+
+  defp action_form_token(conn, action)
+       when action in ["finding:mark-explained", "finding:group"] do
+    key = if action == "finding:group", do: "related_id", else: "resolution_id"
+
+    with [content_type] <- get_req_header(conn, "content-type"),
+         true <-
+           String.starts_with?(String.downcase(content_type), "application/x-www-form-urlencoded"),
+         {:ok, body, conn} <- read_form(conn),
+         %{"_token" => token, ^key => id} = form when map_size(form) == 2 <- decode_form(body),
+         true <- is_binary(token) and is_binary(id) do
+      {:ok, token, assign(conn, :supporting_finding, finding_id(id))}
+    else
+      _invalid -> {:error, :form}
+    end
+  end
+
+  defp action_form_token(conn, _action), do: form_token(conn)
+
+  defp finding_id(value) do
+    case URI.parse(value) do
+      %URI{path: "/memory/findings", query: query} when is_binary(query) ->
+        Map.get(URI.decode_query(query), "finding")
+
+      _id ->
+        value
+    end
+  end
 
   defp form_token(conn) do
     with [content_type] <- get_req_header(conn, "content-type"),

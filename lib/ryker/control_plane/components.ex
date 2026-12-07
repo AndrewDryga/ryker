@@ -756,6 +756,8 @@ defmodule Ryker.ControlPlane.Components do
   attr(:label, :string, required: true)
   attr(:tone, :any, default: :secondary)
 
+  attr(:modal, :boolean, default: true)
+
   @doc """
   A button whose action asks first. In the live page it opens the question
   in `Kit.confirm_modal/1` over the page ("ask-action"); the modal's button
@@ -786,7 +788,7 @@ defmodule Ryker.ControlPlane.Components do
       class="action-control"
       method="get"
       action={@action}
-      phx-submit={JS.push("ask-action", value: %{path: @path, label: @label})}
+      phx-submit={@modal && JS.push("ask-action", value: %{path: @path, label: @label})}
     >
       <input :for={{name, value} <- @fields} type="hidden" name={name} value={value} />
       <button type="submit" class={"ui-button #{@tone}"} phx-disable-with="Opening…">{@label}</button>

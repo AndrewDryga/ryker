@@ -236,11 +236,17 @@ defmodule Ryker.Evals.LearningRunnerTest do
   end
 
   # Deploy receipts occupied more than half of the observed topic exposures.
-  test "the live learner is challenged with a successful apply that provides no feature evidence" do
-    assert [%{expectation: :no_change, input: input}] =
+  test "the evaluator ingests the captured whole-second apply receipt and records no topic or model start",
+       %{options: options} do
+    assert [%{expectation: :no_change, input: input} = step] =
              LearningRunner.recorded_sequence("routine-apply")
 
     assert List.last(input["content"]["attachments"])["title"] == "Run Applied"
+    assert {:ok, report} = LearningRunner.run([step], options)
+    assert report.passed
+    assert report.runs == []
+    assert report.revisions == []
+    assert [%{batch: %{"status" => "no_change", "start_count" => 0}}] = report.steps
   end
 
   @tag isolation: "REPEATABLE READ"
@@ -260,8 +266,9 @@ defmodule Ryker.Evals.LearningRunnerTest do
   end
 
   for {scenario, answer, criteria} <- [
-        {"relative-dates",
-         "The reply promised 2026-09-10 at 10:30 UTC; completion is unverified.", 2},
+        {"draft-keep",
+         "On 2 September 2026 the team decided to keep draft-ai-suggestions for future prototyping.",
+         1},
         {"exact-values",
          "Resident memory plus swap exceed 95% of the limit, excluding reclaimable file cache. On 2026-09-02, the first occurrence started 06:54:40 UTC and resolved 07:13:40 UTC. The later occurrence started 07:52:40 UTC; its recovery is unverified.",
          3}
@@ -281,6 +288,14 @@ defmodule Ryker.Evals.LearningRunnerTest do
         })
 
       sequence = LearningRunner.recorded_sequence(unquote(scenario))
+
+      if hd(sequence).expectation == :no_change do
+        Agent.update(
+          options.client,
+          &Map.put(&1, :eval_no_change_input_ids, [hd(sequence).input["id"]])
+        )
+      end
+
       assert {:ok, report} = LearningRunner.run(sequence, options)
       assert report.execution_passed, inspect(report.steps)
       assert report.work_probe.answer_quality.status == :passed
@@ -520,14 +535,15 @@ defmodule Ryker.Evals.LearningRunnerTest do
   test "the later keep decision enters only its own batch and advances the same topic", %{
     options: options
   } do
-    assert {:ok, report} =
-             LearningRunner.run(LearningRunner.recorded_sequence("draft-keep"), options)
+    [opening | _] = sequence = LearningRunner.recorded_sequence("draft-keep")
+    Agent.update(options.client, &Map.put(&1, :eval_no_change_input_ids, [opening.input["id"]]))
+    assert {:ok, report} = LearningRunner.run(sequence, options)
 
     assert report.passed, inspect(report.steps)
     assert [first, second, third] = report.steps
-    assert [%{id: id, version: 1}] = first.after
-    assert [%{id: ^id, version: 2}] = second.after
-    assert [%{id: ^id, version: 3}] = third.after
+    assert first.after == []
+    assert [%{id: id, version: 1}] = second.after
+    assert [%{id: ^id, version: 2}] = third.after
 
     assert [first_run, second_run, third_run] =
              Enum.filter(report.runs, &(&1["status"] == "applied"))
@@ -559,76 +575,56 @@ defmodule Ryker.Evals.LearningRunnerTest do
     assert LearningRunner.preflight(options) == {:error, :learning_eval_database_not_empty}
   end
 
-  for release <- [:new_topic, :no_change] do
-    @tag :correction
-    test "human correction preserves history after the release chose #{release}",
-         %{
-           options: options
-         } do
-      # The source messages are harvested. HostAPI deliberately copies source
-      # text as a constructed contract output; only a separate live run can
-      # establish whether a real model interprets the correction correctly.
-      sequence = LearningRunner.recorded_sequence("starfall-correction")
+  @tag :correction
+  test "the release receipt and temporary concern stay in history; the human correction teaches the release procedure",
+       %{options: options} do
+    sequence = LearningRunner.recorded_sequence("starfall-correction")
+    [release, concern, correction] = sequence
 
-      if unquote(release) == :no_change do
-        Agent.update(
-          options.client,
-          &Map.put(&1, :eval_no_change_input_ids, [hd(sequence).input["id"]])
-        )
-      end
+    Agent.update(
+      options.client,
+      &Map.put(&1, :eval_no_change_input_ids, [release.input["id"], concern.input["id"]])
+    )
 
-      assert {:ok, report} = LearningRunner.run(sequence, options)
+    assert {:ok, report} = LearningRunner.run(sequence, options)
+    assert report.passed
+    assert [first, second, third] = report.steps
+    assert first.after == [] and second.after == []
+    assert [%{version: 1}] = third.after
 
-      assert report.passed,
-             inspect(%{
-               steps: report.steps,
-               runs: Enum.map(report.runs, &Map.take(&1, ~w(error_code result knowledge)))
-             })
+    assert [first_run, second_run, third_run] = report.runs
+    refute first_run["prompt"] =~ "Nothing is stuck, this is done manually"
+    refute second_run["prompt"] =~ "Nothing is stuck, this is done manually"
+    assert third_run["prompt"] =~ "Nothing is stuck, this is done manually"
+    inputs = Enum.flat_map(report.runs, &Jason.decode!(&1["prompt"])["inputs"])
+    assert Enum.map(inputs, & &1["source_input_id"]) == Enum.map(sequence, & &1.input["id"])
 
-      assert [first, second, third] = report.steps
-      version = if unquote(release) == :new_topic, do: 2, else: 1
-      assert [%{id: id, version: ^version}] = second.after
-      assert third.after == [%{id: id, version: version + 1}]
+    assert Enum.map(inputs, & &1["content"]) ==
+             Enum.map(sequence, &%{"text" => RecallText.prose(&1.input["content"])})
 
-      assert first.after ==
-               if(unquote(release) == :new_topic, do: [%{id: id, version: 1}], else: [])
+    assert Enum.map(inputs, & &1["actor"]) == [
+             %{"kind" => "app", "ref" => "A0TENANTAP1"},
+             %{"kind" => "user", "ref" => "U0TENANTUS9"},
+             %{"kind" => "user", "ref" => "U0TENANTUS5"}
+           ]
 
-      assert [first_run, second_run, third_run] = report.runs
-      refute first_run["prompt"] =~ "Nothing is stuck, this is done manually"
-      refute second_run["prompt"] =~ "Nothing is stuck, this is done manually"
-      assert third_run["prompt"] =~ "Nothing is stuck, this is done manually"
-      assert length(report.revisions) == version + 1
-
-      inputs = Enum.flat_map(report.runs, &Jason.decode!(&1["prompt"])["inputs"])
-      assert Enum.map(inputs, & &1["source_input_id"]) == Enum.map(sequence, & &1.input["id"])
-      # Each message as its own words, once (`RecallText.prose/1`).
-      assert Enum.map(inputs, & &1["content"]) ==
-               Enum.map(sequence, &%{"text" => RecallText.prose(&1.input["content"])})
-
-      assert Enum.map(inputs, & &1["actor"]) == [
-               %{"kind" => "app", "ref" => "A0TENANTAP1"},
-               %{"kind" => "user", "ref" => "U0TENANTUS9"},
-               %{"kind" => "user", "ref" => "U0TENANTUS5"}
-             ]
-
-      refute Jason.encode!(report.runs) =~ "Updated assets, had to update the asset scraper"
-      assert Repo.aggregate(Ryker.Episodes.Episode, :count) == 0
-    end
+    assert correction.expectation == :new_topic
+    refute Jason.encode!(report.runs) =~ "Updated assets, had to update the asset scraper"
+    assert Repo.aggregate(Ryker.Episodes.Episode, :count) == 0
   end
 
   @tag :correction
-  test "optional release learning does not waive the later human concern", %{options: options} do
+  test "the host filters the bot release and the evaluator catches an unsupported human concern",
+       %{options: options} do
     sequence = LearningRunner.recorded_sequence("starfall-correction")
-    ignored = sequence |> Enum.take(2) |> Enum.map(& &1.input["id"])
-    Agent.update(options.client, &Map.put(&1, :eval_no_change_input_ids, ignored))
     assert {:ok, report} = LearningRunner.run(sequence, options)
     refute report.passed
     assert [release, concern] = report.steps
-    assert release.passed and release.check
+    assert release.passed
+    assert release.after == []
     refute concern.check
-    assert concern.expectation == :topic_progress
+    assert concern.expectation == :no_change
     assert concern.cleanup == :discarded
-    assert report.topics == []
     assert report.unrun_inputs == [List.last(sequence).input["id"]]
   end
 
@@ -818,6 +814,20 @@ defmodule Ryker.Evals.LearningRunnerTest do
     assert_raise Mix.Error, "unknown learning scenario", fn ->
       LearningEval.run(flags ++ ["--scenario", "invented"])
     end
+  end
+
+  test "an expired monitoring promise is retained as source history without a learned topic", %{
+    options: options
+  } do
+    [step] = LearningRunner.recorded_sequence("relative-dates")
+    assert {:ok, report} = LearningRunner.run([step], options)
+    assert report.passed
+    assert report.topics == []
+    [source] = Repo.all(Ryker.Ingress.Inbox.Entry)
+    assert source.content == step.input["content"]
+
+    assert DateTime.to_naive(source.occurred_at) ==
+             NaiveDateTime.from_iso8601!(step.input["occurred_at"])
   end
 
   test "the command refuses a meaningless chatter recall probe before any start" do

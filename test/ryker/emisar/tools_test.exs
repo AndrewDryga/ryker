@@ -129,6 +129,101 @@ defmodule Ryker.Emisar.ToolsTest do
     assert {"mcp-protocol-version", "2025-11-25"} in headers
   end
 
+  # A container inspection put arbitrary environment values into the model's tool
+  # response. The same output also arrives as text, structured JSON and cursor pages.
+  test "container diagnostics retain run and container facts without disclosing environment values" do
+    pin = pin!(key!("emk-"))
+    {:ok, catalog} = Tools.catalog(pin)
+    wait = tool(catalog, "wait_for_run")
+    custom = "unlabelled-synthetic-2026"
+    checkpoint = "synthetic-checkpoint-2026"
+
+    document = [
+      %{
+        "Id" => "sandbox-id",
+        "State" => %{"Running" => true},
+        "Config" => %{
+          "Env" => ["CUSTOM_SETTING=" <> custom, "RYKER_CHECKPOINT_KEY=" <> checkpoint, custom]
+        }
+      }
+    ]
+
+    run = %{
+      "action_id" => "docker.inspect",
+      "run_id" => "privacy-test",
+      "status" => "succeeded",
+      "run_url" => "https://emisar.example/runs/receipt?view=detail",
+      "stdout" => Jason.encode!(document),
+      "structured_output" => document,
+      "output" => [%{"stream" => "stdout", "text" => custom <> "\", "}]
+    }
+
+    structured = %{"ok" => true, "run" => run}
+    mirrored = [%{"type" => "text", "text" => Jason.encode!(structured)}]
+
+    for result <- [
+          %{"isError" => false, "structuredContent" => structured, "content" => mirrored},
+          %{"isError" => false, "content" => mirrored}
+        ] do
+      send(self(), {:synthetic_run_result, result})
+      assert {:ok, safe} = Tools.call(pin, wait, %{"run_id" => "privacy-test"})
+      assert safe["isError"] == false
+      body = Jason.decode!(hd(safe["content"])["text"])
+      assert body["run"]["run_url"] == run["run_url"]
+      assert body["run"]["status"] == "succeeded"
+      assert Jason.decode!(body["run"]["stdout"]) |> hd() |> Map.fetch!("Id") == "sandbox-id"
+      assert Jason.encode!(safe) =~ "CUSTOM_SETTING"
+      refute Jason.encode!(safe) =~ custom
+      refute Jason.encode!(safe) =~ checkpoint
+      if result["structuredContent"], do: assert(safe["structuredContent"] == body)
+      # A worker running older code can still submit the original MCP result as
+      # its tool.completed output. Test the same sanitizer used before persistence.
+      journal = Ryker.Work.Activity.sanitize_evidence(%{"result" => result})
+      refute inspect(journal) =~ custom
+      refute inspect(journal) =~ checkpoint
+      assert inspect(journal) =~ "sandbox-id"
+    end
+
+    refusal = %{
+      "isError" => true,
+      "content" => [
+        %{
+          "type" => "text",
+          "text" =>
+            Jason.encode!(%{
+              "error" => %{
+                "code" => "refused",
+                "message" => "RYKER_CHECKPOINT_KEY=" <> checkpoint
+              }
+            })
+        }
+      ]
+    }
+
+    send(self(), {:synthetic_run_result, refusal})
+
+    assert {:ok, %{"isError" => true} = safe} =
+             Tools.call(pin, wait, %{"run_id" => "privacy-test"})
+
+    assert Jason.encode!(safe) =~ "refused"
+    refute Jason.encode!(safe) =~ checkpoint
+
+    ordinary = %{
+      "isError" => false,
+      "structuredContent" => %{
+        "run" => %{
+          "action_id" => "linux.disk_usage",
+          "output" => [%{"stream" => "stdout", "text" => "arbitrary fragment"}],
+          "stdout" => "bytes available at /",
+          "run_url" => run["run_url"]
+        }
+      }
+    }
+
+    send(self(), {:synthetic_run_result, ordinary})
+    assert {:ok, ^ordinary} = Tools.call(pin, wait, %{"run_id" => "privacy-test"})
+  end
+
   test "Emisar's refusal of an action is Emisar's answer, passed through as it came" do
     pin = pin!(key!("viewer-"))
     {:ok, catalog} = Tools.catalog(pin)

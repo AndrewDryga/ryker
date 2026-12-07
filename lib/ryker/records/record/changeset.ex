@@ -97,6 +97,22 @@ defmodule Ryker.Records.Record.Changeset do
     |> check_constraint(:status, name: :episode_state_record_confirmation_valid)
   end
 
+  def resolve_finding(record, target_id, actor_ref, now) do
+    record
+    |> answer(now)
+    |> change(resolution_finding_id: target_id, finding_resolved_by: actor_ref)
+    |> check_constraint(:resolution_finding_id, name: :finding_resolution_valid)
+  end
+
+  def link_finding(record, id, actor, now),
+    do: change(record, related_finding_id: id, finding_linked_by: actor, updated_at: now)
+
+  def restore_finding(record, now), do: change(record, finding_timeline_at: nil, updated_at: now)
+  def unlink_finding(record, now), do: change(record, related_finding_id: nil, updated_at: now)
+
+  def file_finding(record, actor, now),
+    do: change(record, finding_timeline_at: now, finding_filed_by: actor, updated_at: now)
+
   @spec answer(Record.t(), DateTime.t()) :: Ecto.Changeset.t()
   def answer(%Record{} = record, %DateTime{} = now) do
     record

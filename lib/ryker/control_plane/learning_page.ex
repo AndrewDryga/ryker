@@ -237,6 +237,13 @@ defmodule Ryker.ControlPlane.LearningPage do
       <span :if={@activity.waiting_inputs > 0 and @activity.oldest_waiting_at}>
         oldest waiting {MemoryFormat.waited(@activity.oldest_waiting_at)}
       </span>
+      <span :if={@activity.waiting_for_work > 0}>
+        {Wording.count(
+          @activity.waiting_for_work,
+          "message waiting for its request",
+          "messages waiting for their requests"
+        )} to finish
+      </span>
       <span :if={@activity.counts.deferred > 0} data-tone="warn">
         {Wording.count(@activity.counts.deferred, "needs attention", "need attention")}.
         <a href="#needs-attention">Review batches</a>

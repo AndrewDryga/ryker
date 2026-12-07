@@ -1800,6 +1800,21 @@ defmodule Ryker.Continuity.ContinuityTest do
     assert private_context["current"]["state"]["situation"] == "Private detail"
   end
 
+  test "a legacy summary with credentials never enters a briefing" do
+    joined!("T123", "C555")
+    work = open_work!("sensitive-handover", "slack:T123:C555", "1710000000.000020", "ryker")
+    assert {:ok, _draft} = Continuity.stage(work.state_token, state("Prior deployment"))
+    accept!(work)
+
+    Repo.update_all(ConversationSummary,
+      set: [state: state("Deployment RYKER_CHECKPOINT_KEY=synthetic-example")]
+    )
+
+    context = Continuity.model_context(work.claim.episode, "ryker", ["Deployment"])
+    assert is_nil(context["current"])
+    assert Repo.one!(ConversationSummary).recall_count == 0
+  end
+
   test "retention compaction creates a durable sourced rollup before deleting summaries" do
     joined!("T123", "C555")
     joined!("T123", "C777")

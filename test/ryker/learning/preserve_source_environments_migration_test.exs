@@ -1,5 +1,6 @@
 defmodule Ryker.Learning.PreserveSourceEnvironmentsMigrationTest do
   use Ryker.MigrationCase
+  import Ecto.Query, only: [select: 3]
   alias Ecto.Adapters.SQL
   alias Ryker.Knowledge.ConversationKnowledge
   alias Ryker.Memories.CaseRecord
@@ -54,11 +55,11 @@ defmodule Ryker.Learning.PreserveSourceEnvironmentsMigrationTest do
         |> ConversationKnowledge.Query.select_ids()
 
       assert repo.all(writable, prefix: prefix) == [Ecto.UUID.load!(unscoped)]
-      local_cases = CaseRecord.Query.all() |> CaseRecord.Query.by_environment(nil)
+      # Read only the identity available at this historical migration.
+      local_cases =
+        CaseRecord.Query.all() |> CaseRecord.Query.by_environment(nil) |> select([r], r.id)
 
-      assert Enum.map(repo.all(local_cases, prefix: prefix), & &1.id) == [
-               Ecto.UUID.load!(bare_case)
-             ]
+      assert repo.all(local_cases, prefix: prefix) == [Ecto.UUID.load!(bare_case)]
 
       assert %{rows: [[4]]} =
                SQL.query!(repo, "SELECT count(*) FROM #{prefix}.conversation_knowledge", [])

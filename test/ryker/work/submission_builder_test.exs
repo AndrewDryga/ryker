@@ -19,7 +19,6 @@ defmodule Ryker.Work.SubmissionBuilderTest do
   alias Ryker.Instructions
   alias Ryker.Knowledge.KnowledgeSnapshot
   alias Ryker.Memories
-  alias Ryker.Memories.Cases
   alias Ryker.Memories.MemoryEntry
   alias Ryker.Records
   alias Ryker.Records.Record
@@ -349,7 +348,7 @@ defmodule Ryker.Work.SubmissionBuilderTest do
     old = claim_episode!("retained-case-history", outage)
     complete!(old)
 
-    assert {:ok, record} = Cases.capture(old.episode.id)
+    assert {:ok, record} = Ryker.Fixtures.Cases.capture(old.episode.id)
 
     current = claim_episode!("retained-case-current", "#{outage} again this morning")
 

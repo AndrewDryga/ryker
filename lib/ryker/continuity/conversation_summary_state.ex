@@ -1,6 +1,7 @@
 defmodule Ryker.Continuity.ConversationSummaryState do
   @moduledoc false
   alias Ryker.CanonicalJSON
+  alias Ryker.InspectionRedactor
   alias Ryker.JSONSchema
   alias Ryker.Maps
   alias Ryker.Reference
@@ -27,7 +28,9 @@ defmodule Ryker.Continuity.ConversationSummaryState do
          :ok <- optional_text(state["situation"], "situation"),
          :ok <- lists(state),
          :ok <- canonical(state) do
-      {:ok, state}
+      if InspectionRedactor.contains_credentials?(state),
+        do: {:error, {:invalid_conversation_summary, :credential_material}},
+        else: {:ok, state}
     end
   end
 

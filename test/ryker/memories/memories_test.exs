@@ -39,6 +39,33 @@ defmodule Ryker.Memories.MemoriesTest do
     end
   end
 
+  test "the Facts page separates delivered proposals from saved facts" do
+    fixture = delivered_offers!("proposed-fact")
+    projection = Ryker.ControlPlane.MemoryProjection.fetch()
+    assert projection.memory_total == 0
+    assert projection.proposals.total == 4
+    assert Enum.any?(projection.proposals.items, &(&1.id == fixture.first.id))
+    assert {:ok, _} = Memories.confirm(confirmation(fixture, fixture.first, "saved"))
+
+    refreshed = Ryker.ControlPlane.MemoryProjection.fetch()
+    assert refreshed.memory_total == 1
+    assert refreshed.proposals.total == 3
+    html = refreshed |> Ryker.ControlPlane.FactsPage.html() |> IO.iodata_to_binary()
+    assert html =~ "Awaiting confirmation"
+    assert html =~ "/timeline/#{fixture.episode.id}"
+  end
+
+  test "a legacy fact containing a credential in its subject stays out of recall and search" do
+    fixture = delivered_offers!("legacy-subject")
+    assert {:ok, confirmed} = Memories.confirm(confirmation(fixture, fixture.first, "subject"))
+    Repo.update_all(MemoryEntry, set: [subject: "RYKER_CHECKPOINT_KEY=synthetic-example"])
+
+    context = %{conversation_ref: "slack:T123:C456", workspace_ref: "slack:T123", repository: nil}
+    assert Recall.recall(context) == []
+    assert MemoryPages.facts(context, "ryker", "current_channel", 20) == []
+    assert Repo.get!(MemoryEntry, confirmed.memory.id).recall_count == 0
+  end
+
   test "confirmed facts remain searchable when the database clock trails the host" do
     # The cursor's database cutoff hid fresh confirmations stamped by Ecto's
     # ahead-of-database host clock. Historical confirmation and expiry are distinct.

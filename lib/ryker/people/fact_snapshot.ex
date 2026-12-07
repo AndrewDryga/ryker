@@ -3,6 +3,7 @@ defmodule Ryker.People.FactSnapshot do
   alias Ryker.CanonicalJSON
   alias Ryker.Episodes
   alias Ryker.Ingress
+  alias Ryker.Knowledge
   alias Ryker.People
   alias Ryker.People.PersonFact
   alias Ryker.Repo
@@ -160,6 +161,7 @@ defmodule Ryker.People.FactSnapshot do
     # origins without row locks, fence them, then verify the locked row still
     # matches the same receipt. A moved source cannot bypass its own fence.
     with true <- length(origins) == map_size(entries),
+         true <- Knowledge.safe_for_briefing?(Enum.map(origins, &[&1.key, &1.fact])),
          :ok <- fence(conversation),
          true <- Enum.all?(origins, &visible?(&1, person, conversation)),
          :ok <- lock_and_check(query, entries, origins) do

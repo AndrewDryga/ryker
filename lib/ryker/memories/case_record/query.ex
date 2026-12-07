@@ -19,8 +19,12 @@ defmodule Ryker.Memories.CaseRecord.Query do
     )
   end
 
+  def current(queryable), do: where(queryable, [episode_case_records: r], r.current)
+
+  def kept(queryable), do: where(queryable, [episode_case_records: r], r.status == :active)
+
   def active(queryable \\ all()),
-    do: where(queryable, [episode_case_records: r], r.status == :active)
+    do: queryable |> kept() |> current()
 
   def excluding_episode(queryable, episode_id),
     do: where(queryable, [episode_case_records: r], r.episode_id != ^episode_id)
@@ -58,7 +62,8 @@ defmodule Ryker.Memories.CaseRecord.Query do
     where(
       queryable,
       [episode_case_records: r],
-      ilike(r.problem, ^pattern) or ilike(r.cause, ^pattern) or ilike(r.outcome, ^pattern)
+      ilike(r.problem, ^pattern) or (r.cause_reviewed and ilike(r.cause, ^pattern)) or
+        ilike(r.outcome, ^pattern)
     )
   end
 

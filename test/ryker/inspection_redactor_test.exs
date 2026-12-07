@@ -19,6 +19,35 @@ defmodule Ryker.InspectionRedactorTest do
     assert InspectionRedactor.artifact("it leaked #{secret}").text =~ "[redacted]"
   end
 
+  test "a container environment entry cannot disclose a checkpoint key to inspection or memory" do
+    fixture = Base.encode64(:crypto.strong_rand_bytes(32))
+    env = %{"Env" => ["RYKER_CHECKPOINT_KEY=" <> fixture, "PORT=4321"]}
+    public = InspectionRedactor.artifact(env, secrets: [])
+
+    refute public.text =~ fixture
+    assert public.text =~ "PORT=4321"
+    assert InspectionRedactor.contains_credentials?(env)
+
+    assert InspectionRedactor.contains_credentials?(
+             "See https://example.test/report?X-Amz-Signature=example"
+           )
+
+    assert InspectionRedactor.contains_credentials?(
+             "https://hooks.slack.com/services/synthetic/path"
+           )
+
+    url = "https://private.example/report?orgId=1"
+    assert InspectionRedactor.artifact(url, secrets: [url]).text == "[redacted]"
+
+    assert InspectionRedactor.contains_credentials?(%{
+             "detail" => "RYKER_CREDENTIAL_KEY=" <> fixture
+           })
+
+    refute InspectionRedactor.contains_credentials?(%{
+             "summary" => "See https://example.test/pr?q=metrics"
+           })
+  end
+
   test "redacting a Slack alert URL preserves its complete readable label" do
     # The retained HAProxy alert lost 'Open' and displayed a long URL instead.
     [source | _] =

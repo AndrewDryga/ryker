@@ -96,6 +96,10 @@ defmodule Ryker.ControlPlane.ConversationMemory do
   end
 
   def project(params) do
+    InspectionRedactor.with_configured_secrets(fn -> project_items(params) end)
+  end
+
+  defp project_items(params) do
     secrets = InspectionRedactor.configured_secrets()
     source_parent = source_parent(params["related_to"], secrets)
 
@@ -197,6 +201,7 @@ defmodule Ryker.ControlPlane.ConversationMemory do
     |> Map.merge(preview(row, secrets))
     |> Map.merge(%{
       available: MapSet.member?(sources.available, row.id),
+      withheld: not Knowledge.safe_for_briefing?([row.topic_key, row.state]),
       source_count: count,
       source_path: source_path("knowledge", row.id, count),
       history_only: row.history_only,

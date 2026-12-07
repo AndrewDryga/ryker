@@ -428,6 +428,17 @@ defmodule Ryker.Work.Session.Query do
 
   def limit_to(queryable, count), do: limit(queryable, ^count)
 
+  @doc "The distinct producer scopes of an episode, capped once a second scope is known."
+  def case_scopes(episode_id) do
+    from(s in for_work(by_episode_id(episode_id)),
+      distinct: true,
+      limit: 2,
+      select:
+        {s.environment_ref, s.repository_ref, s.policy_digest, s.authority_digest,
+         s.emisar_account_ref}
+    )
+  end
+
   def by_episode_id(queryable \\ all(), episode_id),
     do: where(queryable, [episode_work_sessions: s], s.episode_id == ^episode_id)
 

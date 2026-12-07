@@ -36,7 +36,7 @@ defmodule Ryker.ControlPlane.LearningActivity do
   def outcomes, do: Enum.map(@outcomes, &elem(&1, 0))
 
   def project(params) do
-    {waiting_count, waiting_at} = waiting_inputs()
+    queue = queue_status()
     secrets = InspectionRedactor.configured_secrets()
     enabled = not is_nil(Config.get_env(:learning))
     worker_running = not is_nil(Process.whereis(Learning.Runtime))
@@ -61,8 +61,9 @@ defmodule Ryker.ControlPlane.LearningActivity do
       enabled: enabled,
       worker_running: worker_running,
       counts: batch_counts(),
-      waiting_inputs: waiting_count,
-      oldest_waiting_at: waiting_at,
+      waiting_inputs: queue.waiting,
+      oldest_waiting_at: queue.oldest,
+      waiting_for_work: queue.held,
       attention: batches([:deferred], "attention_page", params, secrets),
       recent: Map.put(batches(recent_statuses, "page", params, secrets), :outcome, outcome),
       handover_failures: handover_failures(params),
@@ -150,19 +151,30 @@ defmodule Ryker.ControlPlane.LearningActivity do
     |> Map.merge(Map.new(Repo.all(Learning.Batch.Query.counts_by_status())))
   end
 
-  defp waiting_inputs do
-    {pending_count, pending_at} =
-      LearningActivity.Query.unassigned_messages()
-      |> LearningActivity.Query.select_count_and_oldest()
-      |> Repo.one()
+  @doc "Counts messages inside the learning queue separately from those held by unfinished work."
+  def queue_status(destination \\ nil) do
+    {pending, pending_at} = queue_count(Learning.LearningInput.Query.pending(), destination)
+    {assigned, assigned_at} = queue_count(LearningActivity.Query.assigned_messages(), destination)
 
-    {assigned_count, assigned_at} =
-      LearningActivity.Query.assigned_messages()
-      |> LearningActivity.Query.select_count_and_oldest()
-      |> Repo.one()
+    held =
+      Learning.LearningInput.Query.waiting_for_work()
+      |> at_destination(destination)
+      |> Repo.aggregate(:count)
 
-    {pending_count + assigned_count, oldest(pending_at, assigned_at)}
+    %{waiting: pending + assigned, oldest: oldest(pending_at, assigned_at), held: held}
   end
+
+  defp queue_count(query, destination) do
+    query
+    |> at_destination(destination)
+    |> LearningActivity.Query.select_count_and_oldest()
+    |> Repo.one()
+  end
+
+  defp at_destination(query, {transport, conversation}),
+    do: LearningActivity.Query.sent_to(query, transport, conversation)
+
+  defp at_destination(query, nil), do: query
 
   defp selected_batch(params, secrets) do
     with {:ok, id} <- Ecto.UUID.cast(params["batch"]),
@@ -256,12 +268,16 @@ defmodule Ryker.ControlPlane.LearningActivity do
          {:ok, %{} = decoded} <- Jason.decode(result) do
       decoded = InspectionRedactor.document(decoded, secrets)
       topics = topics_written(run.id)
+      proposals = List.wrap(decoded["updates"])
+      all_saved? = Learning.LearningRun.all_topics_applied?(run, proposals)
 
       %{
         reason: present_text(decoded["reason"]),
         path: LearningRequests.paths([run])[run.id],
         updates:
-          for %{} = update <- List.wrap(decoded["updates"]) do
+          for %{} = update <- proposals,
+              all_saved? or update["action"] == "defer" or
+                Map.has_key?(topics, update["topic_key"]) do
             key = update["topic_key"]
 
             %{
@@ -427,6 +443,9 @@ defmodule Ryker.ControlPlane.LearningActivity do
   can end differently. The Learning page and the attempt's Timeline card read
   it the same way.
   """
+  def attempt_label(%{status: :applied, pruned_at: nil, applied_topic_count: 0}),
+    do: "No change needed"
+
   def attempt_label(%{status: :applied, pruned_at: nil, result: result})
       when is_binary(result) do
     # Reselection changes the batch, never the outcome of an earlier attempt.

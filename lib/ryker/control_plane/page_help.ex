@@ -530,7 +530,7 @@ defmodule Ryker.ControlPlane.PageHelp do
     page("How cases work", [
       {"Where a case comes from",
        [
-         "When a finished request's history is cleaned up, Ryker keeps a short case of it: the problem, the cause it found, what it checked and how it ended. The case stays after the history is gone."
+         "When a request finishes with a supported diagnosis and an outcome, Ryker keeps a short case of it: the problem, the cause it found, what it checked and how it ended. The case stays after the history is gone."
        ]},
       {"Where it's read",
        [

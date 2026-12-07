@@ -342,10 +342,18 @@ defmodule Ryker.ControlPlane.LearningRequests do
 
   defp updates(_document), do: nil
 
+  defp outcome(
+         %Learning.LearningRun{status: :applied, applied_topic_count: count},
+         _updates,
+         _changes
+       )
+       when is_integer(count) and count > 0, do: %{label: "Outcome", value: saved(count)}
+
   defp outcome(%Learning.LearningRun{status: :applied}, _updates, [_ | _] = changes),
     do: %{label: "Outcome", value: saved(length(changes))}
 
-  defp outcome(%Learning.LearningRun{status: :applied}, updates, []) when is_list(updates) do
+  defp outcome(%Learning.LearningRun{status: :applied} = run, updates, [])
+       when is_list(updates) do
     case Enum.split_with(updates, &(&1["action"] == "defer")) do
       {[], []} ->
         %{label: "Outcome", value: "Nothing saved", note: "the model found nothing new to keep"}
@@ -353,10 +361,20 @@ defmodule Ryker.ControlPlane.LearningRequests do
       {_deferred, []} ->
         %{label: "Outcome", value: "Nothing saved", note: "the model deferred every judgment"}
 
+      {_deferred, _proposals} when run.applied_topic_count == 0 ->
+        %{
+          label: "Outcome",
+          value: "Nothing saved",
+          note: "the cited sources did not support a learned topic"
+        }
+
       {_deferred, saves} ->
         %{label: "Outcome", value: saved(length(saves))}
     end
   end
+
+  defp outcome(%Learning.LearningRun{status: :applied, applied_topic_count: 0}, nil, []),
+    do: %{label: "Outcome", value: "Nothing saved"}
 
   defp outcome(%Learning.LearningRun{status: :applied}, nil, []), do: nil
 
@@ -383,9 +401,11 @@ defmodule Ryker.ControlPlane.LearningRequests do
 
   # An applied response whose topic revisions are no longer kept still says
   # which topics it wrote, from the response itself.
-  defp unlinked_saves(%Learning.LearningRun{status: :applied}, updates, [])
+  defp unlinked_saves(%Learning.LearningRun{status: :applied} = run, updates, [])
        when is_list(updates) do
-    for %{"action" => action} = update when action in ["create", "update"] <- updates do
+    all_saved? = Learning.LearningRun.all_topics_applied?(run, updates)
+
+    for %{"action" => action} = update <- updates, all_saved?, action in ["create", "update"] do
       %{
         label: if(action == "create", do: "Created topic", else: "Updated topic"),
         value: present(update["title"]) || present(update["topic_key"]) || "A topic"

@@ -430,15 +430,25 @@ defmodule Ryker.Work.Turn.Query do
     )
   end
 
-  @doc "The message of an episode's latest accepted answer, delivered or being delivered."
-  def latest_answer_message(episode_id) do
+  @doc "The turn and document of the most recently accepted answer, delivered or being delivered."
+  def latest_answer_document(episode_id) do
+    # Reopened work may close without a new delivered answer. An older turn in
+    # that episode is not evidence for the new outcome.
+    accepted =
+      from(e in Episodes.Event,
+        where: e.episode_id == ^episode_id and e.kind == :result_accepted,
+        order_by: [desc: e.sequence],
+        limit: 1,
+        select: fragment("?::jsonb->>'result_ref'", e.payload)
+      )
+
     from(t in all(),
       where:
         t.episode_id == ^episode_id and t.status in [:settled, :delivery_pending] and
-          not is_nil(t.result_ref),
+          t.result_ref in subquery(accepted),
       order_by: [desc: t.accepted_at, desc: t.inserted_at],
       limit: 1,
-      select: fragment("?::jsonb ->> 'message'", t.delivery_document)
+      select: {t.id, t.delivery_document}
     )
   end
 

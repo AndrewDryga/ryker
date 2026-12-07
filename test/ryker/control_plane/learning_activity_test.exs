@@ -58,6 +58,47 @@ defmodule Ryker.ControlPlane.LearningActivityTest do
     refute html =~ "A new source can rebuild this topic"
   end
 
+  test "messages held by unfinished Work do not age the learning queue" do
+    # The oldest of 69 apparently overdue messages had waited on its request for 15 days.
+    [held, ready] = inputs!()
+
+    assert {:ok, _} =
+             WorkSessions.pin_episode(held.episode_id, @settings.policy, @settings.policy_digest)
+
+    Repo.update_all(from(e in Entry, where: e.id == ^held.id),
+      set: [updated_at: DateTime.add(DateTime.utc_now(), -15, :day)]
+    )
+
+    view = LearningActivity.project(%{})
+    assert view.waiting_inputs == 1
+    assert view.oldest_waiting_at == Repo.get!(Entry, ready.id).updated_at
+    assert view.waiting_for_work == 1
+    assert render(%{}) =~ "1 message waiting for its request to finish"
+  end
+
+  test "a request released today starts its learning queue clock today" do
+    [held, _] = inputs!()
+
+    assert {:ok, _} =
+             WorkSessions.pin_episode(held.episode_id, @settings.policy, @settings.policy_digest)
+
+    old = DateTime.add(Repo.now!(), -15, :day)
+    Repo.update_all(from(e in Entry, where: e.id == ^held.id), set: [updated_at: old])
+    episode = Repo.get!(Ryker.Episodes.Episode, held.episode_id)
+
+    assert {:ok, _} =
+             Ryker.Episodes.apply(
+               Ryker.Fixtures.Episodes.cancel_episode(%{
+                 cancel_ref: "cancel:queue-clock",
+                 episode_key: episode.key,
+                 expected_owner: %{kind: episode.owner_kind, ref: episode.owner_ref},
+                 occurred_at: Repo.now!()
+               })
+             )
+
+    assert DateTime.diff(LearningActivity.project(%{}).oldest_waiting_at, old, :day) >= 14
+  end
+
   test "learning turned on in settings but unable to run says so instead of reading as off" do
     # The saved choice and the runtime disagree when learning has no worker or
     # model yet; "Learning is off" beside a switch that reads "on" misleads.

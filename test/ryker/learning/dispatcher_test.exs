@@ -945,6 +945,24 @@ defmodule Ryker.Learning.DispatcherTest do
     assert hd(Repo.all(LearningRun)).submit_revision == nil
   end
 
+  test "a mixed source batch settles without retry when every proposed topic cited only a bare link" do
+    [first | _] = inputs!()
+
+    receipt =
+      Repo.update!(
+        Ecto.Changeset.change(first,
+          content: %{"text" => "https://git.example.test/team/checkout/pull/79"}
+        )
+      )
+
+    {:ok, fake} = FakeCoopAPI.start_link([result([receipt])])
+    settings = Map.put(@settings, :client, fake)
+
+    assert %{status: :no_change, start_count: 1} = drive_to_terminal!(settings, 5)
+    assert FakeCoopAPI.state(fake).submit_count == 1
+    assert Repo.aggregate(KnowledgeRevision, :count) == 0
+  end
+
   test "a deferred judgment records no change and does not pause new evidence" do
     entries = inputs!()
 
