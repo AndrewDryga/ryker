@@ -259,14 +259,16 @@ defmodule Ryker.StateTools.TaskStartTest do
     assert {:error, _} = call(check)
   end
 
-  for {finding_status, state} <- [
-        {"explained", "complete"},
-        {"unexplained", "complete"},
-        {"unexplained", "blocked"}
+  for {finding_status, state, evidence_basis} <- [
+        {"explained", "complete", :measured},
+        {"explained", "complete", :reported},
+        {"unexplained", "complete", :measured},
+        {"unexplained", "blocked", :measured}
       ] do
     @finding_status finding_status
     @state state
-    test "the incident acts on a #{@state} check with an #{@finding_status} finding under current authority" do
+    @evidence_basis evidence_basis
+    test "incident authority for a #{@state} sibling check with an #{@finding_status} finding from #{@evidence_basis} evidence" do
       request = request!(actor_kind: :bot, repository_ref: "ryker")
       channel = proactive_channel!(request, :proactive)
 
@@ -289,12 +291,21 @@ defmodule Ryker.StateTools.TaskStartTest do
       child = incident_claim!(offer.confirmed_episode_id)
       token = Ryker.Records.token(child.turn)
       # The measured time waiting for the global lock came from the retained benchmark.
+      measurement = "Measured global lock wait was 46.754 seconds."
+
+      source =
+        if @evidence_basis == :measured,
+          do: Ryker.Fixtures.Cases.read_log!(child.turn, measurement),
+          else: "logs:unread"
+
       assert {:ok, evidence} =
                Ryker.Records.create(token, "check-measurement", "evidence", %{
                  "claim_id" => "append-time",
                  "source_type" => "repository",
                  "source_name" => "Isolated check",
-                 "observation" => "Measured global lock wait was 46.754 seconds."
+                 "source_id" => source,
+                 "source_excerpt" => measurement,
+                 "observation" => measurement
                })
 
       assert {:ok, finding} =
@@ -323,11 +334,19 @@ defmodule Ryker.StateTools.TaskStartTest do
       assert Map.keys(input["content"]["incident_verification"]) |> Enum.sort() ==
                ~w(offer_ref state turn_id)
 
-      [outcome] = resumed.turn.submission["context"]["related_outcomes"]
-      assert outcome["source_turn_ref"] == child.turn.id
-      assert outcome["state"] == @state
-      assert outcome["result"]["message"] == "Concurrent batch append timing."
-      assert Enum.any?(outcome["records"], &(&1["ref"] == finding.ref))
+      outcomes = resumed.turn.submission["context"]["related_outcomes"] || []
+      outcome = List.first(outcomes)
+
+      if @evidence_basis == :reported do
+        assert finding.finding_timeline_at
+        refute outcome
+      else
+        assert [^outcome] = outcomes
+        assert outcome["source_turn_ref"] == child.turn.id
+        assert outcome["state"] == @state
+        assert outcome["result"]["message"] == "Concurrent batch append timing."
+        assert Enum.any?(outcome["records"], &(&1["ref"] == finding.ref))
+      end
 
       fix =
         %{request | binding: resumed}
@@ -335,7 +354,7 @@ defmodule Ryker.StateTools.TaskStartTest do
 
       assert {:error, _} = call(put_in(fix.arguments["repository"], "unrelated"))
 
-      if @finding_status == "explained" do
+      if @finding_status == "explained" and @evidence_basis == :measured do
         assert {:error, _} = call(put_in(fix.arguments["purpose"], "verification"))
         assert {:error, _} = call(put_in(fix.arguments["offer_ref"], offer.ref))
         assert Enum.any?(outcome["records"], &(&1["ref"] == evidence.ref))

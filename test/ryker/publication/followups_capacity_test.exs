@@ -1,8 +1,6 @@
 defmodule Ryker.Publication.FollowupsCapacityTest do
-  # A hundred and one published tasks take seven seconds here and over a minute
-  # on CI's runner beside the async suite: this test timed out there on three
-  # pushes on 2026-09-30, twice taking a Lab claim that ran beside it past its
-  # fifteen-second query limit. It runs with the serial tests instead.
+  # Building 101 real publications repeatedly timed out in a full serial partition,
+  # though the same test passed in isolation. Run it with the other capacity tests.
   use Ryker.DataCase, async: false
   import Ecto.Query
   alias Ryker.Fixtures.Publication, as: PublicationFixture
@@ -11,6 +9,7 @@ defmodule Ryker.Publication.FollowupsCapacityTest do
 
   @now ~U[2026-08-28 12:10:00.000000Z]
 
+  @tag :slow
   @tag timeout: 240_000, ownership_timeout: 240_000
   test "typed lifecycle correlation is not capped at one hundred active publications" do
     publications =

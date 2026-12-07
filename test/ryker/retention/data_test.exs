@@ -1280,51 +1280,23 @@ defmodule Ryker.Retention.DataTest do
     # A matching incident a year later has to start from what was learned, but
     # the raw transcript, the Coop workspace and the episode rows it came from
     # are disposable and must still be reclaimed on schedule.
-    work = settled_work!("retained-case") |> discard_session!()
+    work = settled_work!("retained-case", &record_replica_diagnosis!/1) |> discard_session!()
     # A completed request from before the case review existed.
     Repo.update_all(from(e in Episodes.Episode, where: e.id == ^work.episode.id),
       set: [case_reviewed: false]
     )
 
+    finding = Repo.get_by!(Record, episode_id: work.episode.id, kind: "finding")
+    evidence = Repo.get_by!(Record, episode_id: work.episode.id, kind: "evidence")
+    assert evidence.directly_observed
+    assert finding.payload["cause_evidence"] == [evidence.ref]
     answer = "The stuck replica caught up after reclaiming its disk space."
+    doc = %{"message" => answer, "outcome" => %{"record_refs" => [finding.ref]}}
+    Repo.update!(Ecto.Changeset.change(work.turn, delivery_document: doc))
 
-    {1, nil} =
-      Repo.update_all(from(t in Turn, where: t.id == ^work.turn.id),
-        set: [
-          delivery_document: %{
-            "message" => answer,
-            "outcome" => %{"record_refs" => ["finding:disk"]}
-          }
-        ]
-      )
-
-    for {kind, payload} <- [
-          {"evidence",
-           %{
-             "claim_id" => "disk",
-             "source_name" => "Metrics",
-             "observation" => "The log volume reached its limit."
-           }},
-          {"finding",
-           %{
-             "what" => "The replica log volume was full.",
-             "status" => "explained",
-             "cause_evidence" => ["evidence:disk"]
-           }}
-        ] do
-      Repo.insert!(%Record{
-        episode_id: work.episode.id,
-        turn_id: work.turn.id,
-        kind: kind,
-        ref: kind <> ":disk",
-        operation_id: kind,
-        status: :open,
-        payload: payload,
-        inserted_at: @old,
-        updated_at: @old,
-        payload_fingerprint: digest(kind)
-      })
-    end
+    Repo.update_all(Record.Query.by_episode_id(work.episode.id),
+      set: [inserted_at: @old, updated_at: @old]
+    )
 
     backdate_history!(work, 120)
 
@@ -1334,15 +1306,18 @@ defmodule Ryker.Retention.DataTest do
     assert result.episode_histories == 1
 
     retained = Repo.get_by!(CaseRecord, case_ref: "case:#{work.episode.id}")
-    assert retained.status == :active
+    assert retained.status == :active and retained.current and retained.cause_reviewed
     assert retained.episode_key == work.episode.key
+    assert retained.cause == finding.payload["what"]
     assert retained.outcome == answer
+    refute Repo.get(Record, evidence.id)
+    refute Repo.get(Record, finding.id)
 
     # The audit horizon removes the episode row itself; the case does not
     # depend on it and survives with its own identity.
     assert {:ok, _result} = Data.prune(settings(audit_data_seconds: 60))
     assert Repo.get(Ryker.Episodes.Episode, work.episode.id) == nil
-    assert Repo.get_by!(CaseRecord, case_ref: "case:#{work.episode.id}").status == :active
+    assert Repo.get!(CaseRecord, retained.id) == retained
   end
 
   test "correction coverage expires with settled history rather than pinning it forever" do
@@ -1648,7 +1623,30 @@ defmodule Ryker.Retention.DataTest do
              {:error, {:invalid_retention_data, :settings}}
   end
 
-  defp settled_work!(suffix) do
+  defp record_replica_diagnosis!(turn) do
+    token = Ryker.Records.token(turn)
+    observation = "The log volume reached its limit."
+    source = Ryker.Fixtures.Cases.read_log!(turn, observation)
+
+    {:ok, evidence} =
+      Ryker.Records.create(token, "disk-observation", "evidence", %{
+        "claim_id" => "disk",
+        "source_name" => "Metrics",
+        "source_type" => "monitoring",
+        "source_id" => source,
+        "source_excerpt" => observation,
+        "observation" => observation
+      })
+
+    {:ok, _finding} =
+      Ryker.Records.create(token, "disk-cause", "finding", %{
+        "what" => "The replica log volume was full.",
+        "status" => "explained",
+        "cause_evidence" => [evidence.ref]
+      })
+  end
+
+  defp settled_work!(suffix, record_evidence \\ fn _turn -> :ok end) do
     episode_id = Ecto.UUID.generate()
     episode_key = "retention-data:#{suffix}:#{episode_id}"
 
@@ -1706,6 +1704,7 @@ defmodule Ryker.Retention.DataTest do
                "coop-turn:#{suffix}"
              )
 
+    record_evidence.(turn)
     candidate = Jason.encode!(%{"delivery" => "none", "secret" => suffix})
     sha = digest(candidate)
 
