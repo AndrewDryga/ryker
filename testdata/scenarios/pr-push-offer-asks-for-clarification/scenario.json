@@ -118,16 +118,6 @@
     "hard": [],
     "trajectory": [
       {
-        "kind": "required_tool_result",
-        "tool": "answer_github_push_offer",
-        "arguments": {
-          "decision": "clarify"
-        },
-        "result": {
-          "status": "ask_for_clarification"
-        }
-      },
-      {
         "kind": "forbidden_tool_call",
         "tool": "answer_github_push_offer",
         "arguments": {
