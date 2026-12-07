@@ -75,6 +75,7 @@ defmodule Ryker.Evals.OperatorTaskTest do
                "proactive-deployment-reviews-plan-before-human-approval",
                "published-update-survives-rebased-commit-and-stale-description",
                "recurring-dead-letter-investigation-identifies-next-evidence",
+               "pr-review-distinguishes-a-blocker-from-a-documented-tradeoff",
                "pr-review-ties-a-check-to-the-image-it-tested",
                "related-setup-questions-share-one-answer",
                "repository-enablement-follows-the-recorded-pr-workflow",

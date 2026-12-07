@@ -69,6 +69,14 @@ defmodule Ryker.Work.PromptTest do
     assert instructions =~ "lead with what still blocks merging or say the fix passed"
   end
 
+  test "a documented tradeoff only blocks a merge for an independently supported reason" do
+    # A review offered to fix an intentional privacy fallback alongside an actual photo exposure.
+    instructions = normalized_instructions()
+    assert instructions =~ "Read the PR description for deliberate tradeoffs"
+    assert instructions =~ "ask how the user recovers"
+    assert instructions =~ "which requirement it violates or what additional harm you found"
+  end
+
   test "publication follow-ups tell the reader what changed and keep routine status quiet" do
     instructions = normalized_instructions()
     assert instructions =~ "use the current result after a retry recovers"

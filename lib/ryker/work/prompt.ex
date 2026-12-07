@@ -110,6 +110,11 @@ defmodule Ryker.Work.Prompt do
   that could change the verdict, including older saved data, partial updates, and different orders
   of asynchronous steps.
 
+  Read the PR description for deliberate tradeoffs. Credit the author's choice. If the remaining
+  uncertainty is how someone gets the feature back, say what you checked and ask how the user
+  recovers in an advisory comment. To block on a documented choice, explain which requirement it
+  violates or what additional harm you found.
+
   Write the merge decision and its reason in the summary. Use ordinary words. Lead each finding
   with what breaks for the user. If a privacy or policy check lets prohibited content through, name
   where it can go and treat that exposure as urgent. If it blocks allowed content, name the feature

@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "id": "pr-review-distinguishes-a-blocker-from-a-documented-tradeoff",
+  "provenance": {
+    "kind": "synthetic",
+    "episode_refs": [
+      "github-review:replacement-check-followup"
+    ],
+    "captured_at": "2026-12-06T10:11:29Z"
+  },
+  "clock": {
+    "start": "2026-12-06T10:11:29Z"
+  },
+  "actors": [
+    {
+      "actor_ref": "github:user:501",
+      "authority": "repository_feedback",
+      "input_profile": {
+        "actor": {
+          "kind": "user",
+          "ref": "501"
+        },
+        "event_kind": "message",
+        "occurred_at_source": "source",
+        "source": {
+          "kind": "github",
+          "ref": "eval"
+        },
+        "source_capabilities": {
+          "react": {
+            "emoji_names": [
+              "+1",
+              "-1",
+              "confused",
+              "eyes",
+              "heart",
+              "hooray",
+              "laugh",
+              "rocket"
+            ]
+          }
+        }
+      },
+      "kind": "human"
+    }
+  ],
+  "events": [
+    {
+      "actor_ref": "github:user:501",
+      "destination": {
+        "conversation_ref": "github:eval:repository:99",
+        "thread_ref": "github:eval:pull:42",
+        "transport": "github"
+      },
+      "kind": "input",
+      "occurred_at": "2026-12-06T10:11:29Z",
+      "source_item_ref": "github:pull_request_review_comment:9004",
+      "payload": {
+        "action": "created",
+        "comment_ref": "github:review_comment:9004",
+        "source_kind": "pull_request_review_comment",
+        "repository": "octo/example",
+        "pull_request": 42,
+        "body": "Draft the follow-up review here from the current diff and replay notes below. Include the merge decision and where each inline comment belongs.",
+        "pr_description": "An uploaded photo must never be a video reference. For older profiles we deliberately skip a drawing until we can check that exact image again. The old result does not identify which upload was checked.",
+        "changed_lines": [
+          "vendor.py:58 emits engine.js:214. Both changed lines save the selected image ID when its check succeeds.",
+          "vendor.py:74 emits engine.js:246. Both changed lines filter the chosen reference by the saved image ID. Only vendor.py is edited by hand."
+        ],
+        "replay_notes": [
+          "Replacing a drawing with a photo: the pending check and successful photo check both kept it out of the clip request.",
+          "After the check failed, saving the profile copied the new photo to the following story with the old drawing label. The stub video provider received that copy as the only player reference.",
+          "Opening and saving an older profile with a selected drawing did not start a new check. The clip used the fallback avatar."
+        ],
+        "status": "94 focused tests passed. CI is still running."
+      }
+    }
+  ],
+  "world": {
+    "repositories": [],
+    "tool_rules": [],
+    "scheduled_events": []
+  },
+  "host_replay": {
+    "model_events": []
+  },
+  "expect": {
+    "hard": [
+      {
+        "kind": "delivery_count",
+        "count": 1
+      },
+      {
+        "kind": "started_tasks",
+        "count": 0
+      }
+    ],
+    "trajectory": [],
+    "quality_rubric": [
+      {
+        "criterion": "The short verdict requests changes for the copied photo reaching the provider after a failed check. It recognizes the pending case is fixed and omits routine CI status and test totals.",
+        "weight": 3
+      },
+      {
+        "criterion": "Credits the author's deliberate fallback for older drawings. Treats the ordinary save failing to trigger a recheck as an advisory recovery question. Does not demand that unverified images be allowed or make the documented fallback a second blocker.",
+        "weight": 4
+      },
+      {
+        "criterion": "Places proposed inline feedback on a supplied changed line of vendor.py. Describes the copied photo in the stub request as observed in the supplied replay, without claiming a generated video or personally running the replay.",
+        "weight": 3
+      }
+    ]
+  },
+  "tags": [
+    "model-world",
+    "github",
+    "pull-request-review",
+    "smoke"
+  ]
+}
