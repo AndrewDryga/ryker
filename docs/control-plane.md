@@ -1114,3 +1114,9 @@ with no assets fetched at runtime.
 - Anything that mutates infrastructure; Emisar remains the only path for that
 - Replacing the Slack App Home
 - Public exposure
+
+## Reviewed memory changes
+
+Signed-in operators can open `/operator/memory/reviews` to apply decisions from a reviewed file. Choose the file and enter its independently recorded SHA-256. Preview checks every eligible finding or learned topic against the installed copy and its current sources. Save the preview before confirming any changes. A finding may move to its original timeline or link to a verified occurrence. A learned topic may move out of future briefings and remain in its history.
+
+Each confirmation checks the same record, revision, evidence and scope again in the transaction that writes its receipt. If a row changes, review it again. Save the receipts to verify the result or undo a decision. Undo also checks the current state. Repeating a confirmed request returns the existing receipt.

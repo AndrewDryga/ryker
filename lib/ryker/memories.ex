@@ -30,6 +30,7 @@ defmodule Ryker.Memories do
   alias Ryker.Memories.GuidanceEdit
   alias Ryker.Memories.MemoryEntry
   alias Ryker.Memories.Recall
+  alias Ryker.Memories.ReviewedActions
   alias Ryker.Memories.Reviews
   alias Ryker.Records
   alias Ryker.Reference
@@ -37,6 +38,16 @@ defmodule Ryker.Memories do
   alias Ryker.RoutingExamples
   alias Ryker.Slack
   alias Ryker.StateTools
+
+  defdelegate memory_review_operation(action, id, target), to: ReviewedActions, as: :operation
+  defdelegate preview_memory_review(operation), to: ReviewedActions, as: :preview
+
+  defdelegate apply_memory_review(operation, digest, actor),
+    to: ReviewedActions,
+    as: :apply_review
+
+  defdelegate memory_review_receipt(digest), to: ReviewedActions, as: :receipt
+  defdelegate undo_memory_review(digest, actor), to: ReviewedActions, as: :undo
 
   @doc "Explain how editing a correction affects its required outputs before saving. Added only for corrections with checks."
   defdelegate review_edit_notice(entry), to: GuidanceEdit, as: :notice

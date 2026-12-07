@@ -101,8 +101,9 @@ defmodule Ryker.Records.Findings do
   end
 
   defp link_open(record, target, actor) do
-    if Repo.exists?(Record.Query.related_to(record.id)) or not shared_occurrence?(record, target),
-      do: Repo.rollback(:finding_relation_unproven)
+    if Repo.exists?(Record.Query.related_to(record.id)) or
+         not verified_occurrence?(record, target),
+       do: Repo.rollback(:finding_relation_unproven)
 
     linked =
       record |> Record.Changeset.link_finding(target.id, actor, Repo.now!()) |> Repo.update!()
@@ -113,7 +114,8 @@ defmodule Ryker.Records.Findings do
   end
 
   # A model-provided source URL cannot establish a cross-request occurrence.
-  defp shared_occurrence?(a, b) do
+  @doc "Whether both findings still have current, same-scope evidence for the same occurrence."
+  def verified_occurrence?(a, b) do
     producers = producers([a.id, b.id])
     scope = producers[a.id]
 

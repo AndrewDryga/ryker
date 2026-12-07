@@ -21,6 +21,8 @@ defmodule Ryker.ControlPlane.Assets do
     "elapsed-time.mjs" => {:ryker, "priv/static/elapsed-time.mjs", "text/javascript"},
     "filter-toolbar.mjs" => {:ryker, "priv/static/filter-toolbar.mjs", "text/javascript"},
     "filter-menu.mjs" => {:ryker, "priv/static/filter-menu.mjs", "text/javascript"},
+    "operator-reviewed-memory.mjs" =>
+      {:ryker, "priv/static/operator-reviewed-memory.mjs", "text/javascript"},
     "history.mjs" => {:ryker, "priv/static/history.mjs", "text/javascript"},
     "instruction-draft.mjs" => {:ryker, "priv/static/instruction-draft.mjs", "text/javascript"},
     "leave-guard.mjs" => {:ryker, "priv/static/leave-guard.mjs", "text/javascript"},

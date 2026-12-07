@@ -14,7 +14,7 @@ defmodule Ryker.ControlPlane.Router do
   alias Plug.Conn.Query
   alias Ryker.Artifacts
   alias Ryker.ControlPlane.{ActionRefusal, BehaviorLibrary, BehaviorPage, BrowserGuard, CSRF}
-  alias Ryker.ControlPlane.{CasesPage, ConversationMemory, MemoryFormat}
+  alias Ryker.ControlPlane.{CasesPage, ConversationMemory, MemoryFormat, MemoryReviewAction}
   alias Ryker.ControlPlane.{FactsPage, FailureExplanation, FailureProjection, FindingsPage, HTML}
   alias Ryker.ControlPlane.{ImprovementPage, IncidentRoomsPage, LabControls, LearningActivity}
   alias Ryker.ControlPlane.{PathRef, Paths, PeoplePage, RelearnForm, RelearnPanel, Viewer}
@@ -107,6 +107,9 @@ defmodule Ryker.ControlPlane.Router do
   # message sent through Serve was recorded as the local console's until 2026-10-04.
   defp as_viewer(conn, options),
     do: conn |> assign(:viewer, Viewer.from_conn(conn, options)) |> route(options)
+
+  defp route(%Plug.Conn{path_info: ["operator", "memory", "reviews" | path]} = conn, options),
+    do: MemoryReviewAction.call(conn, path, options.csrf_secret)
 
   defp route(%Plug.Conn{method: "GET", path_info: ["healthz"]} = conn, options) do
     case options.observability.health.() do

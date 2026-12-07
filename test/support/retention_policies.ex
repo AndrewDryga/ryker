@@ -555,6 +555,11 @@ defmodule Ryker.RetentionPolicies do
         "operator-confirmed recurring work; a finished schedule with no occurrence left goes at the history horizon"
     },
     %{
+      table: "memory_review_receipts",
+      class: :cascade,
+      why: "review and undo receipts follow their original finding or learned topic"
+    },
+    %{
       table: "finding_reviews",
       class: :cascade,
       why: "filing and grouping history belongs to its original investigation finding"
