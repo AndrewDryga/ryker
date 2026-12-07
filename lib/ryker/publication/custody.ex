@@ -472,7 +472,7 @@ defmodule Ryker.Publication.Custody do
       payload = %{
         "title" => task.payload["title"],
         "body" =>
-          "Local verification is incomplete. This draft lets repository CI check the change.\n\n" <>
+          "Local verification is incomplete. GitHub CI can check the change.\n\n" <>
             "Ryker saved implementation commit `#{commit}`."
       }
 

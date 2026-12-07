@@ -50,20 +50,11 @@ defmodule Ryker.GitHub.CIRepairPolicy do
     |> Enum.uniq()
   end
 
-  defp task_targets(repository, binding, head) when is_binary(head) do
-    Publication.Publication.Query.ci_only_targets(
-      repository.ref,
-      repository.github_repository,
-      head
-    )
+  defp task_targets(%{ref: repository, github_repository: name}, binding, head)
+       when is_binary(repository) and is_binary(name) and is_binary(head) do
+    Publication.Publication.Query.ci_only_targets(repository, name, head)
     |> Repo.all()
-    |> Enum.filter(fn target ->
-      target["kind"] == "existing_pull_request" and target["binding_ref"] == binding.name and
-        target["repository_ref"] == repository.ref and
-        target["repository_id"] == binding.repository_id and
-        target["installation_id"] == binding.installation_id and
-        target["app_actor_id"] == binding.ryker_actor_id
-    end)
+    |> Enum.filter(&same_target_binding?(&1, repository, binding))
     |> Enum.flat_map(fn target ->
       case source_actor(target) do
         %{} = actor -> [{target, actor}]
@@ -73,6 +64,13 @@ defmodule Ryker.GitHub.CIRepairPolicy do
   end
 
   defp task_targets(_repository, _binding, _head), do: []
+
+  defp same_target_binding?(target, repository, binding) do
+    target["kind"] == "existing_pull_request" and target["binding_ref"] == binding.name and
+      target["repository_ref"] == repository and target["repository_id"] == binding.repository_id and
+      target["installation_id"] == binding.installation_id and
+      target["app_actor_id"] == binding.ryker_actor_id
+  end
 
   defp source_actor(%{"authorization" => %{"kind" => "github_user"} = actor}), do: actor
 
@@ -102,7 +100,7 @@ defmodule Ryker.GitHub.CIRepairPolicy do
           pull["head_repository_id"] != binding.repository_id ->
         {:error, :fork}
 
-      pull["branch"] in [repository.base_branch, pull["base_branch"]] ->
+      pull["branch"] in [Map.get(repository, :base_branch), pull["base_branch"]] ->
         {:error, :default_branch}
 
       true ->

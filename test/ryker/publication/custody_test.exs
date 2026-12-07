@@ -1291,6 +1291,22 @@ defmodule Ryker.Publication.CustodyTest do
     assert Repo.exists?(Followup.Query.by_publication_id(publication.id))
   end
 
+  test "a saved update parked at local verification on an existing PR still goes to review" do
+    # Ryker can save the implementation before discovering the lack of a local
+    # check. That must not leave the task waiting on the staging step forever.
+    suffix = "existing-pr-local-check-blocked"
+    %{claim: claim} = task_episode!(suffix)
+    target = Ryker.Fixtures.GitHubActions.publication_target()
+    session = claim.session |> Ecto.Changeset.change(publication_target: target) |> Repo.update!()
+    %{turn: turn} = blocked_candidate!(%{claim | session: session}, suffix)
+
+    assert {:ok, %{publication: publication, session: %{publication_target: ^target}}} =
+             PublicationCustody.claim_next("publication:ci-only-blocked", 60)
+
+    assert publication.review_request_ref == "task-readiness:#{turn.id}"
+    assert publication.status == :review_pending
+  end
+
   test "incomplete implementation or an absent saved commit cannot start a draft review" do
     for {suffix, options} <- [
           {"unfinished-implementation", [implemented: false]},

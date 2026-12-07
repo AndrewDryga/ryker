@@ -85,7 +85,9 @@ defmodule Ryker.Publication.Publication.Query do
     where(
       queryable,
       [blocked_session: s, confirmed_task: r],
-      not is_nil(s.coop_session_id) and is_nil(s.publication_target) and
+      not is_nil(s.coop_session_id) and
+        (is_nil(s.publication_target) or
+           fragment("?::jsonb #> '{check,argv}' = '[]'::jsonb", s.worker_job_document)) and
         fragment("?::jsonb->>'purpose' IS DISTINCT FROM 'verification'", s.workspace_task) and
         r.kind == "task_offer" and r.status == :confirmed and
         fragment("?::jsonb->>'repository' = ?", r.payload, s.repository_ref)
