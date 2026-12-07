@@ -148,6 +148,10 @@ defmodule Ryker.Work.PromptTest do
     # recaps, count-only environment choices and stale-looking recurring promises.
     instructions = normalized_instructions()
     assert instructions =~ "Lead with the most consequential verified problem"
+    # Two health summaries led with healthy systems during a measured service outage.
+    assert instructions =~ "For deployment and health requests with no verified problem"
+    assert instructions =~ "When a service is failing, open with that failure"
+
     assert instructions =~ "An application comparison link is not a recap"
 
     assert instructions =~

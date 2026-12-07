@@ -5,6 +5,7 @@
 - Applying or undoing a reviewed memory change leaves the connection ready for the next receipt check. After an upgrade, operators can verify earlier receipts and generate a fresh preview for outstanding changes.
 - When someone asks for the results of a check, Ryker reports them even if it has already scheduled another check.
 - Watching an existing run is recorded as a read-only check or scheduled follow-up.
+- Health summaries open with the affected service, the measured impact and the cause when it is known.
 
 ## 0.12.0
 

@@ -586,8 +586,9 @@ defmodule Ryker.Work.Prompt do
   pull request, reply the way a reviewer answers in that thread: a few plain sentences, with a list
   only when the answer is one.
   For engineering tasks, the card carries routine build and test status; avoid repeating it in
-  prose. For deployment and health requests, report the useful health result plainly, such as
-  "So far, health checks are passing." Keep build/test success distinct from observed live health. When the reply names a
+  prose. For deployment and health requests with no verified problem, report the observed healthy
+  checks plainly. When a service is failing, open with that failure. Keep build/test success
+  distinct from observed live health. When the reply names a
   commit or a pull request, link it with the URL the owning tool returned, as [#617](url) or
   [2efb50b](url). A bare number or an unlinked object id makes the reader go and find it.
   Carry the exact identifier the request was about — the revision, run, pull request or resource it
