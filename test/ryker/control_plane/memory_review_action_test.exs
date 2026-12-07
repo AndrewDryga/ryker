@@ -37,7 +37,17 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
       session = session!("one")
       other_session = session!("two")
       shell = request(:get, "/operator/memory/reviews", session)
-      assert shell.status == 200 and shell.resp_body =~ "operator-reviewed-memory.mjs"
+      assert shell.status == 200
+
+      [asset_path] =
+        shell.resp_body
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("script[type=module][src$='operator-reviewed-memory.mjs']")
+        |> LazyHTML.attribute("src")
+
+      asset = request(:get, asset_path, session)
+      assert asset.status == 200
+      assert ["text/javascript" <> _] = Plug.Conn.get_resp_header(asset, "content-type")
       assert request(:get, "/operator/memory/reviews", nil).status == 303
       claim = claim!()
 

@@ -1,7 +1,7 @@
 defmodule Ryker.ControlPlane.MemoryReviewAction do
   @moduledoc "Signed-in staff confirmations for one revision-checked memory change."
   import Plug.Conn
-  alias Ryker.ControlPlane.{Actor, CSRF, HTML}
+  alias Ryker.ControlPlane.{Actor, Assets, CSRF}
   alias Ryker.{Crypto, Memories}
 
   def call(%{assigns: %{viewer: %{login: login, via: _via} = viewer}} = conn, path, secret)
@@ -11,16 +11,13 @@ defmodule Ryker.ControlPlane.MemoryReviewAction do
 
   def call(conn, _path, _secret), do: result(conn, {:error, :forbidden})
 
-  defp handle(%{method: "GET"} = conn, [], _secret, _actor) do
-    body = """
-    <div id="operator-reviewed-memory"></div>
-    <noscript>Enable JavaScript to preview a reviewed memory file.</noscript>
-    <script type="module" src="/assets/operator-reviewed-memory.mjs"></script>
-    """
-
-    conn
-    |> put_resp_content_type("text/html")
-    |> send_resp(200, HTML.page("Review memory changes", nil, body, {"Memory", "/memory"}))
+  defp handle(%{method: "GET"}, [], _secret, _actor) do
+    {:page,
+     """
+     <div id="operator-reviewed-memory"></div>
+     <noscript>Enable JavaScript to preview a reviewed memory file.</noscript>
+     <script type="module" src="#{Assets.path("operator-reviewed-memory.mjs")}"></script>
+     """}
   end
 
   defp handle(%{method: "GET"} = conn, ["receipts", digest], secret, actor) do

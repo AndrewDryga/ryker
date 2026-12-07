@@ -108,8 +108,12 @@ defmodule Ryker.ControlPlane.Router do
   defp as_viewer(conn, options),
     do: conn |> assign(:viewer, Viewer.from_conn(conn, options)) |> route(options)
 
-  defp route(%Plug.Conn{path_info: ["operator", "memory", "reviews" | path]} = conn, options),
-    do: MemoryReviewAction.call(conn, path, options.csrf_secret)
+  defp route(%Plug.Conn{path_info: ["operator", "memory", "reviews" | path]} = conn, options) do
+    case MemoryReviewAction.call(conn, path, options.csrf_secret) do
+      {:page, body} -> html(conn, 200, "Review memory changes", body, {"Memory", "/memory"})
+      %Plug.Conn{} = response -> response
+    end
+  end
 
   defp route(%Plug.Conn{method: "GET", path_info: ["healthz"]} = conn, options) do
     case options.observability.health.() do
