@@ -368,6 +368,94 @@ defmodule Ryker.Evals.WorldRunnerTest do
     end
   end
 
+  test "a correction made during a world turn is delivered from a freshly validated briefing" do
+    {:ok, original} = WorldCase.fetch("ordinary-thread-question-gets-natural-answer")
+    [first] = original.events
+    first = %{first | "payload" => %{"text" => "Is the gateway backend available?"}}
+    followup = %{first | "payload" => %{"text" => "Check the current reading again."}}
+
+    scenario = %{
+      original
+      | events: [first, followup],
+        expect: %{"hard" => [], "trajectory" => []}
+    }
+
+    {:ok, fake} = FakeWorkCoopAPI.start_link([])
+    test_pid = self()
+
+    before_execute = fn claim, _scenario ->
+      evidence = %{
+        "claim_id" => "backend-reading",
+        "source_name" => "Gateway log",
+        "source_type" => "monitoring",
+        "target" => "gateway",
+        "observation" => "The backend was unavailable."
+      }
+
+      prior =
+        case Repo.get_by(Record, episode_id: claim.episode.id, kind: "evidence") do
+          nil ->
+            assert {:ok, prior} =
+                     Records.create(
+                       Records.token(claim.turn),
+                       "prior-reading",
+                       "evidence",
+                       evidence
+                     )
+
+            prior
+
+          prior ->
+            send(test_pid, {:world_correction, claim, prior, evidence})
+            FakeWorkCoopAPI.update(fake, &%{&1 | pause_after_submit: test_pid})
+            prior
+        end
+
+      candidate = final_candidate("complete", evidence["observation"], [prior.ref])
+      FakeWorkCoopAPI.update(fake, &%{&1 | candidates: [candidate]})
+      :ok
+    end
+
+    result =
+      Task.async(fn ->
+        WorldRunner.run(scenario, routing_options(fake) ++ [before_execute: before_execute])
+      end)
+
+    assert_receive {:world_correction, claim, prior, evidence}
+    assert_receive {:fake_work_submit_committed, caller}
+
+    assert {:ok, current} =
+             Records.create(Records.token(claim.turn), "new-reading", "evidence", %{
+               Map.put(evidence, "supersedes", [prior.ref])
+               | "observation" => "The backend recovered."
+             })
+
+    replacement_answer = final_candidate("complete", "The backend recovered.", [current.ref])
+    FakeWorkCoopAPI.update(fake, &%{&1 | candidates: [replacement_answer]})
+    send(caller, {:release_fake_work_submit, caller})
+
+    report =
+      case Task.await(result) do
+        {:ok, report} ->
+          report
+
+        {:error, {:world_eval_assertions, report}} ->
+          flunk(inspect(Map.take(report, [:execution_error, :failures])))
+      end
+
+    assert report.failures == []
+    [_first, final] = report.runtime.turns
+    replacement = Repo.get!(Turn, final.turn_id)
+    assert replacement.turn_ref == "turn:rerun:#{claim.turn.id}"
+    assert replacement.delivery_document["message"] == "The backend recovered."
+    assert Repo.get!(Turn, claim.turn.id).status == :superseded
+    assert replacement.delivery_document["outcome"]["record_refs"] == [current.ref]
+    records = get_in(replacement.submission, ["context", "records"])
+    assert Enum.any?(records, &(&1["ref"] == current.ref))
+    refute Enum.any?(records, &(&1["ref"] == prior.ref))
+    assert length(report.deliveries) == 2
+  end
+
   test "shipped token-rate reference data does not make a disposable world dirty" do
     assert Repo.aggregate(PricingRate, :count) ==
              length(Ryker.Accounting.Pricing.settings_defaults())

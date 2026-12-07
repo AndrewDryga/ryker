@@ -535,6 +535,9 @@ defmodule Ryker.Evals.WorldDriver do
       end
 
     case result do
+      {:ok, {:executed, %{status: :transferred} = execution}} ->
+        follow_transfer(execution, settings, index, left)
+
       {:ok, {:executed, execution}} ->
         {:ok, execution}
 
@@ -543,22 +546,47 @@ defmodule Ryker.Evals.WorldDriver do
 
       {:ok, {:deferred, _reason}} ->
         make_turn_claimable(claim.turn.id)
-
-        with {:ok, retried} <-
-               Custody.claim_next("#{settings.worker_ref}:work:#{index}:#{6 - left}", 300, :work),
-             true <-
-               (retried && retried.turn.id == claim.turn.id) ||
-                 {:error, :work_retry_not_claimable} do
-          execute_claim(retried, settings, index, left - 1, interrupt)
-        else
-          {:error, reason} -> {:error, reason}
-        end
+        retry_owner(claim.episode.id, claim.turn.turn_ref, settings, index, left, interrupt)
 
       {:error, reason} ->
         {:error, reason}
 
       _unexpected ->
         {:error, {:world_eval_failed, :unexpected_work_result}}
+    end
+  end
+
+  # Production polls again after settling the cancellation of a stale turn. The
+  # transfer itself is never an answer; only its exact successor can deliver.
+  defp follow_transfer(
+         %{
+           episode: %{id: id, owner_kind: :turn, owner_ref: ref},
+           turn: %{cancellation_intent: %{"new_turn_ref" => ref}},
+           status: :transferred
+         } = execution,
+         settings,
+         index,
+         left
+       ) do
+    cond do
+      Custody.reruns(ref) == 0 -> {:ok, execution}
+      left == 1 -> {:error, {:world_eval_failed, {:work_retry_exhausted, :owner_transferred}}}
+      true -> retry_owner(id, ref, settings, index, left, false)
+    end
+  end
+
+  defp follow_transfer(execution, _settings, _index, _left), do: {:ok, execution}
+
+  defp retry_owner(episode_id, turn_ref, settings, index, left, interrupt) do
+    case Custody.claim_next("#{settings.worker_ref}:work:#{index}:#{6 - left}", 300, :work) do
+      {:ok, %{episode: %{id: ^episode_id}, turn: %{turn_ref: ^turn_ref}} = retried} ->
+        execute_claim(retried, settings, index, left - 1, interrupt)
+
+      {:ok, _other} ->
+        {:error, :work_retry_not_claimable}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
