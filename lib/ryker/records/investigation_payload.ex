@@ -275,6 +275,9 @@ defmodule Ryker.Records.InvestigationPayload do
     end
   end
 
+  defp goal_authority(%{"kind" => "operation", "authority" => "read_only"}),
+    do: invalid(:read_only_operation_goal)
+
   defp goal_authority(%{"authority" => "repository_write"} = payload),
     do: text(payload["writable_repository"], 256, :writable_repository)
 

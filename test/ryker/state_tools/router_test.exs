@@ -511,6 +511,75 @@ defmodule Ryker.StateTools.RouterTest do
     assert Records.retained_records(claim.episode.id) == []
   end
 
+  # A watch of an existing run was stored as an operation, carrying two later
+  # progress records with it even though the review only authorized observation.
+  test "a read-only watch cannot create an operation or advance its progress" do
+    claim = claim!("read-only-run-watch")
+    options = bound_options(claim)
+
+    watch = %{
+      "id" => "follow-run",
+      "kind" => "operation",
+      "stage" => "self_review",
+      "required" => true,
+      "authority" => "read_only",
+      "parent_goal_id" => nil,
+      "requested_outcome" => "Follow the existing deployment run.",
+      "completion_contract" => "Observe the terminal outcome for this run and verify health.",
+      "writable_repository" => nil,
+      "prerequisite_goal_ids" => [],
+      "read_only_repositories" => []
+    }
+
+    assert {:error, "invalid_arguments: " <> correction} = Tools.call("plan_goal", watch, options)
+    assert correction =~ "check"
+    assert correction =~ "schedule"
+
+    for state <- ["working", "waiting"] do
+      assert {:error, "invalid_arguments: goal_id" <> _} =
+               Tools.call(
+                 "update_goal",
+                 %{
+                   "goal_id" => watch["id"],
+                   "state" => state,
+                   "detail" => "Watching for the result."
+                 },
+                 options
+               )
+    end
+
+    assert Records.retained_records(claim.episode.id) == []
+
+    for {kind, id} <- [{"schedule", watch["id"]}, {"check", "inspect"}] do
+      plan = %{watch | "id" => id, "kind" => kind}
+      assert {:ok, %{"kind" => "goal"}} = Tools.call("plan_goal", plan, options)
+
+      assert {:ok, %{"kind" => "goal_state"}} =
+               Tools.call(
+                 "update_goal",
+                 %{"goal_id" => id, "state" => "working", "detail" => nil},
+                 options
+               )
+
+      assert {:ok, %{"kind" => "goal_state"}} =
+               Tools.call(
+                 "update_goal",
+                 %{"goal_id" => id, "state" => "completed", "detail" => nil},
+                 options
+               )
+    end
+
+    operation = %{
+      watch
+      | "id" => "apply-change",
+        "authority" => "governed_operation",
+        "requested_outcome" => "Apply the approved change.",
+        "completion_contract" => "The approved change has run and its result is verified."
+    }
+
+    assert {:ok, %{"kind" => "goal"}} = Tools.call("plan_goal", operation, options)
+  end
+
   test "a goal planned twice under one id is an operation conflict, not an outage" do
     # Records refuses the second plan with :state_record_subject_conflict. The
     # fixed-tool error table had no clause for that atom, so the model read

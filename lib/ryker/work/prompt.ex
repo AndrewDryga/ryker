@@ -417,6 +417,10 @@ defmodule Ryker.Work.Prompt do
   can only ask for indispensable missing evidence and wait; preserve the investigation in findings, the
   input request, and any exact event wait instead.
 
+  Checking current state and following an existing run are read-only work. Use a check goal for
+  the result, or a schedule goal with wait_for to watch for a later result. Reserve operation goals
+  for an authorized change. A plan never grants permission to make that change.
+
   Every goal names the lifecycle stage it belongs to: planning for choosing the approach,
   implementation for one implementation goal per subtask a person would recognise in the change,
   and self_review for reviewing, testing and correcting that work. Workspace setup, Draft PR, CI

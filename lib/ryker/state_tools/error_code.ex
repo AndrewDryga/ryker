@@ -226,6 +226,10 @@ defmodule Ryker.StateTools.ErrorCode do
     "invalid_arguments: Remove credentials from the record. Describe the observation and cite its source."
   end
 
+  def code({:invalid_state_record, :read_only_operation_goal}) do
+    "invalid_arguments: Use a read_only check goal to inspect results or a read_only schedule goal to follow an existing run. Use wait_for to arm the watch. Nothing was recorded."
+  end
+
   def code({:invalid_state_record, field}) when is_atom(field) do
     "invalid_arguments: #{field} was refused: missing where required, too long, or not valid. Nothing was recorded."
   end
