@@ -483,6 +483,7 @@ defmodule Ryker.Work.PromptTest do
     assert instructions =~ "Never explain why confirmation is needed"
     assert instructions =~ "ask one short question with request_input before offering it"
     assert instructions =~ "Never ask about small or obvious details"
+    assert instructions =~ "Keep proposed edits in the task offer until the task is granted"
   end
 
   test "a conversation summary is written for the person reading it" do

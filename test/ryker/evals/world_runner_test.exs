@@ -3012,6 +3012,51 @@ defmodule Ryker.Evals.WorldRunnerTest do
     assert Repo.aggregate(Ryker.Episodes.Episode, :count) == 0
   end
 
+  test "a review may retain its cited finding under the same PR authority" do
+    # The candidate completed the review, but the release run rejected its
+    # saved read-only finding because the fixture described a task proposal.
+    capture =
+      "test/ryker/evals/fixtures/pr_review_cites_finding.json"
+      |> File.read!()
+      |> Jason.decode!()
+
+    {:ok, scenario} = WorldCase.fetch("pr-review-ties-a-check-to-the-image-it-tested")
+    {:ok, fake} = FakeWorkCoopAPI.start_link([])
+
+    replay = fn claim, _scenario ->
+      refs =
+        capture["records"]
+        |> Enum.with_index()
+        |> Enum.reduce(%{}, fn {record, index}, refs ->
+          assert {:ok, saved} =
+                   Records.create(
+                     Records.token(claim.turn),
+                     "review-capture-#{index}",
+                     record["kind"],
+                     replace_harvested_refs(record["payload"], refs)
+                   )
+
+          Map.put(refs, record["ref"], saved.ref)
+        end)
+
+      candidate = capture["candidate"] |> replace_harvested_refs(refs) |> Jason.encode!()
+      FakeWorkCoopAPI.update(fake, &%{&1 | candidates: [candidate]})
+      :ok
+    end
+
+    result = WorldRunner.run(scenario, routing_options(fake) ++ [before_execute: replay])
+
+    report =
+      case result do
+        {:ok, report} -> report
+        {:error, {:world_eval_assertions, report}} -> report
+      end
+
+    assert report.failures == []
+    assert Enum.any?(report.records, &(&1["kind"] == "finding"))
+    assert [_] = report.deliveries
+  end
+
   test "repository feedback may ask one bounded clarification without gaining write authority" do
     {:ok, scenario} = WorldCase.fetch("github-pr-review-remains-in-thread")
     {:ok, fake} = FakeWorkCoopAPI.start_link([])

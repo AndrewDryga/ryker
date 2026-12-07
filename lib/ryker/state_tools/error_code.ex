@@ -85,6 +85,10 @@ defmodule Ryker.StateTools.ErrorCode do
     "invalid_arguments: repository must be null or one this work can change: work.repository_ref, or another repository of this environment that is not read-only. Nothing was proposed."
   end
 
+  def code(:implementation_requires_working_copy) do
+    "implementation_requires_working_copy: this PR conversation has no writable working copy. Use a task offer for a configured repository if available. Otherwise explain the missing scope or ask only for what is needed. Leave the proposed change in the reply with no required engineering goal."
+  end
+
   def code(:task_repository_required) do
     "repository_required: engineering tasks require a non-null configured target, any repository of this environment: work.repository_ref or the relevant supplied work.workspace.companions[].name, whichever the task changes. This is an inert proposal, not execution. Never substitute generic primary, an unrelated companion, or an unoffered path/GitHub slug. Ask for configuration only if no matching supplied target exists."
   end
