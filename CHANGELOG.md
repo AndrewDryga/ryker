@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.2
+
+- PR reviews acknowledge tradeoffs the author documents. When a review finds a recovery path unclear, Ryker asks how the user can recover. It requests changes when it can identify a violated requirement or additional harm.
+
 ## 0.12.1
 
 - Applying or undoing a reviewed memory change leaves the connection ready for the next receipt check. After an upgrade, operators can verify earlier receipts and generate a fresh preview for outstanding changes.
