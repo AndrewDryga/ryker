@@ -244,12 +244,17 @@ defmodule Ryker.ReleaseTest do
     version = "0.1.0-g" <> String.duplicate("c", 40)
     checker = Path.expand("../../scripts/check-elixir-release.sh", __DIR__)
 
-    check = fn archive ->
+    # Two CI runs timed out recreating all the migrations for each forbidden module.
+    source = Path.join(root, "product")
+    ebin = complete_release_tree!(source, version)
+
+    check = fn ->
+      archive = archive!(root, source)
       digest = digest(File.read!(archive))
       System.cmd(checker, [archive, version, digest], stderr_to_stdout: true)
     end
 
-    assert {output, 0} = check.(complete_release_archive!(root, "product", version, []))
+    assert {output, 0} = check.()
     assert output =~ "is self-contained and loads Ryker.Release"
 
     for module <- ~w(
@@ -259,9 +264,12 @@ defmodule Ryker.ReleaseTest do
           Elixir.Mix.Tasks.Ryker.Eval
           Elixir.Mix.Tasks.Ryker.LearningEval
         ) do
-      assert {output, status} = check.(complete_release_archive!(root, module, version, [module]))
+      beam = Path.join(ebin, module <> ".beam")
+      File.write!(beam, "FOR1")
+      assert {output, status} = check.()
       assert status != 0
       assert output =~ "release contains eval-only modules:\n  #{module}\n"
+      File.rm!(beam)
     end
   end
 
@@ -431,16 +439,13 @@ defmodule Ryker.ReleaseTest do
     File.chmod!(executable, 0o755)
     File.write!(Path.join(source, "payload.txt"), name)
 
-    archive = Path.join(root, "#{name}.tar.gz")
-    {_output, 0} = System.cmd("tar", ["-czf", archive, "-C", source, "."])
-    archive
+    archive!(root, source)
   end
 
   # A release-shaped archive that satisfies every structural check: the
   # executable answers `version` and `eval` for the expected version, and every
-  # migration and operator asset is present. `modules` adds ebin entries.
-  defp complete_release_archive!(root, name, version, modules) do
-    source = Path.join(root, name)
+  # migration and operator asset is present.
+  defp complete_release_tree!(source, version) do
     application = Path.join([source, "lib", "ryker-#{version}"])
 
     migrations =
@@ -458,17 +463,18 @@ defmodule Ryker.ReleaseTest do
       File.write!(path, "")
     end
 
-    for module <- modules do
-      File.mkdir_p!(Path.join(application, "ebin"))
-      File.write!(Path.join([application, "ebin", module <> ".beam"]), "FOR1")
-    end
-
     File.mkdir_p!(Path.join(source, "bin"))
     executable = Path.join(source, "bin/ryker")
     File.write!(executable, "#!/bin/sh\nprintf 'ryker #{version}\\n'\n")
     File.chmod!(executable, 0o755)
 
-    archive = Path.join(root, "#{name}.tar.gz")
+    ebin = Path.join(application, "ebin")
+    File.mkdir_p!(ebin)
+    ebin
+  end
+
+  defp archive!(root, source) do
+    archive = Path.join(root, "release.tar.gz")
     {_output, 0} = System.cmd("tar", ["-czf", archive, "-C", source, "."])
     archive
   end
