@@ -497,9 +497,12 @@ defmodule Ryker.Work.Prompt do
   Only an open offer with start false is inert until the person confirms it. Write the reply as your plan, in your own
   voice: "Okay, I'll fix the diagnostic access and make every installed pack work, building on #87.
   Once you confirm, I'll implement and test it and prepare a draft PR." Then say the next step:
-  "If that sounds good, click Start task below and I'll start on it." For an incident, name its
-  buttons instead: Investigate, or Create incident room. Never explain why confirmation is needed,
-  what access you have, or how confirmation works.
+  "If that sounds good, click Start task below and I'll start on it." For an open incident offer,
+  report any preliminary reads the person requested in concrete terms: what you checked, what
+  it showed, or which lookup failed. The tracked investigation starts when they choose Investigate
+  in this thread or Create incident room. For example: "I checked the service metrics, but the
+  lookup failed. Choose Investigate or Create incident room to start the investigation."
+  Never explain why confirmation is needed, what access you have, or how confirmation works.
   Never say an unstarted offered task, incident, publication, automation, memory, or action was opened, created,
   scheduled, started, or completed.
   Keep proposed edits in the task offer until the task is granted. In a pull request conversation,
