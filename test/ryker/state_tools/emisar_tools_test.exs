@@ -144,6 +144,159 @@ defmodule Ryker.StateTools.EmisarToolsTest do
     refute_received {:emisar_mcp, %{body: %{"method" => "tools/call"}}}
   end
 
+  test "a completed inline dispatch corroborates only that turn's measured output" do
+    connect!("https://inline.example/api/mcp/rpc")
+    claim = claim!("inline", "ops")
+    assert {:ok, submission} = Inspectors.submission(claim)
+    claim = put_in(claim.turn.submission, submission)
+    assert Ryker.Knowledge.KnowledgeSnapshot.expose_submission(claim) == :ok
+    options = bound_options(claim)
+    args = run_arguments()
+    [runner] = args["runner_refs"]
+    run_id = Ecto.UUID.generate()
+    source = "https://inline.example/app/example/runs/#{run_id}"
+    measured = "Disk on /srv reached 100% capacity."
+    echo = args["reason"]
+
+    run = %{
+      "run_id" => run_id,
+      "run_url" => source,
+      "action_id" => args["action_id"],
+      "pack_ref" => args["pack_ref"],
+      "runner_ref" => runner,
+      "status" => "success",
+      "stdout" => measured <> "\n" <> echo,
+      "truncated_stdout" => false
+    }
+
+    response = fn operation, entry ->
+      %{
+        "ok" => true,
+        "operation_id" => operation,
+        "action_id" => args["action_id"],
+        "pack_ref" => args["pack_ref"],
+        "runs" => [Map.put_new(entry, "operation_id", operation)]
+      }
+    end
+
+    invalid_runs = [
+      %{"operation_id" => "wrong-operation"},
+      %{"action_id" => "different.action"},
+      %{"runner_ref" => "different-runner"},
+      %{"pack_ref" => "different-pack"},
+      %{"run_url" => "https://wrong.example/app/example/runs/#{run_id}"},
+      %{"status" => "pending_approval"},
+      %{"approval" => %{"request_id" => "pending"}},
+      %{"next" => %{"tool" => "wait_for_run"}},
+      %{"output_complete" => false},
+      %{"review" => %{"status" => "pending"}},
+      %{"emitted_stdout_bytes" => byte_size(run["stdout"]) + 100},
+      %{"local_audit_failed" => true},
+      %{"truncated_stdout" => true},
+      %{"truncated_stderr" => true}
+    ]
+
+    for change <- invalid_runs do
+      send(self(), {:inline_observation, &response.(&1, Map.merge(run, change))})
+      assert call(options, "run_action", args)["isError"] == false
+    end
+
+    send(self(), {:inline_observation, fn _sent -> response.("wrong-outer-operation", run) end})
+    assert call(options, "run_action", args)["isError"] == false
+
+    observed = fn turn, src, excerpt ->
+      Ryker.StateTools.DiagnosticSources.observed?(turn, %{
+        "source_id" => src,
+        "source_excerpt" => excerpt
+      })
+    end
+
+    # An ordinary tool can echo a byte-for-byte copy of the native payload.
+    echoed = %{"isError" => false, "structuredContent" => response.("untrusted", run)}
+    Ryker.StateTools.CallLog.record(claim, "run_action", args, {:ok, echoed}, Repo.now!())
+    refute observed.(claim.turn.id, source, measured)
+
+    send(self(), {:inline_observation, &response.(&1, run)})
+    reply = call(options, "run_action", args)
+    assert get_in(reply, ["structuredContent", "runs", Access.at(0), "stdout"]) == run["stdout"]
+    assert observed.(claim.turn.id, source, measured)
+    assert observed.(claim.turn.id, run_id, measured)
+    refute observed.(claim.turn.id, run_id, echo)
+    refute observed.(Ecto.UUID.generate(), run_id, measured)
+    refute observed.(claim.turn.id, run_id, "The remediation succeeded.")
+    [latest | _] = Ryker.StateTools.CallLog.list_for_episode(claim.episode.id) |> Enum.reverse()
+    assert latest.emisar_run == nil
+    refute Jason.encode!(latest.diagnostic_sources) =~ measured
+
+    citation = %{
+      "subject" => "Disk usage",
+      "source_ref" => source,
+      "source_excerpt" => measured,
+      "observation" => measured,
+      "relation" => "supports",
+      "supersedes" => []
+    }
+
+    assert %{"isError" => false, "structuredContent" => %{"record_ref" => evidence}} =
+             call(options, "cite_source", citation)
+
+    cause = "The service failed to write because its disk was full."
+
+    finding = %{
+      "status" => "explained",
+      "what" => cause,
+      "reason" => nil,
+      "scope" => nil,
+      "cause_evidence" => [evidence]
+    }
+
+    assert %{"isError" => false, "structuredContent" => %{"record_ref" => ref}} =
+             call(options, "record_finding", finding)
+
+    document = %{
+      "message" => cause,
+      "outcome" => %{"state" => "complete", "record_refs" => [ref]}
+    }
+
+    accepted = Ryker.Fixtures.Corrections.accept!(claim, document)
+    Ryker.Fixtures.Corrections.deliver!(claim, accepted)
+    stored = Repo.get_by!(Ryker.Memories.CaseRecord, episode_id: claim.episode.id)
+    assert stored.current and stored.cause == cause
+
+    assert {:ok, _} =
+             Episodes.apply(
+               EpisodeFixtures.admit_input(%{
+                 destination: %{
+                   transport: claim.episode.destination_transport,
+                   conversation_ref: claim.episode.destination_conversation_ref,
+                   thread_ref: claim.episode.destination_thread_ref
+                 },
+                 episode_id: claim.episode.id,
+                 episode_key: claim.episode.key,
+                 native_input_id: "source:disk-correction",
+                 payload: %{"text" => "The disk belonged to a different worker."},
+                 turn_ref: "turn:disk-correction"
+               })
+             )
+
+    assert {:ok, correction} = Custody.claim_next("worker:disk-correction", 60)
+
+    corrected = %{
+      citation
+      | "supersedes" => [evidence],
+        "observation" => "The measurement came from the other worker."
+    }
+
+    assert %{"isError" => false} = call(bound_options(correction), "cite_source", corrected)
+
+    refute Repo.exists?(
+             Record.Query.supported_explanations(claim.episode.id)
+             |> Record.Query.by_id(Repo.get_by!(Record, ref: ref).id)
+           )
+
+    refute Repo.get!(Ryker.Memories.CaseRecord, stored.id).current
+  end
+
   # Emisar holds a governed action for review and says so in its answer. The
   # receipt the model registers must be the one Emisar returned, field for
   # field, or Ryker has nothing it can watch and the work never resumes.

@@ -24,6 +24,8 @@ defmodule Ryker.StateTools.CallLog do
   @spec record(term(), term(), term(), tuple(), DateTime.t()) :: :ok
   def record(%{turn: %{id: turn_id}} = binding, tool, arguments, result, called_at)
       when is_binary(turn_id) and is_binary(tool) and byte_size(tool) in 1..256 do
+    {result, inline_sources} = dispatch_sources(binding, tool, arguments, result)
+
     {status, error} =
       case logged(result) do
         {:ok, _answer} -> {"completed", nil}
@@ -31,7 +33,10 @@ defmodule Ryker.StateTools.CallLog do
       end
 
     terminal = terminal_run(binding, tool, arguments, result)
-    sources = Ryker.StateTools.DiagnosticSources.from_result(tool, arguments, result, terminal)
+
+    sources =
+      inline_sources ||
+        Ryker.StateTools.DiagnosticSources.from_result(tool, arguments, result, terminal)
 
     record = %CallRecord{
       turn_id: turn_id,
@@ -60,6 +65,21 @@ defmodule Ryker.StateTools.CallLog do
   end
 
   def record(_binding, _tool, _arguments, _result, _called_at), do: :ok
+
+  defp dispatch_sources(
+         %{session: %{emisar_rpc_url: origin}},
+         "run_action",
+         args,
+         {:emisar, result, operation}
+       ) do
+    {{:emisar, result},
+     Ryker.StateTools.DiagnosticSources.inline_run(args, result, operation, origin)}
+  end
+
+  defp dispatch_sources(_binding, _tool, _args, {:emisar, result, _operation}),
+    do: {{:emisar, result}, nil}
+
+  defp dispatch_sources(_binding, _tool, _args, result), do: {result, nil}
 
   defp logged({:emisar, %{"isError" => true} = result}),
     do: {:error, result["structuredContent"] || "emisar_error"}

@@ -144,10 +144,11 @@ defmodule Ryker.Emisar.Tools do
 
   @doc """
   Sends one call to Emisar and preserves the MCP result and its failure status
-  while withholding credentials and container environment values.
+  while withholding credentials and container environment values. Returns the operation ID
+  sent with this request, or nil for a read-only tool.
   """
   @spec call(pin(), map(), term()) ::
-          {:ok, map()}
+          {:ok, map(), String.t() | nil}
           | {:error,
              failure()
              | :answer_withheld
@@ -159,10 +160,10 @@ defmodule Ryker.Emisar.Tools do
     request = rpc("tools/call", %{"arguments" => arguments, "name" => name})
 
     with {:ok, key} <- key(ref),
-         {:ok, client} <- client(url, key, @call_timeout_ms) do
-      client
-      |> post(request, call_headers(operation_id))
-      |> call_answer(key, operation_id)
+         {:ok, client} <- client(url, key, @call_timeout_ms),
+         response = post(client, request, call_headers(operation_id)),
+         {:ok, answer} <- call_answer(response, key, operation_id) do
+      {:ok, answer, operation_id}
     end
   end
 

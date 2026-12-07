@@ -102,7 +102,7 @@ defmodule Ryker.Emisar.ToolsTest do
     {:ok, catalog} = Tools.catalog(pin)
     arguments = %{"limit" => 2, "query" => "disk usage"}
 
-    assert {:ok, answer} = Tools.call(pin, tool(catalog, "find_actions"), arguments)
+    assert {:ok, answer, nil} = Tools.call(pin, tool(catalog, "find_actions"), arguments)
 
     assert answer == %{
              "content" => [
@@ -166,7 +166,7 @@ defmodule Ryker.Emisar.ToolsTest do
           %{"isError" => false, "content" => mirrored}
         ] do
       send(self(), {:synthetic_run_result, result})
-      assert {:ok, safe} = Tools.call(pin, wait, %{"run_id" => "privacy-test"})
+      assert {:ok, safe, nil} = Tools.call(pin, wait, %{"run_id" => "privacy-test"})
       assert safe["isError"] == false
       body = Jason.decode!(hd(safe["content"])["text"])
       assert body["run"]["run_url"] == run["run_url"]
@@ -202,7 +202,7 @@ defmodule Ryker.Emisar.ToolsTest do
 
     send(self(), {:synthetic_run_result, refusal})
 
-    assert {:ok, %{"isError" => true} = safe} =
+    assert {:ok, %{"isError" => true} = safe, nil} =
              Tools.call(pin, wait, %{"run_id" => "privacy-test"})
 
     assert Jason.encode!(safe) =~ "refused"
@@ -221,14 +221,14 @@ defmodule Ryker.Emisar.ToolsTest do
     }
 
     send(self(), {:synthetic_run_result, ordinary})
-    assert {:ok, ^ordinary} = Tools.call(pin, wait, %{"run_id" => "privacy-test"})
+    assert {:ok, ^ordinary, nil} = Tools.call(pin, wait, %{"run_id" => "privacy-test"})
   end
 
   test "Emisar's refusal of an action is Emisar's answer, passed through as it came" do
     pin = pin!(key!("viewer-"))
     {:ok, catalog} = Tools.catalog(pin)
 
-    assert {:ok, %{"isError" => true, "structuredContent" => refusal}} =
+    assert {:ok, %{"isError" => true, "structuredContent" => refusal}, _operation} =
              Tools.call(pin, tool(catalog, "run_action"), run_arguments())
 
     assert refusal["error"]["code"] == "not_allowed"
@@ -298,14 +298,20 @@ defmodule Ryker.Emisar.ToolsTest do
     pin = pin!(key!("emk-"))
     {:ok, catalog} = Tools.catalog(pin)
 
-    for _attempt <- 1..2,
-        do: assert({:ok, _answer} = Tools.call(pin, tool(catalog, "run_action"), run_arguments()))
+    operations =
+      for _attempt <- 1..2 do
+        assert {:ok, _answer, operation} =
+                 Tools.call(pin, tool(catalog, "run_action"), run_arguments())
 
-    assert_received {:emisar_mcp, %{body: %{"method" => "tools/call"}, headers: first}}
-    assert_received {:emisar_mcp, %{body: %{"method" => "tools/call"}, headers: second}}
+        assert_received {:emisar_mcp, %{body: %{"method" => "tools/call"}, headers: headers}}
 
-    refute List.keyfind(first, "emisar-operation-id", 0) ==
-             List.keyfind(second, "emisar-operation-id", 0)
+        assert {"emisar-operation-id", ^operation} =
+                 List.keyfind(headers, "emisar-operation-id", 0)
+
+        operation
+      end
+
+    assert length(Enum.uniq(operations)) == 2
   end
 
   test "an answer that carries the environment's key is withheld" do

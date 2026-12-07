@@ -1,12 +1,13 @@
 defmodule Ryker.StateTools.DiagnosticSources do
   @moduledoc "Binds an observation to bytes actually returned by a diagnostic read on its own turn."
-  alias Ryker.{Crypto, Repo}
+  alias Ryker.{Crypto, Emisar, Repo}
   alias Ryker.StateTools.CallRecord
 
   # Persist fingerprints, never another copy of source text. The current tool page
   # may be quite large. Keep a bounded prefix and tail so the diagnostic at the end fits.
   @lines_per_source 128
   @max_sources 32
+  @max_inline_runners div(@max_sources, 2)
 
   def annotate_files(
         %{"repository" => repo, "subject" => %{"number" => number}, "items" => items} = doc
@@ -51,17 +52,101 @@ defmodule Ryker.StateTools.DiagnosticSources do
 
   def from_result(_tool, _arguments, _result, _run), do: nil
 
+  @doc "Complete output of the exact governed dispatch. This does not issue a run or an approval receipt."
+  def inline_run(
+        %{"action_id" => action, "pack_ref" => pack, "runner_refs" => runners} = arguments,
+        %{
+          "isError" => false,
+          "structuredContent" =>
+            %{
+              "ok" => true,
+              "operation_id" => operation,
+              "action_id" => action,
+              "pack_ref" => pack,
+              "runs" => runs
+            } = result
+        },
+        operation,
+        origin
+      )
+      when is_binary(operation) and is_binary(origin) and is_list(runners) and is_list(runs) do
+    with true <-
+           length(runs) in 1..@max_inline_runners and is_nil(result["next"]) and
+             is_nil(result["next_cursor"]),
+         true <- Enum.all?(runs, &is_map/1),
+         ids = Enum.map(runs, & &1["run_id"]),
+         true <- Enum.uniq(ids) == ids,
+         true <- Enum.sort(Enum.map(runs, & &1["runner_ref"])) == Enum.sort(Enum.uniq(runners)) do
+      requested = request_strings(arguments) |> Enum.join("\n")
+
+      runs
+      |> Enum.flat_map(&inline_streams(&1, action, pack, operation, origin))
+      |> fingerprints(requested)
+    else
+      _invalid -> nil
+    end
+  end
+
+  def inline_run(_arguments, _response, _operation, _origin), do: nil
+
+  defp inline_streams(
+         %{
+           "operation_id" => operation,
+           "action_id" => action,
+           "pack_ref" => pack,
+           "status" => "success",
+           "run_id" => id
+         } = run,
+         action,
+         pack,
+         operation,
+         origin
+       ) do
+    with true <- is_nil(run["approval"]) and is_nil(run["next"]),
+         true <-
+           run["output_complete"] in [nil, true] and run["local_audit_failed"] in [nil, false],
+         true <- run["exit_code"] in [nil, 0],
+         true <- complete_stream?(run, "stdout") and complete_stream?(run, "stderr"),
+         {:ok, %{run_url: url}} when is_binary(url) <-
+           Emisar.Client.run_state(%{"ok" => true, "run" => run}, origin),
+         true <- is_nil(run["review"]) or run["review"]["status"] == "approved",
+         ["app", _account, "runs", ^id] <-
+           String.split(URI.parse(url).path || "", "/", trim: true) do
+      streams = [run["stdout"], run["stderr"]]
+      [{id, streams}, {url, streams}]
+    else
+      _partial -> []
+    end
+  end
+
+  defp inline_streams(_run, _action, _pack, _operation, _origin), do: []
+
+  defp complete_stream?(run, stream) do
+    output = Map.get(run, stream, "")
+
+    is_binary(output) and run["truncated_" <> stream] in [nil, false] and
+      run["emitted_" <> stream <> "_bytes"] in [nil, byte_size(output)]
+  end
+
+  # An action may print its arguments or rationale back to its caller.
+  defp request_strings(map) when is_map(map),
+    do: Enum.flat_map(map, fn {key, value} -> [key | request_strings(value)] end)
+
+  defp request_strings(list) when is_list(list), do: Enum.flat_map(list, &request_strings/1)
+  defp request_strings(value) when is_binary(value), do: [value]
+  defp request_strings(_value), do: []
+
   defp stream_text(lines) when is_list(lines) do
     for %{"stream" => stream, "text" => text} <- lines, stream in ["stdout", "stderr"], do: text
   end
 
   defp stream_text(_absent), do: []
 
-  defp fingerprints(sources) do
+  defp fingerprints(sources, requested \\ nil) do
     result =
       for {source, output} <- Enum.take(sources, @max_sources),
           is_binary(source),
-          hashes = Enum.flat_map(output, &line_digests/1) |> Enum.uniq(),
+          hashes = Enum.flat_map(output, &line_digests(&1, requested)) |> Enum.uniq(),
           hashes != [],
           into: %{},
           do: {source, take_ends(hashes)}
@@ -69,16 +154,17 @@ defmodule Ryker.StateTools.DiagnosticSources do
     unless result == %{}, do: result
   end
 
-  defp line_digests(text) when is_binary(text) do
+  defp line_digests(text, requested) when is_binary(text) do
     text
     |> String.split("\n", trim: true)
     |> Enum.map(&String.trim/1)
     |> Enum.filter(&(byte_size(&1) in 8..4_000))
     |> take_ends()
+    |> Enum.reject(&(is_binary(requested) and String.contains?(requested, &1)))
     |> Enum.map(&Crypto.sha256_hex/1)
   end
 
-  defp line_digests(_absent), do: []
+  defp line_digests(_absent, _requested), do: []
 
   defp take_ends(lines) do
     half = div(@lines_per_source, 2)

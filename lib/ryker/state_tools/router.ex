@@ -157,7 +157,7 @@ defmodule Ryker.StateTools.Router do
 
     result =
       case answer do
-        {:emisar, result} -> result
+        {:emisar, result, _operation} -> result
         {:ok, result} -> tool_result(result, false)
         {:error, error} -> tool_result(%{"error" => error}, true)
       end
@@ -333,7 +333,7 @@ defmodule Ryker.StateTools.Router do
     end
   end
 
-  defp emisar_answer({:ok, result}), do: {:emisar, result}
+  defp emisar_answer({:ok, result, operation}), do: {:emisar, result, operation}
 
   defp emisar_answer({:error, :key_refused}) do
     {:error,

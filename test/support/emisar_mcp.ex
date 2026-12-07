@@ -60,7 +60,7 @@ defmodule Ryker.TestSupport.EmisarMCP do
           {:ok, %{body: "Too Many Requests", headers: [], status: 429}}
 
         true ->
-          answer(body, token)
+          answer_request(host, body, token, headers)
       end
     else
       true ->
@@ -70,6 +70,24 @@ defmodule Ryker.TestSupport.EmisarMCP do
         {:error, {:delivery_credentials_unavailable, reason}}
     end
   end
+
+  defp answer_request(
+         "inline.example",
+         %{"params" => %{"name" => "run_action"}} = body,
+         _token,
+         headers
+       ) do
+    {"emisar-operation-id", operation} = List.keyfind(headers, "emisar-operation-id", 0)
+
+    receive do
+      {:inline_observation, build} ->
+        respond(200, %{"result" => fixed_result(build.(operation), false)}, body["id"])
+    after
+      0 -> raise "missing terminal run response"
+    end
+  end
+
+  defp answer_request(_host, body, token, _headers), do: answer(body, token)
 
   @doc "Turns this test's Emisar off: from now on it refuses every connection, whatever the host."
   def down!, do: :persistent_term.put({__MODULE__, :down, self()}, true)
