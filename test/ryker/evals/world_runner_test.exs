@@ -1305,6 +1305,44 @@ defmodule Ryker.Evals.WorldRunnerTest do
     assert length(serialized["runtime"]["turns"]) == 2
   end
 
+  test "a blocked goal after a real timer does not spend another replay wakeup" do
+    # The December Airflow evaluation discarded a valid two-turn result because
+    # the old capture scheduled a second timer after the model had reported the evidence gap.
+    harvested =
+      "test/ryker/evals/fixtures/airflow_blocked_after_timer.json"
+      |> File.read!()
+      |> Jason.decode!()
+
+    {:ok, scenario} = WorldCase.fetch("airflow-verification-arms-wait")
+    scenario = %{scenario | expect: Map.put(scenario.expect, "trajectory", [])}
+    {:ok, fake} = FakeWorkCoopAPI.start_link([])
+    {:ok, cassette} = start_supervised({WorldCassette, scenario})
+
+    result =
+      WorldRunner.run(
+        scenario,
+        routing_options(fake) ++
+          [
+            before_execute: harvested_wait_replay(harvested, fake, cassette, :captured),
+            cassette: cassette
+          ]
+      )
+
+    report =
+      case result do
+        {:ok, report} -> report
+        {:error, {:world_eval_assertions, report}} -> report
+      end
+
+    assert not Map.has_key?(report, :execution_error), inspect(Map.get(report, :execution_error))
+    assert report.failures == []
+    assert [initial, blocked] = report.runtime.turns
+    assert initial.session_id == blocked.session_id
+    assert blocked.candidate["outcome"]["state"] == "blocked"
+    assert [%{reason: "blocked_goal", scenario_index: 3}] = report.runtime.skipped_checkpoints
+    assert FakeWorkCoopAPI.state(fake).submit_count == 2
+  end
+
   test "a harvested source watch after bounded follow-up cannot spend an invented timer turn" do
     # The full matrix rejected this accepted two-turn Airflow observation because its next
     # replay checkpoint demanded a timer after the real follow-up had retained an untimed watch.

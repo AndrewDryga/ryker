@@ -564,22 +564,37 @@ defmodule Ryker.Publication.Custody do
 
   @spec delivery_request(Publication.t()) :: {:ok, Delivery.Request.t()} | {:error, term()}
   def delivery_request(%Publication{status: :review_ready} = publication) do
+    ci_only? = is_map(CheckOverride.ci_only(publication))
+
     authorized? =
-      Review.publishable?(publication.review_document) and
+      (Review.publishable?(publication.review_document) or ci_only?) and
         is_binary(draft_grant(publication))
 
     # A refusal the task's own work is about to fix is news, not a question:
     # the card asked the reader to relay the review to the agent, which is
     # the step the fix round takes for them.
-    if fix_round?(publication) do
-      delivery_request(publication, review_delivery_ref(publication), FixLoop.notice(publication))
-    else
-      delivery_request(
-        publication,
-        review_delivery_ref(publication),
-        review_delivery_message(publication, authorized?),
-        Card.review(publication, authorized?)
-      )
+    cond do
+      ci_only? and authorized? ->
+        delivery_request(
+          publication,
+          review_delivery_ref(publication),
+          "No local check is configured. I'm updating the existing pull request and will follow GitHub CI."
+        )
+
+      fix_round?(publication) ->
+        delivery_request(
+          publication,
+          review_delivery_ref(publication),
+          FixLoop.notice(publication)
+        )
+
+      true ->
+        delivery_request(
+          publication,
+          review_delivery_ref(publication),
+          review_delivery_message(publication, authorized?),
+          Card.review(publication, authorized?)
+        )
     end
   end
 
@@ -1606,7 +1621,7 @@ defmodule Ryker.Publication.Custody do
           now
         )
 
-      Review.publishable?(publication.review_document) ->
+      publish_after_review?(publication) ->
         update!(publication, reviewed_or_authorized_draft(publication, delivered, now), now)
 
       # The notice just delivered said the task's work is fixing it; its round
@@ -1700,6 +1715,11 @@ defmodule Ryker.Publication.Custody do
     )
   end
 
+  defp publish_after_review?(publication) do
+    Review.publishable?(publication.review_document) or
+      (is_map(CheckOverride.ci_only(publication)) and is_binary(draft_grant(publication)))
+  end
+
   defp host_draft_approval(publication, actor_ref, now) do
     %{
       approval_ref: "host:publication:draft:#{publication.id}",
@@ -1789,7 +1809,11 @@ defmodule Ryker.Publication.Custody do
 
   def publication_authority(_publication), do: {:error, :publication_not_authorized}
 
-  defp approved_review?(_publication, offer) when is_map(offer), do: true
+  defp approved_review?(publication, %{target: _target} = exception)
+       when not is_map_key(exception, :actor_id),
+       do: draft_grant(publication) == publication.approved_by_actor_ref
+
+  defp approved_review?(_publication, %{actor_id: _actor}), do: true
 
   defp approved_review?(publication, nil) do
     if publication.approval_ref == "host:publication:draft:#{publication.id}" do

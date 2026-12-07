@@ -1,10 +1,9 @@
 defmodule Ryker.GitHub.PushOfferReplyAuthorityTest do
   use Ryker.DataCase, async: true
-  alias Ryker.CoopFleet.{ControlPlane, Worker}
-  alias Ryker.Fixtures.{CoopWorkers, Corrections}
+  alias Ryker.Fixtures.{Corrections, PushOffer}
   alias Ryker.GitHub
   alias Ryker.Ingress
-  alias Ryker.Publication.{Custody, Executor, Request}
+  alias Ryker.Publication.{Custody, Request}
   alias Ryker.Records
   alias Ryker.StateTools.ToolVisibility
 
@@ -106,7 +105,7 @@ defmodule Ryker.GitHub.PushOfferReplyAuthorityTest do
     assert answer.("approve") == {:error, :push_maintainer_required}
     assert Repo.reload!(offer).status == :open
 
-    place_review!(publication, offer)
+    PushOffer.place_review!(publication, offer.target)
     assert Custody.push_offer_eligible?(publication, offer.target)
 
     maintain = fn "/repos/octo/example/collaborators/reviewer/permission" ->
@@ -146,72 +145,6 @@ defmodule Ryker.GitHub.PushOfferReplyAuthorityTest do
     assert body["mode"] == "existing_pull_request"
     assert body["pull_request_number"] == offer.number
     assert body["branch"] == "human/fix"
-  end
-
-  defp place_review!(publication, offer) do
-    session = publication.session_id |> Ryker.Work.Session.Query.by_id() |> Repo.fetch!()
-    session |> Ecto.Changeset.change(publication_target: offer.target) |> Repo.update!()
-    worker_id = "worker:#{Ecto.UUID.generate()}"
-    certificate = "certificate:#{worker_id}"
-
-    {:ok, _} =
-      CoopWorkers.authorize(worker_id, "workspace-main", Ryker.Crypto.sha256_hex(certificate))
-
-    poll =
-      "testdata/protocol/coop-worker-v2.json"
-      |> File.read!()
-      |> Jason.decode!()
-      |> Map.fetch!("poll")
-      |> Map.merge(%{
-        "acknowledged_command_ids" => [],
-        "command_results" => [],
-        "event_batches" => []
-      })
-      |> put_in(["worker", "id"], worker_id)
-      |> put_in(["worker", "clock_at"], DateTime.to_iso8601(Repo.now!()))
-
-    {:ok, _} = ControlPlane.handle_poll_certificate(certificate, poll)
-
-    {:ok, placement} =
-      ControlPlane.place_session(
-        session.id,
-        %{capability_names: [], repository_ref: "ryker", workspace_ref: "workspace-main"},
-        60
-      )
-
-    {:ok, review} =
-      ControlPlane.enqueue_command(
-        placement.id,
-        "run_review",
-        %{
-          "coop_session_id" => session.coop_session_id,
-          "expected_revision" => publication.review_expected_revision,
-          "parent_head" => offer.expected_head
-        },
-        Executor.review_key(publication)
-      )
-
-    result = %{"status" => 200}
-
-    review
-    |> Ecto.Changeset.change(
-      status: :succeeded,
-      result: result,
-      operation_key: review.idempotency_key,
-      result_fingerprint: Ryker.CanonicalJSON.digest(result),
-      completed_at: Repo.now!()
-    )
-    |> Repo.update!()
-
-    worker = worker_id |> Worker.Query.by_id() |> Repo.fetch!()
-
-    worker
-    |> Ecto.Changeset.change(
-      capabilities: [
-        %{"name" => "existing-pr-check-override", "version" => "1"} | worker.capabilities
-      ]
-    )
-    |> Repo.update!()
   end
 
   defp annotated_input(

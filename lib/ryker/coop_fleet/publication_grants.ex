@@ -121,7 +121,7 @@ defmodule Ryker.CoopFleet.PublicationGrants do
            {publication.approval_ref, publication.approved_by_actor_ref, publication.approved_at},
          review: publication.review_fingerprint,
          target: session.publication_target,
-         override_actor: offer && %{"id" => offer.actor_id, "login" => offer.actor_login},
+         override_actor: override_actor(offer),
          api_url: snapshot.github.api_url,
          github_repository: github_repository
        }}
@@ -129,6 +129,9 @@ defmodule Ryker.CoopFleet.PublicationGrants do
       _unproven -> {:error, :publication_grant_denied}
     end
   end
+
+  defp override_actor(%{actor_id: id, actor_login: login}), do: %{"id" => id, "login" => login}
+  defp override_actor(_exception), do: nil
 
   defp request_fields(%{publication_target: nil}, nil), do: @body
   defp request_fields(_session, nil), do: ["mode" | @body]

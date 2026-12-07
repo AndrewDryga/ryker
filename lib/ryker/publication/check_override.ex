@@ -1,5 +1,5 @@
 defmodule Ryker.Publication.CheckOverride do
-  @moduledoc "Binds a maintainer's local-check exception to the delivered offer and its exact retained review."
+  @moduledoc "Binds a local-check exception to the exact retained review and PR."
   alias Ryker.CoopFleet
   alias Ryker.Episodes
   alias Ryker.GitHub
@@ -10,6 +10,16 @@ defmodule Ryker.Publication.CheckOverride do
   @prefix "github:push-offer:"
 
   def approval_ref(offer), do: @prefix <> offer.id
+
+  def ci_only(%Publication{review_document: %{"gate" => "none"}} = publication) do
+    with {:ok, %Work.Session{publication_target: target}} <-
+           Repo.fetch(Work.Session.Query.by_id(publication.session_id)),
+         true <- current_review?(publication, target),
+         do: target,
+         else: (_unproven -> nil)
+  end
+
+  def ci_only(%Publication{}), do: nil
 
   # The review command identifies the worker which actually kept the commit.
   # Another worker advertising the capability cannot push that working copy.
@@ -43,7 +53,7 @@ defmodule Ryker.Publication.CheckOverride do
 
   def matches?(_publication, _offer), do: false
 
-  @doc "The independently stored approval for this exact push, or nil for ordinary publication."
+  @doc "The check exception for this exact push, including the approver when a person decided."
   def approved(%Publication{approval_ref: @prefix <> id} = publication) do
     with {:ok, ^id} <- Ecto.UUID.cast(id),
          {:ok, offer} <- GitHub.PushOffers.fetch_approved(id),
@@ -53,6 +63,13 @@ defmodule Ryker.Publication.CheckOverride do
       {:ok, offer}
     else
       _invalid -> {:error, :publication_check_override_unavailable}
+    end
+  end
+
+  def approved(%Publication{approval_ref: "host:publication:draft:" <> id, id: id} = publication) do
+    case ci_only(publication) do
+      %{} = target -> {:ok, %{target: target}}
+      nil -> {:ok, nil}
     end
   end
 
@@ -66,8 +83,10 @@ defmodule Ryker.Publication.CheckOverride do
          true <- publication.review_fingerprint == Review.fingerprint(publication.review_document),
          true <- publication.review_document["parent_head"] == head,
          {:ok, ^target} <- Work.PublicationTarget.parse(target),
-         {:ok, %Work.Session{publication_target: ^target}} <-
+         {:ok, %Work.Session{publication_target: ^target, worker_job_document: job}} <-
            Repo.fetch(Work.Session.Query.by_id(publication.session_id)),
+         default = get_in(job || %{}, ["source", "binding", "default_ref"]),
+         true <- is_binary(default) and target["head_ref"] != default,
          {:ok, %Episodes.Episode{state: state}} <-
            Repo.fetch(Episodes.Episode.Query.by_id(publication.episode_id)),
          true <- state != :cancelled,

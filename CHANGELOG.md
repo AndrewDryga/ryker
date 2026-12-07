@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
-- When a local check blocks an update to an existing pull request, Ryker explains what changed, which check failed, and what it tried. A repository maintainer can reply in their own words or react with 👍 to let Ryker push that revision for CI, or ask it to keep working.
+- When a repository has no local check configured, Ryker pushes authorized updates to existing pull requests and follows GitHub CI. If a configured check blocks an update, Ryker explains what changed, which check failed, and what it tried. A maintainer can reply in their own words or react with 👍 to let Ryker push that revision for CI, or ask it to keep working.
 
 ## 0.11.28
 

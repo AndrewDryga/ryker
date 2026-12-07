@@ -89,7 +89,7 @@ defmodule Ryker.Evals.WorldDriver do
 
       {%Turn{status: :settled},
        %Episode{state: :waiting_for_event, owner_kind: :event, queued_input_refs: []} = episode} ->
-        if untimed_source_wait?(episode), do: "untimed_source_wait"
+        unscheduled_wait(episode)
 
       _unsettled ->
         nil
@@ -97,6 +97,23 @@ defmodule Ryker.Evals.WorldDriver do
   end
 
   defp skipped_wait_checkpoint(_input, _executions), do: nil
+
+  defp unscheduled_wait(%Episode{owner_ref: "record:goal_state:" <> _} = episode) do
+    # A blocked goal can be resumed by a person. A historical timer cannot resume it.
+    case Repo.get_by(Record,
+           episode_id: episode.id,
+           ref: episode.owner_ref,
+           kind: "goal_state",
+           status: :open
+         ) do
+      %Record{payload: %{"state" => "blocked"}} -> "blocked_goal"
+      _other -> nil
+    end
+  end
+
+  defp unscheduled_wait(episode) do
+    if untimed_source_wait?(episode), do: "untimed_source_wait"
+  end
 
   defp untimed_source_wait?(episode) do
     with %Record{

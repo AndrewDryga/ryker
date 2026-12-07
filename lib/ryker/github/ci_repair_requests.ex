@@ -1,7 +1,7 @@
 defmodule Ryker.GitHub.CIRepairRequests do
   @moduledoc "Freezes each automatic CI repair as ordinary ingress with host-owned scope."
   alias Ryker.Config
-  alias Ryker.GitHub.{CIRepair, CIRepairRound}
+  alias Ryker.GitHub.{CIRepair, CIRepairPolicy, CIRepairRound}
   alias Ryker.Ingress
   alias Ryker.Repo
 
@@ -12,8 +12,15 @@ defmodule Ryker.GitHub.CIRepairRequests do
     snapshot = %{
       "pull" => pull,
       "ordinal" => repair.rounds + 1,
-      "policy" => Atom.to_string(configured.repository.github_ci_repair)
+      "policy" =>
+        Atom.to_string(CIRepairPolicy.scope(configured.repository, configured.binding, pull))
     }
+
+    snapshot =
+      case CIRepairPolicy.task_actor(configured.repository, configured.binding, pull) do
+        %{} = actor -> Map.put(snapshot, "task_actor", actor)
+        nil -> snapshot
+      end
 
     reference = "github-ci-repair:" <> round_id
     runtime = Config.get_env(:github) || %{}
@@ -116,7 +123,7 @@ defmodule Ryker.GitHub.CIRepairRequests do
     pull = snapshot["pull"]
 
     """
-    The repository operator enabled automatic CI repair for this PR. Repair PR ##{pull["number"]} at commit #{pull["head"]}; this is round #{snapshot["ordinal"]} of at most two for this failure episode.
+    The current request authorizes automatic CI repair on this PR. Repair PR ##{pull["number"]} at commit #{pull["head"]}; this is round #{snapshot["ordinal"]} of at most two for this failure episode.
     Read the failed check logs first. Reproduce the failure on this PR and compare the base branch before editing. Fix only a failure caused by this PR. If the failure is unrelated base code, missing credentials, infrastructure, or cannot be reproduced, explain the evidence and stop without speculative edits.
     Start engineering work using this current input's instruction_ref. Preserve the existing PR branch and other people's changes. Run the relevant regression test and repository gate. Never weaken or remove tests, bypass checks, expose secrets, merge, or approve the PR. Publication is allowed only after the host rechecks the repository policy, skip label and exact head.
     Report the failure, reproduction, focused fix, checks run and any remaining uncertainty. If ryker:no-ci-fix is applied or automatic repair is disabled, stop safely and retain the work.

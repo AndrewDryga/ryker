@@ -1466,7 +1466,64 @@ defmodule Ryker.Publication.CustodyTest do
     assert Records.TaskProgress.read(task) == %{"status" => "building"}
   end
 
-  test "selected fixes with unavailable checks leave the existing PR untouched" do
+  test "an authorized existing PR uses CI automatically when it has no local check" do
+    target = Ryker.Fixtures.GitHubActions.publication_target()
+
+    %{publication: publication} =
+      task_reviewed_publication!("existing-no-gate",
+        confirmed_repository: "ryker",
+        gate: "none",
+        publication_target: target,
+        worker_check_override: true
+      )
+
+    assert publication.status == :publish_pending
+    assert publication.approved_by_actor_ref == "slack:user:U-confirmer"
+    assert {:ok, %{target: ^target}} = PublicationCustody.publication_authority(publication)
+    assert {:ok, request} = Ryker.Publication.Request.new(publication)
+
+    assert {:ok, %{"check_override" => true, "expected_head" => head}} =
+             Ryker.Publication.Request.worker_body(
+               request,
+               %{"ryker" => %{base_branch: "main", branch_prefix: "ryker"}},
+               target
+             )
+
+    assert head == target["head_commit"]
+
+    assert {:ok, publish} = PublicationCustody.claim_next("ci-only:publish", 60)
+
+    receipt = %{
+      "repository" => "ryker",
+      "branch_ref" => target["head_ref"],
+      "candidate_tree" => publication.review_document["candidate_tree"],
+      "commit_sha" => publication.review_document["candidate_head"],
+      "pull_request_number" => target["number"],
+      "pull_request_url" => "https://github.com/example/repository/pull/7"
+    }
+
+    assert {:ok, _} =
+             PublicationCustody.store_publication(publication.ref, publish.lease_ref, receipt)
+
+    assert {:ok, result} = PublicationCustody.claim_next("ci-only:result", 60)
+    assert {:ok, request} = PublicationCustody.delivery_request(result.publication)
+
+    assert {:ok, delivery} =
+             DeliveryReceipt.new(
+               request.ref,
+               request.transport,
+               request.conversation_ref,
+               request.thread_ref,
+               "message:ci-only-result"
+             )
+
+    assert {:ok, %{status: :published}} =
+             PublicationCustody.confirm_delivery(publication.ref, result.lease_ref, delivery)
+
+    assert Repo.exists?(Followup.Query.by_publication_id(publication.id))
+  end
+
+  test "selected fixes with a configured check that cannot start wait for a decision" do
     %{publication: publication} =
       task_reviewed_publication!("existing-unverified",
         confirmed_repository: "ryker",
@@ -3100,10 +3157,17 @@ defmodule Ryker.Publication.CustodyTest do
   end
 
   defp task_reviewed_publication!(suffix, options) do
-    %{claim: claim, offer: offer, offer_receipt: receipt, task: task} =
-      delivered_offer!(suffix, task_repository: Keyword.fetch!(options, :confirmed_repository))
+    repository = if options[:worker_check_override], do: options[:confirmed_repository]
 
-    if target = Keyword.get(options, :publication_target) do
+    %{claim: claim, offer: offer, offer_receipt: receipt, task: task} =
+      delivered_offer!(suffix,
+        repository: repository,
+        task_repository: Keyword.fetch!(options, :confirmed_repository)
+      )
+
+    target = Keyword.get(options, :publication_target)
+
+    if target do
       claim.session |> Ecto.Changeset.change(publication_target: target) |> Repo.update!()
     end
 
@@ -3131,6 +3195,18 @@ defmodule Ryker.Publication.CustodyTest do
         "policy_findings" => findings,
         "publishable" => gate == "passed" and findings == []
       })
+
+    review =
+      if options[:worker_check_override] do
+        Ryker.Fixtures.PushOffer.place_review!(frozen, target)
+
+        Map.merge(review, %{
+          "parent_head" => target["head_commit"],
+          "not_publishable_reasons" => ["gate_not_configured"]
+        })
+      else
+        review
+      end
 
     assert {:ok, _ready} =
              PublicationCustody.store_review(

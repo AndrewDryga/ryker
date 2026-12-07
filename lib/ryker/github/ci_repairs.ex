@@ -54,7 +54,8 @@ defmodule Ryker.GitHub.CIRepairs do
     AdvisoryLock.hold!("ci-repair:" <> identity)
     result = Repo.fetch(CIRepair.Query.by_identity(identity) |> CIRepair.Query.lock_for_update())
 
-    if result == {:error, :not_found} and configured.repository.github_ci_repair == :off do
+    if result == {:error, :not_found} and configured.repository.github_ci_repair == :off and
+         number not in CIRepairPolicy.task_numbers(configured.repository, binding, head) do
       :ignored
     else
       repair =
@@ -131,7 +132,7 @@ defmodule Ryker.GitHub.CIRepairs do
   end
 
   defp decide(repair, round, pull, configured) do
-    case CIRepairPolicy.eligibility(configured.repository, configured.binding, pull) do
+    case eligibility(round, pull, configured) do
       {:error, reason} ->
         settle(repair, round, pull, Atom.to_string(reason), false, active?(round))
 
@@ -139,6 +140,13 @@ defmodule Ryker.GitHub.CIRepairs do
         eligible(repair, round, pull, configured)
     end
   end
+
+  defp eligibility(%CIRepairRound{finished_at: nil, snapshot: snapshot}, pull, configured) do
+    CIRepairPolicy.round_eligibility(snapshot, configured.repository, configured.binding, pull)
+  end
+
+  defp eligibility(_finished, pull, configured),
+    do: CIRepairPolicy.eligibility(configured.repository, configured.binding, pull)
 
   defp eligible(repair, %CIRepairRound{finished_at: nil} = round, pull, _configured) do
     cond do
@@ -190,7 +198,10 @@ defmodule Ryker.GitHub.CIRepairs do
         settle(repair, round, pull, completed_status(round), false, false)
 
       get_in(pull, ["checks", "state"]) != "failing" ->
-        settle(repair, round, pull, "waiting_for_ci", false, true)
+        # The publication already has its bounded fallback poll and exact-head
+        # webhook wakeups. No high-frequency duplicate poll for that revision.
+        pending = CIRepairPolicy.scope(configured.repository, configured.binding, pull) != :task
+        settle(repair, round, pull, "waiting_for_ci", false, pending)
 
       repair.rounds >= 2 ->
         settle(repair, round, pull, "limit_reached", false, false)

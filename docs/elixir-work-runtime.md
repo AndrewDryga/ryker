@@ -939,8 +939,11 @@ Unchanged reporting turns do not publish again. A newer accepted correction queu
 publish is reviewed against the same PR after the running phase finishes. Standalone operator
 publication offers retain their explicit notification and approval flow.
 
-For an existing pull request, a retained change blocked solely by a failed,
-unconfigured or unavailable local check can be offered to a maintainer for CI.
+For an existing pull request, an authorized retained change with no configured
+local check goes straight to GitHub. The exact published revision can use the
+bounded CI repair loop even when the repository has no standing repair policy.
+A retained change blocked solely by a failed or unavailable configured check
+can be offered to a maintainer for CI.
 The offer and the answer refer to one PR head, candidate and review generation.
 A maintainer's approval authorizes that branch update. The saved review continues
 to report the local check result. A concurrent push invalidates the offer.

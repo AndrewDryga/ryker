@@ -4,7 +4,8 @@ defmodule Ryker.GitHub.CIRepairWorker do
   alias Ryker.Adapter
   alias Ryker.Backoff
   alias Ryker.Delivery
-  alias Ryker.GitHub.{CIRepairMessages, CIRepairs, CIRepairStop, Client, Publisher}
+  alias Ryker.GitHub.{CIRepairMessages, CIRepairPolicy, CIRepairs, CIRepairStop}
+  alias Ryker.GitHub.{Client, Publisher}
   alias Ryker.Options
 
   def start_link(options), do: GenServer.start_link(__MODULE__, options, name: __MODULE__)
@@ -88,10 +89,21 @@ defmodule Ryker.GitHub.CIRepairWorker do
     end
   end
 
-  defp snapshot(claimed, _configured, %{repository: %{github_ci_repair: :off}}, _api),
-    do: {:ok, claimed.observation || %{}}
+  defp snapshot(claimed, configured, %{repository: %{github_ci_repair: :off}} = local, api) do
+    heads = List.wrap(get_in(claimed.observation, ["head"])) ++ claimed.pending_heads
 
-  defp snapshot(claimed, configured, local, api) do
+    if Enum.any?(
+         heads,
+         &(claimed.number in CIRepairPolicy.task_numbers(local.repository, local.binding, &1))
+       ),
+       do: fetch_snapshot(claimed, configured, local, api),
+       else: {:ok, claimed.observation || %{}}
+  end
+
+  defp snapshot(claimed, configured, local, api),
+    do: fetch_snapshot(claimed, configured, local, api)
+
+  defp fetch_snapshot(claimed, configured, local, api) do
     api.snapshot(
       configured.read_client,
       local.repository.github_repository,

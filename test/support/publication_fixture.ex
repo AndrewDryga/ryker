@@ -448,6 +448,13 @@ defmodule Ryker.Fixtures.Publication do
         "none" ->
           %{"not_publishable_reasons" => ["gate_not_configured"], "publishable" => false}
 
+        "startup_error" ->
+          %{
+            "gate_error" => gate_error,
+            "not_publishable_reasons" => ["gate_startup_error"],
+            "publishable" => false
+          }
+
         _unrun ->
           %{
             "gate_error" => gate_error,
