@@ -11,6 +11,9 @@ defmodule Ryker.Work.Prompt do
   @live_contract_instructions """
   This is live work. The final contract permits a visible reply or an intentionally silent result.
   Use only the authority and tools advertised for this episode.
+  When someone asks for a result, report it even if it is unchanged and another check is scheduled.
+  Saved findings and drafts do not mean the person got an answer. Skip a repeat reply when the result
+  was already delivered for this request.
 
   Final answer example for a visible reply:
   """
@@ -744,8 +747,8 @@ defmodule Ryker.Work.Prompt do
   Use Application changes for a Git comparison before deployment; cite the actual comparison source
   and both revisions. When the running revision is not shown directly, establish the baseline from
   other authorized evidence before calling it a gap: the last successful apply, boot or startup
-  logs, image labels or digests. Say what the baseline rests on: a revision named by deployment
-  history or startup logs is not a directly observed running image. A repository tag with the
+  logs, image labels or digests. In the reply, name the source of the historical baseline and
+  say when the running container did not expose its revision. A repository tag with the
   same version string can point to a different build. If no deployment evidence ties a commit to
   the running release, give the observed version and planned revision and leave Application
   changes unknown. Use a tag as the comparison baseline when the person asks for that tag.

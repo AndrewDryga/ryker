@@ -752,6 +752,55 @@ defmodule Ryker.Work.ValidatorTest do
            )
   end
 
+  # Twice an undelivered post-check answer was replaced after a source refresh.
+  # The replacement kept the observations and the next timer, then went quiet.
+  test "a future check does not answer a person's request for the results already in hand" do
+    wait_ref = "record:wait:follow-up"
+
+    continuation = %{
+      "kind" => "wait",
+      "wait_kind" => "event",
+      "wait_ref" => wait_ref,
+      "deadline_at" => "2099-08-29T12:00:00.000000Z"
+    }
+
+    records = %{
+      "record:evidence:health" => record("evidence"),
+      "record:evidence:schedule" => record("evidence"),
+      "record:finding:checked" => record("finding"),
+      wait_ref => Map.put(record("event_wait", continuation), "wait_mode", "timer")
+    }
+
+    outcome = %{
+      "state" => "waiting_for_event",
+      "record_refs" => Map.keys(records),
+      "artifact_refs" => []
+    }
+
+    silent =
+      Jason.encode!(%{
+        "decision_reason" =>
+          "The same request already has fresh portal health and backup schedule results. The existing post-apply follow-up is still open.",
+        "delivery" => "none",
+        "message" => nil,
+        "outcome" => outcome
+      })
+
+    human = context(records: records, visible_reply_required: true)
+    assert {:reject, [correction]} = Validator.validate(silent, human, @now)
+    assert correction =~ "results"
+
+    reply = candidate(outcome, "All three backends are healthy. Backups run daily at 00:10 UTC.")
+    assert {:accept, %{result: result}} = Validator.validate(reply, human, @now)
+    assert result.delivery == :reply
+    assert result.continuation == continuation
+
+    automatic = context(records: records, visible_reply_required: false)
+    assert {:accept, %{result: quiet}} = Validator.validate(silent, automatic, @now)
+    assert quiet.delivery == :none
+    assert quiet.continuation == continuation
+  end
+
   test "timer replies and quiet waits both preserve the scheduled continuation" do
     continuation = %{
       "deadline_at" => "2099-08-29T12:00:00.000000Z",

@@ -3,6 +3,7 @@
 ## 0.12.1
 
 - Applying or undoing a reviewed memory change leaves the connection ready for the next receipt check. After an upgrade, operators can verify earlier receipts and generate a fresh preview for outstanding changes.
+- When someone asks for the results of a check, Ryker reports them even if it has already scheduled another check.
 
 ## 0.12.0
 

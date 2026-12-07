@@ -282,11 +282,11 @@ defmodule Ryker.Work.Validator do
          %{delivery: :none} = final,
          %{visible_reply_required: true} = context
        ) do
-    if delivered_reaction_referenced?(final, context) or referenced_timer_wait?(final, context) do
+    if delivered_reaction_referenced?(final, context) or timer_only_wait?(final, context) do
       violations
     else
       [
-        "Set delivery to reply and answer the user, or reference a delivered reaction addition covering the exact sole current human source item: an explicit human request cannot be silently discarded. Reaction removals, reactions to another item, and one reaction for multiple human inputs do not count."
+        "Set delivery to reply and answer the user, or reference a delivered reaction addition covering the exact sole current human source item: an explicit human request cannot be silently discarded. Report the results the person asked for and keep any future check scheduled. Reaction removals, reactions to another item, and one reaction for multiple human inputs do not count."
         | violations
       ]
     end
@@ -318,8 +318,13 @@ defmodule Ryker.Work.Validator do
 
   defp question_delivery_violations(violations, _final, _context), do: violations
 
-  defp referenced_timer_wait?(final, context),
-    do: Enum.any?(final.record_refs, &timer_wait?(context.records[&1]))
+  defp timer_only_wait?(
+         %{state: :waiting_for_event, record_refs: [_ | _] = refs, artifact_refs: []},
+         context
+       ),
+       do: Enum.all?(refs, &timer_wait?(context.records[&1]))
+
+  defp timer_only_wait?(_final, _context), do: false
 
   defp timer_wait?(%{kind: "event_wait", wait_mode: :timer}), do: true
   defp timer_wait?(_record), do: false
