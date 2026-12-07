@@ -4,6 +4,8 @@ defmodule Ryker.ControlPlane.CasesPageTest do
   import Phoenix.ConnTest, only: [get: 2]
   import Phoenix.LiveViewTest
   alias Ryker.ControlPlane.{Actions, CasesPage, CasesProjection, Endpoint, Projection, Router}
+  alias Ryker.Episodes
+  alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Memories.CaseRecord
 
   @endpoint Ryker.ControlPlane.Endpoint
@@ -121,8 +123,41 @@ defmodule Ryker.ControlPlane.CasesPageTest do
     assert cases(%{"q" => "nothing like this"}) |> LazyHTML.text() =~ "No cases match"
   end
 
-  test "an empty Cases page says what puts a case there" do
-    assert cases() |> LazyHTML.text() =~ "No cases yet"
+  test "empty Cases shows review progress only for completed requests with retained history" do
+    nothing = cases()
+    assert LazyHTML.text(nothing) =~ "No completed requests with retained history"
+
+    assert LazyHTML.attribute(LazyHTML.query(nothing, "a[href='/memory/findings']"), "href") == [
+             "/memory/findings"
+           ]
+
+    checked = request!(:complete, true)
+    waiting = request!(:complete, false)
+    request!(:complete, false, @now)
+    request!(:cancelled, false)
+    request!(:working, false)
+
+    assert %{reviewed: 1, waiting: 1} = CasesProjection.list(%{}).review_progress
+    page = cases()
+    assert LazyHTML.text(page) =~ "Ryker has reviewed 1 of 2 completed requests"
+    assert LazyHTML.text(page) =~ "1 request is waiting"
+
+    assert LazyHTML.attribute(LazyHTML.query(page, "a[href='/memory/cases']"), "href") == [
+             "/memory/cases"
+           ]
+
+    assert Ryker.Memories.Cases.capture(waiting.id) == {:ok, :skipped}
+    assert Repo.get!(Episodes.Episode, checked.id).case_reviewed
+    ready = cases()
+    assert LazyHTML.text(ready) =~ "Ryker has finished reviewing 2 completed requests"
+    assert LazyHTML.text(ready) =~ "No verified case is available"
+    refute LazyHTML.text(ready) =~ "Refresh"
+
+    case!("A retained case")
+    assert CasesProjection.list(%{}).review_progress == nil
+    filtered = CasesProjection.list(%{"q" => "different", "page" => "3"})
+    assert filtered.total == 0 and is_nil(filtered.review_progress)
+    assert cases(%{"q" => "different"}) |> LazyHTML.text() =~ "No cases match"
   end
 
   test "a case's own page connects, titled with its problem" do
@@ -153,6 +188,36 @@ defmodule Ryker.ControlPlane.CasesPageTest do
 
     {:ok, list, _html} = live(conn, "/memory/cases")
     assert has_element?(list, "#case-#{kept.episode_id}")
+  end
+
+  defp request!(state, reviewed, pruned \\ nil) do
+    id = Ecto.UUID.generate()
+
+    {:ok, transition} =
+      Episodes.apply(
+        EpisodeFixtures.admit_input(%{
+          episode_id: id,
+          episode_key: "case-progress:" <> id,
+          native_input_id: id,
+          turn_ref: id
+        })
+      )
+
+    if state != :working do
+      Repo.update_all(Episodes.Episode.Query.by_id(id),
+        set: [
+          state: state,
+          owner_kind: nil,
+          owner_ref: nil,
+          owner_deadline_at: nil,
+          active_input_refs: [],
+          case_reviewed: reviewed,
+          history_pruned_at: pruned
+        ]
+      )
+    end
+
+    transition.episode
   end
 
   defp case!(problem, options \\ []) do

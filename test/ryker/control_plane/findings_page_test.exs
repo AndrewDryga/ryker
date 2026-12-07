@@ -744,7 +744,9 @@ defmodule Ryker.ControlPlane.FindingsPageTest do
                %{
                  "subject" => "Restart event",
                  "observation" => "The node recorded a memory-limit kill.",
-                 "source_ref" => "source:node-event",
+                 "source_ref" =>
+                   Ryker.Fixtures.Cases.read_log!(options.binding.turn, "OOM kill container"),
+                 "source_excerpt" => "OOM kill container",
                  "relation" => "supports",
                  "supersedes" => []
                },

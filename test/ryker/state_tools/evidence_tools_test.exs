@@ -83,6 +83,110 @@ defmodule Ryker.StateTools.EvidenceToolsTest do
     assert Repo.aggregate(Record, :count, :id) == count
   end
 
+  test "only native inspected bytes on the citing turn can corroborate a readable observation" do
+    first = bound_options!()
+    other = bound_options!()
+    text = "+  if matches_selected_revision?(check, image), do: send_image(image)"
+
+    docs = %{
+      "repository" => "example/media",
+      "section" => "files",
+      "subject" => %{"number" => 17},
+      "items" => [%{"filename" => "lib/image.ex", "patch" => text}]
+    }
+
+    files = Ryker.StateTools.DiagnosticSources.annotate_files(docs)
+    [file] = files["items"]
+    key = file["source_ref"]
+
+    args =
+      citation(key)
+      |> Map.merge(%{
+        "observation" => "The diff checks the selected image revision.",
+        "source_excerpt" => text
+      })
+
+    # A report or arbitrary custom tool can repeat a genuine patch pointer and its
+    # contents verbatim; neither is the provider's files result on this turn.
+    for tool <- ["read_slack_source", "custom_file_reader"] do
+      Ryker.StateTools.CallLog.record(first.binding, tool, %{}, {:ok, files}, Repo.now!())
+    end
+
+    assert {:ok, %{"record_ref" => before_ref}} = Tools.call("cite_source", args, first)
+    refute Repo.get_by!(Record, ref: before_ref).directly_observed
+
+    Ryker.StateTools.CallLog.record(
+      first.binding,
+      "read_github_pull_request",
+      %{"section" => "files"},
+      {:ok, files},
+      Repo.now!()
+    )
+
+    assert {:ok, %{"record_ref" => observed}} =
+             Tools.call("cite_source", %{args | "subject" => "Inspect the actual diff"}, first)
+
+    assert Repo.get_by!(Record, ref: observed).directly_observed
+    refute Repo.get_by!(Record, ref: before_ref).directly_observed
+    assert {:ok, %{"record_ref" => cross}} = Tools.call("cite_source", args, other)
+    refute Repo.get_by!(Record, ref: cross).directly_observed
+
+    for mismatch <- [
+          %{args | "source_excerpt" => "+  upload_without_check!(image)"},
+          %{args | "source_ref" => "another-file"}
+        ] do
+      {:ok, %{"record_ref" => id}} =
+        Tools.call("cite_source", %{mismatch | "subject" => "Different source bytes"}, first)
+
+      refute Repo.get_by!(Record, ref: id).directly_observed
+    end
+
+    # A GitHub Actions job's own log can corroborate the error message.
+    job = "https://github.com/example/media/actions/runs/7/job/11"
+    line = "Replica apply failed: insufficient log space"
+    result = %{"jobs" => [%{"url" => job, "log" => %{"state" => "available", "text" => line}}]}
+
+    Ryker.StateTools.CallLog.record(
+      first.binding,
+      "read_github_ci",
+      %{"run_id" => 7},
+      {:ok, result},
+      Repo.now!()
+    )
+
+    {:ok, %{"record_ref" => ci}} =
+      Tools.call("cite_source", Map.put(citation(job), "source_excerpt", line), first)
+
+    assert Repo.get_by!(Record, ref: ci).directly_observed
+  end
+
+  test "an inspection excerpt never becomes another raw log in memory or tool telemetry" do
+    options = bound_options!()
+    quoted = "DEPLOY_LANE=private-testing RYKER_CHECKPOINT_KEY=" <> String.duplicate("q", 32)
+    source = Ryker.Fixtures.Cases.read_log!(options.binding.turn, quoted)
+    args = citation(source) |> Map.put("source_excerpt", quoted)
+    {:ok, %{"record_ref" => ref} = reply} = Tools.call("cite_source", args, options)
+    assert Tools.call("cite_source", args, options) == {:ok, reply}
+    row = Repo.get_by!(Record, ref: ref)
+    assert row.directly_observed
+    assert row.payload["source_excerpt_digest"] == Ryker.Crypto.sha256_hex(quoted)
+    refute Map.has_key?(row.payload, "source_excerpt")
+    refute Jason.encode!(row.payload) =~ "private-testing"
+
+    Ryker.StateTools.CallLog.record(
+      options.binding,
+      "cite_source",
+      args,
+      {:ok, reply},
+      Repo.now!()
+    )
+
+    logged = List.last(Ryker.StateTools.CallLog.list_for_episode(row.episode_id))
+    refute Jason.encode!(logged.arguments) =~ "private-testing"
+    mirror = %{"display" => %{"arguments" => Jason.encode!(args)}}
+    refute Jason.encode!(Ryker.Work.Activity.sanitize_evidence(mirror)) =~ "private-testing"
+  end
+
   defp citation(source) do
     %{
       "subject" => "Live Emisar monitoring coverage",

@@ -31,7 +31,6 @@ defmodule Ryker.Memories.Cases do
   alias Ryker.Episodes
   alias Ryker.Memories.{CaseRecord, MemorySearchPage}
   alias Ryker.Memories.Cases.Diagnosis
-  alias Ryker.Records
   alias Ryker.Repo
   alias Ryker.Work
 
@@ -115,9 +114,9 @@ defmodule Ryker.Memories.Cases do
     answer = Repo.peek(Work.Turn.Query.latest_answer_document(episode.id))
 
     with {turn_id, %{"message" => text} = document} when is_binary(text) and text != "" <- answer,
-         {:kept, cause} <- Diagnosis.read(episode.id, turn_id, document),
+         {:kept, cause, checked} <- Diagnosis.read(episode.id, turn_id, document),
          true <- complete_lineage?(episode) do
-      {:ok, stored} = persist(episode, text, cause)
+      {:ok, stored} = persist(episode, text, cause, checked)
       if stored == :skipped, do: skip_case(episode.id), else: stored
     else
       _ineligible -> skip_case(episode.id)
@@ -344,8 +343,8 @@ defmodule Ryker.Memories.Cases do
   # a forget that committed between the read and the rewrite came partly
   # undone: every word that had changed since was written back into the
   # forgotten case.
-  defp persist(%Episodes.Episode{} = episode, outcome, cause) do
-    attributes = attributes(episode, outcome, cause)
+  defp persist(%Episodes.Episode{} = episode, outcome, cause, checked) do
+    attributes = attributes(episode, outcome, cause, checked)
 
     if CaseRecord.contains_credentials?(attributes),
       do: {:ok, :skipped},
@@ -418,10 +417,10 @@ defmodule Ryker.Memories.Cases do
 
   defp announce_case(_not_written), do: :ok
 
-  defp attributes(%Episodes.Episode{} = episode, outcome, cause) do
+  defp attributes(%Episodes.Episode{} = episode, outcome, cause, evidence) do
     digest = Repo.peek(Episodes.RoutingDigest.Query.by_episode_id(episode.id))
     problem = bounded(digest_problem(digest, episode), @problem_bytes)
-    checked = Enum.flat_map(checked_evidence(episode.id), &checked/1)
+    checked = Enum.flat_map(evidence, &checked(&1.payload))
 
     content = %{
       environment_ref: Work.EnvironmentContext.ref(episode),
@@ -489,15 +488,6 @@ defmodule Ryker.Memories.Cases do
     ]
     |> Enum.reject(&(is_nil(&1) or &1 == ""))
     |> Enum.join("\n")
-  end
-
-  defp checked_evidence(episode_id) do
-    episode_id
-    |> Records.Record.Query.current_evidence()
-    |> Records.Record.Query.ordered_by_oldest()
-    |> Records.Record.Query.limit_to(32)
-    |> Records.Record.Query.select_payloads()
-    |> Repo.all()
   end
 
   # What was tried is what the work checked, and where.

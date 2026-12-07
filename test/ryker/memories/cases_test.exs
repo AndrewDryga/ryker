@@ -94,6 +94,8 @@ defmodule Ryker.Memories.CasesTest do
     evidence =
       record!(old, turn, "evidence", %{
         "claim_id" => "wal-disk",
+        "source_id" => Ryker.Fixtures.Cases.read_log!(turn, "WAL volume: 100% used at 08:02"),
+        "source_excerpt" => "WAL volume: 100% used at 08:02",
         "observation" => "The WAL volume on pgsql-prod-01 was 100% full at 08:02.",
         "source_name" => "Node exporter",
         "source_type" => "monitoring"
@@ -508,6 +510,12 @@ defmodule Ryker.Memories.CasesTest do
       ref: "#{kind}:#{id}",
       operation_id: "operation:#{id}",
       kind: kind,
+      directly_observed:
+        (kind == "evidence" and Ryker.StateTools.DiagnosticSources.observed?(turn.id, payload)) or
+          (kind == "finding" and
+             Ryker.Records.DiagnosticEvidence.supported?(
+               Ryker.Records.DiagnosticEvidence.cited(turn.episode_id, payload["cause_evidence"])
+             )),
       status: :open,
       payload: payload,
       payload_fingerprint: Ryker.CanonicalJSON.digest(payload)

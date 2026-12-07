@@ -186,14 +186,18 @@ defmodule Ryker.ControlPlane.FindingsPage do
       <section :if={@item.evidence != []} id="evidence" class="memory-section">
         <Kit.section_head
           title="Evidence"
-          lede="What Ryker saw that this conclusion rests on."
+          lede="The observations Ryker cited and where they came from."
         />
         <div class="entity-list" role="list" aria-label="Evidence">
           <MemoryFormat.row
             :for={{evidence, index} <- Enum.with_index(@item.evidence, 1)}
             id={"evidence-#{index}"}
             name={MemoryFormat.inline(evidence.text)}
-            meta={[MemoryFormat.link(evidence.label, evidence.path)]}
+            meta={[
+              Map.get(evidence, :basis),
+              Map.get(evidence, :source),
+              MemoryFormat.link(evidence.label, evidence.path)
+            ]}
           />
         </div>
       </section>
@@ -324,6 +328,11 @@ defmodule Ryker.ControlPlane.FindingsPage do
 
   defp state(%{classification: "explained", evidence_current: false}),
     do: {:warn, "Evidence changed", "This finding's original explanation needs fresh evidence."}
+
+  defp state(%{classification: "explained", directly_observed: false}) do
+    {:warn, "Reported explanation",
+     "Ryker recorded this explanation. It still needs an independent check."}
+  end
 
   defp state(%{classification: "unexplained"}),
     do: {:warn, "Not explained yet", "Ryker could not say why this happened yet."}

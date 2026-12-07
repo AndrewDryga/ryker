@@ -13,6 +13,35 @@ defmodule Ryker.Fixtures.Cases do
   @cause "Replication stopped when the primary's log volume filled."
   @outcome @cause <> " Reclaiming space allowed the replica to catch up."
 
+  # Exercise the same governed native result recorder the state-tools router calls.
+  def read_log!(turn, excerpt, id \\ "logs:fixture") do
+    run = %{
+      "action_id" => "logs.read",
+      "run_id" => id,
+      "operation_id" => "op:logs",
+      "pack_ref" => "diagnostics",
+      "runner_ref" => "test-runner",
+      "status" => "success",
+      "stdout" => excerpt
+    }
+
+    binding = %{turn: turn, session: %{emisar_rpc_url: "https://inspections.example/rpc"}}
+
+    response =
+      {:emisar, %{"isError" => false, "structuredContent" => %{"ok" => true, "run" => run}}}
+
+    :ok =
+      Ryker.StateTools.CallLog.record(
+        binding,
+        "wait_for_run",
+        %{"run_id" => id},
+        response,
+        Repo.now!()
+      )
+
+    id
+  end
+
   def capture(id) do
     add_resolution(id)
     # Model retained work created before the completion hook, while its sources still exist.
@@ -73,8 +102,13 @@ defmodule Ryker.Fixtures.Cases do
         updated_at: @old
       })
 
+    excerpt = "WAL write rejected: device has no free space"
+    source = read_log!(turn, excerpt)
+
     evidence =
       add!(turn, "evidence", %{
+        "source_id" => source,
+        "source_excerpt" => excerpt,
         "claim_id" => "wal",
         "source_name" => "Replica logs",
         "observation" => "The primary rejected WAL writes until space was freed."
@@ -100,6 +134,12 @@ defmodule Ryker.Fixtures.Cases do
       ref: "#{kind}:case:#{turn.episode_id}",
       operation_id: "#{kind}:case:#{turn.episode_id}",
       status: :open,
+      directly_observed:
+        (kind == "evidence" and Ryker.StateTools.DiagnosticSources.observed?(turn.id, payload)) or
+          (kind == "finding" and
+             Ryker.Records.DiagnosticEvidence.supported?(
+               Ryker.Records.DiagnosticEvidence.cited(turn.episode_id, payload["cause_evidence"])
+             )),
       payload: payload,
       payload_fingerprint: CanonicalJSON.digest(payload),
       inserted_at: @old,

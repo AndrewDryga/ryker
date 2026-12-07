@@ -34,7 +34,7 @@ defmodule Ryker.Records.InvestigationPayload do
     required = ~w(claim_id observation source_name source_type)
 
     optional =
-      ~w(claim confidence dimensions freshness health_effect observed_at relation scope_note source_id supersedes target)
+      ~w(claim confidence dimensions freshness health_effect observed_at relation scope_note source_id source_excerpt supersedes target)
 
     with :ok <- fields(payload, required, optional),
          :ok <- reference(payload["claim_id"], 120, :claim_id),
@@ -55,6 +55,7 @@ defmodule Ryker.Records.InvestigationPayload do
              ~w(none risk degraded unhealthy unknown),
              :health_effect
            ),
+         :ok <- optional_text(payload, "source_excerpt", 4_000, :source_excerpt),
          :ok <- optional_text(payload, "source_id", 1_000, :source_id),
          :ok <- optional_text(payload, "freshness", 500, :freshness),
          :ok <- optional_enum(payload, "confidence", ~w(high medium low), :confidence),
@@ -64,7 +65,7 @@ defmodule Ryker.Records.InvestigationPayload do
          :ok <- optional_text(payload, "scope_note", 2_000, :scope_note),
          {:ok, prepared} <- optional_datetime(payload, "observed_at", :observed_at),
          :ok <- canonical(prepared) do
-      {:ok, prepared}
+      {:ok, Ryker.StateTools.DiagnosticSources.fingerprint_excerpt(prepared)}
     end
   end
 

@@ -3,10 +3,13 @@ defmodule Ryker.Evals.RuntimeTest do
   # whole point of this module is that it builds its world from the evaluation
   # environment and shipped defaults alone, so a run can never pick up the
   # installation's repositories, destinations or reviewed grants.
-  use ExUnit.Case, async: false
+  use Ryker.DataCase, async: false
+  alias Ryker.CoopFleet.Router, as: FleetRouter
   alias Ryker.CoopFleet.Server, as: FleetServer
   alias Ryker.Defaults
-  alias Ryker.Evals.Runtime
+  alias Ryker.Evals.{Runtime, WorldCase, WorldCassette, WorldTools}
+  alias Ryker.Fixtures.{Knowledge, Learning, WorkSessions}
+  alias Ryker.Work.{Custody, StateBinding}
 
   @certificates Path.join(System.tmp_dir!(), "ryker-eval-runtime-certificates")
   @files %{
@@ -30,7 +33,7 @@ defmodule Ryker.Evals.RuntimeTest do
 
     assert world.state_tools_endpoint == "https://eval-worker.example/v1/state-tools/mcp"
     assert Ryker.Secret.reveal(world.state_tools_secret) == "eval-state-tools-token-long-enough"
-    assert world.state_tools.token == world.state_tools_secret
+    assert world.state_tools.token_secret == world.state_tools_secret
     refute Map.has_key?(world.state_tools, :port)
     assert byte_size(Ryker.Secret.reveal(world.gateway.checkpoint_key)) == 32
     assert world.gateway.public_url == "https://eval-worker.example"
@@ -79,6 +82,101 @@ defmodule Ryker.Evals.RuntimeTest do
       FleetServer.options!(Map.put(world.gateway, :state_tools, world.state_tools))
 
     assert String.starts_with?(options.body_root, state)
+  end
+
+  test "a leased world turn can search only its own saved memory over the evaluation gateway" do
+    assert {:ok, world} = Runtime.world()
+    assert {:ok, scenario} = WorldCase.fetch("missing-project-review-asks-for-context")
+    cassette = start_supervised!({WorldCassette, scenario})
+    assert {:ok, prepared} = WorldTools.prepare(world.state_tools, scenario, cassette)
+    options = FleetServer.options!(Map.put(world.gateway, :state_tools, prepared.state_tools))
+
+    listener =
+      start_supervised!(
+        {Bandit,
+         plug: {FleetRouter, [state_tools: options.state_tools]},
+         ip: :loopback,
+         port: 0,
+         startup_log: false}
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+
+    [entry | _] = Learning.inputs!()
+
+    {:ok, session} =
+      WorkSessions.pin_episode(entry.episode_id, "world-review", String.duplicate("a", 64),
+        repository_ref: entry.repository_ref
+      )
+
+    {:ok, claim} = Custody.claim_next("world-memory-test", 300)
+    assert claim.session.id == session.id
+
+    {:ok, binding} =
+      StateBinding.derive(
+        session,
+        claim.turn,
+        StateBinding.local_scope(session),
+        world.state_tools_endpoint,
+        world.state_tools_secret
+      )
+
+    {:ok, _turn} =
+      Custody.bind_state_tools(
+        claim.episode.id,
+        claim.turn.turn_ref,
+        claim.lease_ref,
+        binding.endpoint,
+        binding.token_sha256
+      )
+
+    assert %{"isError" => false, "structuredContent" => %{"memories" => []}} =
+             search(port, binding.token)
+
+    topic = "world-lookup-probe"
+    foreign = %{claim.episode | destination_conversation_ref: "slack:TOTHER:COTHER"}
+    foreign_topic = topic <> "-foreign"
+    assert {_, %{"topic_key" => ^foreign_topic}} = Knowledge.learn!(foreign, nil, foreign_topic)
+
+    assert {_, %{"topic_key" => ^topic}} =
+             Knowledge.learn!(claim.episode, session.repository_ref, topic)
+
+    assert %{"isError" => false, "structuredContent" => %{"memories" => [found]}} =
+             search(port, binding.token)
+
+    assert found["topic_key"] == topic
+
+    assert %{"isError" => true, "structuredContent" => %{"error" => "invalid_memory_cursor"}} =
+             search(port, binding.token, "invalid-cursor")
+  end
+
+  defp search(port, token, cursor \\ nil) do
+    arguments = %{
+      "query" => "world-lookup-probe",
+      "scope" => "workspace",
+      "kinds" => ["continuity"],
+      "limit" => 10,
+      "cursor" => cursor,
+      "after" => nil,
+      "before" => nil,
+      "time_basis" => "changed"
+    }
+
+    body =
+      Jason.encode!(%{
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: %{name: "search_memory", arguments: arguments}
+      })
+
+    url = ~c"http://127.0.0.1:#{port}/v1/state-tools/mcp"
+    request = {url, [{~c"authorization", ~c"Bearer #{token}"}], ~c"application/json", body}
+
+    assert {:ok, {{_, 200, _}, _headers, response}} =
+             :httpc.request(:post, request, [timeout: 5000], body_format: :binary)
+
+    Jason.decode!(response)["result"]
   end
 
   test "an evaluation without a worker gateway is named rather than half-started" do

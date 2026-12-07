@@ -97,7 +97,18 @@ defmodule Ryker.StateTools.RecordWriter do
     end
   end
 
-  defp result(record, kind) do
+  defp result(%{kind: "evidence", directly_observed: observed} = record, "citation") do
+    base_result(record, "citation")
+    |> Map.put("source_basis", if(observed, do: "inspected", else: "reported"))
+  end
+
+  defp result(%{kind: "finding", finding_timeline_at: %DateTime{}} = record, kind) do
+    base_result(record, kind) |> Map.put("disposition", "timeline_only")
+  end
+
+  defp result(record, kind), do: base_result(record, kind)
+
+  defp base_result(record, kind) do
     %{
       "continuation" => record.continuation,
       "kind" => kind,

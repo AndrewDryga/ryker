@@ -517,8 +517,10 @@ defmodule Ryker.GitHub.CapabilityTools do
     }
   end
 
-  defp subject_context(result, _target, _configured, %{section: section})
-       when section in ["subject", "files"], do: {:ok, result}
+  defp subject_context(result, _target, _configured, %{section: "files"}),
+    do: {:ok, Ryker.StateTools.DiagnosticSources.annotate_files(result)}
+
+  defp subject_context(result, _target, _configured, %{section: "subject"}), do: {:ok, result}
 
   defp subject_context(result, target, configured, _arguments) do
     request = context_request(target, configured, %{section: "subject", limit: 1, page: 1})

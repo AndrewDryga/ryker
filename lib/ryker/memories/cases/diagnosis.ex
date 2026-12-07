@@ -39,7 +39,7 @@ defmodule Ryker.Memories.Cases.Diagnosis do
       |> Repo.peek()
 
     cond do
-      linked != [] -> conclusion(linked)
+      linked != [] -> conclusion(linked, :operator)
       assessment -> assessment(assessment.payload, evidence)
       true -> final_findings(explained, answer)
     end
@@ -55,8 +55,13 @@ defmodule Ryker.Memories.Cases.Diagnosis do
     cited = evidence |> Records.Record.Query.by_refs(refs) |> Repo.all()
     claims = MapSet.new(cited, & &1.payload["claim_id"])
 
+    direct = Records.DiagnosticEvidence.causal_rows(cited, payload)
+
     if all_cited?(refs, MapSet.new(cited, & &1.ref)) and
-         all_cited?(payload["cause_claim_ids"], claims), do: {:kept, cause}, else: :skip
+         all_cited?(payload["cause_claim_ids"], claims) and
+         Records.DiagnosticEvidence.supported?(direct),
+       do: {:kept, cause, direct},
+       else: :skip
   end
 
   defp assessment(_payload, _evidence), do: :skip
@@ -68,7 +73,7 @@ defmodule Ryker.Memories.Cases.Diagnosis do
     records
     |> Records.Record.Query.case_final_findings(refs, message)
     |> Repo.all()
-    |> conclusion()
+    |> conclusion(:automatic)
   end
 
   defp final_findings(_records, _answer), do: :skip
@@ -76,14 +81,30 @@ defmodule Ryker.Memories.Cases.Diagnosis do
   defp all_cited?([_ | _] = refs, retained), do: Enum.all?(refs, &MapSet.member?(retained, &1))
   defp all_cited?(_refs, _retained), do: false
 
-  defp conclusion([]), do: :skip
+  defp conclusion([], _basis), do: :skip
 
-  defp conclusion([record]) do
-    # Preserve the explanation's qualification as well as the headline. A status alone
-    # cannot turn an observed symptom into a causal mechanism.
-    {:kept,
-     Enum.join(Enum.reject([record.payload["what"], record.payload["reason"]], &is_nil/1), " ")}
+  defp conclusion(records, basis) do
+    evidence =
+      Enum.map(
+        records,
+        &Records.DiagnosticEvidence.cited(&1.episode_id, &1.payload["cause_evidence"])
+      )
+
+    if basis == :operator or Enum.all?(evidence, &Records.DiagnosticEvidence.supported?/1) do
+      checked =
+        evidence
+        |> List.flatten()
+        |> Enum.filter(&Records.DiagnosticEvidence.observed?/1)
+        |> Enum.uniq_by(& &1.id)
+
+      {:kept, cause(records), checked}
+    else
+      :skip
+    end
   end
 
-  defp conclusion(_several), do: {:kept, nil}
+  defp cause([record]),
+    do: Enum.join(Enum.reject([record.payload["what"], record.payload["reason"]], &is_nil/1), " ")
+
+  defp cause(_several), do: nil
 end

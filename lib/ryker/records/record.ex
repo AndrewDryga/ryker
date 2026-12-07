@@ -18,6 +18,7 @@ defmodule Ryker.Records.Record do
     field(:status, Ecto.Enum, values: [:open, :confirmed, :answered, :dismissed, :superseded])
     field(:resolution_finding_id, :binary_id)
     field(:related_finding_id, :binary_id)
+    field(:directly_observed, :boolean, default: false)
     field(:finding_resolved_by, :string)
     field(:finding_filed_by, :string)
     field(:finding_linked_by, :string)

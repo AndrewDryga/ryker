@@ -231,11 +231,13 @@ defmodule Ryker.Records.Record.Query do
   @doc "Filed, withdrawn or corrected conclusions still present in the accepted answer."
   def retired_case_findings(queryable, refs, message) do
     corrections = active_corrections()
+    reported = unverified_diagnosis()
 
     from(r in queryable,
       where:
-        ((r.kind == "finding" and
-            (r.status in [:dismissed, :superseded] or not is_nil(r.finding_timeline_at))) or
+        (r.id in subquery(reported) or
+           (r.kind == "finding" and
+              (r.status in [:dismissed, :superseded] or not is_nil(r.finding_timeline_at))) or
            (r.kind in ["finding", "alert_assessment", "evidence"] and
               exists(subquery(corrections)))) and
           (r.ref in ^refs or
@@ -263,17 +265,23 @@ defmodule Ryker.Records.Record.Query do
   @doc "Current, operator-linked explanations within the same investigation."
   def case_resolutions(queryable) do
     from(r in queryable,
-      join: original in Record,
-      on: original.resolution_finding_id == r.id and original.episode_id == r.episode_id,
-      where:
-        original.kind == "finding" and original.status == :answered and
-          is_nil(original.finding_timeline_at) and
-          fragment("?::jsonb ->> 'status' = 'unexplained'", original.payload) and
-          r.kind == "finding" and r.status in [:open, :confirmed] and
-          is_nil(r.finding_timeline_at) and
-          fragment("?::jsonb ->> 'status' = 'explained'", r.payload),
+      where: exists(subquery(operator_resolution())),
       distinct: true,
       limit: 2
+    )
+  end
+
+  # The same selection controls capture and whether a reported explanation can
+  # re-enter related outcomes after a person explicitly resolves it.
+  defp operator_resolution do
+    from(original in Record,
+      where:
+        original.episode_id == parent_as(:episode_state_records).episode_id and
+          original.resolution_finding_id == parent_as(:episode_state_records).id,
+      where:
+        original.kind == "finding" and original.status == :answered and
+          not is_nil(original.finding_resolved_by) and is_nil(original.finding_timeline_at) and
+          fragment("?::jsonb ->> 'status' = 'unexplained'", original.payload)
     )
   end
 
@@ -467,9 +475,27 @@ defmodule Ryker.Records.Record.Query do
     )
   end
 
+  # An old classification only tells us what the model concluded. A signed choice
+  # may still establish that exact finding; old acknowledgements and restores cannot.
+  defp unverified_diagnosis do
+    from(r in all(),
+      where: r.episode_id == parent_as(:episode_state_records).episode_id,
+      where:
+        not r.directly_observed and
+          ((r.kind == "finding" and fragment("?::jsonb->>'status' = 'explained'", r.payload) and
+              not exists(subquery(operator_resolution()))) or
+             (r.kind == "alert_assessment" and
+                fragment("?::jsonb->>'cause_status' = 'identified'", r.payload))),
+      select: r.id
+    )
+  end
+
   @doc "An episode's latest `limit` findings and evidence still in use, as a later outcome recalls them."
   def outcome_records(episode_id, limit) do
+    reported = unverified_diagnosis()
+
     from(r in all(),
+      where: r.id not in subquery(reported),
       where:
         r.episode_id == ^episode_id and
           r.kind in ["evidence", "coverage", "finding", "progress", "alert_assessment"] and

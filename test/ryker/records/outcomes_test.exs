@@ -168,6 +168,12 @@ defmodule Ryker.Records.OutcomesTest do
     assert {:ok, evidence} =
              Records.create(Records.token(producer.turn), "heap-evidence", "evidence", %{
                "claim_id" => "heap-exhaustion",
+               "source_id" =>
+                 Ryker.Fixtures.Cases.read_log!(
+                   producer.turn,
+                   "FATAL ERROR: Heap limit reached near 2 GiB"
+                 ),
+               "source_excerpt" => "FATAL ERROR: Heap limit reached near 2 GiB",
                "source_name" => "Task stderr",
                "source_type" => "monitoring",
                "target" => "production-engine",
@@ -233,6 +239,8 @@ defmodule Ryker.Records.OutcomesTest do
 
     evidence = %{
       "claim_id" => "connection-reset",
+      "source_id" => Ryker.Fixtures.Cases.read_log!(producer.turn, "upstream connection reset"),
+      "source_excerpt" => "upstream connection reset",
       "source_name" => "Gateway log",
       "source_type" => "monitoring",
       "target" => "gateway",
@@ -305,6 +313,192 @@ defmodule Ryker.Records.OutcomesTest do
     assert Outcomes.recall(reader.episode) == []
   end
 
+  test "a reviewer's own message can support a reply without minting an independent finding or case" do
+    {:ok, scenario} =
+      Ryker.Evals.WorldCase.load(
+        "testdata/scenarios/pr-review-ties-a-check-to-the-image-it-tested"
+      )
+
+    [input] = scenario.events
+
+    {:ok, native} =
+      Ryker.Evals.WorldInputs.world_input(input, 1, scenario, "reported-case", Repo.now!(), %{
+        "text" => "Review the described media filter."
+      })
+
+    {:ok, _} = Ryker.Ingress.Inbox.record(native)
+
+    claim =
+      claim_episode!(
+        "reported-preview",
+        "Review the described media filter.",
+        %{
+          actor_ref: Ryker.Ingress.Input.actor_ref(native),
+          native_input_id: native.native_input_id,
+          payload: Ryker.Ingress.Input.document(native),
+          destination: native.destination
+        },
+        :briefing
+      )
+
+    [%{"source_ref" => source, "current" => true}] =
+      get_in(claim.turn.submission, ["context", "inputs", "items"])
+
+    options = %{
+      binding:
+        Map.put(
+          Map.take(claim, [:turn, :session, :episode]),
+          :state_token,
+          Records.token(claim.turn)
+        )
+    }
+
+    {:ok, %{"record_ref" => ref}} =
+      Ryker.StateTools.Tools.call(
+        "cite_source",
+        %{
+          "source_ref" => source,
+          "subject" => "Preview cache",
+          "relation" => "supports",
+          "supersedes" => [],
+          "observation" => "The reviewer says the cache remembers only the first preview."
+        },
+        options
+      )
+
+    claim_text = "A later upload may show a stale preview."
+
+    {:ok, result} =
+      Ryker.StateTools.Tools.call(
+        "record_finding",
+        %{
+          "status" => "explained",
+          "what" => claim_text,
+          "reason" => "This follows from the reviewer's description.",
+          "scope" => "Preview cache",
+          "cause_evidence" => [ref]
+        },
+        options
+      )
+
+    assert result["disposition"] == "reply_only" and result["evidence_refs"] == [ref]
+    # A genuine inspection later in the same turn cannot vouch for the earlier citation.
+    Ryker.Fixtures.Cases.read_log!(
+      claim.turn,
+      "The reviewer says the cache remembers only the first preview.",
+      source
+    )
+
+    settled = complete!(claim, claim_text)
+    assert settled.turn.delivery_document["message"] == claim_text
+    assert Ryker.ControlPlane.FindingsProjection.list(%{}).items == []
+    assert Ryker.ControlPlane.FindingsProjection.list(%{"view" => "filed"}).items == []
+    refute Repo.get_by(Ryker.Memories.CaseRecord, episode_id: claim.episode.id)
+    refute Repo.get_by!(Record, ref: ref).directly_observed
+
+    report = %{
+      record_history: [],
+      runtime: %{},
+      deliveries: [settled.turn.delivery_document],
+      source_calls: []
+    }
+
+    assert Ryker.Evals.WorldAssertions.failures(scenario, report, [settled], :model_world) == []
+  end
+
+  test "assessment evidence must verify each causal claim and unrelated observations are never listed as checked" do
+    claim =
+      claim_episode!("mixed-assessment", "Investigate checkout delays.", "slack:TOUTCOME:CMIXED")
+
+    token = Records.token(claim.turn)
+    source = Ryker.Fixtures.Cases.read_log!(claim.turn, "queue_depth=991 exhausted=true")
+
+    {:ok, direct} =
+      Records.create(token, "queue", "evidence", %{
+        "source_id" => source,
+        "source_name" => "Queue telemetry",
+        "source_type" => "monitoring",
+        "source_excerpt" => "queue_depth=991 exhausted=true",
+        "claim_id" => "queue",
+        "observation" => "The queue reached capacity."
+      })
+
+    {:ok, report} =
+      Records.create(token, "cache", "evidence", %{
+        "source_name" => "Design discussion",
+        "source_type" => "repository",
+        "claim_id" => "cache",
+        "observation" => "The cache might ignore the new limit."
+      })
+
+    answer = "The cache ignored its configured limit."
+
+    {:ok, assessment} =
+      Records.create(token, "claimed-cause", "alert_assessment", %{
+        "verdict" => "confirmed_issue",
+        "cause_status" => "identified",
+        "cause" => answer,
+        "cause_claim_ids" => ["cache", "queue"],
+        "evidence_refs" => [direct.ref, report.ref],
+        "impact" => "Slow checkouts.",
+        "immediate_action" => "Inspect cache sizing.",
+        "long_term_solution" => "Confirm the configuration.",
+        "verification" => "A reviewer agreed."
+      })
+
+    refute assessment.directly_observed
+    complete!(claim, answer)
+    refute Repo.get_by(Ryker.Memories.CaseRecord, episode_id: claim.episode.id)
+    other = claim_episode!("mixed-reader", "Why were checkouts slow?", "slack:TOUTCOME:CMIXED")
+    assert Outcomes.recall(other.episode) == []
+  end
+
+  test "an operator can select a reported diagnosis after reviewing its original and unfiled evidence" do
+    claim = claim_episode!("human-diagnosis", "Inspect the restart.", "slack:TOUTCOME:CHUMAN")
+    token = Records.token(claim.turn)
+
+    {:ok, evidence} =
+      Records.create(token, "handoff", "evidence", %{
+        "source_name" => "Incident handoff",
+        "claim_id" => "restart",
+        "source_type" => "slack",
+        "observation" => "The on-call engineer reports a memory limit kill."
+      })
+
+    cause = "A memory limit killed the process."
+
+    {:ok, diagnosis} =
+      Records.create(token, "reported-cause", "finding", %{
+        "status" => "explained",
+        "what" => cause,
+        "cause_evidence" => [evidence.ref]
+      })
+
+    {:ok, open} =
+      Records.create(token, "unknown", "finding", %{
+        "status" => "unexplained",
+        "what" => "The process restarted."
+      })
+
+    complete!(claim, cause)
+
+    assert {:ok, diagnosis} =
+             Records.Findings.restore_to_findings(
+               diagnosis.id,
+               DateTime.to_iso8601(diagnosis.updated_at),
+               "operator:7"
+             )
+
+    refute Repo.get_by(Ryker.Memories.CaseRecord, episode_id: claim.episode.id)
+    {:ok, selected} = Records.Findings.mark_explained(open.id, diagnosis.id, "operator:7")
+    assert selected.finding_resolved_by == "operator:7"
+    kept = Repo.get_by!(Ryker.Memories.CaseRecord, episode_id: claim.episode.id)
+    assert kept.current and kept.cause == cause
+    assert kept.attempted_actions == []
+    {:ok, _} = Records.Findings.forget(diagnosis.id)
+    refute Repo.get!(Ryker.Memories.CaseRecord, kept.id).current
+  end
+
   test "a report that contains a credential is withheld even with a cited diagnosis" do
     claim = claim_episode!("sensitive-case", "Investigate the replica", "slack:TOUTCOME:CHEAP")
     cause = "The volume reached its hard limit."
@@ -312,6 +506,9 @@ defmodule Ryker.Records.OutcomesTest do
     {:ok, ev} =
       Records.create(Records.token(claim.turn), "size", "evidence", %{
         "claim_id" => "volume-limit",
+        "source_id" =>
+          Ryker.Fixtures.Cases.read_log!(claim.turn, "volume usage reached hard limit"),
+        "source_excerpt" => "volume usage reached hard limit",
         "observation" => "No more space",
         "source_name" => "Metrics",
         "source_type" => "monitoring"
@@ -378,6 +575,12 @@ defmodule Ryker.Records.OutcomesTest do
     assert {:ok, evidence} =
              Records.create(Records.token(completed.turn), "latency-evidence", "evidence", %{
                "claim_id" => "checkout-latency",
+               "source_id" =>
+                 Ryker.Fixtures.Cases.read_log!(
+                   completed.turn,
+                   "pool exhausted; checkout p99=3.4s"
+                 ),
+               "source_excerpt" => "pool exhausted; checkout p99=3.4s",
                "observation" => "Checkout p99 reached 3.4 seconds.",
                "source_name" => "Grafana",
                "source_type" => "monitoring",
@@ -512,20 +715,28 @@ defmodule Ryker.Records.OutcomesTest do
   defp claim_episode!(suffix, text, conversation_ref, context \\ :fixture, environment_ref \\ nil) do
     id = Ecto.UUID.generate()
 
+    overrides =
+      if is_map(conversation_ref),
+        do: conversation_ref,
+        else: %{
+          destination: %{
+            conversation_ref: conversation_ref,
+            thread_ref: "thread:#{suffix}",
+            transport: "slack"
+          }
+        }
+
     command =
-      EpisodeFixtures.admit_input(%{
-        destination: %{
-          conversation_ref: conversation_ref,
-          thread_ref: "thread:#{suffix}",
-          transport: "slack"
-        },
+      %{
         episode_id: id,
         episode_key: "outcome:#{suffix}:#{id}",
         native_input_id: "source:#{suffix}:#{id}",
         occurred_at: @now,
         payload: %{"text" => text},
         turn_ref: "turn:#{suffix}:#{id}"
-      })
+      }
+      |> Map.merge(overrides)
+      |> EpisodeFixtures.admit_input()
 
     assert {:ok, _transition} = Episodes.apply(command)
 

@@ -362,7 +362,7 @@ defmodule Ryker.InspectionRedactor do
 
   defp sensitive?(key) when is_atom(key) or is_binary(key) do
     snake_case = key |> to_string() |> String.replace(~r/([a-z0-9])([A-Z])/, "\\1_\\2")
-    Regex.match?(@secret_key, snake_case)
+    snake_case == "source_excerpt" or Regex.match?(@secret_key, snake_case)
   end
 
   defp sensitive?(_key), do: false

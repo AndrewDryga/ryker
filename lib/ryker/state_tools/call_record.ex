@@ -9,6 +9,7 @@ defmodule Ryker.StateTools.CallRecord do
     field(:arguments, Ryker.CanonicalJSON.Type)
     field(:error, Ryker.CanonicalJSON.Type)
     field(:github_review, :map)
+    field(:diagnostic_sources, :map)
     field(:emisar_run, Ryker.CanonicalJSON.Type)
     field(:answered_at, :utc_datetime_usec)
     field(:called_at, :utc_datetime_usec)

@@ -14,6 +14,7 @@ defmodule Ryker.ControlPlane.CasesPage do
   alias Ryker.ControlPlane.{Kit, MemoryFormat, Paths}
   alias Ryker.Memories
   alias Ryker.Slack
+  alias Ryker.Wording
 
   @path "/memory/cases"
   # A problem runs to a few hundred characters; a row shows its start.
@@ -90,14 +91,34 @@ defmodule Ryker.ControlPlane.CasesPage do
         text="Try other words, or clear the search to see every case."
       />
       <Kit.empty
-        :if={@view.items == [] and @q == ""}
+        :if={@view.review_progress}
         icon={:book}
-        title="No cases yet"
-        text="When a request finishes with an evidence-backed diagnosis and a recorded outcome, Ryker keeps a case for later requests about the same problem."
-      />
+        title={
+          if @view.review_progress.waiting > 0, do: "Case reviews are pending", else: "No cases yet"
+        }
+        text={review_summary(@view.review_progress)}
+      >
+        <a class="ui-button secondary" href="/memory/findings">View findings</a>
+        <a :if={@view.review_progress.waiting > 0} class="ui-button secondary" href="/memory/cases">
+          Refresh progress
+        </a>
+      </Kit.empty>
       <.pager page={@view.page} pages={@view.pages} path={&path_for(@q, &1)} label="Case pages" />
     </div>
     """
+  end
+
+  defp review_summary(%{reviewed: 0, waiting: 0}) do
+    "No completed requests with retained history are available to review. Ryker saves a case when it can verify a diagnosis and how the request ended."
+  end
+
+  defp review_summary(%{reviewed: reviewed, waiting: 0}) do
+    "Ryker has finished reviewing #{Wording.count(reviewed, "completed request")} with retained history. No verified case is available from that work."
+  end
+
+  defp review_summary(%{reviewed: reviewed, waiting: waiting}) do
+    "Ryker has reviewed #{reviewed} of #{Wording.count(reviewed + waiting, "completed request")} with retained history. " <>
+      "#{Wording.count(waiting, "request")} #{Wording.word(waiting, "is", "are")} waiting."
   end
 
   # One case: when it ended, the problem, the cause and how it ended, what

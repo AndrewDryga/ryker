@@ -30,6 +30,9 @@ defmodule Ryker.StateTools.CallLog do
         {:error, error} -> {"failed", Work.Activity.sanitize_evidence(error)}
       end
 
+    terminal = terminal_run(binding, tool, arguments, result)
+    sources = Ryker.StateTools.DiagnosticSources.from_result(tool, arguments, result, terminal)
+
     record = %CallRecord{
       turn_id: turn_id,
       tool: tool,
@@ -37,7 +40,8 @@ defmodule Ryker.StateTools.CallLog do
       arguments: if(is_nil(arguments), do: nil, else: Work.Activity.sanitize_evidence(arguments)),
       error: error,
       github_review: github_review(binding, tool, arguments, result),
-      emisar_run: terminal_run(binding, tool, arguments, result),
+      emisar_run: terminal,
+      diagnostic_sources: sources,
       called_at: called_at
     }
 

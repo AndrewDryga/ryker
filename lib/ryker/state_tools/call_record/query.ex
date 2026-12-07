@@ -21,6 +21,17 @@ defmodule Ryker.StateTools.CallRecord.Query do
     |> limit(^limit)
   end
 
+  @doc "A source excerpt was returned to this turn before it recorded the observation."
+  def matching_observation(turn_id, source, digest) do
+    from(c in all(),
+      join: t in Work.Turn,
+      on: t.id == c.turn_id,
+      where:
+        c.turn_id == ^turn_id and is_nil(t.operational_pruned_at) and c.status == "completed",
+      where: fragment("? @> ?", c.diagnostic_sources, type(^%{source => [digest]}, :map))
+    )
+  end
+
   def called_since(queryable, since),
     do: where(queryable, [episode_work_state_tool_calls: c], c.called_at >= ^since)
 

@@ -32,7 +32,7 @@ defmodule Ryker.Evals.Runtime do
       gateway ->
         token = Ryker.Secret.new(Bootstrap.secret!(:state_tools))
 
-        state_tools = %{capabilities: Capabilities.default(), token: token}
+        state_tools = %{capabilities: Capabilities.default(), token_secret: token}
 
         {:ok,
          %{

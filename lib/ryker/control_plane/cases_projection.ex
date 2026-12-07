@@ -8,6 +8,7 @@ defmodule Ryker.ControlPlane.CasesProjection do
   """
   alias Ryker.ControlPlane.{PagedRelation, Paths, Search}
   alias Ryker.ConversationRef
+  alias Ryker.Episodes
   alias Ryker.Memories
   alias Ryker.Repo
   alias Ryker.Slack
@@ -38,7 +39,11 @@ defmodule Ryker.ControlPlane.CasesProjection do
       total: page.total,
       page: page.page,
       pages: page.pages,
-      items: Enum.map(page.items, &item/1)
+      items: Enum.map(page.items, &item/1),
+      review_progress:
+        if(text == "" and page.total == 0,
+          do: Repo.one!(Episodes.Episode.Query.case_review_progress())
+        )
     }
   end
 

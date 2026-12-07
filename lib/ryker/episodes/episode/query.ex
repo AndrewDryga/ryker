@@ -19,10 +19,28 @@ defmodule Ryker.Episodes.Episode.Query do
     )
   end
 
+  defp retained_completed do
+    where(
+      all(),
+      [episode_kernel_episodes: e],
+      e.state == :complete and is_nil(e.history_pruned_at)
+    )
+  end
+
+  @doc "Counts completed requests with retained history by whether their case review finished."
+  def case_review_progress do
+    from(e in retained_completed(),
+      select: %{
+        reviewed: filter(count(), e.case_reviewed),
+        waiting: filter(count(), not e.case_reviewed)
+      }
+    )
+  end
+
   @doc "Unreviewed completed requests whose own source history still exists."
   def pending_case_reviews(limit) do
-    from(e in all(),
-      where: e.state == :complete and is_nil(e.history_pruned_at) and not e.case_reviewed,
+    from(e in retained_completed(),
+      where: not e.case_reviewed,
       order_by: e.id,
       limit: ^limit,
       select: e.id

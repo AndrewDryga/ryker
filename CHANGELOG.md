@@ -2,7 +2,7 @@
 
 ## 0.12.0
 
-- Facts shows questions awaiting confirmation. Cases retains completed investigations with supporting evidence and withdraws a diagnosis when its evidence is corrected.
+- Facts shows questions awaiting confirmation. Cases shows how many finished requests Ryker checked. A reported cause becomes reusable when its supporting observation matches an inspected source or an operator confirms the diagnosis. A later correction withdraws the stale case.
 - Learned topics keep reusable team decisions. Routine deployment receipts and bot status summaries stay in their source history. The learning timeline shows how many topics were actually saved.
 - Findings can be filed on their original timeline, grouped by a verified shared event, or restored. Ryker protects credentials in memory and removes container environment values from tool results and work logs.
 - Operators can preview changes to older memory, apply the entries that still match their evidence, and use a receipt to verify or undo each change.

@@ -41,7 +41,7 @@
           "name": "read_skill"
         },
         {
-          "description": "Preserve one source-backed observation for this episode.",
+          "description": "Preserve one observation. Distinguish what someone reported from what you actually inspected. For a direct measurement include an exact source_excerpt from the output and its source_ref: Emisar run ID or URL, GitHub Actions job URL, or the source_ref on a file in a GitHub pull request files result. Write observation in plain language. A chat message or a review comment documents what its author said.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -69,6 +69,19 @@
                   "context"
                 ],
                 "type": "string"
+              },
+              "source_excerpt": {
+                "anyOf": [
+                  {
+                    "maxLength": 4000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "One complete diagnostic output, patch or log line, exactly as returned. Omit for reported information."
               },
               "source_ref": {
                 "maxLength": 500,

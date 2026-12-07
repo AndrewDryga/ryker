@@ -115,6 +115,7 @@ defmodule Ryker.ControlPlane.FindingsProjection do
       id: record.id,
       at: record.inserted_at,
       what: payload["what"] || "Finding content is unavailable",
+      directly_observed: record.directly_observed,
       classification: payload["status"],
       status: record.status,
       timeline_only: record.finding_timeline_at != nil or payload["status"] == "checkpoint",
@@ -151,6 +152,7 @@ defmodule Ryker.ControlPlane.FindingsProjection do
       at: record.inserted_at,
       what: payload["what"] || "Finding content is unavailable",
       classification: payload["status"],
+      directly_observed: record.directly_observed,
       status: record.status,
       filed: not is_nil(record.finding_timeline_at),
       revision: DateTime.to_iso8601(record.updated_at),
@@ -186,19 +188,27 @@ defmodule Ryker.ControlPlane.FindingsProjection do
               }
 
             {item, true} ->
-              %{
-                text:
-                  InspectionRedactor.document(item.payload, secrets)["observation"] ||
-                    "Evidence content is unavailable.",
-                path: finding_record_path(path, item.id, visible_records),
-                label:
-                  if(MapSet.member?(visible_records, item.id),
-                    do: "Show on the timeline",
-                    else: "Open investigation"
-                  )
-              }
+              current_evidence(item, path, visible_records, secrets)
           end
         end)
+    }
+  end
+
+  defp current_evidence(item, path, visible_records, secrets) do
+    source = InspectionRedactor.document(item.payload, secrets)
+
+    %{
+      source: source["source_name"],
+      basis: if(item.directly_observed, do: "Inspected source", else: "Reported source"),
+      text:
+        source["observation"] ||
+          "Evidence content is unavailable.",
+      path: finding_record_path(path, item.id, visible_records),
+      label:
+        if(MapSet.member?(visible_records, item.id),
+          do: "Show on the timeline",
+          else: "Open investigation"
+        )
     }
   end
 

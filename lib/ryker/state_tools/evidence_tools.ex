@@ -24,6 +24,11 @@ defmodule Ryker.StateTools.EvidenceTools do
       "target" => arguments["subject"]
     }
 
+    payload =
+      if arguments["source_excerpt"],
+        do: Map.put(payload, "source_excerpt", arguments["source_excerpt"]),
+        else: payload
+
     RecordWriter.create_public_record(
       binding,
       "cite_source",
@@ -56,8 +61,21 @@ defmodule Ryker.StateTools.EvidenceTools do
   end
 
   @spec record_finding(map(), map()) :: {:ok, map()} | {:error, term()}
-  def record_finding(arguments, binding),
-    do: RecordWriter.create_record(binding, "record_finding", arguments, "finding", arguments)
+  def record_finding(arguments, binding) do
+    case RecordWriter.create_record(binding, "record_finding", arguments, "finding", arguments) do
+      {:error, :finding_reported_input} ->
+        {:ok,
+         %{
+           "disposition" => "reply_only",
+           "evidence_refs" => arguments["cause_evidence"],
+           "message" =>
+             "This explanation comes only from the current author's report. State your inference and its limits in the reply. The cited original is kept on the request. A separate finding needs an independently inspected source."
+         }}
+
+      result ->
+        result
+    end
+  end
 
   @spec wait_for(map(), map()) :: {:ok, map()} | {:error, term()}
   def wait_for(arguments, binding) do

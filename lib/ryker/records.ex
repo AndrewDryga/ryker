@@ -837,6 +837,7 @@ defmodule Ryker.Records do
     with :ok <- guidance_result_authorized(turn, kind, prepared.payload),
          :ok <- validate_temporal(kind, prepared.continuation),
          :ok <- validate_relationships(episode.id, kind, prepared.payload, parallel_goal_limit),
+         :ok <- Ryker.Records.DiagnosticEvidence.authorize_record(turn, kind, prepared.payload),
          :ok <- record_capacity(turn, operation_id, kind, prepared.payload),
          :ok <- supersede_prior_record(episode.id, kind, prepared.payload) do
       %{
@@ -853,13 +854,25 @@ defmodule Ryker.Records do
         turn_id: turn.id
       }
       |> Record.Changeset.insert(Repo.now!())
+      |> Ryker.Records.DiagnosticEvidence.classify(kind, episode.id, turn.id, prepared.payload)
       |> Repo.insert()
       |> persistence_result()
       |> schedule_finding_group()
     end
   end
 
-  defp schedule_finding_group({:ok, %Record{kind: "finding"} = finding}) do
+  defp schedule_finding_group({:ok, %Record{finding_filed_by: actor} = record})
+       when is_binary(actor) do
+    Repo.insert!(%Ryker.Records.FindingReview{
+      finding_id: record.id,
+      action: "timeline",
+      actor_ref: actor
+    })
+
+    {:ok, record}
+  end
+
+  defp schedule_finding_group({:ok, %Record{kind: "finding", finding_timeline_at: nil} = finding}) do
     Repo.after_commit(fn -> Ryker.Records.Findings.group_exact_repeat(finding) end)
     {:ok, finding}
   end

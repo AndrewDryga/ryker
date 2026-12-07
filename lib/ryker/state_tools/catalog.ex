@@ -98,9 +98,14 @@ defmodule Ryker.StateTools.Catalog do
   defp cite_source_tool do
     tool(
       "cite_source",
-      "Preserve one source-backed observation for this episode.",
+      "Preserve one observation. Distinguish what someone reported from what you actually inspected. For a direct measurement include an exact source_excerpt from the output and its source_ref: Emisar run ID or URL, GitHub Actions job URL, or the source_ref on a file in a GitHub pull request files result. Write observation in plain language. A chat message or a review comment documents what its author said.",
       %{
         "observation" => text(4_000),
+        "source_excerpt" =>
+          describe(
+            JSONSchema.nullable(text(4_000)),
+            "One complete diagnostic output, patch or log line, exactly as returned. Omit for reported information."
+          ),
         "observed_at" =>
           describe(
             JSONSchema.nullable(timestamp()),
