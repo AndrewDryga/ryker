@@ -123,6 +123,40 @@ defmodule Ryker.Memories.Cases do
     end
   end
 
+  @doc "The retained closure a person can confirm, pinned to its answer, sources and case custody."
+  def diagnosis_review_source(episode_id, finding, lock) do
+    case_query = CaseRecord.Query.by_case_ref("case:" <> episode_id)
+
+    case_record =
+      Repo.peek(if lock, do: CaseRecord.Query.lock_for_update(case_query), else: case_query)
+
+    with %Episodes.Episode{state: :complete, history_pruned_at: nil} = episode <-
+           Repo.peek(Episodes.Episode.Query.by_id(episode_id)),
+         false <- match?(%CaseRecord{status: :deleted}, case_record),
+         true <- complete_lineage?(episode),
+         {turn, %{"message" => message} = answer} when is_binary(message) and message != "" <-
+           Repo.peek(Work.Turn.Query.latest_answer_document(episode_id)),
+         false <- other_retired_diagnosis?(finding, answer),
+         false <-
+           CaseRecord.contains_credentials?(
+             attributes(episode, message, finding.payload["what"], [])
+           ) do
+      CanonicalJSON.digest([turn, answer, all_source_refs(episode_id)])
+    else
+      _unavailable -> nil
+    end
+  end
+
+  defp other_retired_diagnosis?(finding, answer) do
+    refs = get_in(answer, ["outcome", "record_refs"]) || []
+
+    finding.episode_id
+    |> Ryker.Records.Record.Query.by_episode_id()
+    |> Ryker.Records.Record.Query.except_id(finding.id)
+    |> Ryker.Records.Record.Query.retired_case_findings(refs, answer["message"])
+    |> Repo.exists?()
+  end
+
   # Don't publish a mixed-conversation case under its destination alone or retain
   # words from a message whose identity cannot fit the withdrawal index.
   defp complete_lineage?(episode) do

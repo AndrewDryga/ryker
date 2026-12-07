@@ -508,11 +508,12 @@ defmodule Ryker.ControlPlane.Router do
          options
        ) do
     with {:ok, resource_ref} <- PathRef.reference(kind, segment, options.projection.request_key),
+         {:ok, subject} <- confirmation_subject(kind, action, resource_ref, conn.assigns.viewer),
          {:ok, title, explanation, canonical_action, _tone} <-
            confirmation(kind, resource_ref, action, options) do
       back = back(conn)
       path = action_target(kind, segment, resource_ref, action) <> back_query(back)
-      token = CSRF.token(options.csrf_secret, canonical_action, resource_ref)
+      token = CSRF.token(options.csrf_secret, canonical_action, subject)
 
       html(
         conn,
@@ -537,10 +538,11 @@ defmodule Ryker.ControlPlane.Router do
          options
        ) do
     with {:ok, resource_ref} <- PathRef.reference(kind, segment, options.projection.request_key),
+         {:ok, subject} <- confirmation_subject(kind, action, resource_ref, conn.assigns.viewer),
          {:ok, _title, _explanation, canonical_action, _tone} <-
            confirmation(kind, resource_ref, action, options),
          {:ok, token, conn} <- action_form_token(conn, canonical_action),
-         :ok <- confirmed(options.csrf_secret, canonical_action, resource_ref, token),
+         :ok <- confirmed(options.csrf_secret, canonical_action, subject, token),
          return_path <- back(conn) || action_return_path(kind, resource_ref, action, options),
          {:ok, _resource} <-
            perform(kind, resource_ref, action, canonical_action, options.actions, conn) do
@@ -578,7 +580,16 @@ defmodule Ryker.ControlPlane.Router do
   # learning batch's budget, a stopped request's recovery. Once that changed,
   # the old token stopped matching and the person got a bare 403, never the
   # page saying what happened (2026-10-04 review).
-  @revisioned_actions ~w(schedule:run-now: learning:drop: work:retry: person-fact:forget: memory:forget:
+  defp confirmation_subject("finding", action, ref, %{login: login, via: _via} = viewer)
+       when action in ["confirm-diagnosis", "withdraw-diagnosis"] and is_binary(login),
+       do: {:ok, ref <> ":" <> Ryker.ControlPlane.Actor.of(viewer)}
+
+  defp confirmation_subject("finding", action, _ref, _viewer)
+       when action in ["confirm-diagnosis", "withdraw-diagnosis"], do: false
+
+  defp confirmation_subject(_kind, _action, ref, _viewer), do: {:ok, ref}
+
+  @revisioned_actions ~w(finding:confirm-diagnosis: finding:withdraw-diagnosis: schedule:run-now: learning:drop: work:retry: person-fact:forget: memory:forget:
     behavior:active: behavior:disabled: behavior:deleted: schedule:active: schedule:paused: schedule:deleted:
     knowledge:archive: knowledge:restore: retention:discard_changes: retention:discard_unmerged:)
 
@@ -879,6 +890,29 @@ defmodule Ryker.ControlPlane.Router do
     end
   end
 
+  defp confirmation("finding", ref, action, options)
+       when action in ["confirm-diagnosis", "withdraw-diagnosis"] do
+    case options.projection.diagnosis_confirmation.(ref) do
+      {:ok, %{diagnosis_review: %{action: ^action, revision: revision}} = finding} ->
+        {title, explanation, tone} =
+          if action == "confirm-diagnosis" do
+            {"Confirm this diagnosis?",
+             "You confirm that the cited evidence supports this cause. Ryker will record your decision and can reuse the diagnosis in future investigations with the same access.",
+             :primary}
+          else
+            {"Withdraw this confirmation?",
+             "Ryker will record the withdrawal and review this case again. The original finding and its cited observations stay in the investigation.",
+             :danger}
+          end
+
+        {:ok, title, diagnosis_question(finding, explanation, action),
+         "finding:" <> action <> ":" <> revision, tone}
+
+      _ineligible ->
+        {:error, :finding_review_stale}
+    end
+  end
+
   defp confirmation("finding", resource_ref, "timeline", options) do
     case options.projection.finding.(resource_ref) do
       {:ok, %{status: :open, timeline_only: false} = finding} ->
@@ -1111,6 +1145,24 @@ defmodule Ryker.ControlPlane.Router do
 
   defp confirmation(_kind, _resource_ref, _action, _snapshot), do: {:error, :not_found}
 
+  defp diagnosis_question(finding, explanation, action) do
+    observations =
+      if action == "confirm-diagnosis" do
+        Enum.map(finding.evidence, fn observation ->
+          Enum.join(
+            Enum.reject([observation.basis, observation.source, observation.text], &is_nil/1),
+            " · "
+          )
+        end)
+      else
+        []
+      end
+
+    ([finding.what, finding.reason, finding.scope] ++ observations ++ [explanation])
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
+  end
+
   defp rating_confirmation("rate-good") do
     {"Did this request go well?",
      "Ryker counts it as positive feedback on the Feedback page and stops asking about this ending. You can't change the rating afterwards."}
@@ -1223,6 +1275,12 @@ defmodule Ryker.ControlPlane.Router do
     revision = status_revision(canonical_action)
     status = String.to_existing_atom(action)
     actions.set_schedule_status.(resource_ref, status, revision)
+  end
+
+  defp perform("finding", ref, action, canonical, actions, conn)
+       when action in ["confirm-diagnosis", "withdraw-diagnosis"] do
+    revision = String.replace_prefix(canonical, "finding:" <> action <> ":", "")
+    actions.review_diagnosis.(ref, action, revision, conn.assigns.viewer)
   end
 
   defp perform("finding", resource_ref, "restore", "finding:restore:" <> revision, actions, conn) do

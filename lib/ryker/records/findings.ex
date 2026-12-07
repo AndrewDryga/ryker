@@ -109,6 +109,10 @@ defmodule Ryker.Records.Findings do
       record |> Record.Changeset.link_finding(target.id, actor, Repo.now!()) |> Repo.update!()
 
     reviewed(linked, "group", actor, target.id)
+
+    if linked.diagnosis_confirmed_by,
+      do: Memories.Cases.refresh_after_finding_change(linked.episode_id)
+
     Records.broadcast_record_updated(linked)
     linked
   end

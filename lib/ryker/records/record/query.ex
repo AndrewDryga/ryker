@@ -162,24 +162,31 @@ defmodule Ryker.Records.Record.Query do
           r.payload,
           r.payload
         ),
-      where:
-        fragment(
-          """
-          NOT EXISTS (
-            SELECT 1 FROM jsonb_array_elements_text(NULLIF(?::jsonb->'cause_evidence', 'null'::jsonb)) AS citation(ref)
-            WHERE NOT EXISTS (
-              SELECT 1 FROM episode_state_records AS evidence
-              WHERE evidence.episode_id = ? AND evidence.ref = citation.ref AND evidence.kind = 'evidence'
-                AND evidence.status IN ('open', 'confirmed')
-            )
-          )
-          """,
-          r.payload,
-          r.episode_id
-        ),
       order_by: [desc: r.sequence]
     )
+    |> with_current_citations()
     |> without_corrected_evidence()
+  end
+
+  defp with_current_citations(query) do
+    where(
+      query,
+      [episode_state_records: r],
+      fragment(
+        """
+        NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(NULLIF(?::jsonb->'cause_evidence', 'null'::jsonb)) AS citation(ref)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM episode_state_records AS evidence
+            WHERE evidence.episode_id = ? AND evidence.ref = citation.ref AND evidence.kind = 'evidence'
+              AND evidence.status IN ('open', 'confirmed')
+          )
+        )
+        """,
+        r.payload,
+        r.episode_id
+      )
+    )
   end
 
   @doc "The update that moves the records `queryable` selects to `status`, by the database's clock."
@@ -264,24 +271,66 @@ defmodule Ryker.Records.Record.Query do
 
   @doc "Current, operator-linked explanations within the same investigation."
   def case_resolutions(queryable) do
-    from(r in queryable,
+    from(r in exclude(queryable, :order_by),
       where: exists(subquery(operator_resolution())),
-      distinct: true,
+      order_by: [desc: not is_nil(r.diagnosis_confirmed_by), desc: r.sequence],
       limit: 2
     )
   end
 
+  def confirmed_diagnoses(episode_id) do
+    from(r in by_episode_id(episode_id), where: not is_nil(r.diagnosis_confirmed_by))
+  end
+
+  def latest_diagnosis_review(episode_id) do
+    from(r in by_episode_id(episode_id),
+      join: review in Ryker.Records.FindingReview,
+      on: review.finding_id == r.id,
+      where: review.action in ["confirm_diagnosis", "withdraw_diagnosis"],
+      order_by: [desc: review.inserted_at, desc: review.id],
+      limit: 1,
+      select: review.id
+    )
+  end
+
+  def except_id(queryable, id), do: where(queryable, [episode_state_records: r], r.id != ^id)
+
   # The same selection controls capture and whether a reported explanation can
   # re-enter related outcomes after a person explicitly resolves it.
   defp operator_resolution do
+    direct = direct_selection()
+    linked = linked_selection()
+    selected = dynamic(^direct or ^linked)
+
     from(original in Record,
-      where:
-        original.episode_id == parent_as(:episode_state_records).episode_id and
-          original.resolution_finding_id == parent_as(:episode_state_records).id,
-      where:
+      where: original.episode_id == parent_as(:episode_state_records).episode_id,
+      where: ^selected
+    )
+  end
+
+  defp direct_selection do
+    current =
+      all()
+      |> with_current_citations()
+      |> without_corrected_evidence()
+      |> select([episode_state_records: r], r.id)
+
+    dynamic(
+      [original],
+      original.id == parent_as(:episode_state_records).id and original.id in subquery(current) and
+        not is_nil(original.diagnosis_confirmed_by) and original.status == :open and
+        is_nil(original.finding_timeline_at) and is_nil(original.related_finding_id)
+    )
+  end
+
+  defp linked_selection do
+    dynamic(
+      [original],
+      is_nil(parent_as(:episode_state_records).diagnosis_reviewed_at) and
+        original.resolution_finding_id == parent_as(:episode_state_records).id and
         original.kind == "finding" and original.status == :answered and
-          not is_nil(original.finding_resolved_by) and is_nil(original.finding_timeline_at) and
-          fragment("?::jsonb ->> 'status' = 'unexplained'", original.payload)
+        not is_nil(original.finding_resolved_by) and is_nil(original.finding_timeline_at) and
+        fragment("?::jsonb ->> 'status' = 'unexplained'", original.payload)
     )
   end
 

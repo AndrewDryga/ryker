@@ -216,6 +216,220 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
     end)
   end
 
+  test "a signed operator can confirm one reported diagnosis and withdraw it from future cases" do
+    Sandbox.unboxed_run(Repo, fn ->
+      session = session!("reviewer")
+      stranger = session!("other")
+      claim = claim!()
+
+      {first, evidence} =
+        finding!(claim, "The service restarted after its worker failed.", nil, "explained")
+
+      {second, _} = finding!(claim, "The worker pool was full.", evidence, "explained")
+      p1 = diagnosis_path(first, "confirm-diagnosis")
+      p2 = diagnosis_path(second, "confirm-diagnosis")
+      assert request(:get, p1, session).status == 404
+      complete!(claim)
+
+      for r <- [first, second] do
+        assert request(:get, diagnosis_path(r, "confirm-diagnosis"), session).status == 404
+
+        assert {:ok, _} =
+                 Findings.restore_to_findings(r.id, DateTime.to_iso8601(r.updated_at), "fixture")
+      end
+
+      refute current_case(claim)
+      detail = request(:get, "/memory/findings?finding=#{first.id}", session)
+      assert detail.status == 200
+      assert detail.resp_body =~ "Confirm diagnosis"
+      assert request(:get, p1, nil).status == 303
+      assert request(:post, p1, nil).status == 403
+      question = request(:get, p1, session)
+      assert question.resp_body =~ evidence.payload["observation"]
+      assert question.resp_body =~ "Reported source"
+      form1 = confirmation!(p1, session)
+      form2 = confirmation!(p2, session)
+      assert request(:post, p1, stranger, form1).status == 403
+
+      assert request(:post, p1, session, Map.put(form1, "actor", "control-plane:owner:synthetic")).status ==
+               400
+
+      assert request(:post, p2, session, form1).status == 403
+      assert request(:post, p1, session, %{"_token" => "forged"}).status == 403
+
+      responses =
+        [{p1, form1}, {p2, form2}]
+        |> Enum.map(fn {p, form} ->
+          unboxed_task(fn -> request(:post, p, session, form).status end)
+        end)
+        |> Enum.map(&Task.await/1)
+
+      assert Enum.sort(responses) == [303, 409]
+      selected = if hd(responses) == 303, do: first, else: second
+      evidence_after = Repo.get!(Record, evidence.id)
+      assert evidence_after.payload == evidence.payload
+      refute evidence_after.directly_observed
+      kept = current_case(claim)
+      assert kept.cause =~ selected.payload["what"]
+      assert kept.attempted_actions == []
+      original = Repo.get!(Record, selected.id)
+      assert original.payload == selected.payload
+      assert String.starts_with?(original.diagnosis_confirmed_by, "control-plane:slack_operator:")
+
+      [receipt] =
+        Repo.all(
+          from(r in FindingReview,
+            where: r.finding_id == ^selected.id and r.action == "confirm_diagnosis"
+          )
+        )
+
+      assert receipt.actor_ref == original.diagnosis_confirmed_by
+      assert byte_size(receipt.source_revision) == 64
+
+      inverse = diagnosis_path(selected, "withdraw-diagnosis")
+      old_inverse = confirmation!(inverse, session)
+      # A retained citation can be withdrawn while a confirmation page is open.
+      Repo.update_all(Record.Query.by_id(evidence.id), set: [status: :dismissed])
+      assert request(:post, inverse, session, old_inverse).status == 409
+      assert request(:post, inverse, session, confirmation!(inverse, session)).status == 303
+      refute current_case(claim)
+      assert is_nil(Repo.get!(Record, selected.id).diagnosis_confirmed_by)
+      assert request(:get, diagnosis_path(selected, "confirm-diagnosis"), session).status == 404
+
+      assert Repo.exists?(
+               from(r in FindingReview,
+                 where: r.finding_id == ^selected.id and r.action == "withdraw_diagnosis"
+               )
+             )
+    end)
+  end
+
+  test "a deleted case, a forgotten finding, and a changed citation each invalidate a signed diagnosis" do
+    Sandbox.unboxed_run(Repo, fn ->
+      session = session!("retained")
+      claim = claim!()
+      {finding, evidence} = finding!(claim, "Workers were constrained.", nil, "explained")
+      complete!(claim)
+
+      {:ok, _} =
+        Findings.restore_to_findings(
+          finding.id,
+          DateTime.to_iso8601(finding.updated_at),
+          "fixture"
+        )
+
+      path = diagnosis_path(finding, "confirm-diagnosis")
+      form = confirmation!(path, session)
+      Repo.update_all(Record.Query.by_id(evidence.id), set: [updated_at: Repo.now!()])
+      assert request(:post, path, session, form).status == 409
+      assert request(:post, path, session, confirmation!(path, session)).status == 303
+      inverse = diagnosis_path(finding, "withdraw-diagnosis")
+      assert request(:post, inverse, session, confirmation!(inverse, session)).status == 303
+      refute current_case(claim)
+      fresh = confirmation!(path, session)
+      assert request(:post, path, session, form).status == 409
+      assert {:ok, _} = Ryker.Memories.Cases.delete("case:" <> claim.episode.id)
+      assert request(:post, path, session, fresh).status == 409
+      refute current_case(claim)
+      assert {:ok, _} = Findings.forget(finding.id)
+      assert request(:get, path, session).status == 404
+    end)
+  end
+
+  test "reported evidence needs a complete retained request and its current source when confirmed" do
+    Sandbox.unboxed_run(Repo, fn ->
+      session = session!("history")
+      claim = claim!()
+      {finding, evidence} = finding!(claim, "A dependency timed out.", nil, "explained")
+
+      {:ok, _} =
+        Findings.restore_to_findings(
+          finding.id,
+          DateTime.to_iso8601(finding.updated_at),
+          "fixture"
+        )
+
+      path = diagnosis_path(finding, "confirm-diagnosis")
+      assert request(:get, path, session).status == 404
+      complete!(claim)
+      form = confirmation!(path, session)
+
+      Repo.update_all(Episode.Query.by_id(claim.episode.id),
+        set: [history_pruned_at: Repo.now!()]
+      )
+
+      assert request(:post, path, session, form).status == 409
+      refute current_case(claim)
+
+      # An independent later investigation has its own review and evidence.
+      next = claim!()
+      {independent, _} = finding!(next, "A different operation stalled.", nil, "explained")
+
+      {:ok, _} =
+        Findings.restore_to_findings(
+          independent.id,
+          DateTime.to_iso8601(independent.updated_at),
+          "fixture"
+        )
+
+      complete!(next)
+      inverse_scope = diagnosis_path(independent, "confirm-diagnosis")
+      assert request(:post, inverse_scope, session, form).status == 403
+
+      assert request(:post, inverse_scope, session, confirmation!(inverse_scope, session)).status ==
+               303
+
+      assert current_case(next).cause =~ independent.payload["what"]
+      assert {:ok, _} = Findings.forget(independent.id)
+      refute current_case(next)
+      refute Repo.get!(Record, evidence.id).directly_observed
+    end)
+  end
+
+  defp diagnosis_path(record, action), do: "/actions/finding/#{record.id}/#{action}"
+
+  defp current_case(claim) do
+    "case:#{claim.episode.id}"
+    |> Ryker.Memories.CaseRecord.Query.by_case_ref()
+    |> Ryker.Memories.CaseRecord.Query.active()
+    |> Repo.one()
+  end
+
+  defp confirmation!(path, session) do
+    page = request(:get, path, session)
+    assert page.status == 200, page.resp_body
+
+    [token] =
+      page.resp_body
+      |> LazyHTML.from_document()
+      |> LazyHTML.query("input[name=_token]")
+      |> LazyHTML.attribute("value")
+
+    %{"_token" => token}
+  end
+
+  defp complete!(claim) do
+    id = claim.episode.id
+
+    {:ok, _} =
+      Episodes.apply(%Episodes.Command.AcceptResult{
+        decision_reason: "Service recovered",
+        delivery: :none,
+        episode_key: claim.episode.key,
+        expected_turn_ref: claim.episode.owner_ref,
+        occurred_at: Repo.now!(),
+        result_ref: "result:#{id}",
+        next_turn_ref: nil,
+        delivery_ref: nil
+      })
+
+    # The accepted outcome records recovery. It makes no claim about its cause.
+    Ryker.Fixtures.Cases.record_answer!(id, "turn:review:#{id}", %{
+      "message" => "Service recovered.",
+      "outcome" => %{"record_refs" => []}
+    })
+  end
+
   defp json!(conn) do
     assert conn.status == 200, conn.resp_body
     Jason.decode!(conn.resp_body)
@@ -251,6 +465,7 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
     id = Ecto.UUID.generate()
 
     clean_up_on_exit(fn ->
+      Repo.delete_all(from(c in Ryker.Memories.CaseRecord, where: c.episode_id == ^id))
       Repo.delete_all(from(r in Record, where: r.episode_id == ^id))
       Repo.delete_all(from(t in Work.Turn, where: t.episode_id == ^id))
       Repo.delete_all(from(s in Work.Session, where: s.episode_id == ^id))
@@ -285,7 +500,7 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
     claim
   end
 
-  defp finding!(claim, title, evidence \\ nil) do
+  defp finding!(claim, title, evidence \\ nil, classification \\ "expected") do
     token = Records.token(claim.turn)
 
     evidence =
@@ -303,7 +518,7 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
 
     {:ok, r} =
       Records.create(token, Ecto.UUID.generate(), "finding", %{
-        "status" => "explained",
+        "status" => classification,
         "what" => title,
         "reason" => "The service health probe answered successfully.",
         "cause_evidence" => [evidence.ref]

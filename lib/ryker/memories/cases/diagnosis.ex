@@ -39,9 +39,17 @@ defmodule Ryker.Memories.Cases.Diagnosis do
       |> Repo.peek()
 
     cond do
-      linked != [] -> conclusion(linked, :operator)
-      assessment -> assessment(assessment.payload, evidence)
-      true -> final_findings(explained, answer)
+      selected = Enum.find(linked, & &1.diagnosis_confirmed_by) ->
+        conclusion([selected], :operator)
+
+      linked != [] ->
+        conclusion(linked, :operator)
+
+      assessment ->
+        assessment(assessment.payload, evidence)
+
+      true ->
+        final_findings(explained, answer)
     end
   end
 

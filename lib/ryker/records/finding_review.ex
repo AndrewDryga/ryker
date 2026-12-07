@@ -7,6 +7,7 @@ defmodule Ryker.Records.FindingReview do
     field(:target_id, :binary_id)
     field(:action, :string)
     field(:actor_ref, :string)
+    field(:source_revision, :string)
     timestamps(updated_at: false)
   end
 end

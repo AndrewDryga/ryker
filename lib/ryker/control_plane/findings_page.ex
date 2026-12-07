@@ -246,6 +246,34 @@ defmodule Ryker.ControlPlane.FindingsPage do
       <section :if={@item.status == :open && Map.get(@item, :related_to)} class="memory-section">
         <.action_button path={action_path(@item.id, "ungroup")} label="Ungroup finding" />
       </section>
+      <section :if={review = Map.get(@item, :diagnosis_review)} class="memory-section">
+        <Kit.section_head
+          title={
+            if review.action == "confirm-diagnosis",
+              do: "Review diagnosis",
+              else: "Operator-confirmed diagnosis"
+          }
+          lede={
+            if review.action == "confirm-diagnosis",
+              do:
+                "Check the cited observations. Confirming the cause makes it reusable in future investigations with the same access.",
+              else:
+                "A signed-in operator confirmed this cause for future investigations. Withdrawing the confirmation removes that decision."
+          }
+        >
+          <:actions>
+            <.action_button
+              path={action_path(@item.id, review.action)}
+              label={
+                if review.action == "confirm-diagnosis",
+                  do: "Confirm diagnosis",
+                  else: "Withdraw confirmation"
+              }
+              modal={false}
+            />
+          </:actions>
+        </Kit.section_head>
+      </section>
       <Kit.remove_card
         :if={@item.status == :open}
         id="forget-finding"

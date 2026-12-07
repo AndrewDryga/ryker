@@ -69,7 +69,9 @@ defmodule Ryker.ControlPlane.FindingsProjection do
   there is no such finding.
   """
   @spec fetch(String.t()) :: {:ok, map()} | :error
-  def fetch(id) do
+  def fetch(id), do: fetch(id, :unlocked)
+
+  defp fetch(id, proof) do
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, {%Records.Record{kind: "finding"} = record, episode_id}} <-
            Repo.fetch(Findings.Query.by_id_with_request(id)) do
@@ -83,9 +85,23 @@ defmodule Ryker.ControlPlane.FindingsProjection do
 
       visible = visible_episode_records([record.episode_id])
       secrets = InspectionRedactor.configured_secrets()
-      {:ok, finding_item({record, episode_id}, evidence, visible, secrets)}
+      {:ok, finding_item({record, episode_id}, evidence, visible, secrets, proof)}
     else
       _missing -> :error
+    end
+  end
+
+  @doc "What the operator confirms, including the evidence displayed on the same form."
+  def diagnosis_confirmation(id) do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         {:ok, result} <-
+           Repo.transaction(fn ->
+             proof = Ryker.Memories.ReviewProof.fetch(%{id: id, target: nil}, true)
+             fetch(id, {:locked, proof})
+           end) do
+      result
+    else
+      _unavailable -> :error
     end
   end
 
@@ -115,6 +131,7 @@ defmodule Ryker.ControlPlane.FindingsProjection do
       id: record.id,
       at: record.inserted_at,
       what: payload["what"] || "Finding content is unavailable",
+      confirmed_diagnosis: not is_nil(record.diagnosis_confirmed_by),
       directly_observed: record.directly_observed,
       classification: payload["status"],
       status: record.status,
@@ -140,7 +157,7 @@ defmodule Ryker.ControlPlane.FindingsProjection do
       else: path
   end
 
-  defp finding_item({record, episode_id}, evidence, visible_records, secrets) do
+  defp finding_item({record, episode_id}, evidence, visible_records, secrets, proof) do
     payload = InspectionRedactor.document(record.payload, secrets)
     path = Paths.request(episode_id)
     refs = List.wrap(record.payload["cause_evidence"])
@@ -152,12 +169,14 @@ defmodule Ryker.ControlPlane.FindingsProjection do
       at: record.inserted_at,
       what: payload["what"] || "Finding content is unavailable",
       classification: payload["status"],
+      confirmed_diagnosis: not is_nil(record.diagnosis_confirmed_by),
       directly_observed: record.directly_observed,
       status: record.status,
       filed: not is_nil(record.finding_timeline_at),
       revision: DateTime.to_iso8601(record.updated_at),
       timeline_only: record.finding_timeline_at != nil or payload["status"] == "checkpoint",
       resolutions: if(record.status == :open, do: explanations, else: []),
+      diagnosis_review: Records.DiagnosisReview.preview(record, proof),
       resolution_recorded: not is_nil(record.resolution_finding_id),
       resolution: Enum.find(explanations, &(&1.id == record.resolution_finding_id)),
       related_to: record.related_finding_id,

@@ -47,6 +47,7 @@ defmodule Ryker.ControlPlane.Projection do
       feedback: &FeedbackProjection.page/1,
       findings: &FindingsProjection.list/1,
       finding: &FindingsProjection.fetch/1,
+      diagnosis_confirmation: &FindingsProjection.diagnosis_confirmation/1,
       cases: &CasesProjection.list/1,
       case: &CasesProjection.fetch/1,
       people: &PeopleProjection.list/0,

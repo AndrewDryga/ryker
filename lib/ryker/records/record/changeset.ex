@@ -61,6 +61,10 @@ defmodule Ryker.Records.Record.Changeset do
     |> check_constraint(:kind, name: :episode_state_record_identity_valid)
   end
 
+  def review_diagnosis(record, actor, now) do
+    change(record, diagnosis_confirmed_by: actor, diagnosis_reviewed_at: now, updated_at: now)
+  end
+
   @spec confirm(Record.t(), map()) :: Ecto.Changeset.t()
   def confirm(%Record{} = record, attributes) do
     record

@@ -18,6 +18,8 @@ defmodule Ryker.Records.Record do
     field(:status, Ecto.Enum, values: [:open, :confirmed, :answered, :dismissed, :superseded])
     field(:resolution_finding_id, :binary_id)
     field(:related_finding_id, :binary_id)
+    field(:diagnosis_confirmed_by, :string)
+    field(:diagnosis_reviewed_at, :utc_datetime_usec)
     field(:directly_observed, :boolean, default: false)
     field(:finding_resolved_by, :string)
     field(:finding_filed_by, :string)
@@ -47,6 +49,8 @@ defmodule Ryker.Records.Record do
           status: :open | :confirmed | :answered | :dismissed | :superseded | nil,
           resolution_finding_id: Ecto.UUID.t() | nil,
           related_finding_id: Ecto.UUID.t() | nil,
+          diagnosis_confirmed_by: String.t() | nil,
+          diagnosis_reviewed_at: DateTime.t() | nil,
           finding_resolved_by: String.t() | nil,
           finding_filed_by: String.t() | nil,
           finding_linked_by: String.t() | nil,

@@ -104,6 +104,7 @@ defmodule Ryker.ControlPlane.Actions do
       ungroup_finding: &Records.Findings.unlink_related(&1, &2, Actor.of(&3)),
       link_finding: &Records.Findings.link_related(&1, &2, Actor.of(&3)),
       file_finding: &Records.Findings.file_on_timeline(&1, Actor.of(&2)),
+      review_diagnosis: &Records.DiagnosisReview.change(&1, &2, &3, Actor.of(&4)),
       mark_finding_explained: &Records.Findings.mark_explained(&1, &2, Actor.of(&3)),
       resolve_episode: &resolve_episode/2,
       resolve_memory_review: &resolve_memory_review/4,
