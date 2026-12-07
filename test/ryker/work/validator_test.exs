@@ -1491,6 +1491,39 @@ defmodule Ryker.Work.ValidatorTest do
              )
   end
 
+  test "a report can retain two blocked read-only checks and one resumption owner" do
+    # Two release observations each spent every correction on the same accepted
+    # goal states (service data and backups). The report had both blockers.
+    data = "record:goal_state:data"
+    backups = "record:goal_state:backups"
+
+    goal = fn id, ref ->
+      %{
+        "id" => id,
+        "requested_outcome" => "Verify #{id}",
+        "state" => "blocked",
+        "blocked_ref" => ref
+      }
+    end
+
+    validation =
+      context(
+        open_required_goals: [goal.("data", data), goal.("backups", backups)],
+        records: %{data => record("goal_state"), backups => record("goal_state")}
+      )
+      |> Map.put("read_only_checks_open", true)
+
+    final =
+      candidate(
+        empty_outcome(%{"state" => "blocked", "record_refs" => [backups, data]}),
+        "The service data and backups could not be verified from the available sources."
+      )
+
+    assert {:accept, %{result: result}} = Validator.validate(final, validation, @now)
+    assert result.delivery_document["outcome"]["record_refs"] == [backups, data]
+    assert result.continuation["wait_ref"] == data
+  end
+
   # A goal was accepted with an outcome of up to 500 characters, as the tool
   # schema counts them, and validation measured the same outcome in bytes: an
   # outcome written in Ukrainian passed plan_goal and then made every final an

@@ -513,12 +513,12 @@ defmodule Ryker.Work.Validator do
            context.open_required_goals,
            &(&1.state == "blocked" or Map.get(&1, :blocked_by_dependency, false))
          ) and
-         match?([_ref], blocked_goal_refs(final, context)) and
+         blocked_goal_refs(final, context) != [] and
          referenced_waits(final, context) == [] do
       violations
     else
       [
-        "Use blocked for a bound repository task or when every remaining required goal is a read-only check. Include the current required blocked goal_state in outcome.record_refs after finishing all independent required checks. Keep a real question, approval or event on its own waiting outcome."
+        "Use blocked for a bound repository task or when every remaining required goal is a read-only check. Include at least one current required blocked goal_state in outcome.record_refs after finishing all independent required checks. Keep a real question, approval or event on its own waiting outcome."
         | violations
       ]
     end
@@ -736,10 +736,10 @@ defmodule Ryker.Work.Validator do
 
   defp accepted_continuation(%{state: :complete}, _context, _now), do: %{"kind" => "complete"}
 
-  # The goal carries the verification blocker. A result from its publication
-  # can resume this wait without a reminder or a synthetic source event.
+  # The reply may retain several blockers. One current goal owns resumption
+  # so the work can continue without inventing a timer or another source event.
   defp accepted_continuation(%{state: :blocked} = final, context, _now) do
-    [ref] = blocked_goal_refs(final, context)
+    [ref | _other_blockers] = blocked_goal_refs(final, context)
     %{"kind" => "wait", "wait_kind" => "event", "deadline_at" => nil, "wait_ref" => ref}
   end
 
