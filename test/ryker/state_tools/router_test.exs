@@ -470,6 +470,47 @@ defmodule Ryker.StateTools.RouterTest do
     end
   end
 
+  test "a PR reply without a working copy cannot leave required implementation pending" do
+    # Three live observations recorded the same nil-case fix as a read-only
+    # engineering goal. The conversation could neither implement it nor finish.
+    claim =
+      claim!(
+        "pr-without-working-copy",
+        %{
+          destination: %{
+            transport: "github",
+            conversation_ref: "github:eval:repository:99",
+            thread_ref: "github:eval:pull:42"
+          }
+        },
+        nil
+      )
+
+    assert claim.episode.destination_transport == "github"
+    assert claim.session.repository_ref == nil
+
+    goal = %{
+      "authority" => "read_only",
+      "completion_contract" =>
+        "PR #42 handles the nil case identified in review and includes a focused regression test that passes on the change.",
+      "id" => "pr42-nil-regression",
+      "kind" => "engineering",
+      "parent_goal_id" => nil,
+      "prerequisite_goal_ids" => [],
+      "read_only_repositories" => [],
+      "requested_outcome" =>
+        "Fix the nil case raised on PR #42 and add focused coverage before merge.",
+      "required" => true,
+      "stage" => "implementation",
+      "writable_repository" => nil
+    }
+
+    assert {:error, "implementation_requires_working_copy: " <> _} =
+             Tools.call("plan_goal", goal, bound_options(claim))
+
+    assert Records.retained_records(claim.episode.id) == []
+  end
+
   test "a goal planned twice under one id is an operation conflict, not an outage" do
     # Records refuses the second plan with :state_record_subject_conflict. The
     # fixed-tool error table had no clause for that atom, so the model read
@@ -3347,7 +3388,7 @@ defmodule Ryker.StateTools.RouterTest do
     )
   end
 
-  defp claim!(suffix, overrides \\ %{}) do
+  defp claim!(suffix, overrides \\ %{}, repository_ref \\ "ryker") do
     command =
       EpisodeFixtures.admit_input(
         Map.merge(
@@ -3366,7 +3407,7 @@ defmodule Ryker.StateTools.RouterTest do
 
     assert {:ok, _session} =
              WorkSessions.pin_episode(transition.episode.id, "test-policy", @policy_digest,
-               repository_ref: "ryker",
+               repository_ref: repository_ref,
                environment_ref: "ryker"
              )
 

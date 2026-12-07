@@ -1,5 +1,6 @@
 defmodule Ryker.StateTools.TaskTools do
   @moduledoc false
+  alias Ryker.GitHub
   alias Ryker.GitHubActions
   alias Ryker.Maps
   alias Ryker.Records
@@ -47,7 +48,8 @@ defmodule Ryker.StateTools.TaskTools do
 
   @spec plan_goal(map(), map()) :: {:ok, map()} | {:error, term()}
   def plan_goal(arguments, binding) do
-    with :ok <- goal_repository_scope(arguments, binding.session) do
+    with :ok <- pr_implementation_scope(arguments, binding),
+         :ok <- goal_repository_scope(arguments, binding.session) do
       RecordWriter.create_record(binding, "plan_goal", arguments, "goal", arguments)
     end
   end
@@ -56,6 +58,24 @@ defmodule Ryker.StateTools.TaskTools do
   def update_goal(arguments, binding) do
     RecordWriter.create_record(binding, "update_goal", arguments, "goal_state", arguments)
   end
+
+  defp pr_implementation_scope(
+         %{"kind" => "engineering", "required" => true},
+         %{episode: %{destination_transport: "github"} = episode, session: session}
+       ) do
+    with nil <- Work.RepositoryContext.working_copy(session),
+         {:ok, %{thread: %{kind: kind}}} when kind in ["pull", "review_thread"] <-
+           GitHub.Target.destination(
+             episode.destination_conversation_ref,
+             episode.destination_thread_ref
+           ) do
+      {:error, :implementation_requires_working_copy}
+    else
+      _other_scope -> :ok
+    end
+  end
+
+  defp pr_implementation_scope(_arguments, _binding), do: :ok
 
   # Feedback may name the one open task offer it is refining. Keep the original
   # trusted instruction as the task identity so the new record supersedes the
