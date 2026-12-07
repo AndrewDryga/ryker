@@ -233,7 +233,7 @@ export function identity(publicRow, candidate) {
     publicRow.target_id === (candidate.target?.id ?? null)
   )
 }
-export async function openPreview(file, expected, batch, version) {
+export async function openPreview(file, expected, batch, version, phase = "apply") {
   requireThat(
     file && file.size <= 2097152 && HEX.test(expected),
     "Choose a saved preview and enter its SHA-256.",
@@ -244,7 +244,7 @@ export async function openPreview(file, expected, batch, version) {
   requireThat(
     value.format === previewFormat &&
       value.origin === batch.origin &&
-      value.version === version &&
+      (value.version === version || (phase === "verify" && knownVersion(value.version))) &&
       value.candidate === batch.candidate &&
       Array.isArray(value.rows) &&
       value.rows.length === batch.rows.length,
@@ -269,6 +269,9 @@ export async function runReview(
   request = operatePacket,
 ) {
   requireThat(["preview", "apply", "verify", "undo"].includes(phase), "Unknown operation.")
+  if (phase === "apply" || phase === "undo") {
+    requireThat(preview?.value.version === version, "Generate a fresh preview before changing this release.")
+  }
   const selected = []
   batch.rows.forEach((r, i) => {
     const approved = preview?.value.rows[i]
@@ -437,7 +440,7 @@ function mount(root) {
       selection = null
     if (phase !== "preview") {
       const typed = approved.value.trim()
-      if (saved.files.length) preview = await openPreview(saved.files[0], typed, batch, version)
+      if (saved.files.length) preview = await openPreview(saved.files[0], typed, batch, version, phase)
       else {
         requireThat(
           latest &&

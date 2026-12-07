@@ -29,14 +29,14 @@ const topic = (n) => ({
 const rows = [1, 2, 3].map((n) => ({ action: "topic_to_history", source: topic(n) }))
 const bytes = JSON.stringify({ scope: "operator.example", rows }),
   file = new Blob([bytes])
-function fakeHost() {
+function fakeHost(servedVersion = () => version) {
   const live = new Map(rows.map((row) => [row.source.id, structuredClone(row.source)])),
     receipts = new Map(),
     writes = []
   const out = (status, data) =>
     new Response(JSON.stringify(data), {
       status,
-      headers: { "content-type": "application/json", "x-ryker-version": version },
+      headers: { "content-type": "application/json", "x-ryker-version": servedVersion() },
     })
   const runtime = {
     location: { origin },
@@ -131,6 +131,25 @@ test("the same approved file can resume, verify current state and undo only prov
   assert.deepEqual(host.writes, ["apply " + id(1), "apply " + id(3), "undo " + id(1)])
 })
 
+test("an earlier release preview can verify live receipts while every new write needs a fresh preview", async () => {
+  const batch = await readCandidate(file, sha(bytes), origin)
+  let serving = "1.0.0"
+  const host = fakeHost(() => serving)
+  const earlier = await runReview("preview", batch, serving, null, null, () => {}, host.run)
+  const applied = await runReview("apply", batch, serving, earlier, null, () => {}, host.run)
+  serving = version
+  const saved = new Blob([earlier.bytes])
+  const approved = await openPreview(saved, earlier.digest, batch, version, "verify")
+  const verified = await runReview("verify", batch, version, approved, null, () => {}, host.run)
+  assert.equal(verified.value.version, version)
+  assert.equal(verified.value.preview, earlier.digest)
+  assert.deepEqual(counts(verified.value.rows), { applied_matches: rows.length })
+  for (const phase of ["apply", "undo"]) {
+    await assert.rejects(openPreview(saved, earlier.digest, batch, version, phase), /different/)
+    await assert.rejects(runReview(phase, batch, version, approved, null, () => {}, host.run), /fresh preview/)
+  }
+  assert.equal(host.writes.length, applied.value.rows.length)
+})
 test("accepted version identities include releases, prereleases and immutable local builds", () => {
   assert.ok(knownVersion("1.2.3"))
   assert.ok(knownVersion("1.2.3-rc.2"))

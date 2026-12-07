@@ -30,8 +30,10 @@ defmodule Ryker.ControlPlane.MemoryReviewAction do
   end
 
   defp handle(%{method: "POST"} = conn, ["receipts", digest, "undo"], secret, actor) do
+    {conn, fields} = form(conn)
+
     response =
-      with {:ok, %{"_token" => given} = form} when map_size(form) == 1 <- form(conn),
+      with %{"_token" => given} when map_size(fields) == 1 <- fields,
            :ok <- signed(secret, actor, "undo", digest, given) do
         Memories.undo_memory_review(digest, actor)
       else
@@ -61,9 +63,10 @@ defmodule Ryker.ControlPlane.MemoryReviewAction do
   end
 
   defp operate(%{method: "POST"} = conn, op, secret, actor) do
+    {conn, fields} = form(conn)
+
     response =
-      with {:ok, %{"_token" => given, "digest" => digest} = form} when map_size(form) == 2 <-
-             form(conn),
+      with %{"_token" => given, "digest" => digest} when map_size(fields) == 2 <- fields,
            :ok <- signed(secret, actor, path(op), digest, given) do
         Memories.apply_memory_review(op, digest, actor)
       else
@@ -96,16 +99,20 @@ defmodule Ryker.ControlPlane.MemoryReviewAction do
   defp form(conn) do
     with [type] <- get_req_header(conn, "content-type"),
          true <- urlencoded?(type),
-         {:ok, body, _conn} <- read_body(conn, length: 2048),
-         pairs <- Enum.to_list(URI.query_decoder(body)),
-         fields <- Map.new(pairs),
-         true <- map_size(fields) == length(pairs) do
-      {:ok, fields}
+         {:ok, body, conn} <- read_body(conn, length: 2048) do
+      {conn, decode_form(body)}
     else
-      _ -> {:error, :invalid}
+      {:more, _chunk, conn} -> {conn, nil}
+      _invalid -> {conn, nil}
     end
+  end
+
+  defp decode_form(body) do
+    pairs = Enum.to_list(URI.query_decoder(body))
+    fields = Map.new(pairs)
+    if map_size(fields) == length(pairs), do: fields
   rescue
-    ArgumentError -> {:error, :invalid}
+    ArgumentError -> nil
   end
 
   defp result(conn, {:ok, data}), do: json(conn, 200, data)

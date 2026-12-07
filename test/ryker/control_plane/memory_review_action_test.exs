@@ -32,6 +32,36 @@ defmodule Ryker.ControlPlane.MemoryReviewActionTest do
     :ok
   end
 
+  test "applied and undone review forms leave the connection ready for the next receipt" do
+    Sandbox.unboxed_run(Repo, fn ->
+      session = session!("keepalive")
+      {finding, _evidence} = finding!(claim!(), "Service recovered")
+      action = path("finding_to_timeline", finding)
+      page = json!(request(:get, action, session))
+      receipt = "/operator/memory/reviews/receipts/" <> page["digest"]
+
+      applied = request(:post, action, session, form(page))
+      assert %{"state" => "applied"} = json!(applied)
+      assert_body_consumed(applied)
+      assert %{"matches" => true, "token" => token} = json!(request(:get, receipt, session))
+
+      undone = request(:post, receipt <> "/undo", session, %{"_token" => token})
+      assert %{"state" => "undone"} = json!(undone)
+      assert_body_consumed(undone)
+      assert %{"state" => "undone", "matches" => true} = json!(request(:get, receipt, session))
+
+      rejected = request(:post, action, session, %{"digest" => page["digest"]})
+      assert rejected.status == 400
+      assert_body_consumed(rejected)
+    end)
+  end
+
+  defp assert_body_consumed(conn) do
+    # Bandit uses the returned adapter state to finish a persistent HTTP connection.
+    assert {:ok, unread, _conn} = Plug.Conn.read_body(conn)
+    assert byte_size(unread) == 0
+  end
+
   test "signed-in preview and actor-bound confirmation produce one committed receipt across racing retries" do
     Sandbox.unboxed_run(Repo, fn ->
       session = session!("one")

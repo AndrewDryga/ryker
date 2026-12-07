@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.1
+
+- Applying or undoing a reviewed memory change leaves the connection ready for the next receipt check. After an upgrade, operators can verify earlier receipts and generate a fresh preview for outstanding changes.
+
 ## 0.12.0
 
 - Facts shows questions awaiting confirmation. Cases shows how many finished requests Ryker checked. A reported cause becomes reusable when its supporting observation matches an inspected source or an operator confirms the diagnosis. A later correction withdraws the stale case.
