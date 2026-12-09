@@ -25,6 +25,34 @@ export const pages = [
   "docs/operations.html",
 ];
 
+// Reviewed dates from the first public source revision and last guide edit.
+const guideDates = {
+  "guides/first-code-change.html": {
+    "published": "2026-10-23",
+    "modified": "2026-12-04"
+  },
+  "guides/investigate-an-alert.html": {
+    "published": "2026-10-23",
+    "modified": "2026-12-04"
+  },
+  "guides/on-call-workflows.html": {
+    "published": "2026-12-04",
+    "modified": "2026-12-04"
+  },
+  "guides/daily-product-analytics.html": {
+    "published": "2026-12-04",
+    "modified": "2026-12-04"
+  },
+  "guides/pull-request-workflows.html": {
+    "published": "2026-12-04",
+    "modified": "2026-12-04"
+  },
+  "guides/customer-issue-workflows.html": {
+    "published": "2026-12-04",
+    "modified": "2026-12-04"
+  }
+};
+
 const entities = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
 const plain = value => value.replace(/<[^>]*>/g, "").replace(/&(#x[\da-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi, (entity, code) => {
   if (!code.startsWith("#")) return entities[code.toLowerCase()];
@@ -74,6 +102,18 @@ export function render(source, relative, origin) {
     graph.push({ "@type": "BreadcrumbList", "@id": `${canonical}#breadcrumb`,
       itemListElement: crumbs.map((crumb, index) => ({ "@type": "ListItem", position: index + 1, ...crumb })) });
     graph[1].breadcrumb = { "@id": `${canonical}#breadcrumb` };
+  }
+  const dates = guideDates[relative];
+  if (dates) {
+    const article = {
+      "@type": "TechArticle", "@id": canonical + "#article",
+      headline: heading, description, mainEntityOfPage: { "@id": canonical },
+      datePublished: dates.published, dateModified: dates.modified, inLanguage: "en",
+      author: { "@type": "Organization", name: "Ryker", url: origin + "/" },
+      publisher: { "@type": "Organization", name: "Ryker", url: origin + "/" },
+    };
+    graph[1].mainEntity = { "@id": article["@id"] };
+    graph.push(article);
   }
   const metadata = [
     `<link rel="canonical" href="${canonical}">`,
