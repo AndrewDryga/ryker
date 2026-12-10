@@ -1,10 +1,11 @@
 # Changelog
 
-## 0.12.4
+## 0.12.5
 
 - Ryker replies inline at the top level of DMs and group DMs. It follows requests to move a discussion between a Slack thread and its parent conversation, including while work is underway.
 - Related Slack messages can get one answer. Ryker sends a link to another thread when it answered a distinct question there.
 - A delayed Slack deletion closes an unanswered clarification about the deleted request.
+- Phoenix 1.8.18 fixes CVE-2026-121807.
 - Live model qualification was waived for this release because the evaluation worker was below its disk reserve.
 
 ## 0.12.3
