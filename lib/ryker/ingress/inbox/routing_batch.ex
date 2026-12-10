@@ -3,6 +3,7 @@ defmodule Ryker.Ingress.Inbox.RoutingBatch do
   alias Ryker.CanonicalJSON
   alias Ryker.Ingress.Inbox.Entry
   alias Ryker.Repo
+  alias Ryker.Slack
 
   @quiet_seconds 2
   @maximum_seconds 8
@@ -21,7 +22,11 @@ defmodule Ryker.Ingress.Inbox.RoutingBatch do
           event_kind: :message,
           content: content
         } = input,
-        %{slack_addressing: %{audience: audience}, execution_mode: mode},
+        %{
+          slack_addressing: %{audience: audience},
+          execution_mode: mode,
+          source_envelope: envelope
+        },
         id,
         now
       )
@@ -29,11 +34,16 @@ defmodule Ryker.Ingress.Inbox.RoutingBatch do
     bytes = CanonicalJSON.encoded_size(content)
 
     if eligible?(content, bytes) do
-      ref = input |> Entry.Query.last_for_routing_batch(mode) |> Repo.one()
+      inline_dm? =
+        Slack.ReplyPlacement.root?(input.source_item_ref, thread) and
+          Slack.ReplyPlacement.direct_chat?(input.destination.conversation_ref, envelope)
+
+      ref = input |> Entry.Query.last_for_routing_batch(mode, inline_dm?) |> Repo.one()
       entries = members(ref)
       deadline = DateTime.add(now, @quiet_seconds, :second)
 
       with %Entry{} = first <- Enum.find(entries, &(&1.id == ref)),
+           true <- not inline_dm? or first.actor_ref == input.actor.ref,
            true <- open?(entries, bytes, now) do
         extend(first, deadline)
       else

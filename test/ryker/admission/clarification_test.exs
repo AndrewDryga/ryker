@@ -99,6 +99,40 @@ defmodule Ryker.Admission.ClarificationTest do
     assert thread == entry.destination_thread_ref
   end
 
+  # Older versions threaded a DM question. The reply's saved thread stays authoritative.
+  test "a reply in an earlier DM question's saved thread resumes that question" do
+    entry = input!("Check the deployment", channel: "DCLARIFY")
+
+    decision = %{
+      decision!("ask", nil, "unrelated", ["Which deployment?"])
+      | reply_placement: "thread"
+    }
+
+    assert {:ok, result} = Admission.commit(context!(entry), decision, "ask:#{entry.id}")
+    delivered = deliver!()
+    assert delivered.thread_ref == entry.source_item_ref
+
+    result.entry
+    |> Ingress.Inbox.Entry.Changeset.decide(
+      %{decision | reply_placement: nil},
+      result.entry.decision_ref,
+      result.episode.id
+    )
+    |> Repo.update!()
+
+    in_thread =
+      input!("The last one",
+        channel: "DCLARIFY",
+        thread: delivered.thread_ref,
+        at: DateTime.add(Repo.now!(), 2)
+      )
+
+    inline = input!("The other one", channel: "DCLARIFY", at: DateTime.add(Repo.now!(), 3))
+
+    assert Admission.Clarifications.resumable?(result.episode, context!(in_thread).input)
+    refute Admission.Clarifications.resumable?(result.episode, context!(inline).input)
+  end
+
   test "a still-open candidate with expired source receipts stays out of routing" do
     # An authority check can still find the old request. Its retained words
     # have expired and must not enter today's clarification or its retry.
@@ -1474,9 +1508,17 @@ defmodule Ryker.Admission.ClarificationTest do
 
   for profile <- [nil, :multiple] do
     @deletion_profile profile
-    test "deleting the original cancels its question without Work for #{@deletion_profile} repositories" do
+    test "a delayed deletion of the original cancels its question without Work for #{@deletion_profile} repositories" do
+      # Slack can deliver the deletion after routing asks its question even
+      # when the source timestamp predates that wait. The deleted request
+      # otherwise leaves an undeliverable question waiting forever.
       profile = if @deletion_profile, do: profile("clarify-env", nil)
-      entry = input!("Investigate why this service keeps restarting.", profile: profile)
+
+      entry =
+        input!("Investigate why this service keeps restarting.",
+          profile: profile,
+          at: DateTime.add(Repo.now!(), -60)
+        )
 
       assert {:ok, asked} =
                Admission.commit(
@@ -1655,7 +1697,7 @@ defmodule Ryker.Admission.ClarificationTest do
                  kind: Keyword.get(options, :kind, :user),
                  ref: Keyword.get(options, :actor, "UASKER")
                },
-               channel_ref: "CCLARIFY",
+               channel_ref: Keyword.get(options, :channel, "CCLARIFY"),
                content: %{"text" => text},
                event_kind: Keyword.get(options, :event_kind, :message),
                event_ref: "clarification-#{Ecto.UUID.generate()}",

@@ -278,6 +278,34 @@ defmodule Ryker.Work.Turn.Query do
     )
   end
 
+  @doc "Delivered Work replies that make the given Slack thread part of the same discussion."
+  def delivered_in_slack_thread(conversation, ref, before) do
+    from(t in all(),
+      where:
+        t.delivered_at <= ^before and
+          fragment("(?::jsonb ->> 'transport') = 'slack'", t.external_receipt) and
+          fragment("(?::jsonb ->> 'conversation_ref')", t.external_receipt) == ^conversation and
+          fragment(
+            "coalesce(?::jsonb ->> 'thread_ref', ?::jsonb ->> 'message_ref')",
+            t.external_receipt,
+            t.external_receipt
+          ) == ^ref,
+      order_by: [desc: t.delivered_at, desc: t.id],
+      limit: 20,
+      select: t.episode_id
+    )
+  end
+
+  def last_answer_thread(episode_id, conversation_ref, before) do
+    from(t in all(),
+      where:
+        t.episode_id == ^episode_id and t.delivered_at < ^before and
+          fragment("(?::jsonb ->> 'conversation_ref')", t.external_receipt) == ^conversation_ref,
+      order_by: [desc: t.delivered_at, desc: t.id],
+      limit: 1
+    )
+  end
+
   def cancelling(queryable),
     do: where(queryable, [episode_work_turns: t], t.status == :cancel_pending)
 

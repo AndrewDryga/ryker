@@ -289,6 +289,28 @@ defmodule Ryker.Emisar.ApprovalsTest do
     end
   end
 
+  # An independently posted review must stay refreshable after its Work answer moves.
+  test "a moved Work answer keeps the approval review in its original thread" do
+    %{claim: claim, record: record} = registered!("moved-answer")
+    message = Repo.get_by!(Ryker.Emisar.ApprovalMessage, turn_id: claim.turn.id)
+
+    claim.turn
+    |> Ecto.Changeset.change(
+      delivery_target: %{
+        "transport" => "slack",
+        "conversation_ref" => message.conversation_ref,
+        "thread_ref" => nil
+      }
+    )
+    |> Repo.update!()
+
+    assert Repo.transaction(fn ->
+             Ryker.Emisar.ApprovalMessages.ensure_in_transaction(record)
+           end) == {:ok, :ok}
+
+    assert Repo.reload!(message).thread_ref == claim.episode.destination_thread_ref
+  end
+
   for turn_status <- [:pending, :blocked, :delivery_pending] do
     @turn_status turn_status
     test "a separate review message appears while the asking turn is #{@turn_status}" do

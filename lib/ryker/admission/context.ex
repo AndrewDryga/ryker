@@ -108,6 +108,10 @@ defmodule Ryker.Admission.Context do
     |> put_observations(model_observations(context.observations, context.conversation_context))
     |> put_knowledge(context.knowledge)
     |> put_slack_addressing(context.slack_addressing)
+    |> Maps.put_present(
+      "slack_reply",
+      Ryker.Slack.ReplyPlacement.model_context(context.input_entry)
+    )
     |> put_model_custom_instructions(context.custom_instructions)
     |> put_model_person_asking(context.person_asking)
     |> put_environment(context.environment)

@@ -245,6 +245,49 @@ defmodule Ryker.Delivery.DispatcherTest do
     end
   end
 
+  # A placement-only continuation should steer the answer without opening another
+  # Slack thread for progress or sending a link back to the original.
+  test "a same-work move steers the next update and freezes the final answer in the main channel" do
+    callback = fn claim ->
+      join_question!(claim.episode, "slack:T123:C456",
+        reply_placement: "move_to_main",
+        placement_only: true,
+        relation: "same_work",
+        episode_ref: "candidate:existing"
+      )
+
+      episode = Repo.get!(Episodes.Episode, claim.episode.id)
+      assert Custody.answer_target(episode, claim.turn)["thread_ref"] == nil
+    end
+
+    accepted = delivery_pending!("move-already-running", after_bind: callback)
+    assert accepted.turn.delivery_target["thread_ref"] == nil
+    assert accepted.episode.queued_input_refs == []
+
+    {:ok, publisher} = Agent.start_link(fn -> %{calls: [], responses: []} end)
+
+    assert {:ok, {:delivered, :message, _}} =
+             Dispatcher.run_once(dispatcher_options(:message, publisher))
+
+    assert [{:message, %{thread_ref: nil, also_answered: []}}] = Agent.get(publisher, & &1.calls)
+  end
+
+  test "a later piece of context in a different thread gets no link-only reply" do
+    accepted =
+      delivery_pending!("context-elsewhere",
+        also_question_from: "slack:T123:C456",
+        opening_question: false
+      )
+
+    {:ok, publisher} = Agent.start_link(fn -> %{calls: [], responses: []} end)
+
+    assert {:ok, {:delivered, :message, _}} =
+             Dispatcher.run_once(dispatcher_options(:message, publisher))
+
+    assert [{:message, %{also_answered: []}}] = Agent.get(publisher, & &1.calls)
+    assert Repo.get!(Turn, accepted.turn.id).status == :settled
+  end
+
   test "an answer is published to the thread its question was asked in" do
     # Evidence from several conversations meets in one episode, but the episode
     # keeps one progress home. Deriving every reply from that home answered a
@@ -1362,7 +1405,22 @@ defmodule Ryker.Delivery.DispatcherTest do
 
   # A question asked in another channel joins the episode with its own origin:
   # membership is per message, and the place it arrived in is retained.
-  defp join_question!(command, conversation_ref) do
+  defp join_question!(owner, conversation_ref, decision \\ [])
+
+  defp join_question!(%Episodes.Episode{} = episode, conversation_ref, decision) do
+    command =
+      EpisodeFixtures.admit_input(%{
+        episode_id: episode.id,
+        episode_key: episode.key,
+        destination: Episodes.Origins.home(episode),
+        occurred_at: @now,
+        turn_ref: "turn:move:#{episode.id}"
+      })
+
+    join_question!(command, conversation_ref, decision)
+  end
+
+  defp join_question!(command, conversation_ref, decision) do
     {:ok, question} =
       Input.new(%{
         actor: %{kind: :user, ref: "UALICE"},
@@ -1386,7 +1444,32 @@ defmodule Ryker.Delivery.DispatcherTest do
     }
 
     assert {:ok, _transition} = Episodes.apply(joined)
+    record_origin_decision!(question, command.episode_id, decision)
     Command.dedupe_key(joined)
+  end
+
+  defp record_origin_decision!(input, episode_id, fields) do
+    assert {:ok, %{entry: entry}} = Inbox.record(input)
+
+    document =
+      %{
+        "action" => "reply",
+        "episode_ref" => nil,
+        "messages" => nil,
+        "reactions" => nil,
+        "relation" => "unrelated",
+        "repository" => nil,
+        "repository_source" => nil,
+        "reason" => "Answer the Slack question.",
+        "work_class" => "conversational"
+      }
+      |> Map.merge(Map.new(fields, fn {key, value} -> {Atom.to_string(key), value} end))
+
+    assert {:ok, decision} = Decision.parse(document)
+
+    entry
+    |> Inbox.Entry.Changeset.decide(decision, "decision:#{entry.id}", episode_id)
+    |> Repo.update!()
   end
 
   defp dispatcher_options(kind, binding, publisher_module \\ Publisher, overrides \\ []) do
@@ -1527,7 +1610,10 @@ defmodule Ryker.Delivery.DispatcherTest do
         turn_ref: "turn:#{suffix}:#{id}"
       })
 
+    {command, opening} = opening_question(command, options)
     assert {:ok, transition} = Episodes.apply(command)
+
+    record_opening!(opening, id, options)
 
     # Work freezes the inputs its turn answers, as the executor does.
     selected_input_refs =
@@ -1660,6 +1746,41 @@ defmodule Ryker.Delivery.DispatcherTest do
              )
 
     Map.put(accepted, :record, record)
+  end
+
+  defp record_opening!(nil, _id, _options), do: :ok
+
+  defp record_opening!(input, id, options) do
+    record_origin_decision!(input, id,
+      separate_question: Keyword.get(options, :opening_question, true)
+    )
+  end
+
+  defp opening_question(command, options) do
+    if Keyword.has_key?(options, :also_question_from) do
+      {:ok, input} =
+        Input.new(%{
+          actor: %{kind: :user, ref: "UASKER"},
+          channel_ref: "C456",
+          content: %{"text" => "How long has the service been stuck?"},
+          event_kind: :message,
+          event_ref: "Ev-opening-#{command.episode_id}",
+          message_ref: "1787832000.000200",
+          occurred_at: @now,
+          revision: 1,
+          thread_ref: "1787832000.000100",
+          workspace_ref: "T123"
+        })
+
+      {%{
+         command
+         | actor_ref: IngressInput.actor_ref(input),
+           native_input_id: input.native_input_id,
+           payload: IngressInput.document(input)
+       }, input}
+    else
+      {command, nil}
+    end
   end
 
   # A reaction the reply cites beside its records, as the Work prompt asks.

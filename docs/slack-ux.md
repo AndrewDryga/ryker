@@ -275,7 +275,8 @@ Ryker durably reads ordinary messages from active full members, individually app
 external Slack apps in each watched channel. It ignores its own messages, unsupported message
 subtypes, foreign-workspace events, unapproved guests, and external Slack Connect users. Inputs are processed
 in Slack timestamp order within a channel, while separate channels can progress independently.
-There is no settling delay: each input is decided as soon as it is its turn. A delayed Slack event older than an already completed channel decision is retained and
+Ordinary human messages can wait briefly so related parts of one request reach routing together.
+A delayed Slack event older than an already completed channel decision is retained and
 audited but cannot produce an out-of-order reply.
 
 Each input is decided in its own short Coop session, closed after the decision; what carries a
@@ -287,6 +288,19 @@ gets the top-level messages before it, never replies lifted out of other threads
 arrived after the target can enter it. Retained inputs are authoritative. A bounded read of the
 exact thread (at most three pages) lets a tagged request use earlier messages Ryker missed,
 including messages sent before it joined. The frozen manifest records what could be retrieved.
+
+For ordinary replies, Ryker stays in an existing thread, talks inline at the top level of a DM or
+group DM, and usually threads a top-level channel reply. Routing can keep a brief exchange inline
+or take a longer discussion into a thread. Explicit requests such as “let’s continue in the channel”
+or “let’s talk about it in a thread” tell Ryker where to put its next answer in the same conversation.
+Moving an answer to a different conversation uses the existing Slack post confirmation. If someone
+asks for “the channel” from a DM without naming one, Ryker asks where they mean. Top-level
+follow-ups in mentions-only channels still use an @mention.
+
+Someone can send a request in several messages. A quick reply or Work answer covers the selected
+parts once. Ryker can link an answer back when a distinct question was asked in another thread.
+Added context, ordinary acknowledgements, and a requested move within a conversation get no extra
+link. A message directed at another person can pass with no Ryker response.
 
 This applies to explicit mentions even when broad proactive triage is off. Top-level context can
 include ambient messages that were never Ryker work, allowing the agent to recognize that two

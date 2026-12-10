@@ -199,6 +199,45 @@ defmodule Ryker.Delivery.RoutingResponseCustodyTest do
     assert delivered.external_receipt["message_ref"] == "1787832002.000300"
   end
 
+  # A request to continue in the channel used to get another reply in the old thread.
+  test "a quick reply follows a request to continue in the main conversation" do
+    entry =
+      record_input!(
+        "Ev-continue-in-channel",
+        :live,
+        "1787832001.000200",
+        "Let's continue in the channel"
+      )
+
+    decision =
+      quick_reply!(["I found the update."])
+      |> Ryker.Admission.Decision.document()
+      |> Map.put("reply_placement", "move_to_main")
+
+    assert {:ok, decision} = Ryker.Admission.Decision.parse(decision)
+    assert {:ok, _} = Admission.commit(context!(entry), decision, "decision-main-conversation")
+    assert [reply] = Repo.all(RoutingResponse.Query.by_input_id(entry.id))
+    assert reply.conversation_ref == entry.destination_conversation_ref
+    assert reply.thread_ref == nil
+  end
+
+  test "asking to start a thread in the DM anchors the reply under that message" do
+    entry =
+      record_input!("Ev-start-thread", :live, "1787832001.000200", "Let's talk in a thread.",
+        channel: "DREPLY",
+        thread: nil
+      )
+
+    decision = %{
+      quick_reply!(["The deploy is the next item."])
+      | reply_placement: "move_to_thread"
+    }
+
+    assert {:ok, _} = Admission.commit(context!(entry), decision, "decision-dm-thread")
+    assert [%{thread_ref: thread}] = Repo.all(RoutingResponse.Query.by_input_id(entry.id))
+    assert thread == entry.source_item_ref
+  end
+
   # Andrew wrote "the handoff happens in #infra" in a DM and the quick reply
   # echoed Slack's <#C0BHTRPHXP0>, which arrived escaped, as that literal text
   # (Slack as Andrew, 2026-10-09). A channel or person the message itself named
@@ -486,19 +525,20 @@ defmodule Ryker.Delivery.RoutingResponseCustodyTest do
          event_ref,
          execution_mode \\ :live,
          message_ref \\ "1787832001.000200",
-         text \\ "Please acknowledge this input."
+         text \\ "Please acknowledge this input.",
+         options \\ []
        ) do
     assert {:ok, input} =
              Input.new(%{
                actor: %{kind: :user, ref: "U123"},
-               channel_ref: "C456",
+               channel_ref: Keyword.get(options, :channel, "C456"),
                content: %{"text" => text},
                event_kind: :message,
                event_ref: event_ref,
                message_ref: message_ref,
                occurred_at: @now,
                revision: 1,
-               thread_ref: "1787832000.000100",
+               thread_ref: Keyword.get(options, :thread, "1787832000.000100"),
                workspace_ref: "TREACTIONCUSTODY"
              })
 

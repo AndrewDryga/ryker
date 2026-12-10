@@ -50,6 +50,8 @@ defmodule Ryker.Delivery.RoutingResponse.Changeset do
     |> response_constraints()
   end
 
+  def reply_thread(changeset, thread), do: put_change(changeset, :thread_ref, thread)
+
   def question_history(changeset, nil), do: changeset
   def question_history(changeset, history), do: put_change(changeset, :question_history, history)
 

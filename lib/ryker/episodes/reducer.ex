@@ -89,7 +89,7 @@ defmodule Ryker.Episodes.Reducer do
           }
         else
           episode
-          |> enqueue_input(input_ref, command.occurred_at)
+          |> place_admitted_input(command, input_ref)
           |> Map.put(:input_revisions, input_revisions)
           |> Map.update!(:semantic_version, &(&1 + 1))
         end
@@ -603,6 +603,23 @@ defmodule Ryker.Episodes.Reducer do
     episode = %{episode | next_sequence: sequence + 1}
     applied(episode, command, sequence, event_kind)
   end
+
+  # Routing joins explicitly selected parts only while the opening turn can
+  # still take them into its first frozen submission.
+  defp place_admitted_input(
+         %Episode{owner_kind: :turn} = episode,
+         %{join_active_ref: opening} = command,
+         input_ref
+       )
+       when is_binary(opening) do
+    if opening in episode.active_input_refs and
+         length(episode.active_input_refs) < @maximum_slack_inputs,
+       do: %{episode | active_input_refs: episode.active_input_refs ++ [input_ref]},
+       else: enqueue_input(episode, input_ref, command.occurred_at)
+  end
+
+  defp place_admitted_input(episode, command, input_ref),
+    do: enqueue_input(episode, input_ref, command.occurred_at)
 
   defp enqueue_input(%Episode{} = episode, input_ref, occurred_at) do
     order_key = input_order_key(occurred_at, input_ref)

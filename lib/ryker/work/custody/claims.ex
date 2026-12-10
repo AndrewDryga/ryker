@@ -14,6 +14,7 @@ defmodule Ryker.Work.Custody.Claims do
   claim goes on to the next episode, so one broken episode never stops all Work.
   """
   import Ryker.Work.Custody.Locks
+  alias Ryker.Ingress
   alias Ryker.Lease
   alias Ryker.Publication
   alias Ryker.Repo
@@ -215,6 +216,7 @@ defmodule Ryker.Work.Custody.Claims do
 
       {:ok, episode} ->
         with {:ok, session, turn} <- Sessions.ensure_session_and_turn(episode),
+             :ok <- parts_ready(episode, turn),
              :ok <- still_free(turn, now),
              false <- active_publication_review?(session, turn),
              {:ok, turn} <- Delivery.bind_task_destination(episode, turn),
@@ -233,6 +235,14 @@ defmodule Ryker.Work.Custody.Claims do
         end
     end
   end
+
+  defp parts_ready(episode, %Turn{status: :pending, submission: nil}) do
+    if Repo.exists?(Ingress.Inbox.Entry.Query.pending_selected_parts(episode.id)),
+      do: :pending,
+      else: :ok
+  end
+
+  defp parts_ready(_episode, _turn), do: :ok
 
   defp fetch_and_lock_eligible_episode(now, phase, skipped),
     do: Repo.fetch(OwningTurn.Query.next_claimable_episode(now, phase, skipped))

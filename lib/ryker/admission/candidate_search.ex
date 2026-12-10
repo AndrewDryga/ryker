@@ -187,8 +187,15 @@ defmodule Ryker.Admission.CandidateSearch do
         request.thread_ref
       )
 
-    Enum.uniq(inputs ++ cards)
+    replies = slack_reply_episodes(request, scope)
+    Enum.uniq(inputs ++ cards ++ replies)
   end
+
+  defp slack_reply_episodes(%{transport: "slack", thread_ref: ref, now: now}, scope) do
+    Repo.all(Ryker.Work.Turn.Query.delivered_in_slack_thread(scope.conversation_ref, ref, now))
+  end
+
+  defp slack_reply_episodes(_request, _scope), do: []
 
   # How much each word of the message says, by how rare it is in the work
   # that could be offered: the BM25 inverse document frequency of its

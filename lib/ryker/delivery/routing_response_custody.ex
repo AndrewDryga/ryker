@@ -53,6 +53,12 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
   def enqueue_in_transaction(_entry), do: {:error, {:invalid_routing_response, :entry}}
 
   defp insert_response(entry, {{kind, document}, position}, {:ok, inserted}) do
+    # The response moves independently of its source item. Reactions still name the original.
+    target =
+      if kind == :message,
+        do: Slack.ReplyPlacement.thread(entry),
+        else: entry.destination_thread_ref
+
     entry
     |> RoutingResponse.Changeset.insert(
       Repo.generate_id(),
@@ -61,6 +67,7 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
       document,
       CanonicalJSON.digest(document)
     )
+    |> RoutingResponse.Changeset.reply_thread(target)
     |> RoutingResponse.Changeset.question_history(
       Admission.Clarifications.history_dependencies(entry)
     )
@@ -255,10 +262,26 @@ defmodule Ryker.Delivery.RoutingResponseCustody do
 
   defp source_change(entry) do
     case Repo.one(Ingress.Inbox.Entry.Query.newest_later_revision(entry)) do
-      nil -> unseen_change(entry)
+      nil -> changed_batch_part(entry) || unseen_change(entry)
       revision -> {:revision, revision}
     end
   end
+
+  defp changed_batch_part(
+         %{decision_document: %{"same_request_inputs" => [_ | _] = refs}} = entry
+       ) do
+    refs
+    |> Ingress.Inbox.Entry.Query.by_ids()
+    |> Repo.all()
+    |> Enum.find_value(fn part ->
+      revision_exists? = Repo.exists?(Ingress.Inbox.Entry.Query.newest_later_revision(part))
+
+      if revision_exists? or part.operational_pruned_at or part.status == :superseded,
+        do: {:thread_update, entry, part.id}
+    end)
+  end
+
+  defp changed_batch_part(_entry), do: nil
 
   defp unseen_change(
          %{

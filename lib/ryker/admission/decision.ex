@@ -8,7 +8,8 @@ defmodule Ryker.Admission.Decision do
   work that already has a session.
 
   Candidate references are opaque values supplied by the host. The decision
-  never contains a channel, thread, delivery destination, or raw episode identity.
+  never contains a raw delivery destination or episode identity. Slack can offer a
+  placement choice within the message's own conversation.
   On a new episode in an environment with several repositories it names, by
   ref, the one the work changes, from the choices the host offered.
 
@@ -29,6 +30,7 @@ defmodule Ryker.Admission.Decision do
   alias Ryker.Admission.Sentiment
   alias Ryker.JSONSchema
   alias Ryker.Maps
+  alias Ryker.Slack
   alias Ryker.Work
 
   @actions [:start_episode, :continue_episode, :reply, :ask, :quick_reply, :react, :ignore]
@@ -57,7 +59,10 @@ defmodule Ryker.Admission.Decision do
                 repository: nil,
                 sentiment: nil,
                 unrequested_observation: false,
-                same_request_inputs: []
+                same_request_inputs: [],
+                reply_placement: nil,
+                placement_only: false,
+                separate_question: false
               ]
 
   @type t :: %__MODULE__{
@@ -67,6 +72,9 @@ defmodule Ryker.Admission.Decision do
           episode_ref: String.t() | nil,
           messages: [String.t()] | nil,
           reactions: [String.t()] | nil,
+          reply_placement: String.t() | nil,
+          placement_only: boolean(),
+          separate_question: boolean(),
           relation: :same_work | :history_only | :unrelated,
           reason: String.t(),
           repository: String.t() | nil,
@@ -85,12 +93,17 @@ defmodule Ryker.Admission.Decision do
     {sentiment, value} = Map.pop(value, "sentiment")
     {observation, value} = Map.pop(value, "unrequested_observation", false)
     {batch, value} = Map.pop(value, "same_request_inputs", [])
+    {placement, value} = Map.pop(value, "reply_placement")
+    {separate, value} = Map.pop(value, "separate_question", false)
+    {placement_only, value} = Map.pop(value, "placement_only", false)
 
     with :ok <- exact_fields(value),
          :ok <- batch_refs(batch),
          {:ok, action} <- parse_enum(value["action"], @actions, :action),
          :ok <- observation(observation, action, batch),
+         :ok <- validate_reply_choice(action, placement, separate),
          {:ok, relation} <- parse_enum(value["relation"], @relations, :relation),
+         :ok <- validate_placement_only(placement_only, relation, placement, separate),
          {:ok, work_class} <- parse_work_class(value["work_class"]),
          :ok <- validate_reference(value["episode_ref"]),
          :ok <- validate_reason(value["reason"]),
@@ -113,6 +126,9 @@ defmodule Ryker.Admission.Decision do
          repository_source: repository_source,
          unrequested_observation: observation,
          same_request_inputs: batch,
+         reply_placement: placement,
+         placement_only: placement_only,
+         separate_question: separate,
          sentiment: Sentiment.parse(sentiment),
          work_class: work_class
        }}
@@ -145,12 +161,51 @@ defmodule Ryker.Admission.Decision do
       "work_class" => work_class_document(decision.work_class)
     }
     |> put_same_request_inputs(decision.same_request_inputs)
+    |> Maps.put_present("reply_placement", decision.reply_placement)
+    |> then(&if(decision.separate_question, do: Map.put(&1, "separate_question", true), else: &1))
+    |> then(&if(decision.placement_only, do: Map.put(&1, "placement_only", true), else: &1))
     |> then(
       &if(decision.unrequested_observation,
         do: Map.put(&1, "unrequested_observation", true),
         else: &1
       )
     )
+  end
+
+  defp validate_reply_choice(_action, nil, false), do: :ok
+
+  defp validate_reply_choice(action, placement, separate) do
+    if action in [:ask, :quick_reply, :reply, :start_episode, :continue_episode] and
+         (is_nil(placement) or placement in Slack.ReplyPlacement.choices()) and
+         is_boolean(separate),
+       do: :ok,
+       else: invalid(:reply_placement)
+  end
+
+  defp validate_placement_only(false, _relation, _placement, _separate), do: :ok
+
+  defp validate_placement_only(true, :same_work, placement, false)
+       when placement in ~w(move_to_main move_to_thread), do: :ok
+
+  defp validate_placement_only(_, _, _, _), do: invalid(:placement_only)
+
+  def validate_slack_reply(_entry, %{reply_placement: nil, separate_question: false}), do: :ok
+
+  def validate_slack_reply(entry, _decision) do
+    if Slack.ReplyPlacement.offered?(entry),
+      do: :ok,
+      else: {:error, {:admission_rejected, :reply_placement}}
+  end
+
+  def slack_reply_schema(schema, entry) do
+    if Slack.ReplyPlacement.offered?(entry), do: offer_slack_reply(schema), else: schema
+  end
+
+  defp offer_slack_reply(schema) do
+    schema
+    |> put_in(["properties", "reply_placement"], %{"enum" => Slack.ReplyPlacement.choices()})
+    |> put_in(["properties", "separate_question"], %{"type" => "boolean"})
+    |> put_in(["properties", "placement_only"], %{"type" => "boolean"})
   end
 
   defp observation(false, _action, _batch), do: :ok
@@ -286,12 +341,15 @@ defmodule Ryker.Admission.Decision do
          actions = Enum.map(names, &String.to_existing_atom/1),
          true <- actions != [] and Enum.all?(actions, &(&1 in @actions)) do
       {:ok,
-       json_schema(
-         actions,
+       actions
+       |> json_schema(
          recorded_reactions(shapes, properties),
          properties["repository_source"] != %{"type" => "null"},
          recorded_choices(properties["repository"]),
          sentiment?
+       )
+       |> then(
+         &if(Map.has_key?(properties, "reply_placement"), do: offer_slack_reply(&1), else: &1)
        )}
     else
       _unrecognised -> {:error, {:invalid_decision, :schema}}

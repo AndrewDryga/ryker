@@ -3,8 +3,8 @@ defmodule Ryker.Episodes.Origin do
   The exact place one admitted input came from.
 
   Membership is per message: an episode has one progress home (its
-  destination) and any number of origins. A direct answer to an input returns
-  to that input's reply target, never to a place the model chose.
+  destination) and any number of origins. Slack reply placement can choose the
+  main conversation or its thread using the origin's authenticated destination.
   """
   use Ryker, :schema
 

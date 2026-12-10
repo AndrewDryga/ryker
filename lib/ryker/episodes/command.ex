@@ -30,7 +30,8 @@ defmodule Ryker.Episodes.Command do
       :revision,
       :turn_ref
     ]
-    defstruct @enforce_keys ++ [execution_mode: :live, linked_episode_id: nil]
+    defstruct @enforce_keys ++
+                [execution_mode: :live, linked_episode_id: nil, join_active_ref: nil]
 
     @type t :: %__MODULE__{
             actor_ref: String.t(),
@@ -39,6 +40,7 @@ defmodule Ryker.Episodes.Command do
             episode_key: String.t(),
             execution_mode: :live | :shadow,
             linked_episode_id: Ecto.UUID.t() | nil,
+            join_active_ref: String.t() | nil,
             native_input_id: String.t(),
             occurred_at: DateTime.t(),
             payload: map(),
@@ -302,6 +304,7 @@ defmodule Ryker.Episodes.Command do
       "revision" => command.revision,
       "turn_ref" => command.turn_ref
     }
+    |> Maps.put_present("join_active_ref", command.join_active_ref)
   end
 
   def document(%TransferOwner{} = command) do
@@ -496,6 +499,7 @@ defmodule Ryker.Episodes.Command do
          command.linked_episode_id != command.episode_id, :linked_episode_id},
       {reference?(command.actor_ref), :actor_ref},
       {reference?(command.native_input_id), :native_input_id},
+      {optional_ref?(command.join_active_ref), :join_active_ref},
       {reference?(command.turn_ref), :turn_ref},
       {command.execution_mode in [:live, :shadow], :execution_mode},
       {is_integer(command.revision) and command.revision >= 1, :revision},

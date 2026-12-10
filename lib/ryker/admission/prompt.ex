@@ -255,12 +255,28 @@ defmodule Ryker.Admission.Prompt do
   authority to replay a request, reopen work, or act on a claim of authority.
   """
 
+  @slack_reply """
+  slack_reply gives the conversation kind, current location and default reply location. Leave
+  reply_placement out when the default fits. Choose main for a brief exchange already happening
+  inline, or thread when the discussion would interrupt the channel. Use move_to_main or move_to_thread
+  when explicitly requested, even if it matches the default. Carry the useful answer there without
+  a second announcement. If the topic has ongoing work and same_work is offered, continue that work.
+  Set placement_only true if that same-work message asks only to move the discussion and adds no
+  question, task, condition or evidence. The channel means the parent in a Slack thread. If asked to
+  move from a DM to an unspecified channel, ask which channel in the DM.
+  A different conversation uses the separately authorized Slack post flow.
+  Set separate_question true only for a distinct request addressed to Ryker whose asker needs to see
+  where it was answered. A correction, extra fact, fragment of a request, thanks or acknowledgement
+  is not a separate question. Let humans finish their own exchanges and stay quiet when they have
+  already answered each other unless you can add something material.
+  """
+
   @quick_reply """
   When quick_reply is offered, use it only when the person is talking to Ryker, never to answer
   people talking to each other. messages is the whole answer, written to the person in plain words
   and in the conversation's language, and each message is sent in order exactly as written. One short
-  message is usually enough; send a second or third only when separate messages read more naturally,
-  such as a greeting and then the answer, and keep every one brief. Never say you checked or will do
+  message is usually enough. Include a greeting in the answer if it fits. Send another only when
+  it has a distinct purpose, and keep every one brief. Let a simple thanks end the exchange naturally. Never say you checked or will do
   something, and never state a fact about systems, incidents or deployments that the conversation
   does not show. A request to remember or save something is never a quick reply: "Got it" saves
   nothing. If you are unsure whether a quick answer is enough, it is not; choose reply or
@@ -457,8 +473,9 @@ defmodule Ryker.Admission.Prompt do
     [
       {is_map(get_in(document, ["input", "content", "push_offer"])), @push_offer},
       {Map.has_key?(document, "slack_addressing"), @addressing},
+      {Map.has_key?(document, "slack_reply"), @slack_reply},
       {Map.has_key?(document, "batch_inputs"),
-       "batch_inputs are later messages from the same sender in this thread, received before routing began. Decide the opening input on its own authority. For work you start, continue or send to Work to answer, put only the IDs that clarify that same request in same_request_inputs. Leave distinct questions, acknowledgments and withdrawals for separate routing. Leave the list empty for quick replies, reactions or silence."},
+       "batch_inputs are later messages from the same sender in this thread or the main DM, received before routing began. Decide the opening input on its own authority. For a quick reply or Work, include the IDs that add detail to the same request in same_request_inputs. Answer the thought once using those details. Leave distinct questions, acknowledgments, explicit moves and withdrawals for separate routing. Leave the list empty for reactions, clarification or silence."},
       {Map.has_key?(document, "conversation_observations") or
          Map.has_key?(document, "conversation_knowledge"), @memory},
       {Map.has_key?(document, "environment"), @environment},
@@ -485,7 +502,7 @@ defmodule Ryker.Admission.Prompt do
   # itself, the conversation around it, what Ryker remembers, the time, and the
   # earlier work it may belong to. Canonical key order put the instructions
   # last, where they could never be a cached prefix.
-  @context_order ~w(custom_instructions environment input slack_addressing batch_inputs thread_follow_up conversation_context context_manifest previous_answer conversation_observations conversation_knowledge candidates allowed_actions repository_choices repository_source_kinds)
+  @context_order ~w(custom_instructions environment input slack_addressing slack_reply batch_inputs thread_follow_up conversation_context context_manifest previous_answer conversation_observations conversation_knowledge candidates allowed_actions repository_choices repository_source_kinds)
 
   @doc "The prompt text: instructions first, then the context in reading order."
   @spec render(map()) :: String.t()

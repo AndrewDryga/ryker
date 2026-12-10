@@ -46,6 +46,7 @@ defmodule Ryker.Admission do
       Context.sentiment_offered?(context)
     )
     |> Decision.observation_schema(context.input_entry)
+    |> Decision.slack_reply_schema(context.input_entry)
     |> Ryker.Admission.BatchRouting.schema(context.batch_inputs)
   end
 
@@ -339,6 +340,7 @@ defmodule Ryker.Admission do
     with :ok <- reauthorize_work_scope(context),
          {:ok, decision} <- Decision.prepare(decision),
          :ok <- Decision.validate_observation(context.input_entry, decision),
+         :ok <- Decision.validate_slack_reply(context.input_entry, decision),
          :ok <- Ryker.Admission.BatchRouting.validate_selection(context, decision),
          :ok <- allowed_action(context.input, decision.action),
          :ok <- allowed_reactions(context.input, decision),
@@ -1378,6 +1380,7 @@ defmodule Ryker.Admission do
       episode_id: if(existing, do: existing.id, else: entry.id),
       episode_key: if(existing, do: existing.key, else: "ingress-input:#{entry.id}"),
       execution_mode: entry.execution_mode,
+      join_active_ref: Ryker.Admission.BatchRouting.join_active_ref(context, existing),
       linked_episode_id: linked_episode(selection, existing),
       native_input_id: routed_native_input_id(input, entry),
       occurred_at: input.occurred_at,

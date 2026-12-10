@@ -2,14 +2,18 @@ defmodule Ryker.Admission.BatchRouting do
   @moduledoc "Routes separately retained pieces of one person's Slack request from one frozen reading."
   alias Ryker.Admission
   alias Ryker.Admission.{Decision, Prompt}
+  alias Ryker.Delivery
+  alias Ryker.Episodes
   alias Ryker.Ingress
   alias Ryker.Knowledge
   alias Ryker.Learning
   alias Ryker.Repo
   alias Ryker.RoutingExamples
+  alias Ryker.Slack
+  alias Ryker.Work
 
-  @same_scope ~w(source_kind source_ref actor_kind actor_ref destination_transport destination_conversation_ref destination_thread_ref execution_mode work_profile repository_ref work_policy_digest slack_audience slack_bot_user_ref source_capabilities engagement_receipt)a
-  @work_actions [:start_episode, :continue_episode, :reply]
+  @same_scope ~w(source_kind source_ref actor_kind actor_ref destination_transport destination_conversation_ref execution_mode work_profile repository_ref work_policy_digest slack_bot_user_ref source_capabilities)a
+  @answer_actions [:start_episode, :continue_episode, :reply, :quick_reply]
 
   def attach(%{input_entry: %Ingress.Inbox.Entry{id: id, routing_batch_ref: id}} = context)
       when is_binary(id) do
@@ -39,7 +43,9 @@ defmodule Ryker.Admission.BatchRouting do
   def attach(%{input_entry: %{routing_batch_ref: batch} = entry} = context)
       when is_binary(batch) do
     with {:ok, head, parent} <- parent_for(entry),
-         true <- Enum.any?(context.candidates, &(&1.episode.id == head.episode_id)),
+         true <-
+           is_nil(head.episode_id) or
+             Enum.any?(context.candidates, &(&1.episode.id == head.episode_id)),
          sources when is_list(sources) <-
            Learning.LearningSources.merge([
              context.source_dependencies,
@@ -84,7 +90,20 @@ defmodule Ryker.Admission.BatchRouting do
 
   defp eligible?(_entry, _first), do: false
 
-  defp same_scope?(a, b), do: Map.take(a, @same_scope) == Map.take(b, @same_scope)
+  defp same_scope?(a, b) do
+    Map.take(a, @same_scope) == Map.take(b, @same_scope) and
+      (same_thread_scope?(a, b) or (inline_dm?(a) and inline_dm?(b)))
+  end
+
+  defp same_thread_scope?(a, b) do
+    a.destination_thread_ref == b.destination_thread_ref and a.slack_audience == b.slack_audience and
+      a.engagement_receipt == b.engagement_receipt
+  end
+
+  defp inline_dm?(entry) do
+    Slack.ReplyPlacement.root?(entry.source_item_ref, entry.destination_thread_ref) and
+      Slack.ReplyPlacement.direct_chat?(entry.destination_conversation_ref, entry.source_envelope)
+  end
 
   defp document(entry) do
     %{
@@ -104,7 +123,7 @@ defmodule Ryker.Admission.BatchRouting do
   def validate_selection(context, %Decision{action: action, same_request_inputs: refs}) do
     offered = Enum.map(context.batch_inputs, & &1["id"])
 
-    if action in @work_actions and Enum.all?(refs, &(&1 in offered)),
+    if action in @answer_actions and Enum.all?(refs, &(&1 in offered)),
       do: :ok,
       else: {:error, {:admission_rejected, :batch_inputs}}
   end
@@ -169,23 +188,68 @@ defmodule Ryker.Admission.BatchRouting do
   end
 
   def related_decision(%{batch_parent: %{}, candidates: candidates, input_entry: entry}) do
-    with {:ok, head, _context} <- parent_for(entry),
-         %{ref: candidate} <- Enum.find(candidates, &(&1.episode.id == head.episode_id)) do
-      %Decision{
-        action: :continue_episode,
-        relation: :same_work,
-        episode_ref: candidate,
-        work_class:
-          if(head.decision_document["work_class"] == "deep", do: :deep, else: :standard),
-        repository_source: nil,
-        reason: "The sender added detail to the same request."
-      }
-    else
-      _ -> nil
+    case parent_for(entry) do
+      {:ok, %{decision_action: :quick_reply}, _context} ->
+        %Decision{
+          action: :ignore,
+          relation: :unrelated,
+          episode_ref: nil,
+          work_class: nil,
+          repository_source: nil,
+          reason: "This part belongs to the same quick reply."
+        }
+
+      {:ok, head, _context} ->
+        continuation(head, candidates)
+
+      _unavailable ->
+        nil
     end
   end
 
   def related_decision(_context), do: nil
+
+  defp continuation(head, candidates) do
+    case Enum.find(candidates, &(&1.episode.id == head.episode_id)) do
+      %{ref: candidate} ->
+        %Decision{
+          action: :continue_episode,
+          relation: :same_work,
+          episode_ref: candidate,
+          work_class:
+            if(head.decision_document["work_class"] == "deep", do: :deep, else: :standard),
+          repository_source: nil,
+          reason: "The sender added detail to the same request."
+        }
+
+      nil ->
+        nil
+    end
+  end
+
+  @doc "The active opening a grouped part can join before Work freezes its briefing."
+  def join_active_ref(
+        %{batch_parent: %{"id" => head}},
+        %Episodes.Episode{owner_kind: :turn} = episode
+      ) do
+    if unstarted?(Repo.peek(Work.Turn.Query.current(episode))) do
+      episode.id
+      |> Episodes.Origin.Query.by_episode_id()
+      |> Episodes.Origin.Query.by_input_refs(episode.active_input_refs)
+      |> Episodes.Origin.Query.with_joined_routing_decision()
+      |> Repo.all()
+      |> Enum.find_value(fn
+        {origin, %{id: ^head}} -> origin.input_ref
+        _other -> nil
+      end)
+    end
+  end
+
+  def join_active_ref(_context, _episode), do: nil
+
+  defp unstarted?(nil), do: true
+  defp unstarted?(%Work.Turn{status: :pending, submission: nil, lease_ref: nil}), do: true
+  defp unstarted?(_turn), do: false
 
   # The grouping came from the whole reading. A change to a third message,
   # a forgotten observation or newly private evidence invalidates that choice.
@@ -193,15 +257,17 @@ defmodule Ryker.Admission.BatchRouting do
     with %Ingress.Inbox.Entry{
            status: :decided,
            decision_document: decision,
+           decision_action: action,
            admission_context: snapshot,
            episode_id: episode_id,
            decision_ref: ref
          } = head
-         when is_binary(episode_id) and is_binary(ref) <-
+         when is_binary(ref) and (is_binary(episode_id) or action == :quick_reply) <-
            Repo.peek(Ingress.Inbox.Entry.Query.by_id(batch)),
          true <- head.routing_batch_ref == head.id and same_scope?(entry, head),
          false <- String.starts_with?(ref, "host:"),
          true <- id in List.wrap(decision["same_request_inputs"]),
+         true <- reply_available?(head),
          true <- Enum.member?(List.wrap(snapshot["batch_inputs"]), document(entry)),
          true <- is_nil(snapshot["batch_parent"]) and current?(head),
          false <- RoutingExamples.quotes_forgotten?(head),
@@ -215,4 +281,13 @@ defmodule Ryker.Admission.BatchRouting do
       _ -> :stale
     end
   end
+
+  defp reply_available?(%{decision_action: :quick_reply, id: id}) do
+    id
+    |> Delivery.RoutingResponse.Query.by_input_id()
+    |> Delivery.RoutingResponse.Query.available_message()
+    |> Repo.exists?()
+  end
+
+  defp reply_available?(_head), do: true
 end

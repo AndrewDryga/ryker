@@ -711,14 +711,36 @@ defmodule Ryker.Work.Custody.Delivery do
     |> Episodes.Origin.Query.by_episode_id()
     |> Episodes.Origin.Query.by_input_refs(refs)
     |> Episodes.Origin.Query.ordered_by_occurred_at()
+    |> Episodes.Origin.Query.with_joined_routing_decision()
     |> Repo.all()
-    |> Enum.map(&place/1)
+    |> Enum.filter(&point_to_answer?(&1, target))
+    |> Enum.map(fn {origin, _entry} -> place(origin) end)
     |> Enum.uniq()
     |> Enum.filter(&(&1["transport"] == target["transport"] and &1 not in excluded))
     |> Enum.take(10)
   end
 
   def also_answered(_episode, _turn), do: []
+
+  # A move covers the old location without a second notification. Otherwise
+  # only a distinct request in a different place earns a link to the answer.
+  defp point_to_answer?(
+         {origin, %{decision_document: %{"separate_question" => true}} = entry},
+         target
+       ) do
+    conversational_root? =
+      origin.conversation_ref == target["conversation_ref"] and
+        origin.origin_kind == :channel_root and
+        (is_nil(target["thread_ref"]) or
+           Slack.ReplyPlacement.direct_chat?(
+             entry.destination_conversation_ref,
+             entry.source_envelope
+           ))
+
+    not conversational_root? and not Slack.ReplyPlacement.explicit?(entry.decision_document)
+  end
+
+  defp point_to_answer?(_source, _target), do: false
 
   # A notice in that thread would tell a person their question was answered
   # when the current turn only covered something earlier in the same thread.
@@ -768,24 +790,110 @@ defmodule Ryker.Work.Custody.Delivery do
   turn. Later inputs cannot move an answer that has already been accepted.
   """
   @spec reply_target(Episodes.Episode.t(), Turn.t()) :: map() | nil
-  def reply_target(%Episodes.Episode{}, %Turn{delivery_target: %{} = target}), do: target
+  def reply_target(%Episodes.Episode{} = episode, %Turn{} = turn),
+    do: elem(reply_resolution(episode, turn), 0)
 
-  def reply_target(%Episodes.Episode{} = episode, %Turn{} = turn) do
-    episode
-    |> answering_origin(turn)
-    |> case do
-      nil ->
-        nil
+  @doc false
+  def acceptance_route(episode, turn, %{delivery: :reply}), do: reply_resolution(episode, turn)
 
-      origin ->
-        %{
-          "conversation_ref" => origin.conversation_ref,
-          "thread_ref" => origin.thread_ref,
-          "transport" => origin.transport
-        }
+  def acceptance_route(episode, turn, %{decision_reason: "publication_pending"}),
+    do: {reply_target(episode, turn), []}
+
+  def acceptance_route(_episode, _turn, _result), do: {nil, []}
+
+  defp reply_resolution(_episode, %Turn{delivery_target: %{} = target}), do: {target, []}
+
+  defp reply_resolution(episode, turn) do
+    case answering_origin(episode, turn) do
+      %Episodes.Origin{transport: "slack"} = origin -> slack_reply_target(episode, turn, origin)
+      nil -> {root_task_target(nil, episode), []}
+      origin -> {place(origin), []}
     end
-    |> root_task_target(episode)
   end
+
+  defp slack_reply_target(episode, turn, origin) do
+    refs =
+      Enum.uniq(
+        (turn.selected_input_refs || episode.active_input_refs) ++ episode.queued_input_refs
+      )
+
+    routed =
+      episode.id
+      |> Episodes.Origin.Query.by_episode_id()
+      |> Episodes.Origin.Query.by_input_refs(refs)
+      |> Episodes.Origin.Query.by_conversation("slack", origin.conversation_ref)
+      |> Episodes.Origin.Query.ordered_by_occurred_at_desc()
+      |> Episodes.Origin.Query.with_joined_routing_decision()
+      |> Repo.all()
+
+    selected =
+      Enum.find_value(routed, fn
+        {%{input_ref: ref}, entry} when ref == origin.input_ref -> entry
+        _other -> nil
+      end)
+
+    moves =
+      Enum.filter(routed, fn
+        {source, %{decision_document: %{} = decision}} ->
+          DateTime.compare(source.occurred_at, origin.occurred_at) != :lt and
+            Slack.ReplyPlacement.explicit?(decision)
+
+        _other ->
+          false
+      end)
+
+    case moves do
+      [{_, entry} | _] ->
+        moved = Map.put(place(origin), "thread_ref", Slack.ReplyPlacement.thread(entry))
+
+        # The accepted answer performs the move. A placement-only request
+        # stays in the episode's history without starting a second reply.
+        consumed =
+          for {source, %{decision_document: %{"placement_only" => true}}} <- moves,
+              source.input_ref in episode.queued_input_refs,
+              do: source.input_ref
+
+        {moved, consumed}
+
+      [] ->
+        entry = batch_opening(routed, selected) || selected
+        {default_slack_target(episode, origin, entry), []}
+    end
+  end
+
+  defp default_slack_target(episode, origin, entry) do
+    thread =
+      cond do
+        entry ->
+          Slack.ReplyPlacement.thread(entry)
+
+        origin.source_kind not in ["slack", nil] ->
+          Turn.Query.last_answer_thread(episode.id, origin.conversation_ref, origin.occurred_at)
+          |> Repo.peek()
+          |> case do
+            %{external_receipt: receipt} -> receipt["thread_ref"]
+            nil -> origin.thread_ref
+          end
+
+        true ->
+          origin.thread_ref
+      end
+
+    origin |> place() |> Map.put("thread_ref", thread) |> root_task_target(episode)
+  end
+
+  defp batch_opening(routed, %{routing_batch_ref: head, id: id})
+       when head != id and is_binary(head) do
+    Enum.find_value(routed, fn
+      {_origin, %{id: ^head, decision_document: %{"same_request_inputs" => refs}} = entry} ->
+        if id in refs, do: entry
+
+      _other ->
+        nil
+    end)
+  end
+
+  defp batch_opening(_routed, _entry), do: nil
 
   defp root_task_target(nil, episode), do: posted_root_target(episode, nil)
 

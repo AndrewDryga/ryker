@@ -35,11 +35,16 @@ defmodule Ryker.Admission.ExecutorTest do
     {:ok, fake} = FakeAPI.start_link([model, decision("start_episode")])
     opts = fn lease -> Keyword.put(executor_options(fake, lease), :now, fn -> now end) end
     assert {:ok, opened} = Executor.run(Inbox.ref(first), opts.(claim.lease_ref))
+    assert Ryker.Work.Custody.claim_next("work-before-batch", 60, :work) == {:ok, nil}
     assert {:ok, next} = Inbox.claim_next("router", now, 300)
     assert next.entry.id == second.id
     assert {:ok, joined} = Executor.run(Inbox.ref(second), opts.(next.lease_ref))
     assert joined.result.episode.id == opened.result.episode.id
     assert joined.result.entry.decision_action == :continue_episode
+    assert {:ok, work} = Ryker.Work.Custody.claim_next("work-after-batch", 60, :work)
+    assert work.episode.id == opened.result.episode.id
+    assert length(work.episode.active_input_refs) == 2
+    assert work.episode.queued_input_refs == []
     assert joined.result.entry.native_input_id == second.native_input_id
     assert FakeAPI.state(fake).submit_count == 1
     assert {:ok, retained} = Inbox.fetch(Inbox.ref(unrelated))
@@ -50,6 +55,40 @@ defmodule Ryker.Admission.ExecutorTest do
     assert {:ok, other} = Executor.run(Inbox.ref(unrelated), opts.(independent.lease_ref))
     refute other.result.episode.id == opened.result.episode.id
     assert FakeAPI.state(fake).submit_count == 2
+  end
+
+  # The DM showed a link-only thread on the second half of a single update.
+  test "a quick group DM answer covers a split message once and appears inline" do
+    first = batch_input!(1, "Any update after 24 hours?", :message, :group_dm)
+    detail = batch_input!(2, "They haven't posted anything in the last day.", :message, :group_dm)
+    now = DateTime.add(detail.next_attempt_at, 1, :second)
+
+    assert {:ok, claim} = Inbox.claim_next("router", now, 300)
+    assert claim.entry.id == first.id
+
+    model =
+      decision("quick_reply", nil, nil)
+      |> Jason.decode!()
+      |> Map.put("messages", ["The last update was more than 24 hours ago."])
+      |> Map.put("same_request_inputs", [detail.id])
+      |> Jason.encode!()
+
+    {:ok, fake} = FakeAPI.start_link([model])
+    opts = fn lease -> Keyword.put(executor_options(fake, lease), :now, fn -> now end) end
+
+    assert {:ok, answer} = Executor.run(Inbox.ref(first), opts.(claim.lease_ref))
+    assert answer.result.entry.decision_action == :quick_reply
+
+    assert [%{thread_ref: nil}] =
+             Repo.all(Ryker.Delivery.RoutingResponse.Query.by_input_id(first.id))
+
+    assert {:ok, next} = Inbox.claim_next("router", now, 300)
+    assert next.entry.id == detail.id
+    assert {:ok, covered} = Executor.run(Inbox.ref(detail), opts.(next.lease_ref))
+    assert covered.result.entry.decision_action == :ignore
+    assert covered.result.entry.admission_context["batch_parent"]["id"] == first.id
+    assert FakeAPI.state(fake).submit_count == 1
+    assert Repo.all(Ryker.Delivery.RoutingResponse.Query.by_input_id(detail.id)) == []
   end
 
   test "editing another source from the shared reading sends a clarification through normal routing" do
@@ -1220,7 +1259,7 @@ defmodule Ryker.Admission.ExecutorTest do
     assert FakeAPI.state(fake).validations == []
   end
 
-  defp batch_input!(n, text, kind \\ :message) do
+  defp batch_input!(n, text, kind \\ :message, place \\ :thread) do
     assert {:ok, input} =
              SlackInput.new(%{
                actor: %{kind: :user, ref: "U123"},
@@ -1231,12 +1270,16 @@ defmodule Ryker.Admission.ExecutorTest do
                message_ref: "178783201#{n}.000100",
                occurred_at: DateTime.add(@now, n, :second),
                revision: if(kind == :edit, do: 2, else: 1),
-               thread_ref: @message_ref,
+               thread_ref: if(place == :thread, do: @message_ref),
                workspace_ref: "TE5D7C8842D32"
              })
 
     assert {:ok, %{entry: entry}} =
-             Inbox.record(input, slack_audience: :direct, slack_bot_user_ref: "UBOT")
+             Inbox.record(input,
+               slack_audience: if(place == :group_dm, do: :ambient, else: :direct),
+               slack_bot_user_ref: "UBOT",
+               source_envelope: if(place == :group_dm, do: %{"channel_type" => "mpim"})
+             )
 
     entry
   end

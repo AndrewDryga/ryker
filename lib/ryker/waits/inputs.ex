@@ -217,17 +217,21 @@ defmodule Ryker.Waits.Inputs do
   @doc "Whether this input can release the episode's own wait, without changing it."
   @spec resumable?(Episodes.Episode.t(), Ingress.Input.t()) :: boolean()
   def resumable?(%Episodes.Episode{} = episode, %Ingress.Input{} = input) do
-    waiting?(episode) and input_after_wait?(episode, input.occurred_at) and
-      if Admission.Clarifications.waiting?(episode) do
-        Admission.Clarifications.resumable?(episode, input) or
-          Admission.Clarifications.deletes_original?(episode, input)
-      else
-        Records.user_resumable_wait?(episode.owner_ref, input) or
-          person_wakes_approval?(input, episode) or Records.matching_side_watch?(episode, input)
-      end
+    waiting?(episode) and
+      (Admission.Clarifications.deletes_original?(episode, input) or
+         (input_after_wait?(episode, input.occurred_at) and answers_wait?(episode, input)))
   end
 
   def resumable?(_episode, _input), do: false
+
+  defp answers_wait?(episode, input) do
+    if Admission.Clarifications.waiting?(episode) do
+      Admission.Clarifications.resumable?(episode, input)
+    else
+      Records.user_resumable_wait?(episode.owner_ref, input) or
+        person_wakes_approval?(input, episode) or Records.matching_side_watch?(episode, input)
+    end
+  end
 
   @doc """
   Answers matching watches and resumes an eligible wait under the caller's
@@ -241,7 +245,17 @@ defmodule Ryker.Waits.Inputs do
         entry
       ) do
     with {:ok, met} <- Records.answer_met_watches_in_transaction(episode, input) do
-      resume_matching(episode, input, event, entry, met)
+      # Slack can deliver a deletion after the wait even when its clock says
+      # the deletion was earlier. The exact original request is withdrawn.
+      if Admission.Clarifications.deletes_original?(episode, input) do
+        Admission.Clarifications.cancel_in_transaction(
+          episode,
+          "deleted:#{event.id}",
+          "The person deleted the request before work began."
+        )
+      else
+        resume_matching(episode, input, event, entry, met)
+      end
     end
   end
 
@@ -254,7 +268,7 @@ defmodule Ryker.Waits.Inputs do
         {:ok, []}
 
       Admission.Clarifications.waiting?(episode) ->
-        resume_clarification(episode, input, event, entry)
+        resume_clarification(episode, input, event)
 
       Records.user_resumable_wait?(episode.owner_ref, input) ->
         answer_and_resume(episode, input, event, entry)
@@ -270,21 +284,10 @@ defmodule Ryker.Waits.Inputs do
     end
   end
 
-  defp resume_clarification(episode, input, event, entry) do
-    cond do
-      Admission.Clarifications.deletes_original?(episode, input) ->
-        Admission.Clarifications.cancel_in_transaction(
-          episode,
-          "deleted:#{entry.id}",
-          "The person deleted the request before work began."
-        )
-
-      Admission.Clarifications.resumable?(episode, input) ->
-        resume(episode, input, event)
-
-      true ->
-        {:ok, []}
-    end
+  defp resume_clarification(episode, input, event) do
+    if Admission.Clarifications.resumable?(episode, input),
+      do: resume(episode, input, event),
+      else: {:ok, []}
   end
 
   defp answer_and_resume(episode, input, event, entry) do

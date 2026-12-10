@@ -13,6 +13,7 @@ defmodule Ryker.Admission.Clarifications do
   alias Ryker.Learning
   alias Ryker.People
   alias Ryker.Repo
+  alias Ryker.Slack
   require Logger
 
   @doc "Opaque recognition of delivery metadata, without retaining its input identifier or prose."
@@ -262,7 +263,7 @@ defmodule Ryker.Admission.Clarifications do
          true <- input.source.kind == entry.source_kind and input.source.ref == entry.source_ref,
          true <- input.destination.transport == entry.destination_transport,
          true <- input.destination.conversation_ref == entry.destination_conversation_ref,
-         true <- input.destination.thread_ref == entry.destination_thread_ref do
+         true <- answers_in_place?(input, entry) do
       {:ok, entry}
     else
       _not_an_answer -> :error
@@ -270,6 +271,26 @@ defmodule Ryker.Admission.Clarifications do
   end
 
   defp fetch_answered_question(_episode, _input), do: :error
+
+  defp answers_in_place?(%{event_kind: :edit}, _entry), do: true
+
+  defp answers_in_place?(input, entry) do
+    case Repo.fetch(Delivery.RoutingResponse.Query.by_input_id(entry.id)) do
+      {:ok, response} -> answer_matches_response?(input, response)
+      {:error, :not_found} -> false
+    end
+  end
+
+  defp answer_matches_response?(input, %{transport: "slack", thread_ref: nil} = response) do
+    thread = input.destination.thread_ref
+
+    Slack.ReplyPlacement.root?(input.source_item_ref, thread) or
+      (is_binary(thread) and thread == get_in(response.external_receipt, ["message_ref"]))
+  end
+
+  defp answer_matches_response?(input, response) do
+    input.destination.thread_ref == response.thread_ref
+  end
 
   defp published_before?(input_id, occurred_at) do
     with {:ok, response} <- Repo.fetch(Delivery.RoutingResponse.Query.by_input_id(input_id)),

@@ -22,7 +22,7 @@ defmodule Ryker.Emisar.ApprovalMessages do
          {:ok, turn} <- Repo.fetch(Work.Turn.Query.by_id(record.turn_id)),
          {:ok, episode} <- Repo.fetch(Episodes.Episode.Query.by_id(record.episode_id)),
          true <- turn.episode_id == episode.id do
-      target = turn.delivery_target || Work.Custody.Delivery.answer_target(episode, turn)
+      target = frozen_target(turn) || Work.Custody.Delivery.answer_target(episode, turn)
       ensure_target(record, turn, episode, target)
     else
       _ -> {:error, :emisar_approval_message_source_missing}
@@ -30,6 +30,20 @@ defmodule Ryker.Emisar.ApprovalMessages do
   end
 
   def ensure_in_transaction(_record), do: {:error, :emisar_approval_message_source_missing}
+
+  defp frozen_target(turn) do
+    case Repo.fetch(ApprovalMessage.Query.by_turn_id(turn.id)) do
+      {:ok, message} ->
+        %{
+          "transport" => message.transport,
+          "conversation_ref" => message.conversation_ref,
+          "thread_ref" => message.thread_ref
+        }
+
+      {:error, :not_found} ->
+        turn.delivery_target
+    end
+  end
 
   defp ensure_target(record, turn, episode, %{"transport" => "slack"} = target) do
     attributes = %{

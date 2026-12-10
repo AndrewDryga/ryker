@@ -2,6 +2,7 @@ defmodule Ryker.Episodes.Origin.Query do
   @moduledoc "Where each request's inputs came from, for every read of `episode_input_origins`."
   use Ryker, :query
   alias Ryker.Episodes.{Episode, Origin}
+  alias Ryker.Ingress
 
   def all, do: from(origins in Origin, as: :episode_input_origins)
 
@@ -51,6 +52,19 @@ defmodule Ryker.Episodes.Origin.Query do
 
   def by_input_refs(queryable, input_refs),
     do: where(queryable, [episode_input_origins: o], o.input_ref in ^input_refs)
+
+  @doc "The original routing decision for each admitted source revision."
+  def with_joined_routing_decision(queryable) do
+    from(o in queryable,
+      left_join: e in Ingress.Inbox.Entry,
+      as: :ingress_inbox_entries,
+      on:
+        e.episode_id == o.episode_id and e.native_input_id == o.native_input_id and
+          e.revision == o.revision and e.source_kind == o.source_kind and
+          e.source_ref == o.source_ref,
+      select: {o, e}
+    )
+  end
 
   def ordered_by_occurred_at_desc(queryable),
     do: order_by(queryable, [episode_input_origins: o], desc: o.occurred_at, desc: o.sequence)

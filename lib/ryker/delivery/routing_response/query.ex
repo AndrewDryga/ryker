@@ -30,7 +30,18 @@ defmodule Ryker.Delivery.RoutingResponse.Query do
       queryable,
       [delivery_routing_responses: r],
       r.kind == :message and r.transport == ^transport and
-        r.conversation_ref == ^conversation_ref and r.thread_ref == ^thread_ref
+        r.conversation_ref == ^conversation_ref and
+        (r.thread_ref == ^thread_ref or
+           (is_nil(r.thread_ref) and r.status == :delivered and
+              fragment("(?::jsonb ->> 'message_ref')", r.external_receipt) == ^thread_ref))
+    )
+  end
+
+  def available_message(queryable) do
+    where(
+      queryable,
+      [delivery_routing_responses: r],
+      r.kind == :message and r.status in [:pending, :delivered]
     )
   end
 

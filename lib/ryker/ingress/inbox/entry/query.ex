@@ -99,11 +99,10 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
   end
 
   @doc "The most recently received message in the exact Slack routing lane."
-  def last_for_routing_batch(input, mode) do
+  def last_for_routing_batch(input, mode, inline_dm?) do
     from(e in all(),
       where: [
         destination_conversation_ref: ^input.destination.conversation_ref,
-        destination_thread_ref: ^input.destination.thread_ref,
         destination_transport: "slack",
         source_kind: "slack",
         source_ref: ^input.source.ref,
@@ -113,9 +112,33 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
       limit: 1,
       select: e.routing_batch_ref
     )
+    |> routing_batch_place(input, inline_dm?)
   end
 
+  defp routing_batch_place(query, _input, true) do
+    where(query, [ingress_inbox_entries: e], e.destination_thread_ref == e.source_item_ref)
+  end
+
+  defp routing_batch_place(query, input, false),
+    do: by_thread_ref(query, input.destination.thread_ref)
+
   def by_routing_batch(ref), do: from(e in all(), where: e.routing_batch_ref == ^ref)
+
+  @doc "Unrouted parts explicitly grouped into an admitted request's first answer."
+  def pending_selected_parts(episode_id) do
+    from(head in all(),
+      join: part in Entry,
+      as: :batch_parts,
+      on: part.routing_batch_ref == head.id and part.id != head.id,
+      where:
+        head.episode_id == ^episode_id and head.status == :decided and part.status == :pending and
+          fragment(
+            "jsonb_exists(?::jsonb -> 'same_request_inputs', ?::text)",
+            head.decision_document,
+            part.id
+          )
+    )
+  end
 
   @doc "The messages that opened the threads `thread_refs` names."
   def thread_openings(queryable, thread_refs),

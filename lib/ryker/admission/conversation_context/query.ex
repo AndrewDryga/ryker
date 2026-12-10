@@ -169,8 +169,11 @@ defmodule Ryker.Admission.ConversationContext.Query do
   defp reply_scope(queryable, entry, :thread_reply) do
     from(turn in queryable,
       where:
-        fragment("(?::jsonb ->> 'thread_ref')", turn.external_receipt) ==
-          ^entry.destination_thread_ref
+        fragment(
+          "coalesce(?::jsonb ->> 'thread_ref', ?::jsonb ->> 'message_ref')",
+          turn.external_receipt,
+          turn.external_receipt
+        ) == ^entry.destination_thread_ref
     )
   end
 
@@ -324,8 +327,13 @@ defmodule Ryker.Admission.ConversationContext.Query do
     Delivery.RoutingQuestionReceipt.Query.captured_refs(entry, refs)
   end
 
-  defp post_scope(queryable, entry, :thread_reply),
-    do: from(post in queryable, where: post.thread_ref == ^entry.destination_thread_ref)
+  defp post_scope(queryable, entry, :thread_reply) do
+    from(post in queryable,
+      where:
+        coalesce(post.thread_ref, fragment("(?::jsonb ->> 'message_ref')", post.external_receipt)) ==
+          ^entry.destination_thread_ref
+    )
+  end
 
   defp post_scope(queryable, _entry, :channel_root) do
     from(post in queryable,

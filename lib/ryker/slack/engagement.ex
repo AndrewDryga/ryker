@@ -11,6 +11,7 @@ defmodule Ryker.Slack.Engagement do
   alias Ryker.Episodes
   alias Ryker.Ingress
   alias Ryker.Repo
+  alias Ryker.Work
 
   @doc "Whether the live Slack event was admitted because Ryker was engaged in that thread."
   @spec admitted_thread?(map() | nil) :: boolean()
@@ -45,7 +46,7 @@ defmodule Ryker.Slack.Engagement do
       prior_mention?(event, bot_user_ref) ->
         :prior_mention
 
-      live_episode?(conversation_ref, thread_ref) ->
+      live_episode?(conversation_ref, thread_ref) or work_replied_in_thread?(event) ->
         :episode
 
       Repo.exists?(
@@ -66,6 +67,19 @@ defmodule Ryker.Slack.Engagement do
     |> Episodes.Episode.Query.by_execution_mode(:live)
     |> Repo.exists?()
   end
+
+  defp work_replied_in_thread?(%{platform_thread_ref: ref, input: input})
+       when is_binary(ref) do
+    Repo.exists?(
+      Work.Turn.Query.delivered_in_slack_thread(
+        input.destination.conversation_ref,
+        ref,
+        input.occurred_at
+      )
+    )
+  end
+
+  defp work_replied_in_thread?(_event), do: false
 
   defp prior_mention?(
          %{

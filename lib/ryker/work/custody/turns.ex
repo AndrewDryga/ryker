@@ -1080,12 +1080,16 @@ defmodule Ryker.Work.Custody.Turns do
          {:ok, session, turn} <- fetch_and_lock_turn_after_episode(episode_id, turn_ref),
          {:ok, result} <- accepted_intent_result(turn),
          :ok <- verify_final_validation(episode, turn),
-         consumed_refs = Emisar.Approvals.consume_observed_in_transaction(episode, session, turn),
+         result = publication_delivery_result(episode, session, turn, result),
+         {delivery_target, moves} = Delivery.acceptance_route(episode, turn, result),
+         consumed_refs =
+           Enum.uniq(
+             moves ++ Emisar.Approvals.consume_observed_in_transaction(episode, session, turn)
+           ),
          continuation_episode = %{
            episode
            | queued_input_refs: episode.queued_input_refs -- consumed_refs
          },
-         result = publication_delivery_result(episode, session, turn, result),
          {:continue, command, attributes} <-
            prepare_result_acceptance(
              continuation_episode,
@@ -1094,7 +1098,7 @@ defmodule Ryker.Work.Custody.Turns do
              candidate_sha256,
              candidate_attempt,
              validation_receipt,
-             result,
+             {result, delivery_target},
              measurement
            ),
          :ok <- Knowledge.KnowledgeSnapshot.authorize_session(episode, session),
@@ -1187,16 +1191,12 @@ defmodule Ryker.Work.Custody.Turns do
          candidate_sha256,
          candidate_attempt,
          validation_receipt,
-         result,
+         {result, delivery_target},
          measurement
        ) do
     now = Repo.now!()
     result_ref = "result:#{turn.id}"
     delivery_ref = if result.delivery == :reply, do: "delivery:#{turn.id}"
-
-    delivery_target =
-      if result.delivery == :reply or result.decision_reason == "publication_pending",
-        do: Delivery.reply_target(episode, turn)
 
     delivery_fingerprint =
       if result.delivery_document,
