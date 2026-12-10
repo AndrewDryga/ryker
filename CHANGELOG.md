@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.4
+
+- Ryker replies inline at the top level of DMs and group DMs. It follows requests to move a discussion between a Slack thread and its parent conversation, including while work is underway.
+- Related Slack messages can get one answer. Ryker sends a link to another thread when it answered a distinct question there.
+- A delayed Slack deletion closes an unanswered clarification about the deleted request.
+- Live model qualification was waived for this release because the evaluation worker was below its disk reserve.
+
 ## 0.12.3
 
 - Ryker no longer treats Slack's own re-sends of a message as an edit by the person who wrote it. A thread stops restarting its work after each status update and posting the same reply again, and Stop holds.
