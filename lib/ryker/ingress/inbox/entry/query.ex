@@ -508,22 +508,39 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
   @doc """
   Every revision of each message in `conversation_refs` named by `message_refs`
   that someone edited, with the words of each revision.
+
+  The edited messages are named once each before their revisions are read.
+  Joined edit by edit, a message with 450 edits read its 451 revisions 450
+  times over: the read ran past 15 seconds inside the Slack gateway and
+  crashed it about 250 times in 95 minutes (the tenant install, 2026-12-09).
   """
   def edit_histories(conversation_refs, message_refs) do
-    from(edit in Entry,
-      join: revision in Entry,
+    edited =
+      from(edit in Entry,
+        where:
+          edit.event_kind == :edit and edit.destination_conversation_ref in ^conversation_refs and
+            fragment("COALESCE(?, ?)", edit.source_item_ref, edit.native_input_id) in ^message_refs,
+        distinct: true,
+        select: %{
+          source_kind: edit.source_kind,
+          source_ref: edit.source_ref,
+          native_input_id: edit.native_input_id,
+          conversation_ref: edit.destination_conversation_ref,
+          message_ref: fragment("COALESCE(?, ?)", edit.source_item_ref, edit.native_input_id)
+        }
+      )
+
+    from(revision in Entry,
+      join: message in subquery(edited),
+      as: :message,
       on:
-        revision.source_kind == edit.source_kind and revision.source_ref == edit.source_ref and
-          revision.native_input_id == edit.native_input_id,
-      where:
-        edit.event_kind == :edit and edit.destination_conversation_ref in ^conversation_refs and
-          fragment("COALESCE(?, ?)", edit.source_item_ref, edit.native_input_id) in ^message_refs,
+        revision.source_kind == message.source_kind and
+          revision.source_ref == message.source_ref and
+          revision.native_input_id == message.native_input_id,
       distinct: revision.id,
       select: %{
         id: revision.id,
-        message:
-          {edit.destination_conversation_ref,
-           fragment("COALESCE(?, ?)", edit.source_item_ref, edit.native_input_id)},
+        message: {message.conversation_ref, message.message_ref},
         revision: revision.revision,
         inserted_at: revision.inserted_at,
         event_kind: revision.event_kind,

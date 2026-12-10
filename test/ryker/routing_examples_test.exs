@@ -29,6 +29,7 @@ defmodule Ryker.RoutingExamplesTest do
   alias Ryker.Ingress.Inbox.Entry
   alias Ryker.Knowledge.ConversationKnowledge
   alias Ryker.Memories.Forgetting
+  alias Ryker.QueryWork
   alias Ryker.Retention.Data
   alias Ryker.RoutingExamples
   alias Ryker.RoutingExamples.Example
@@ -492,6 +493,36 @@ defmodule Ryker.RoutingExamplesTest do
       assert kept(second)
       assert {:ok, %{copied: 1, forgotten: 0}} = RoutingExamples.capture(@options)
       assert kept(third)
+    end
+
+    # The tenant install, 2026-12-09: Slack sent one question again as edited
+    # every twenty seconds or so for three hours. Recording an edit reads the
+    # message's history, and that read joined every edit to every revision, so
+    # by the 450th it read some 200,000 revisions' words. It ran past 15 seconds
+    # inside the Slack gateway and crashed it about 250 times in 95 minutes,
+    # with nothing from Slack heard meanwhile, a Stop click included.
+    test "an often-edited message's history is read once per revision, not once per edit" do
+      route!("Ev-examples-reedited", "the staging account is acme-staging", @ignore)
+      revisions = 41
+
+      for revision <- 2..revisions do
+        edit_message!("Ev-examples-reedited-#{revision}", 1, "the account is acme-#{revision}",
+          revision: revision
+        )
+      end
+
+      latest =
+        Repo.one!(
+          from(entry in Entry,
+            where: entry.event_kind == :edit and entry.revision == ^revisions
+          )
+        )
+
+      {took_back?, reads} =
+        QueryWork.statements(fn -> RoutingExamples.takes_back_words?(latest) end)
+
+      assert took_back?
+      assert QueryWork.most_rows_read(reads, "ingress_inbox_entries") <= 2 * revisions
     end
 
     # Routing offers earlier work beside a message, each by a short preview of
@@ -1084,7 +1115,7 @@ defmodule Ryker.RoutingExamplesTest do
                event_ref: event_ref,
                message_ref: message_ref(number),
                occurred_at: DateTime.add(@now, 60, :second),
-               revision: 2,
+               revision: Keyword.get(options, :revision, 2),
                thread_ref: nil,
                workspace_ref: @workspace
              })
