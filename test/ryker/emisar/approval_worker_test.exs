@@ -104,6 +104,10 @@ defmodule Ryker.Emisar.ApprovalWorkerTest do
 
     waiting_approval!("woken")
     assert_receive {:worker_wait_for_run, "run-woken"}, 500
+    # Let the look finish inside the test: its warning about the stub's answer
+    # otherwise lands after the test's log capture ends, and the gate fails a
+    # partition on any line no test captured.
+    _state = :sys.get_state(worker)
   end
 
   # A watched run is looked at again every few seconds, and only the clock
@@ -122,10 +126,11 @@ defmodule Ryker.Emisar.ApprovalWorkerTest do
         1
       )
 
-    start_supervised!({ApprovalWorker, sleeping_options()})
+    worker = start_supervised!({ApprovalWorker, sleeping_options()})
 
     refute_receive {:worker_wait_for_run, "run-due"}, 500
     assert_receive {:worker_wait_for_run, "run-due"}, 1_500
+    _state = :sys.get_state(worker)
   end
 
   # A watched run is looked at every few seconds for as long as its approval
