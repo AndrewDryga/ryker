@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.3
+
+- Ryker no longer treats Slack's own re-sends of a message as an edit by the person who wrote it. A thread stops restarting its work after each status update and posting the same reply again, and Stop holds.
+- A message edited many times no longer stalls the Slack connection: its history is read once per revision.
+- Phoenix LiveView 1.2.16 fixes CVE-2026-144442.
+
 ## 0.12.2
 
 - PR reviews acknowledge tradeoffs the author documents. When a review finds a recovery path unclear, Ryker asks how the user can recover. It requests changes when it can identify a violated requirement or additional harm.
