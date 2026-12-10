@@ -82,7 +82,7 @@ defmodule Ryker.Slack.Event do
   defp source_envelope(event) do
     case Map.delete(event, "action_token") do
       %{"files" => files} = event when is_list(files) ->
-        Map.put(event, "files", Enum.map(files, &public_file/1))
+        Map.put(event, "files", public_files(files))
 
       event ->
         event
@@ -139,19 +139,38 @@ defmodule Ryker.Slack.Event do
 
   defp event_details(_event), do: :ignore
 
-  # Slack republishes the human's root message whenever the agent session
-  # changes. Admitting that hidden edit makes the status write itself a new
-  # request. Only discard updates confined to session metadata.
-  defp edit_details(message, %{"hidden" => true, "previous_message" => %{} = previous} = event) do
-    fields = ["agent_session", "subscribed"]
-    session_changed = message["agent_session"] != previous["agent_session"]
-
-    if session_changed and Map.drop(message, fields) == Map.drop(previous, fields),
+  # Slack sends a message again as changed whenever anything about it moves,
+  # and most of that nobody wrote: the agent session Ryker's own status writes
+  # update, whether the reader follows the thread and how far they have read,
+  # the reply counts. Admitting such a copy as the person's edit made a status
+  # write a new request, and the request's next status write another. Only the
+  # session and `subscribed` were left out of the comparison until 2026-12-09,
+  # so a copy that differed anywhere else, or whose session had not moved, was
+  # still an edit. An update is an edit when what Ryker keeps of the message
+  # differs from what Slack says it replaced.
+  defp edit_details(message, %{"previous_message" => %{} = previous} = event) do
+    if kept(message) == kept(previous),
       do: :ignore,
       else: message_edit(message, event)
   end
 
   defp edit_details(message, event), do: message_edit(message, event)
+
+  # What an edit can change of the content an input stores, with the signed
+  # file URLs left out: Slack signs them again without anyone touching the file.
+  defp kept(message) do
+    %{
+      "attachments" => list_or_empty(message["attachments"]),
+      "authors" => Map.take(message, ["app_id", "bot_id", "user"]),
+      "blocks" => list_or_empty(message["blocks"]),
+      "files" => message["files"] |> list_or_empty() |> public_files(),
+      "subtype" => message["subtype"],
+      "text" => text_or_empty(message["text"])
+    }
+  end
+
+  defp public_files(files) when is_list(files), do: Enum.map(files, &public_file/1)
+  defp public_files(other), do: other
 
   defp message_edit(message, event) do
     edited_at = edited_at(message)

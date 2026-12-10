@@ -382,6 +382,132 @@ defmodule Ryker.Slack.EventTest do
              Event.from_socket(events_api(actual_edit), identity())
   end
 
+  test "a message Slack sends again with its words untouched is never an edit" do
+    # The tenant install, 2026-12-09: a question in a direct message was
+    # re-run about 170 times in three hours and answered again and again, and
+    # Stop did not hold. Each status write had Slack send the question again
+    # as changed, the copy was admitted as the person's edit, the running turn
+    # was dropped for it, and the turn that replaced it wrote the next status.
+    # The question had hundreds of revisions by the end. Reading them took over
+    # 15 seconds inside the Slack gateway, which crashed about 250 times in 95
+    # minutes. The copy below is one Slack delivered here on 2026-12-04, with
+    # pseudonyms. The tenant's own copies could not be read at the time, so the
+    # variations are the fields such a copy can differ in.
+    words =
+      "<@U-BOT> Please read the repository README and summarize its main components here."
+
+    blocks = [
+      %{
+        "type" => "rich_text",
+        "block_id" => "vTE40",
+        "elements" => [
+          %{
+            "type" => "rich_text_section",
+            "elements" => [
+              %{"type" => "user", "user_id" => "U-BOT"},
+              %{"type" => "text", "text" => String.replace_prefix(words, "<@U-BOT>", "")}
+            ]
+          }
+        ]
+      }
+    ]
+
+    session = fn expires ->
+      %{
+        "status" => "processing",
+        "agent_statuses" => [
+          %{
+            "status" => "processing",
+            "is_stoppable" => true,
+            "agent_bot_user_id" => "U-BOT",
+            "date_status_processing_expire" => expires
+          }
+        ],
+        "agent_bot_user_ids" => ["U-BOT"],
+        "date_status_processing_expire" => expires
+      }
+    end
+
+    root = %{
+      "ts" => "1796416157.613949",
+      "team" => "T123",
+      "text" => words,
+      "type" => "message",
+      "user" => "U123",
+      "blocks" => blocks,
+      "is_locked" => false,
+      "thread_ts" => "1796416157.613949",
+      "reply_count" => 4,
+      "reply_users" => ["U-BOT", "U123"],
+      "latest_reply" => "1796416582.004919",
+      "client_msg_id" => "aeac0f94-e3fa-4745-88ac-1a32f74ab70e",
+      "reply_users_count" => 2
+    }
+
+    delivered = %{
+      "ts" => "1796416586.004100",
+      "type" => "message",
+      "hidden" => true,
+      "channel" => "C456",
+      "message" => Map.put(root, "agent_session", session.(1_796_420_186)),
+      "subtype" => "message_changed",
+      "event_ts" => "1796416586.004100",
+      "channel_type" => "channel",
+      "previous_message" =>
+        Map.merge(root, %{"agent_session" => session.(1_796_420_182), "subscribed" => false})
+    }
+
+    copies = %{
+      "as Slack delivered it" => delivered,
+      "two status writes in one second leave the session as it was" =>
+        put_in(delivered, ["previous_message", "agent_session"], session.(1_796_420_186)),
+      "the reader follows the thread, so the replaced copy says how far they read" =>
+        update_in(
+          delivered,
+          ["previous_message"],
+          &Map.merge(&1, %{"subscribed" => true, "last_read" => "1796416582.004919"})
+        ),
+      "a reply landed between the two copies" =>
+        update_in(
+          delivered,
+          ["message"],
+          &Map.merge(&1, %{"reply_count" => 5, "latest_reply" => "1796416585.008119"})
+        ),
+      "a direct message" => Map.merge(delivered, %{"channel" => "D456", "channel_type" => "im"})
+    }
+
+    for {name, copy} <- copies do
+      assert Event.from_socket(events_api(copy), identity()) == :ignore,
+             "admitted as the person's edit: #{name}"
+    end
+
+    reworded = "<@U-BOT> Summarize the setup guide instead."
+
+    actual_edit =
+      update_in(
+        delivered,
+        ["message"],
+        &Map.merge(&1, %{
+          "text" => reworded,
+          "blocks" => [],
+          "edited" => %{"user" => "U123", "ts" => delivered["event_ts"]}
+        })
+      )
+
+    assert {:ok, %{audience: :mention, input: %{event_kind: :edit, content: content}}} =
+             Event.from_socket(events_api(actual_edit), identity())
+
+    assert content["text"] == reworded
+
+    # A link's preview arrives the same way, with the words as they were, and
+    # is still the message's next revision: routing reads the preview.
+    preview = %{"id" => 1, "title" => "README", "from_url" => "https://example.com/readme"}
+    unfurled = put_in(delivered, ["message", "attachments"], [preview])
+
+    assert {:ok, %{input: %{event_kind: :edit, content: %{"attachments" => [^preview]}}}} =
+             Event.from_socket(events_api(unfurled), identity())
+  end
+
   defp own_card_message do
     "testdata/slack/card-lab-own-message.json"
     |> File.read!()
