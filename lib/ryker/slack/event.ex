@@ -163,11 +163,26 @@ defmodule Ryker.Slack.Event do
       "attachments" => list_or_empty(message["attachments"]),
       "authors" => Map.take(message, ["app_id", "bot_id", "user"]),
       "blocks" => list_or_empty(message["blocks"]),
-      "files" => message["files"] |> list_or_empty() |> public_files(),
+      "files" => message["files"] |> list_or_empty() |> files_for_edit_comparison(),
       "subtype" => message["subtype"],
       "text" => text_or_empty(message["text"])
     }
   end
+
+  # Slack can omit the viewer's starred flag and change the user segment of a
+  # file's permalink during a status write. The file ID still names the same
+  # attachment. Keep the full file metadata on a genuine edit.
+  defp files_for_edit_comparison(files) when is_list(files) do
+    Enum.map(files, fn
+      %{"id" => id} = file when is_binary(id) and id != "" ->
+        file |> public_file() |> Map.drop(["is_starred", "permalink"])
+
+      file ->
+        public_file(file)
+    end)
+  end
+
+  defp files_for_edit_comparison(other), do: other
 
   defp public_files(files) when is_list(files), do: Enum.map(files, &public_file/1)
   defp public_files(other), do: other

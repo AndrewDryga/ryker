@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2
+
+- Slack status updates no longer restart a request when Slack resends the same attached file with a different permalink or starred flag. Replacing or editing a file still updates the request.
+
 ## 0.13.1
 
 - Jobs can start when a public GitHub submodule moves to a new owner. Ryker verifies the repository ID and public visibility before fetching the pinned commit.

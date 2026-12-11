@@ -508,6 +508,55 @@ defmodule Ryker.Slack.EventTest do
              Event.from_socket(events_api(unfurled), identity())
   end
 
+  test "viewer metadata on the same file cannot restart a Slack request" do
+    # On 2026-12-11, retrying one VA1 request admitted 24 copies of its root
+    # in eight minutes. The unchanged hosted file lost is_starred and Slack
+    # substituted a different user in its permalink. Those copies invalidated
+    # the active work while Ryker was trying to save an answer.
+    file = %{
+      "id" => "F123",
+      "mode" => "hosted",
+      "name" => "check.png",
+      "permalink" => "https://workspace.slack.com/files/U123/F123/check.png"
+    }
+
+    message = %{
+      "ts" => "1796689814.358479",
+      "type" => "message",
+      "user" => "U123",
+      "text" => "Please check the request shown in this screenshot.",
+      "files" => [file]
+    }
+
+    event = %{
+      "type" => "message",
+      "subtype" => "message_changed",
+      "hidden" => true,
+      "channel" => "C456",
+      "event_ts" => "1797019843.002600",
+      "previous_message" =>
+        Map.merge(message, %{
+          "files" => [Map.put(file, "is_starred", false)],
+          "subscribed" => false
+        }),
+      "message" =>
+        Map.merge(message, %{
+          "agent_session" => %{"status" => "processing"},
+          "files" => [
+            %{file | "permalink" => "https://workspace.slack.com/files/U456/F123/check.png"}
+          ]
+        })
+    }
+
+    assert Event.from_socket(events_api(event), identity()) == :ignore
+
+    replacement = %{file | "id" => "F456", "name" => "corrected.png"}
+    replaced = put_in(event, ["message", "files"], [replacement])
+
+    assert {:ok, %{input: %{event_kind: :edit, content: %{"files" => [^replacement]}}}} =
+             Event.from_socket(events_api(replaced), identity())
+  end
+
   defp own_card_message do
     "testdata/slack/card-lab-own-message.json"
     |> File.read!()
