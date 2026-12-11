@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+
+- Reapplying `ryker:review` retries a stopped review, reports one in progress, or links the verdict for the current commit.
+- Ryker groups related PR findings by cause, labels blockers and suggestions, and resolves its own threads when it verifies fixes. Maintainers can accept a finding with `/ryker accept finding <reason>`.
+- Live model qualification was waived for this release after the evaluation worker fell below its disk reserve.
+
 ## 0.12.5
 
 - Ryker replies inline at the top level of DMs and group DMs. It follows requests to move a discussion between a Slack thread and its parent conversation, including while work is underway.
