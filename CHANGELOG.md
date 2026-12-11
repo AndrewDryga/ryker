@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.13.3
 
 - Ryker skips older queued Slack edits once it has admitted a newer revision of the same message. Earlier revisions stay visible in the timeline.
