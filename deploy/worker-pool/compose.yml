@@ -1,7 +1,7 @@
 name: ryker-worker
 services:
   volume-init:
-    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     user: root
     restart: "no"
     command: [sh, -ec, 'find /var/lib/coop /var/lib/ryker-coop \( ! -user 1000 -o ! -group 1000 \) -exec chown -h 1000:1000 {} +']
@@ -12,7 +12,7 @@ services:
       driver: json-file
       options: {max-size: 10m, max-file: "3"}
   ryker-coop-docker:
-    image: docker:29.10.0-dind-alpine3.24@sha256:4bbc7223f81db790097c6dea42fb93e05b8fead4f0431fbe6ccaba6e8473201c
+    image: docker:29.10.1-dind-alpine3.25@sha256:56daaece57c7b7d7ba7b6c1f945e0179eaaaa803b45b5691a4a1f988d48263ee
     privileged: true
     restart: unless-stopped
     depends_on:

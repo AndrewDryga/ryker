@@ -1,7 +1,7 @@
 # Base images are pinned by digest as well as tag (2026-10-04 review).
 FROM scratch AS coop-upstream
 
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS build
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 
 ARG COOP_VERSION=v16.2.2-5-g7265cc24
 ARG COOP_REVISION=7265cc242fa104f8ba6205a82bc329c9e7a25a5b
@@ -31,9 +31,9 @@ RUN --mount=type=bind,from=coop-upstream,target=/upstream \
       -o /out/coop .
 
 # The image the worker's Docker daemon runs (compose.yml `ryker-coop-docker`), by the same digest.
-FROM docker:29.10.0-dind-alpine3.24@sha256:4bbc7223f81db790097c6dea42fb93e05b8fead4f0431fbe6ccaba6e8473201c AS docker
+FROM docker:29.10.1-dind-alpine3.25@sha256:56daaece57c7b7d7ba7b6c1f945e0179eaaaa803b45b5691a4a1f988d48263ee AS docker
 
-FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git git-lfs jq openssl \
@@ -52,10 +52,10 @@ RUN docker --version \
 
 # Coop starts a review's declared service stack with `docker compose`. The plugin is a pinned
 # release, its checksum checked for this image's architecture.
-ARG COMPOSE_VERSION=v5.8.0
+ARG COMPOSE_VERSION=v5.8.1
 RUN case "$(dpkg --print-architecture)" in \
-      arm64) arch=aarch64 sum=1a9c918b2fb49b9c87f0018c64b5abd0d30715155e98dc939779fbaee6c414d3 ;; \
-      amd64) arch=x86_64 sum=b8840f5008c447f41fce0a57ae3adeab42c89b1eb6e6012524bcabbfb4ffbaf6 ;; \
+      arm64) arch=aarch64 sum=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce ;; \
+      amd64) arch=x86_64 sum=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359 ;; \
       *) echo "no pinned Docker Compose for $(dpkg --print-architecture)" >&2; exit 1 ;; \
     esac \
  && mkdir -p /usr/libexec/docker/cli-plugins \

@@ -6,8 +6,8 @@ set -euo pipefail
 umask 077
 fixture_dir=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$fixture_dir/../../.." && pwd)
-dind=docker:29.10.0-dind-alpine3.24@sha256:4bbc7223f81db790097c6dea42fb93e05b8fead4f0431fbe6ccaba6e8473201c
-postgres=postgres:19.0-alpine@sha256:8b0ff4cdf221f0c53d7fcda681d3b461be725c492cd881c5ec9c0ad25023f188
+dind=docker:29.10.1-dind-alpine3.25@sha256:56daaece57c7b7d7ba7b6c1f945e0179eaaaa803b45b5691a4a1f988d48263ee
+postgres=postgres:19.0-alpine3.25@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
 for image in "$2" "$3" "$4" "$dind" "$postgres"; do docker image inspect "$image" >/dev/null; done
 (( $(docker info --format '{{.NCPU}}') >= 7 )) || { echo 'The two workers require seven Docker CPUs.' >&2; exit 1; }
 
