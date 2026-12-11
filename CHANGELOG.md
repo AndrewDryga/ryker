@@ -3,6 +3,7 @@
 ## 0.13.2
 
 - Slack status updates no longer restart a request when Slack resends the same attached file with a different permalink or starred flag. Replacing or editing a file still updates the request.
+- Updated HPAX to 1.1.1 for its security fix.
 
 ## 0.13.1
 
