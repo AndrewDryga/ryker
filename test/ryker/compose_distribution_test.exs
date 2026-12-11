@@ -285,7 +285,12 @@ defmodule Ryker.ComposeDistributionTest do
              ~S[test "$(git -C /src rev-parse HEAD)" = "$commit"]
 
     assert dockerfile =~
-             ~S[echo "$WHISPER_MODEL_SHA256  /opt/whisper/ggml-base.bin" | sha256sum -c -]
+             ~S["$WHISPER_MODEL_URL" "$WHISPER_MODEL_SHA256" /opt/whisper/ggml-base.bin]
+
+    assert dockerfile =~ "RUN sh /tmp/download-whisper-model.sh"
+
+    assert read("deploy/compose/models/download-whisper-model.sh") =~
+             ~S[sha256sum -c -]
 
     assert dockerfile =~ ~S[echo "$FFMPEG_SHA256  /ffmpeg.tar.xz" | sha256sum -c -]
   end
@@ -457,7 +462,7 @@ defmodule Ryker.ComposeDistributionTest do
              "${RYKER_EMBEDDINGS_URL:-http://embeddings:8080}"
 
     assert read("deploy/compose/models/whisper.Dockerfile") =~
-             ~S[echo "$MODEL_SHA256  /opt/whisper/model.bin" | sha256sum -c -]
+             ~S[RUN sh /tmp/download-whisper-model.sh "$MODEL_URL" "$MODEL_SHA256" /opt/whisper/model.bin]
 
     assert read("deploy/compose/models/whisper.Dockerfile") =~
              "RUN sh /tmp/whisper-source.sh"

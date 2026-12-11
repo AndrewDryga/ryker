@@ -5,6 +5,7 @@ defmodule Ryker.ModelBuilds do
   image. The host performs the storage check and all Docker operations.
   """
   @pin "deploy/compose/models/whisper-source.sh"
+  @download "deploy/compose/models/download-whisper-model.sh"
 
   def print_plan!(directory) do
     %{"services" => services} =
@@ -86,8 +87,12 @@ defmodule Ryker.ModelBuilds do
     end
   end
 
-  defp qualify("COPY", [@pin, "/tmp/whisper-source.sh"], inputs, directory, _args) do
-    Map.put(inputs, @pin, directory |> Path.join(@pin) |> File.read!() |> sha256())
+  defp qualify("COPY", [file, destination], inputs, directory, _args)
+       when {file, destination} in [
+              {@pin, "/tmp/whisper-source.sh"},
+              {@download, "/tmp/download-whisper-model.sh"}
+            ] do
+    Map.put(inputs, file, directory |> Path.join(file) |> File.read!() |> sha256())
   end
 
   defp qualify("COPY", ["--from=" <> _ | _], inputs, _directory, _args), do: inputs
