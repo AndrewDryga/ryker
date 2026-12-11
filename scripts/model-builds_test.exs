@@ -7,6 +7,7 @@ defmodule Ryker.ModelBuildsTest do
 
   @moduletag :tmp_dir
   @pin "deploy/compose/models/whisper-source.sh"
+  @download "deploy/compose/models/download-whisper-model.sh"
   @service %{
     "image" => "model:test",
     "build" => %{"context" => ".", "args" => %{"MODEL_SHA256" => "one"}}
@@ -57,6 +58,20 @@ defmodule Ryker.ModelBuildsTest do
       File.write!(Path.join(root, "Dockerfile"), instruction)
       assert_raise ArgumentError, fn -> ModelBuilds.fingerprint!(@service, root) end
     end
+  end
+
+  test "a change to the copied Whisper downloader requires a build", %{tmp_dir: root} do
+    File.write!(
+      Path.join(root, "Dockerfile"),
+      "COPY #{@download} /tmp/download-whisper-model.sh\n"
+    )
+
+    download = Path.join(root, @download)
+    File.mkdir_p!(Path.dirname(download))
+    File.write!(download, "first")
+    old = ModelBuilds.fingerprint!(@service, root)
+    File.write!(download, "second")
+    refute old == ModelBuilds.fingerprint!(@service, root)
   end
 
   test "both shipped recipes account for every model source" do

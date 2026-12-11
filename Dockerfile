@@ -105,8 +105,9 @@ RUN sh /tmp/whisper-source.sh \
  && cmake --build /src/build --config Release --target whisper-cli -j "$(nproc)" \
  && install -D -m 0755 /src/build/bin/whisper-cli /opt/whisper/bin/whisper-cli
 
-RUN curl -fsSL --retry 3 -o /opt/whisper/ggml-base.bin "$WHISPER_MODEL_URL" \
- && echo "$WHISPER_MODEL_SHA256  /opt/whisper/ggml-base.bin" | sha256sum -c -
+COPY deploy/compose/models/download-whisper-model.sh /tmp/download-whisper-model.sh
+RUN sh /tmp/download-whisper-model.sh \
+      "$WHISPER_MODEL_URL" "$WHISPER_MODEL_SHA256" /opt/whisper/ggml-base.bin
 
 # Unpack the checksum-pinned native chart renderer in the build stage.
 FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS charts

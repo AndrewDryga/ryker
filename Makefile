@@ -192,6 +192,7 @@ worker-pool-check:
 
 model-services-check:
 	elixir scripts/model-builds_test.exs
+	sh scripts/download-whisper-model_test.sh
 	scripts/model-services_test.sh
 
 deploy-check:

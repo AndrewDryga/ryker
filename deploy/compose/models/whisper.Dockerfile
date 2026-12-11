@@ -31,9 +31,8 @@ RUN sh /tmp/whisper-source.sh \
 # The model is pinned by revision and digest: a moved branch or a replaced file fails the build.
 ARG MODEL_URL
 ARG MODEL_SHA256
-RUN test -n "$MODEL_URL" && test -n "$MODEL_SHA256" \
- && curl -fsSL --retry 3 -o /opt/whisper/model.bin "$MODEL_URL" \
- && echo "$MODEL_SHA256  /opt/whisper/model.bin" | sha256sum -c -
+COPY deploy/compose/models/download-whisper-model.sh /tmp/download-whisper-model.sh
+RUN sh /tmp/download-whisper-model.sh "$MODEL_URL" "$MODEL_SHA256" /opt/whisper/model.bin
 
 FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
