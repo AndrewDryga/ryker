@@ -37,14 +37,39 @@ defmodule Ryker.GitHub.PublicRepositories do
              receive_timeout: 30_000,
              token_provider: fn -> {:ok, token} end
            }),
-         {:ok, %{status: status, body: body}} <-
+         {:ok, response} <-
            requester.request(client, :get, "/repos/" <> slug, nil, @headers) do
-      public(status, body)
+      resolve(client, response, requester)
     else
       false -> {:error, :not_public}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  # GitHub sends moved names to its immutable numeric repository endpoint.
+  # Build the second request on the original API client and recheck visibility there.
+  defp resolve(client, %{status: 301, headers: headers}, requester) do
+    prefix = client.base_url <> "/repositories/"
+
+    with [location] <-
+           for({name, value} <- headers, String.downcase(name) == "location", do: value),
+         true <- String.starts_with?(location, prefix),
+         digits = String.replace_prefix(location, prefix, ""),
+         true <- Regex.match?(~r/\A[1-9][0-9]{0,18}\z/, digits),
+         id = String.to_integer(digits),
+         true <- Ryker.GitHub.id?(id),
+         {:ok, %{status: status, body: body}} <-
+           requester.request(client, :get, "/repositories/" <> digits, nil, @headers),
+         {:ok, %{id: ^id}} = result <- public(status, body) do
+      result
+    else
+      {:error, reason} -> {:error, reason}
+      {:ok, _other_repository} -> {:error, {:github_protocol_error, :repository}}
+      _invalid_redirect -> {:error, {:github_api_error, 301}}
+    end
+  end
+
+  defp resolve(_client, %{status: status, body: body}, _requester), do: public(status, body)
 
   defp public(200, %{"full_name" => name, "id" => id, "private" => false})
        when is_binary(name) and is_integer(id) and id > 0 do
