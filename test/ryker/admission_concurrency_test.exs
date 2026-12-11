@@ -12,6 +12,55 @@ defmodule Ryker.AdmissionConcurrencyTest do
 
   @now ~U[2026-08-27 12:00:01.000000Z]
 
+  # The gateway crashed recording a second message while routing held the first
+  # row and waited for the conversation lock already held by the gateway.
+  test "a new receipt can record its predecessor while a decision waits for the conversation" do
+    Sandbox.unboxed_run(Repo, fn ->
+      input = input!(Ecto.UUID.generate())
+      next = %{input!(Ecto.UUID.generate()) | destination: input.destination}
+      assert {:ok, %{entry: entry}} = Inbox.record(input)
+      assert {:ok, context} = context(entry)
+
+      decision = %Decision{
+        action: :ignore,
+        episode_ref: nil,
+        relation: :unrelated,
+        reason: "No reply is needed.",
+        repository_source: nil,
+        work_class: nil
+      }
+
+      parent = self()
+
+      routing =
+        unboxed_task(fn ->
+          send(parent, {:routing_ready, backend_pid()})
+
+          receive do
+            :commit -> Admission.commit(context, decision, "decision:#{entry.id}")
+          end
+        end)
+
+      try do
+        assert_receive {:routing_ready, backend}, 5_000
+
+        assert {:ok, {:ok, %{status: :recorded}}} =
+                 Repo.transaction(fn ->
+                   :ok = Episodes.ConversationLock.lock(input.destination)
+                   send(routing.pid, :commit)
+                   await_blocked_by(backend, backend_pid())
+                   Inbox.record(next)
+                 end)
+
+        assert {:ok, %{status: :applied}} = Task.await(routing)
+      after
+        stop_tasks([routing])
+        ref = input.destination.conversation_ref
+        delete_entries!(from(e in Entry, where: e.destination_conversation_ref == ^ref))
+      end
+    end)
+  end
+
   test "simultaneous model decisions create one episode and one durable decision" do
     Sandbox.unboxed_run(Repo, fn ->
       suffix = Ecto.UUID.generate()

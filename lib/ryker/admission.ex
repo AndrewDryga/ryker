@@ -653,7 +653,10 @@ defmodule Ryker.Admission do
     do: {:error, {:admission_rejected, :context}}
 
   defp commit_in_transaction(context, decision, decision_ref, settings) do
-    with {:ok, entry} <- load_entry(context.input_entry.id),
+    # Ingress can reference a pending predecessor while it holds the conversation
+    # lock. Its foreign-key check must be able to lock that row until ingress commits.
+    with :ok <- lock_routing_conversations(context),
+         {:ok, entry} <- load_entry(context.input_entry.id),
          {:ok, result} <-
            commit_locked(
              entry,
@@ -1163,8 +1166,7 @@ defmodule Ryker.Admission do
   end
 
   defp current_routing_scope(%Context{} = context, selection) do
-    with :ok <- lock_routing_conversations(context),
-         :ok <- compare_routing_generation(context, selection),
+    with :ok <- compare_routing_generation(context, selection),
          :ok <- lock_candidate_episodes(context),
          :ok <- reauthorize_work_scope(context),
          :ok <- source_owner_work_scope(context.input, context.input_entry) do
