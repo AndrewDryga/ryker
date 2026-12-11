@@ -67,6 +67,21 @@ defmodule Ryker.Episodes.Event.Query do
     )
   end
 
+  @doc "The original message identity and revision of each queued Slack edit."
+  def slack_edit_revisions(queryable) do
+    queryable
+    |> where(
+      [episode_kernel_events: e],
+      fragment("?::jsonb #>> '{payload,source,kind}'", e.payload) == "slack" and
+        fragment("?::jsonb #>> '{payload,event_kind}'", e.payload) == "edit"
+    )
+    |> select([episode_kernel_events: e], {
+      e.dedupe_key,
+      fragment("?::jsonb ->> 'native_input_id'", e.payload),
+      fragment("(?::jsonb ->> 'revision')::bigint", e.payload)
+    })
+  end
+
   @doc """
   The admissions from `sequence` on, and of the inputs still queued, which
   `queued_refs` names: what a turn has not answered yet.

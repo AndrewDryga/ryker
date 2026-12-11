@@ -1082,10 +1082,9 @@ defmodule Ryker.Work.Custody.Turns do
          :ok <- verify_final_validation(episode, turn),
          result = publication_delivery_result(episode, session, turn, result),
          {delivery_target, moves} = Delivery.acceptance_route(episode, turn, result),
-         consumed_refs =
-           Enum.uniq(
-             moves ++ Emisar.Approvals.consume_observed_in_transaction(episode, session, turn)
-           ),
+         observed_approvals =
+           Emisar.Approvals.consume_observed_in_transaction(episode, session, turn),
+         consumed_refs = consumed_inputs(episode, moves ++ observed_approvals),
          continuation_episode = %{
            episode
            | queued_input_refs: episode.queued_input_refs -- consumed_refs
@@ -1137,6 +1136,15 @@ defmodule Ryker.Work.Custody.Turns do
       {:accepted, turn} -> %{episode: episode_for_result!(episode_key), turn: turn}
       {:error, reason} -> Repo.rollback(reason)
     end
+  end
+
+  defp consumed_inputs(episode, refs) do
+    refs = Enum.uniq(refs)
+
+    # AcceptResult records the removed queue entries in the timeline. Keep the
+    # selected deliveries and approvals first within its 1,000-reference limit.
+    superseded = Episodes.superseded_queued_slack_edits(episode) -- refs
+    refs ++ Enum.take(superseded, max(1_000 - length(refs), 0))
   end
 
   defp lock_acceptance_conversation(episode_id) do

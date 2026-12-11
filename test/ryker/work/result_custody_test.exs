@@ -860,6 +860,48 @@ defmodule Ryker.Work.ResultCustodyTest do
     assert continuation.turn.turn_ref == accepted.episode.owner_ref
   end
 
+  # Slack status writes queued more than 100 obsolete revisions of one attached
+  # message. After answering it, Work still opened a model turn for every pair.
+  test "active work keeps the newest queued Slack edit and other pending messages" do
+    work = bound_turn!("queued-slack-edits")
+    stage_candidate!(work)
+
+    edited = %{
+      queued_input(work, "edited")
+      | payload: %{
+          "source" => %{"kind" => "slack"},
+          "event_kind" => "edit",
+          "content" => %{"text" => "Please check the attached screenshot."}
+        }
+    }
+
+    other = queued_input(work, "independent")
+    latest = %{edited | revision: edited.revision + 1}
+
+    for input <- [edited, other, latest] do
+      assert {:ok, _} = Episodes.apply(input)
+    end
+
+    result = result!(:reply, %{"message" => "I checked the first request."})
+    assert {:ok, accepted} = accept!(work, result)
+
+    assert accepted.episode.queued_input_refs ==
+             Enum.sort_by([other, latest], &{&1.occurred_at, Episodes.Command.dedupe_key(&1)})
+             |> Enum.map(&Episodes.Command.dedupe_key/1)
+
+    events =
+      accepted.episode.id
+      |> Episodes.Event.Query.by_episode_id()
+      |> Episodes.Event.Query.ordered_by_sequence()
+      |> Repo.all()
+
+    assert Enum.any?(events, &(&1.dedupe_key == Episodes.Command.dedupe_key(edited)))
+
+    assert List.last(events).payload["consumed_input_refs"] == [
+             Episodes.Command.dedupe_key(edited)
+           ]
+  end
+
   test "each receipt names its delivery while later turns may update the same message" do
     first = bound_turn!("receipt-owner-one")
     stage_candidate!(first)

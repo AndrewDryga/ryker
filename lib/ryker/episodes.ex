@@ -104,6 +104,23 @@ defmodule Ryker.Episodes do
     |> Repo.all()
   end
 
+  @doc "Queued Slack edits already overtaken by another admitted revision of the same message."
+  def superseded_queued_slack_edits(
+        %Episode{destination_transport: "slack", queued_input_refs: [_ | _]} = episode
+      ) do
+    episode.id
+    |> Event.Query.by_episode_id()
+    |> Event.Query.admitted_inputs(episode.queued_input_refs)
+    |> Event.Query.ordered_by_sequence()
+    |> Event.Query.slack_edit_revisions()
+    |> Repo.all()
+    |> Enum.flat_map(fn {ref, native, revision} ->
+      if Map.get(episode.input_revisions, native, revision) > revision, do: [ref], else: []
+    end)
+  end
+
+  def superseded_queued_slack_edits(%Episode{}), do: []
+
   defp prepare_batch([]), do: {:error, :empty_command_batch}
 
   defp prepare_batch(commands) when is_list(commands) do

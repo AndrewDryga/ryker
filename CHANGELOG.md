@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Ryker skips older queued Slack edits once it has admitted a newer revision of the same message. Earlier revisions stay visible in the timeline.
+
 ## 0.13.2
 
 - Slack status updates no longer restart a request when Slack resends the same attached file with a different permalink or starred flag. Replacing or editing a file still updates the request.
