@@ -106,7 +106,9 @@ defmodule Ryker.GitHub.Client do
           String.t(),
           pos_integer(),
           String.t(),
-          String.t() | {:withdraw | :approve_or_withdraw, pos_integer()},
+          String.t()
+          | {:withdraw | :approve_or_withdraw, pos_integer()}
+          | {:withdraw | :approve_or_withdraw, pos_integer(), :accepted_limit},
           String.t(),
           [map()]
         ) ::

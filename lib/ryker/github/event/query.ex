@@ -38,6 +38,13 @@ defmodule Ryker.GitHub.Event.Query do
   def by_payload_digest(queryable, digest),
     do: where(queryable, [github_repository_events: e], e.payload_digest == ^digest)
 
+  def rearmed_review_label(binding, digest) do
+    from(e in all(),
+      where:
+        e.binding_ref == ^binding and e.payload_digest == ^digest and e.reason == "review_rearmed"
+    )
+  end
+
   @doc """
   Deliveries GitHub may send again and Ryker take: failed, or received and
   not processed since before `abandoned_before`.

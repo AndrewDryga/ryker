@@ -112,33 +112,27 @@ defmodule Ryker.GitHub.Client.PullRequests do
   end
 
   defp submit_locked(client, repository, number, head, {:approve_or_withdraw, id}, body, []) do
-    case submit_locked(client, repository, number, head, "APPROVE", body, []) do
-      {:error, {:github_api_error, status, _}} when status in [403, 422] ->
-        submit_locked(client, repository, number, head, {:withdraw, id}, body, [])
+    approve_or_withdraw(client, repository, number, head, {:withdraw, id}, body)
+  end
 
-      result ->
-        result
-    end
+  defp submit_locked(
+         client,
+         repository,
+         number,
+         head,
+         {:approve_or_withdraw, id, :accepted_limit},
+         body,
+         []
+       ) do
+    approve_or_withdraw(client, repository, number, head, {:withdraw, id, :accepted_limit}, body)
   end
 
   defp submit_locked(client, repository, number, head, {:withdraw, id}, body, []) do
-    with :ok <- Fields.positive_id(id),
-         path = "/repos/#{repository}/pulls/#{number}/reviews/#{id}",
-         {:ok, review} <- Transport.request(client, :get, path, nil),
-         {:ok, previous} <- own_change_request(review, client.ryker_actor_id, id, head),
-         {:ok, pull} <-
-           Transport.request(client, :get, "/repos/#{repository}/pulls/#{number}", nil),
-         :ok <- current_pull_head(pull, head),
-         true <- pull.body["state"] == "open" || {:error, :review_changed},
-         {:ok, url} <- dismiss_review(client, path, previous, id, head, body) do
-      {:ok,
-       %{
-         "status" => "dismissed",
-         "dismissed_review_id" => id,
-         "url" => url,
-         "verified_head" => head
-       }}
-    end
+    withdraw(client, repository, number, head, id, body, false)
+  end
+
+  defp submit_locked(client, repository, number, head, {:withdraw, id, :accepted_limit}, body, []) do
+    withdraw(client, repository, number, head, id, body, true)
   end
 
   defp submit_locked(client, repository, number, head, event, body, comments)
@@ -159,8 +153,81 @@ defmodule Ryker.GitHub.Client.PullRequests do
   defp submit_locked(_client, _repository, _number, _head, _event, _body, _comments),
     do: {:error, {:invalid_github_api_request, :review_event}}
 
+  defp approve_or_withdraw(client, repository, number, head, withdrawal, body) do
+    case submit_locked(client, repository, number, head, "APPROVE", body, []) do
+      {:error, {:github_api_error, status, _}} when status in [403, 422] ->
+        submit_locked(client, repository, number, head, withdrawal, body, [])
+
+      result ->
+        result
+    end
+  end
+
+  defp withdraw(client, repository, number, head, id, body, accepted_limit?) do
+    with :ok <- Fields.positive_id(id),
+         path = "/repos/#{repository}/pulls/#{number}/reviews/#{id}",
+         {:ok, review} <- Transport.request(client, :get, path, nil),
+         {:ok, previous} <-
+           own_change_request(review, client.ryker_actor_id, id, head, accepted_limit?),
+         {:ok, pull} <-
+           Transport.request(client, :get, "/repos/#{repository}/pulls/#{number}", nil),
+         :ok <- current_pull_head(pull, head),
+         true <- pull.body["state"] == "open" || {:error, :review_changed},
+         :ok <- current_objection(client, repository, number, head, previous),
+         {:ok, url} <- dismiss_review(client, path, previous, id, head, body),
+         {:ok, current} <-
+           withdrawal_verdict(client, repository, number, head, previous, body, url) do
+      {:ok,
+       Map.merge(current, %{
+         "status" => "dismissed",
+         "dismissed_review_id" => id,
+         "verified_head" => head
+       })}
+    end
+  end
+
+  defp current_objection(client, repository, number, head, %{"commit_id" => head, "id" => id}) do
+    case Comments.find_native_review(client, repository, number, head) do
+      {:ok, %{"review_id" => ^id, "status" => status}}
+      when status in ["request_changes", "dismissed"] ->
+        :ok
+
+      {:error, reason} ->
+        {:error, reason}
+
+      _changed ->
+        {:error, :review_changed}
+    end
+  end
+
+  defp current_objection(_client, _repository, _number, _head, _previous), do: :ok
+
+  defp withdrawal_verdict(
+         _client,
+         _repository,
+         _number,
+         head,
+         %{"commit_id" => head, "id" => id},
+         _body,
+         url
+       ),
+       do: {:ok, %{"commit_id" => head, "review_id" => id, "url" => url}}
+
+  defp withdrawal_verdict(client, repository, number, head, _previous, body, _url) do
+    case submit_locked(client, repository, number, head, "COMMENT", body, []) do
+      {:ok, %{"status" => status} = review} when status != "request_changes" ->
+        {:ok, Map.take(review, ~w(commit_id review_id url))}
+
+      {:ok, _still_blocked} ->
+        {:error, :review_blockers_open}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
   defp reusable_verdict({:ok, %{"status" => status} = review}, event)
-       when status in ["dismissed", event] or event == "comment",
+       when status == event or event == "comment",
        do: {:ok, review}
 
   defp reusable_verdict(_review, _event), do: :not_found
@@ -218,14 +285,17 @@ defmodule Ryker.GitHub.Client.PullRequests do
          },
          actor,
          id,
-         head
+         head,
+         accepted_limit?
        )
        when state in ["CHANGES_REQUESTED", "DISMISSED"] do
-    if GitObject.id?(old) and old != head, do: {:ok, review}, else: {:error, :review_changed}
+    if GitObject.id?(old) and (old != head or accepted_limit?),
+      do: {:ok, review},
+      else: {:error, :review_changed}
   end
 
-  defp own_change_request(%{status: 200}, _, _, _), do: {:error, :review_changed}
-  defp own_change_request(response, _, _, _), do: Transport.error(response)
+  defp own_change_request(%{status: 200}, _, _, _, _), do: {:error, :review_changed}
+  defp own_change_request(response, _, _, _, _), do: Transport.error(response)
 
   defp dismiss_review(_, _, %{"state" => "DISMISSED", "html_url" => url}, _, _, _), do: {:ok, url}
 

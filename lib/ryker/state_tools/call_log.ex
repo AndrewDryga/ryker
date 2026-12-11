@@ -135,7 +135,7 @@ defmodule Ryker.StateTools.CallLog do
 
     case result do
       %{"review_id" => id, "commit_id" => ^head} when is_integer(id) and id > 0 ->
-        Map.merge(target, Map.take(result, ~w(review_id status)))
+        Map.merge(target, Map.take(result, ~w(review_id dismissed_review_id status)))
 
       %{"dismissed_review_id" => id, "verified_head" => ^head, "status" => "dismissed"}
       when is_integer(id) and id > 0 ->

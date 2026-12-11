@@ -1032,6 +1032,7 @@ defmodule Ryker.Runtime.Assembly do
           port: bootstrap.github_listener.port,
           repository_access: repository_access(prepared),
           review_reply: review_reply(prepared),
+          review_verdict: review_verdict(prepared),
           push_offer_reply: push_offer_reply(prepared),
           outstanding_review:
             review_lookup(
@@ -1111,6 +1112,14 @@ defmodule Ryker.Runtime.Assembly do
 
     fn binding, number, head ->
       lookup.(Map.fetch!(clients, binding.name), binding, login, number, head)
+    end
+  end
+
+  defp review_verdict(prepared) do
+    clients = Map.new(prepared, fn {name, item} -> {name, item.client} end)
+
+    fn binding, number, head ->
+      GitHub.ReviewFollowup.verdict(Map.fetch!(clients, binding.name), binding, number, head)
     end
   end
 

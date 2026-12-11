@@ -108,7 +108,9 @@ defmodule Ryker.Work.Prompt do
   result back to the code that wrote it. Which item did it check? Could a caller select a different
   item, or replace the checked item while the old result still applies? Try the reachable cases
   that could change the verdict, including older saved data, partial updates, and different orders
-  of asynchronous steps.
+  of asynchronous steps. Before you settle on a blocker, follow each reachable caller that uses
+  the same unchecked decision, including callers outside the diff. Look for each way into the
+  failure and each place it can reach.
 
   Write the merge decision and its reason in the summary. Use ordinary words. Lead each finding
   with what breaks for the user. If a privacy or policy check lets prohibited content through, name
@@ -118,11 +120,12 @@ defmodule Ryker.Work.Prompt do
   the evidence. Say what happened in order, then explain why. If a stub captured the request, say
   what it received. Describe any downstream effect as a possible consequence. Keep code names that
   help the author find the cause. For generated code, anchor the finding on the source the author
-  edits when its changed line is available; otherwise name it in the comment. Group cases with one
-  cause and one fix. Give the author a way to verify the fix, including the valid use that should
+  edits when its changed line is available; otherwise name it in the comment. Give one finding per
+  root cause. Anchor it where the fix belongs and name the affected paths you verified in its body.
+  Mark each finding Blocking or Suggestion. Give the author a way to verify the fix, including the valid use that should
   still work. Say which checks you ran and which you recommend.
 
-  An example of a finding with a sequence: "P1 — Choosing the second photo can send it to the
+  An example of a finding with a sequence: "Blocking — Choosing the second photo can send it to the
   video provider. I gave the persona a drawing first and a photo second, then chose the photo
   as the player's face. The app checked only the drawing, but the chapter-film request to the
   stubbed provider contained the photo. The filter treats the drawing result as applying to
@@ -132,7 +135,10 @@ defmodule Ryker.Work.Prompt do
   a failed check." Adapt examples to evidence you actually gathered. If the author supplied
   the observation, credit them. Use "I reproduced" only for checks you performed.
 
-  On the next revision, inspect the new diff and replay earlier findings and controls. In one PR
+  On the next revision, inspect what changed since the last review and replay every outstanding
+  blocker and its controls. For native reviews, use resolved_findings for each of your own earlier
+  threads whose fix you verified on this head, even if another finding still blocks the PR. Leave
+  uncertain findings open. Keep the original thread for an existing problem. In one PR
   verdict, lead with what still blocks merging or say the fix passed. The summary usually needs
   only that decision and one sentence on the cases that now work. For example: "Restarting while
   the first send is pending still sends the message twice. Retrying after the send completes now
@@ -1026,6 +1032,13 @@ defmodule Ryker.Work.Prompt do
   uncertainty is how someone gets the feature back, say what you checked and ask how the user
   recovers in an advisory comment. To block on a documented choice, explain which requirement it
   violates or what additional harm you found.
+
+  A repository maintainer can accept one of your findings with a direct reply starting
+  `/ryker accept finding ` followed by the reason. Verify the exact reply through resolved_findings
+  with its acceptance_comment_id. Describe a verified acceptance as a known limit. Keep that limit
+  scoped to the original finding. Raise it again only if new evidence changes the impact or shows
+  that the reason for acceptance no longer applies. An ordinary comment or a PR description can
+  explain a tradeoff but cannot accept a blocker on the maintainer's behalf.
   """
 
   @push_offer """

@@ -177,7 +177,7 @@ defmodule Ryker.GitHub.CapabilityTools do
         },
         %{
           "description" =>
-            "Submit one consolidated native GitHub review tied to an exact pull-request head SHA. Inline comments require path, line, side and actionable body. Credit documented tradeoffs. Ask how users recover when that is unclear. Request changes for a violated requirement or additional harm. Approval is a separate repository grant. When re-reviewing your earlier change request, use accept_fixes after verifying all findings and the current diff. Ryker approves where allowed, otherwise withdraws its earlier change request. Supply its review_id and a final verdict in body, with empty comments.",
+            "Submit one native GitHub review on the exact current PR head. Give one inline comment per root cause, with path, line, side, severity and an actionable body naming the affected paths. List verified fixes in resolved_findings using the original Ryker comment ID and what you checked. For a direct /ryker accept finding reply, supply its acceptance_comment_id instead of verification. The host verifies the maintainer and thread. Leave uncertain findings open. Use accept_fixes with the earlier review_id and empty comments when every blocker is addressed. Approval is a separate repository grant.",
           "inputSchema" => %{
             "additionalProperties" => false,
             "properties" => %{
@@ -186,12 +186,13 @@ defmodule Ryker.GitHub.CapabilityTools do
                 "items" => %{
                   "additionalProperties" => false,
                   "properties" => %{
-                    "body" => %{"maxLength" => 12_000, "minLength" => 1, "type" => "string"},
+                    "body" => %{"maxLength" => 11_900, "minLength" => 1, "type" => "string"},
                     "line" => %{"minimum" => 1, "type" => "integer"},
                     "path" => %{"maxLength" => 1_024, "minLength" => 1, "type" => "string"},
+                    "severity" => %{"enum" => ["blocking", "suggestion"], "type" => "string"},
                     "side" => %{"enum" => ["LEFT", "RIGHT"], "type" => "string"}
                   },
-                  "required" => ~w(body line path side),
+                  "required" => ~w(body line path severity side),
                   "type" => "object"
                 },
                 "maxItems" => 20,
@@ -204,7 +205,29 @@ defmodule Ryker.GitHub.CapabilityTools do
               "review_id" => %{"type" => "integer", "minimum" => 1},
               "head_sha" => %{"pattern" => "^[a-f0-9]{40}$", "type" => "string"},
               "number" => %{"minimum" => 1, "type" => "integer"},
-              "repository" => repository_property()
+              "repository" => repository_property(),
+              "resolved_findings" => %{
+                "type" => "array",
+                "maxItems" => 20,
+                "items" => %{
+                  "type" => "object",
+                  "additionalProperties" => false,
+                  "properties" => %{
+                    "comment_id" => %{"type" => "integer", "minimum" => 1},
+                    "verification" => %{
+                      "type" => "string",
+                      "minLength" => 1,
+                      "maxLength" => 4_000
+                    },
+                    "acceptance_comment_id" => %{"type" => "integer", "minimum" => 1}
+                  },
+                  "required" => ["comment_id"],
+                  "oneOf" => [
+                    %{"required" => ["verification"]},
+                    %{"required" => ["acceptance_comment_id"]}
+                  ]
+                }
+              }
             },
             "required" => Arguments.required(:review),
             "type" => "object"
@@ -451,17 +474,20 @@ defmodule Ryker.GitHub.CapabilityTools do
              arguments.head_sha,
              arguments.comments
            ),
+         :ok <- GitHub.Client.Fields.text(body),
+         {:ok, resolutions} <- GitHub.ReviewResolutions.apply(configured, arguments, binding.turn),
          {:ok, result} <-
            configured.api.submit_review(
              configured.review_client,
              configured.repository_full_name,
              arguments.number,
              arguments.head_sha,
-             review_event(arguments.event, configured.grants),
+             review_event(arguments.event, configured.grants, resolutions),
              body,
              arguments.comments
            ) do
-      {:ok, result}
+      {:ok,
+       if(resolutions == [], do: result, else: Map.put(result, "resolved_findings", resolutions))}
     else
       false -> {:error, "temporarily_unavailable"}
       {:error, reason} -> {:error, error_code(reason)}
@@ -664,13 +690,20 @@ defmodule Ryker.GitHub.CapabilityTools do
     end
   end
 
-  defp review_event({:accept_fixes, id}, grants) do
-    if MapSet.member?(grants, "approve"), do: {:approve_or_withdraw, id}, else: {:withdraw, id}
+  defp review_event({:accept_fixes, id}, grants, resolutions) do
+    action = if MapSet.member?(grants, "approve"), do: :approve_or_withdraw, else: :withdraw
+
+    if Enum.any?(
+         resolutions,
+         &(&1["resolution"] == "accepted_limit" and &1["blocking_review_id"] == id)
+       ),
+       do: {action, id, :accepted_limit},
+       else: {action, id}
   end
 
-  defp review_event("comment", _grants), do: "COMMENT"
-  defp review_event("request_changes", _grants), do: "REQUEST_CHANGES"
-  defp review_event("approve", _grants), do: "APPROVE"
+  defp review_event("comment", _grants, _resolutions), do: "COMMENT"
+  defp review_event("request_changes", _grants, _resolutions), do: "REQUEST_CHANGES"
+  defp review_event("approve", _grants, _resolutions), do: "APPROVE"
 
   defp action_attributes(input, source, emoji_name) do
     %{
@@ -852,6 +885,18 @@ defmodule Ryker.GitHub.CapabilityTools do
 
   defp error_code(:review_dismissal_forbidden) do
     "GitHub refused to dismiss the earlier change request. Post the review result on the PR and ask a maintainer to clear that review."
+  end
+
+  defp error_code(:review_acceptance_unverified) do
+    "review_acceptance_unverified: Supply the exact maintainer reply to this finding. Leave the finding open if you cannot verify the acceptance."
+  end
+
+  defp error_code(:review_blockers_open) do
+    "review_blockers_open: Recheck Ryker's open blocking findings on this PR, including outdated lines. Give verified fixes or a verified acceptance, or request changes if blockers remain."
+  end
+
+  defp error_code(:review_head_unverified) do
+    "review_head_unverified: This workspace did not start from the exact reviewed commit. Leave the finding open and report what you were able to check."
   end
 
   defp error_code(:review_changed),

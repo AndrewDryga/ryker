@@ -2,8 +2,12 @@ defmodule Ryker.GitHub.ReviewFindings do
   @moduledoc "Current, unresolved Ryker findings and the signed-in person's thumbs-ups."
   alias Ryker.CanonicalJSON
   alias Ryker.GitHub
+  alias Ryker.GitHub.InertText
   alias Ryker.GitObject
   alias Ryker.Maps
+
+  @blocking "**Blocking** — "
+  @suggestion "**Suggestion** — "
 
   @query """
   query RykerReviewFindings($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -18,8 +22,9 @@ defmodule Ryker.GitHub.ReviewFindings do
           nodes {
             id isResolved isOutdated path line
             comments(first: 1) {
-              nodes { databaseId body updatedAt url author { login ... on Bot { databaseId } }
-                commit { oid } reactionGroups { content viewerHasReacted } }
+              nodes { fullDatabaseId body updatedAt url author { login ... on Bot { databaseId } }
+                commit { oid } reactionGroups { content viewerHasReacted }
+                pullRequestReview { fullDatabaseId state } }
             }
           }
         }
@@ -61,6 +66,85 @@ defmodule Ryker.GitHub.ReviewFindings do
   end
 
   def fetch(_access, _number, _options), do: {:error, :invalid_action_link}
+
+  @doc "Renders the validated finding's severity before sending the native GitHub comment."
+  def label(%{"severity" => severity, "body" => body} = comment) do
+    prefix = if severity == "blocking", do: @blocking, else: @suggestion
+    comment |> Map.delete("severity") |> Map.put("body", prefix <> InertText.inert(body))
+  end
+
+  @doc "Reads the App's own findings on a current open PR, including outdated lines."
+  def for_followup(configured, number, head) do
+    [owner, name] = String.split(configured.repository_full_name, "/")
+    variables = %{"owner" => owner, "name" => name, "number" => number, "after" => nil}
+    client = configured.client
+
+    with {:ok, pull, threads} <-
+           pages(client.http, variables, nil, [], 5, requester: client.requester),
+         %{"state" => "OPEN", "headRefOid" => ^head} <- pull,
+         true <- get_in(pull, ["repository", "databaseId"]) == configured.repository_id do
+      findings = Enum.flat_map(threads, &followup_finding(&1, configured.ryker_actor_id, pull))
+      {:ok, findings}
+    else
+      {:error, reason} -> {:error, reason}
+      _changed -> {:error, :review_changed}
+    end
+  end
+
+  defp followup_finding(
+         %{
+           "id" => thread,
+           "isResolved" => resolved,
+           "comments" => %{
+             "nodes" => [
+               %{
+                 "fullDatabaseId" => database_id,
+                 "author" => %{"databaseId" => actor},
+                 "body" => body,
+                 "updatedAt" => timestamp,
+                 "commit" => %{"oid" => commit}
+               } = comment
+             ]
+           }
+         },
+         actor,
+         pull
+       )
+       when is_binary(thread) and is_boolean(resolved) and
+              is_integer(actor) and is_binary(body) and is_binary(timestamp) do
+    review = comment["pullRequestReview"] || %{}
+    typed_blocker = String.starts_with?(body, @blocking)
+
+    case GitHub.database_id(database_id) do
+      nil ->
+        []
+
+      id ->
+        [
+          %{
+            "thread_id" => thread,
+            "comment_id" => id,
+            "body" => body,
+            "updated_at" => timestamp,
+            "commit_sha" => commit,
+            "base_ref" => pull["baseRefName"],
+            "resolved" => resolved,
+            "blocking" => blocks_review?(typed_blocker, review, body),
+            "blocking_review_id" =>
+              if(typed_blocker, do: GitHub.database_id(review["fullDatabaseId"]))
+          }
+        ]
+    end
+  end
+
+  defp followup_finding(_thread, _app_actor_id, _pull), do: []
+
+  defp blocks_review?(true, _review, _body), do: true
+
+  defp blocks_review?(false, %{"state" => "CHANGES_REQUESTED"}, body),
+    do: not String.starts_with?(body, @suggestion)
+
+  defp blocks_review?(false, _review, _body), do: false
 
   @doc "Binds the displayed comment versions and head, without binding later reaction changes."
   def snapshot(review) do
@@ -157,7 +241,7 @@ defmodule Ryker.GitHub.ReviewFindings do
 
       finding = %{
         "thread_id" => id,
-        "comment_id" => comment["databaseId"],
+        "comment_id" => GitHub.database_id(comment["fullDatabaseId"]),
         "body" => comment["body"],
         "updated_at" => comment["updatedAt"],
         "url" => comment["url"],

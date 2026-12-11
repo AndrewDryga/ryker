@@ -5,6 +5,7 @@ defmodule Ryker.GitHub.CapabilityTools.Arguments do
   before a repository or credential is chosen.
   """
   alias Ryker.GitHub.{InertText, SourceRef}
+  alias Ryker.GitHub.ReviewFindings
   alias Ryker.Maps
 
   @emoji_names ~w(+1 -1 confused eyes heart hooray laugh rocket)
@@ -139,12 +140,20 @@ defmodule Ryker.GitHub.CapabilityTools.Arguments do
 
   @spec review_document(term()) :: {:ok, map()} | {:error, :invalid_arguments}
   def review_document(%{} = arguments) do
-    with true <- Maps.exact_keys?(arguments, @review_fields, ["review_id" | @optional_repository]),
+    with true <-
+           Maps.exact_keys?(arguments, @review_fields, [
+             "resolved_findings",
+             "review_id" | @optional_repository
+           ]),
          {:ok, repository} <- repository_argument(arguments["repository"]),
          body when is_binary(body) and byte_size(body) in 1..12_000 <- arguments["body"],
          comments when is_list(comments) and length(comments) <= 20 <- arguments["comments"],
          true <- Enum.all?(comments, &review_comment?/1),
          {:ok, event} <- review_event(arguments),
+         true <-
+           event == "request_changes" or Enum.all?(comments, &(&1["severity"] == "suggestion")),
+         {:ok, labeled_comments} <- label_comments(comments),
+         {:ok, resolutions} <- resolutions(Map.get(arguments, "resolved_findings", [])),
          sha when is_binary(sha) and byte_size(sha) == 40 <- arguments["head_sha"],
          true <- Regex.match?(~r/\A[a-f0-9]{40}\z/, sha),
          number when is_integer(number) and number > 0 <- arguments["number"] do
@@ -153,12 +162,12 @@ defmodule Ryker.GitHub.CapabilityTools.Arguments do
       {:ok,
        %{
          body: InertText.inert(body),
-         comments:
-           Enum.map(comments, &Map.update!(&1, "body", fn text -> InertText.inert(text) end)),
+         comments: labeled_comments,
          event: event,
          head_sha: sha,
          number: number,
-         repository: repository
+         repository: repository,
+         resolved_findings: resolutions
        }}
     else
       _invalid -> {:error, :invalid_arguments}
@@ -175,6 +184,33 @@ defmodule Ryker.GitHub.CapabilityTools.Arguments do
        do: {:ok, event}
 
   defp review_event(_args), do: {:error, :invalid_arguments}
+
+  defp resolutions(items) when is_list(items) and length(items) <= 20 do
+    if Enum.all?(items, &resolution?/1) and Enum.uniq_by(items, & &1["comment_id"]) == items,
+      do: {:ok, items},
+      else: {:error, :invalid_arguments}
+  end
+
+  defp resolutions(_items), do: {:error, :invalid_arguments}
+
+  defp resolution?(%{"comment_id" => id, "verification" => evidence} = item)
+       when map_size(item) == 2 and is_integer(id) and id > 0 and is_binary(evidence) do
+    byte_size(evidence) in 1..4_000 and String.valid?(evidence) and String.trim(evidence) != ""
+  end
+
+  defp resolution?(%{"comment_id" => id, "acceptance_comment_id" => reply} = item)
+       when map_size(item) == 2 and is_integer(id) and id > 0 and is_integer(reply) and reply > 0,
+       do: reply != id
+
+  defp resolution?(_item), do: false
+
+  defp label_comments(comments) do
+    labeled = Enum.map(comments, &ReviewFindings.label/1)
+
+    if Enum.all?(labeled, &(byte_size(&1["body"]) <= 12_000)),
+      do: {:ok, labeled},
+      else: {:error, :invalid_arguments}
+  end
 
   @spec search_document(term()) :: {:ok, map()} | {:error, :invalid_arguments}
   def search_document(%{} = arguments) do
@@ -229,11 +265,13 @@ defmodule Ryker.GitHub.CapabilityTools.Arguments do
   defp cursor(_value), do: {:error, :invalid_arguments}
 
   defp review_comment?(
-         %{"body" => body, "line" => line, "path" => path, "side" => side} = comment
+         %{"body" => body, "line" => line, "path" => path, "severity" => severity, "side" => side} =
+           comment
        ) do
-    Maps.exact_keys?(comment, ~w(body line path side)) and is_binary(body) and
-      byte_size(body) in 1..12_000 and is_integer(line) and line > 0 and is_binary(path) and
-      byte_size(path) in 1..1_024 and side in ["LEFT", "RIGHT"]
+    Maps.exact_keys?(comment, ~w(body line path severity side)) and is_binary(body) and
+      byte_size(body) in 1..11_900 and is_integer(line) and line > 0 and is_binary(path) and
+      byte_size(path) in 1..1_024 and side in ["LEFT", "RIGHT"] and
+      severity in ["blocking", "suggestion"]
   end
 
   defp review_comment?(_comment), do: false

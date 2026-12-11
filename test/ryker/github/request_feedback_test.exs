@@ -85,6 +85,41 @@ defmodule Ryker.GitHub.RequestFeedbackTest do
              GitHubRequester.requests(requester)
   end
 
+  # The earlier in-progress acknowledgment shared the deduplication key of the final review link.
+  test "a new label can link a completed review after an acknowledgment on the same head" do
+    {binding, input} = request()
+    head = String.duplicate("b", 40)
+    later = %{input | event_ref: "github-label:second"}
+    url = "https://github.com/octo/example/pull/42#pullrequestreview-11"
+
+    {:ok, requester} =
+      GitHubRequester.start([
+        response(200, []),
+        response(201, %{"id" => 701}),
+        response(200, []),
+        response(200, []),
+        response(201, %{"id" => 702}),
+        response(200, [])
+      ])
+
+    {:ok, client} =
+      Client.new(
+        http: requester,
+        requester: GitHubRequester,
+        ryker_actor_id: binding.ryker_actor_id
+      )
+
+    assert RequestFeedback.deliver(binding, input, {:review_in_progress, head}, client) == :ok
+    assert RequestFeedback.deliver(binding, later, {:review_complete, head, url}, client) == :ok
+
+    [working, completed] =
+      for {:post, _, %{"body" => text}, _} <- GitHubRequester.requests(requester), do: text
+
+    assert working =~ "already in progress"
+    assert completed =~ url
+    refute List.last(String.split(working, "\n")) == List.last(String.split(completed, "\n"))
+  end
+
   defp request do
     {:ok, binding} =
       Ryker.GitHub.Binding.new(%{

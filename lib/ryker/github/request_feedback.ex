@@ -6,7 +6,7 @@ defmodule Ryker.GitHub.RequestFeedback do
   def deliver(binding, input, outcome, client, api \\ Client) do
     ref =
       "github-request:" <>
-        CanonicalJSON.digest([binding.name, input.native_input_id, input.revision])
+        CanonicalJSON.digest([binding.name | feedback_identity(input, outcome)])
 
     with {:ok, target} <-
            Target.destination(input.destination.conversation_ref, input.destination.thread_ref),
@@ -18,11 +18,38 @@ defmodule Ryker.GitHub.RequestFeedback do
     end
   end
 
+  defp feedback_identity(input, {:review_complete, _, _}), do: [input.event_ref, "complete"]
+  defp feedback_identity(input, {:review_in_progress, _}), do: [input.event_ref, "working"]
+  defp feedback_identity(input, {:review_stale, _}), do: [input.event_ref, "stale"]
+  defp feedback_identity(input, _outcome), do: [input.native_input_id, input.revision]
+
   defp respond(:review_requested, api, client, repository, thread, _ref),
     do: api.remove_pull_label(client, repository, thread.number, "ryker:review")
 
+  defp respond({:review_complete, _, _} = feedback, api, client, repository, thread, ref),
+    do: acknowledge_review(feedback, api, client, repository, thread, ref)
+
+  defp respond({:review_in_progress, _} = feedback, api, client, repository, thread, ref),
+    do: acknowledge_review(feedback, api, client, repository, thread, ref)
+
   defp respond(outcome, api, client, repository, thread, ref),
     do: post(api, client, repository, thread, Publisher.marker(ref), message(outcome))
+
+  defp acknowledge_review(feedback, api, client, repository, thread, ref) do
+    with :ok <- post(api, client, repository, thread, Publisher.marker(ref), message(feedback)) do
+      api.remove_pull_label(client, repository, thread.number, "ryker:review")
+    end
+  end
+
+  defp message({:review_complete, head, url}),
+    do: "I already reviewed `#{String.slice(head, 0, 8)}`. [See the review](#{url})."
+
+  defp message({:review_in_progress, head}),
+    do: "A review of `#{String.slice(head, 0, 8)}` is already in progress."
+
+  defp message({:review_stale, head}) do
+    "This review request was for `#{String.slice(head, 0, 8)}`. Remove and re-add `ryker:review` to request a review of the current commit."
+  end
 
   defp message({:denied, :maintain}) do
     "I couldn’t accept this confirmation. A repository Maintainer or Admin needs to post the confirmation command."
@@ -30,6 +57,10 @@ defmodule Ryker.GitHub.RequestFeedback do
 
   defp message({:denied, :write}) do
     "I couldn’t start this request. Someone with Write access or higher needs to ask me in this repository."
+  end
+
+  defp message({:denied, :review_acceptance}) do
+    "A repository maintainer or administrator can accept this finding by replying `/ryker accept finding <reason>`."
   end
 
   defp message({:confirmation, "confirmed"}), do: "Confirmed. I’ve accepted the offer."

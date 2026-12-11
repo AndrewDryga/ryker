@@ -16,6 +16,7 @@ defmodule Ryker.GitHub.Server do
     :port,
     :repository_access,
     :review_reply,
+    :review_verdict,
     :outstanding_review,
     :push_offer_reply,
     :superseding_review,
@@ -47,6 +48,7 @@ defmodule Ryker.GitHub.Server do
       bot_login: options.bot_login,
       repository_access: options.repository_access,
       review_reply: options.review_reply,
+      review_verdict: options.review_verdict,
       outstanding_review: options.outstanding_review,
       push_offer_reply: options.push_offer_reply,
       request_feedback: options.request_feedback,
@@ -111,6 +113,7 @@ defmodule Ryker.GitHub.Server do
       port: port,
       repository_access: repository_access,
       review_reply: review_reply,
+      review_verdict: Map.get(configuration, :review_verdict, fn _, _, _ -> :not_found end),
       push_offer_reply: Map.get(configuration, :push_offer_reply, fn _, _ -> :none end),
       outstanding_review:
         Map.get(configuration, :outstanding_review, fn _, _, _ -> {:ok, nil} end),

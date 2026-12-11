@@ -128,6 +128,18 @@ defmodule Ryker.GitHub.Events do
 
   def complete(:duplicate, _disposition, _reason), do: {:ok, :duplicate}
 
+  @doc "Whether this signed label already recovered a review, even under another delivery header."
+  def review_rearmed?(%{source: %{ref: binding}, event_ref: "github-label:" <> digest}) do
+    Repo.exists?(Event.Query.rearmed_review_label(binding, digest))
+  end
+
+  @doc "Settles the delivery in the same transaction as the review recovery."
+  def remember_review_rearm(input) do
+    event = Repo.fetch!(Event.Query.by_delivery(input.source.ref, input.content["delivery_ref"]))
+
+    with {:ok, _event} <- complete(event, "routed", "review_rearmed"), do: :ok
+  end
+
   @doc """
   Where `Ryker.GitHub.DeliveryPoller` stopped reading App `app_id`'s
   deliveries, nil before its first read.
