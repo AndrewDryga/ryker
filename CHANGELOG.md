@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.1
+
+- Jobs can start when a public GitHub submodule moves to a new owner. Ryker verifies the repository ID and public visibility before fetching the pinned commit.
+- Slack can receive a new message while Ryker is deciding what to do with the previous one in the same conversation.
+- Interrupted Whisper model downloads resume. The release also updates runtime dependencies, including Decimal 3.2.1.
+
 ## 0.13.0
 
 - Reapplying `ryker:review` retries a stopped review, reports one in progress, or links the verdict for the current commit.
