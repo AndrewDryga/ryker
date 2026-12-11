@@ -20,7 +20,7 @@ defmodule Ryker.Fixtures.GitHubActions do
       "comments" => %{
         "nodes" => [
           %{
-            "databaseId" => finding["comment_id"],
+            "fullDatabaseId" => to_string(finding["comment_id"]),
             "body" => finding["body"],
             "updatedAt" => finding["updated_at"],
             "author" => %{"databaseId" => 30},
@@ -107,7 +107,7 @@ defmodule Ryker.Fixtures.GitHubActions.Requester do
     head = String.duplicate("a", 40)
 
     comment = %{
-      "databaseId" => 901,
+      "fullDatabaseId" => "901",
       "body" => "Handle empty input.",
       "updatedAt" => "2026-11-17T12:00:00Z",
       "url" => "https://github.com/acme/widget/pull/42#discussion_r901",

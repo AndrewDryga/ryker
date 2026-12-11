@@ -12,6 +12,7 @@ defmodule Ryker.GitHub.Confirmations do
   alias Ryker.CanonicalJSON
   alias Ryker.Crypto
   alias Ryker.Episodes
+  alias Ryker.GitHub.ReviewResolutions
   alias Ryker.Ingress
   alias Ryker.Maps
   alias Ryker.Memories
@@ -78,9 +79,12 @@ defmodule Ryker.GitHub.Confirmations do
 
   @doc "The current repository role needed for a newly created comment command."
   @spec required_repository_role(map()) :: :maintain | :write
-  def required_repository_role(%{"action" => "created", "comment" => %{"body" => body}})
+  def required_repository_role(%{"action" => "created", "comment" => %{"body" => body}} = payload)
       when is_binary(body) do
-    if command_body(body) == :not_confirmation, do: :write, else: :maintain
+    if command_body(body) == :not_confirmation and
+         not ReviewResolutions.acceptance_reply?(payload),
+       do: :write,
+       else: :maintain
   end
 
   def required_repository_role(_payload), do: :write

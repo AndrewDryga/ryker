@@ -11,6 +11,7 @@ defmodule Ryker.GitHub.Router do
   alias Ryker.Crypto
   alias Ryker.GitHub
   alias Ryker.GitHub.{Access, Auth, Binding, Confirmations, Engagement, Events, Labels}
+  alias Ryker.GitHub.ReviewFollowup
   alias Ryker.GitHubActions
   alias Ryker.HTTPConnection
   alias Ryker.Ingress
@@ -61,6 +62,7 @@ defmodule Ryker.GitHub.Router do
       request_feedback: request_feedback,
       push_offer_reply: Keyword.get(options, :push_offer_reply, fn _, _ -> :none end),
       review_reply: review_reply,
+      review_verdict: Keyword.get(options, :review_verdict, fn _, _, _ -> :not_found end),
       outstanding_review: Keyword.get(options, :outstanding_review, fn _, _, _ -> {:ok, nil} end),
       secret: secret
     }
@@ -507,25 +509,14 @@ defmodule Ryker.GitHub.Router do
   defp record_engaged(conn, input, binding, options, engagement) do
     with {:yes, reason} <- engagement,
          :ok <- authorize_engagement(reason, input, binding, options) do
-      {review_input, coalesced?} = GitHub.ReviewFollowup.coalesce(input, reason)
+      {review_input, coalesced?} = ReviewFollowup.coalesce(input, reason)
 
-      case Ingress.Inbox.record(review_input,
-             one_input_per_revision: coalesced?,
-             engagement_receipt: %{"reason" => Atom.to_string(reason)},
-             revision_ties: :receipt_order,
-             work_profile: Engagement.work_profile(reason, input, binding, options.bot_login)
-           ) do
-        {:ok, receipt} ->
-          result = acknowledge_review_label(binding, input, options)
-
-          feedback_response(conn, result, %{
-            "input_ref" => Ingress.Inbox.ref(receipt.entry),
-            "status" => Atom.to_string(receipt.status)
-          })
-
-        {:error, record_reason} ->
-          route_record_error(conn, record_reason)
-      end
+      record_request(conn, binding, review_input, options,
+        one_input_per_revision: coalesced?,
+        engagement_receipt: %{"reason" => Atom.to_string(reason)},
+        revision_ties: :receipt_order,
+        work_profile: Engagement.work_profile(reason, input, binding, options.bot_login)
+      )
     else
       :metadata ->
         Ingress.InboundHTTP.respond(conn, 200, %{
@@ -541,7 +532,81 @@ defmodule Ryker.GitHub.Router do
     end
   end
 
-  defp acknowledge_review_label(binding, input, options) do
+  defp record_request(conn, binding, input, options, settings) do
+    label? = Labels.review_request?(input.content["event_name"], input.content["payload"])
+    revision? = Keyword.fetch!(settings, :one_input_per_revision)
+
+    case input.content["payload"]["pull_request"] do
+      %{"number" => number, "head" => %{"sha" => head}}
+      when label? and revision? ->
+        record_review_label(conn, binding, input, options, settings, number, head)
+
+      _other ->
+        respond_to_record(conn, binding, input, options, Ingress.Inbox.record(input, settings))
+    end
+  end
+
+  defp record_review_label(conn, binding, input, options, settings, number, head) do
+    case options.review_verdict.(binding, number, head) do
+      {:ok, %{"commit_id" => ^head, "url" => url}} ->
+        feedback = options.request_feedback.(binding, input, {:review_complete, head, url})
+        feedback_response(conn, feedback, %{"status" => "already_reviewed"})
+
+      :not_found ->
+        respond_to_record(
+          conn,
+          binding,
+          input,
+          options,
+          ReviewFollowup.record_label(input, settings)
+        )
+
+      :stale_head ->
+        feedback = options.request_feedback.(binding, input, {:review_stale, head})
+        feedback_response(conn, feedback, %{"status" => "stale_head"})
+
+      :closed ->
+        Ingress.InboundHTTP.respond(conn, 200, %{"status" => "ignored", "reason" => "pull_closed"})
+
+      {:error, reason} ->
+        route_record_error(conn, reason)
+    end
+  end
+
+  defp respond_to_record(conn, binding, input, options, {:ok, %{status: :rearmed} = receipt}) do
+    feedback = acknowledge_review_label(binding, input, options, receipt)
+
+    response = %{
+      "input_ref" => Ingress.Inbox.ref(receipt.entry),
+      "status" => "rearmed",
+      "reason" => "review_rearmed"
+    }
+
+    # The retry is already committed. A failed label update must not make GitHub retry the work.
+    response =
+      if feedback == :ok, do: response, else: Map.put(response, "feedback", "label_update_failed")
+
+    Ingress.InboundHTTP.respond(conn, 202, response)
+  end
+
+  defp respond_to_record(conn, binding, input, options, {:ok, receipt}) do
+    feedback = acknowledge_review_label(binding, input, options, receipt)
+
+    feedback_response(conn, feedback, %{
+      "input_ref" => Ingress.Inbox.ref(receipt.entry),
+      "status" => Atom.to_string(receipt.status)
+    })
+  end
+
+  defp respond_to_record(conn, _binding, _input, _options, {:error, reason}),
+    do: route_record_error(conn, reason)
+
+  defp acknowledge_review_label(binding, input, options, %{label_in_progress: true}) do
+    head = get_in(input.content, ["payload", "pull_request", "head", "sha"])
+    options.request_feedback.(binding, input, {:review_in_progress, head})
+  end
+
+  defp acknowledge_review_label(binding, input, options, _receipt) do
     if Labels.review_request?(input.content["event_name"], input.content["payload"]),
       do: options.request_feedback.(binding, input, :review_requested),
       else: :ok
@@ -554,7 +619,12 @@ defmodule Ryker.GitHub.Router do
     result =
       with true <- Engagement.explicit_request?(input, binding, options.bot_login),
            {:ok, :send} <- Events.reserve_denial(binding, input) do
-        options.request_feedback.(binding, input, {:denied, role})
+        rejection =
+          if GitHub.ReviewResolutions.acceptance_reply?(input.content["payload"]),
+            do: :review_acceptance,
+            else: role
+
+        options.request_feedback.(binding, input, {:denied, rejection})
       else
         false -> :ok
         {:ok, :skip} -> :ok

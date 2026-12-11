@@ -70,6 +70,16 @@ defmodule Ryker.GitHub do
   @spec id?(term()) :: boolean()
   def id?(value), do: is_integer(value) and value > 0 and value <= @maximum_id
 
+  @doc "Normalizes a GraphQL BigInt to the same numeric identity as REST."
+  def database_id(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {id, ""} -> database_id(id)
+      _invalid -> nil
+    end
+  end
+
+  def database_id(value), do: if(id?(value), do: value)
+
   @doc """
   Whether `value` is a GitHub login: a letter or digit, then up to 38 letters,
   digits or dashes.

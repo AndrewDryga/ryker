@@ -703,10 +703,198 @@ defmodule Ryker.GitHub.RouterTest do
       assert third["status"] == "duplicate"
       assert second["input_ref"] == first["input_ref"]
       assert third["input_ref"] == first["input_ref"]
-      assert_received {:review_feedback, :review_requested}
+
+      if first_action == "labeled" do
+        assert_received {:review_feedback, :review_requested}
+      else
+        assert_received {:review_feedback, {:review_in_progress, ^head}}
+      end
     end
 
     assert Repo.aggregate(Inbox.Entry, :count) == 3
+  end
+
+  # A re-applied label disappeared after the first review stalled, leaving the PR without a verdict.
+  test "reapplying the review label rearms blocked admission for the current commit" do
+    head = String.duplicate("b", 40)
+    label = put_in(review_label_payload(), ["pull_request", "head"], %{"sha" => head})
+
+    first =
+      request(Jason.encode!(label), event_name: "pull_request", delivery_ref: "first-review")
+
+    assert %{"input_ref" => input_ref, "status" => "recorded"} = Jason.decode!(first.resp_body)
+
+    assert {:ok, %{lease_ref: lease}} = Inbox.claim_next("first-review", DateTime.utc_now(), 60)
+
+    assert {:ok, %{status: :blocked}} =
+             Inbox.block(input_ref, lease, "unavailable", "review stopped")
+
+    reapplied = put_in(label, ["pull_request", "updated_at"], "2026-08-28T12:05:00Z")
+
+    second =
+      request(Jason.encode!(reapplied), event_name: "pull_request", delivery_ref: "review-again")
+
+    assert Jason.decode!(second.resp_body) == %{
+             "input_ref" => input_ref,
+             "status" => "rearmed",
+             "reason" => "review_rearmed"
+           }
+
+    assert {:ok, %{status: :pending}} = Inbox.fetch(input_ref)
+    assert {:ok, %{lease_ref: again}} = Inbox.claim_next("rearmed-review", DateTime.utc_now(), 60)
+
+    assert {:ok, %{status: :blocked}} =
+             Inbox.block(input_ref, again, "unavailable", "review stopped again")
+
+    replay =
+      request(Jason.encode!(reapplied),
+        event_name: "pull_request",
+        delivery_ref: "another-header"
+      )
+
+    assert replay.status == 202
+    assert {:ok, %{status: :blocked}} = Inbox.fetch(input_ref)
+    assert Repo.aggregate(Inbox.Entry, :count) == 1
+  end
+
+  test "a label on a reviewed head links the verdict without admitting another run" do
+    head = String.duplicate("b", 40)
+    url = "https://github.com/octo/example/pull/42#pullrequestreview-77"
+    label = put_in(review_label_payload(), ["pull_request", "head"], %{"sha" => head})
+    verdict = %{"commit_id" => head, "review_id" => 77, "url" => url, "status" => "comment"}
+
+    conn =
+      request(Jason.encode!(label),
+        event_name: "pull_request",
+        delivery_ref: "completed-review-label",
+        review_verdict: fn _, 42, ^head -> {:ok, verdict} end,
+        request_feedback: fn _, _, receipt ->
+          send(self(), receipt)
+          :ok
+        end
+      )
+
+    assert Jason.decode!(conn.resp_body) == %{"status" => "already_reviewed"}
+    assert_received {:review_complete, ^head, ^url}
+    assert Repo.aggregate(Inbox.Entry, :count) == 0
+  end
+
+  # The follow-up label could disappear while the original review's Work turn stayed blocked.
+  @tag isolation: "REPEATABLE READ"
+  test "reapplying the label recovers the same stopped review after admission" do
+    head = String.duplicate("b", 40)
+    label = put_in(review_label_payload(), ["pull_request", "head"], %{"sha" => head})
+
+    first =
+      request(Jason.encode!(label), event_name: "pull_request", delivery_ref: "begin-review")
+
+    assert %{"input_ref" => input_ref} = Jason.decode!(first.resp_body)
+    assert {:ok, entry} = Inbox.fetch(input_ref)
+    now = DateTime.add(entry.inserted_at, 10, :second)
+    assert {:ok, claim} = Inbox.claim_next("begin-review", now, 300)
+    api = Ryker.TestSupport.FakeCoopAPI
+    {:ok, fake} = api.start_link([])
+
+    assert {:ok, _} =
+             Ryker.Admission.Executor.run(input_ref,
+               max_polls: 1,
+               poll_interval_ms: 0,
+               api: api,
+               client: fake,
+               lease_ref: claim.lease_ref,
+               now: fn -> now end,
+               renew_lease: fn -> :ok end,
+               policy: "admission-read-only",
+               policy_digest: String.duplicate("a", 64)
+             )
+
+    assert {:ok, work} = Custody.claim_next("begin-review", 60, :work)
+
+    assert {:ok, _} =
+             Custody.request_block(
+               work.episode.id,
+               work.episode.key,
+               work.turn.turn_ref,
+               work.lease_ref,
+               "Review worker unavailable."
+             )
+
+    assert {:ok, stop} = Custody.claim_next("settle-stopped-review", 60)
+
+    assert {:ok, receipt} =
+             Cancellation.absent_receipt(OperationKeys.create(stop.session), nil, nil, nil, nil)
+
+    assert {:ok, _} =
+             Custody.settle_cancellation(
+               work.episode.id,
+               work.episode.key,
+               work.turn.turn_ref,
+               stop.lease_ref,
+               receipt
+             )
+
+    reapplied = put_in(label, ["pull_request", "updated_at"], "2026-08-28T12:05:00Z")
+
+    second =
+      request(Jason.encode!(reapplied),
+        event_name: "pull_request",
+        delivery_ref: "retry-work-review"
+      )
+
+    assert %{"status" => "rearmed", "input_ref" => ^input_ref} = Jason.decode!(second.resp_body)
+    assert Repo.aggregate(Inbox.Entry, :count) == 1
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "a maintainer acceptance starts a separate review of the commit in its GitHub reply" do
+    head = String.duplicate("b", 40)
+
+    acceptance =
+      review_comment_payload()
+      |> put_in(["pull_request", "head"], %{"sha" => head})
+      |> put_in(["pull_request", "state"], "open")
+      |> put_in(["comment", "in_reply_to_id"], 7_004)
+      |> put_in(["comment", "body"], "/ryker accept finding Preview mode has the same warning.")
+
+    options = [
+      event_name: "pull_request_review_comment",
+      bindings: %{"github-main" => binding!(%{action_grants: ["review"]})},
+      review_reply: fn _, _ -> {:ok, true} end,
+      repository_access: fn _, payload ->
+        assert Ryker.GitHub.Confirmations.required_repository_role(payload) == :maintain
+        :ok
+      end
+    ]
+
+    first =
+      request(Jason.encode!(acceptance), Keyword.put(options, :delivery_ref, "accept-finding"))
+
+    assert %{"input_ref" => input_ref, "status" => "recorded"} = Jason.decode!(first.resp_body)
+    assert {:ok, entry} = Inbox.fetch(input_ref)
+    assert entry.engagement_receipt == %{"reason" => "review_request"}
+    assert entry.event_kind == :message
+    assert entry.destination_thread_ref == "github:github-main:pull:42"
+    assert entry.content["request"] =~ "acceptance_comment_id"
+
+    now = DateTime.add(entry.inserted_at, 10, :second)
+    assert {:ok, claim} = Inbox.claim_next("review-acceptance", now, 300)
+    api = Ryker.TestSupport.FakeCoopAPI
+    {:ok, fake} = api.start_link([])
+
+    assert {:ok, execution} =
+             Ryker.Admission.Executor.run(input_ref,
+               max_polls: 1,
+               poll_interval_ms: 0,
+               api: api,
+               client: fake,
+               lease_ref: claim.lease_ref,
+               now: fn -> now end,
+               renew_lease: fn -> :ok end,
+               policy: "admission-read-only",
+               policy_digest: String.duplicate("a", 64)
+             )
+
+    assert execution.decision.repository_source == %{"kind" => "commit", "sha" => head}
   end
 
   # Native review requests carried no mention and were silently ignored. Treat the
@@ -2170,6 +2358,7 @@ defmodule Ryker.GitHub.RouterTest do
       bot_login: "ryker-test",
       push_offer_reply: Keyword.get(options, :push_offer_reply, fn _, _ -> :none end),
       outstanding_review: Keyword.get(options, :outstanding_review, fn _, _, _ -> {:ok, nil} end),
+      review_verdict: Keyword.get(options, :review_verdict, fn _, _, _ -> :not_found end),
       repository_access: repository_access,
       request_feedback: Keyword.get(options, :request_feedback, fn _, _, _ -> :ok end),
       secret: @sealed

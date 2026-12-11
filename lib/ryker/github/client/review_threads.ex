@@ -1,5 +1,6 @@
 defmodule Ryker.GitHub.Client.ReviewThreads do
   @moduledoc "Resolve a selected, unchanged thread only on the published PR head."
+  alias Ryker.GitHub
   alias Ryker.GitHub.GraphQL
 
   @query """
@@ -8,7 +9,7 @@ defmodule Ryker.GitHub.Client.ReviewThreads do
       id isResolved
       pullRequest { number headRefOid headRefName baseRefName state
         repository { databaseId } headRepository { databaseId } baseRepository { databaseId } }
-      comments(first: 1) { nodes { databaseId body updatedAt
+      comments(first: 1) { nodes { fullDatabaseId body updatedAt
         author { ... on Bot { databaseId } } commit { oid } } }
     } }
   }
@@ -20,11 +21,40 @@ defmodule Ryker.GitHub.Client.ReviewThreads do
   """
 
   def resolve(client, resolution_client, target, finding, commit) do
-    options = [requester: client.requester]
+    resolve_thread(
+      client,
+      resolution_client,
+      finding,
+      commit,
+      &exact_thread?(&1, target, finding, commit)
+    )
+  end
+
+  def resolve_followup(configured, number, head, finding) do
+    resolve_thread(
+      configured.client,
+      configured.resolution_client,
+      finding,
+      head,
+      &exact_followup?(&1, configured, number, head, finding)
+    )
+  end
+
+  defp exact_followup?(%{"pullRequest" => pull} = thread, configured, number, head, finding) do
+    pull["number"] == number and pull["state"] == "OPEN" and pull["headRefOid"] == head and
+      pull["baseRefName"] == finding["base_ref"] and
+      get_in(pull, ["repository", "databaseId"]) == configured.repository_id and
+      exact_root?(thread, finding, configured.ryker_actor_id, finding["commit_sha"])
+  end
+
+  defp exact_followup?(_thread, _configured, _number, _head, _finding), do: false
+
+  defp resolve_thread(client, resolution_client, finding, commit, verify) do
+    variables = %{"id" => finding["thread_id"]}
 
     with {:ok, %{"node" => %{} = thread}} <-
-           GraphQL.request(client.http, @query, %{"id" => finding["thread_id"]}, options),
-         true <- exact_thread?(thread, target, finding, commit),
+           GraphQL.request(client.http, @query, variables, requester: client.requester),
+         true <- verify.(thread),
          {:ok, result} <- resolve_current(resolution_client, thread) do
       {:ok, Map.put(result, "commit_sha", commit)}
     else
@@ -35,19 +65,18 @@ defmodule Ryker.GitHub.Client.ReviewThreads do
   end
 
   defp exact_thread?(thread, target, finding, commit) do
-    pull = thread["pullRequest"] || %{}
+    exact_root?(thread, finding, target["app_actor_id"], target["head_commit"]) and
+      exact_pull?(thread["pullRequest"] || %{}, target, commit)
+  end
 
+  defp exact_root?(thread, finding, app_actor, root_commit) do
     case get_in(thread, ["comments", "nodes"]) do
       [comment] ->
         thread["id"] == finding["thread_id"] and
-          Map.take(comment, ~w(databaseId body updatedAt)) == %{
-            "databaseId" => finding["comment_id"],
-            "body" => finding["body"],
-            "updatedAt" => finding["updated_at"]
-          } and
-          get_in(comment, ["author", "databaseId"]) == target["app_actor_id"] and
-          get_in(comment, ["commit", "oid"]) == target["head_commit"] and
-          exact_pull?(pull, target, commit)
+          GitHub.database_id(comment["fullDatabaseId"]) == finding["comment_id"] and
+          comment["body"] == finding["body"] and comment["updatedAt"] == finding["updated_at"] and
+          get_in(comment, ["author", "databaseId"]) == app_actor and
+          get_in(comment, ["commit", "oid"]) == root_commit
 
       _missing ->
         false

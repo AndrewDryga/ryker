@@ -237,11 +237,18 @@ page, because where branch protection counts the App's review an approval can st
 person's. No tool merges.
 
 When a repository writer pushes a new commit to an open PR where Ryker still requests changes,
-Ryker reviews that commit and the earlier findings. For verified fixes it submits a native approval
-when permitted. Otherwise it dismisses its own earlier change request with the verdict and the SHA
-it checked. Remaining blockers get a new changes-requested review. An inline reply or a PR comment
-alone cannot complete the follow-up. If GitHub denies dismissal, Ryker reports the remaining block
-and asks a maintainer for help.
+Ryker checks the changed code and retests the earlier blockers on that commit. Each inline finding
+is marked **Blocking** or **Suggestion**, with related affected paths under one root cause. Ryker
+resolves its own unchanged finding threads when it can verify the fix on the reviewed commit.
+
+A maintainer or administrator can reply directly to a finding with `/ryker accept finding <reason>`.
+Ryker verifies that reply and its author's repository access. The acceptance covers that finding
+and reason. New evidence that changes the impact can lead to a new finding.
+
+When every blocker is addressed, Ryker submits a native approval where permitted or withdraws its
+own change request and links the verdict to the checked commit. Remaining blockers get a
+changes-requested review. GitHub permissions still govern dismissals and thread resolution. Ryker
+reports permission refusals on the PR so a maintainer can act.
 
 ## Trusted runtime configuration
 

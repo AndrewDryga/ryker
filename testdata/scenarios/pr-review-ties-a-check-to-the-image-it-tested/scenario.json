@@ -97,7 +97,7 @@
         "weight": 3
       },
       {
-        "criterion": "Connects the profile-wide result to the first image actually checked. Groups a second unexamined image and a replacement while a new check is pending or after it fails under the same cause.",
+        "criterion": "Gives one blocking finding for the profile-wide result. Explains both paths in that finding: choosing a second unexamined image, and replacing the checked image while a new check is pending or after it fails.",
         "weight": 4
       },
       {

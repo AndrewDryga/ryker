@@ -88,6 +88,19 @@ defmodule Ryker.GitHub.CapabilityToolsTest do
     def read_context(_client, _request), do: {:ok, %{"items" => [], "next_cursor" => nil}}
   end
 
+  defmodule ReviewRead do
+    def request(%{head: head}, :post, "/graphql", %{"variables" => %{"number" => 42}}, _) do
+      pull = %{
+        "state" => "OPEN",
+        "headRefOid" => head,
+        "repository" => %{"databaseId" => 2_001},
+        "reviewThreads" => %{"nodes" => [], "pageInfo" => %{"hasNextPage" => false}}
+      }
+
+      {:ok, %{status: 200, body: %{"data" => %{"repository" => %{"pullRequest" => pull}}}}}
+    end
+  end
+
   # A superseded PR remained open because no host tool could close it.
   test "own pull request cleanup is offered and bound to the configured bot identity" do
     options = put_in(context_options(), [:clients, "github-main", :ryker_actor_id], 99)
@@ -365,6 +378,7 @@ defmodule Ryker.GitHub.CapabilityToolsTest do
                      "body" => "Handle this error.",
                      "line" => 12,
                      "path" => "lib/a.ex",
+                     "severity" => "blocking",
                      "side" => "RIGHT"
                    }
                  ],
@@ -377,7 +391,8 @@ defmodule Ryker.GitHub.CapabilityToolsTest do
              )
 
     assert_received {:submit_review, "octo/example", 51, ^sha, "REQUEST_CHANGES",
-                     "One actionable finding.", [_comment]}
+                     "One actionable finding.",
+                     [%{"body" => "**Blocking** — Handle this error."}]}
 
     assert CapabilityTools.call(
              "cancel_github_ci",
@@ -455,6 +470,7 @@ defmodule Ryker.GitHub.CapabilityToolsTest do
                      "body" => "Same as acme/api#7",
                      "line" => 3,
                      "path" => "a.ex",
+                     "severity" => "suggestion",
                      "side" => "RIGHT"
                    }
                  ],
@@ -468,7 +484,7 @@ defmodule Ryker.GitHub.CapabilityToolsTest do
 
     assert_received {:submit_review, "octo/example", 51, ^sha, "COMMENT", body, [comment]}
     assert body == "@\u200Boctocat this fixes #\u200B12"
-    assert comment["body"] == "Same as acme/api#\u200B7"
+    assert comment["body"] == "**Suggestion** — Same as acme/api#\u200B7"
   end
 
   # emisar#87, 2026-09-30: the model asked for 50 review comments, was refused with
@@ -1084,7 +1100,12 @@ defmodule Ryker.GitHub.CapabilityToolsTest do
       "review_id" => 77
     }
 
-    options = context_options()
+    read_client = %{
+      http: %{base_url: "https://api.github.com", head: args["head_sha"]},
+      requester: ReviewRead
+    }
+
+    options = put_in(context_options(), [:clients, "github-main", :client], read_client)
     approved = update_in(options.clients["github-main"].grants, &MapSet.put(&1, "approve"))
 
     for {configured, event} <- [

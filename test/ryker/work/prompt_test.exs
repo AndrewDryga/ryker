@@ -67,6 +67,8 @@ defmodule Ryker.Work.PromptTest do
     assert instructions =~ "which checks you ran and which you recommend"
     assert instructions =~ "anchor the finding on the source the author edits"
     assert instructions =~ "lead with what still blocks merging or say the fix passed"
+    assert instructions =~ "follow each reachable caller that uses the same unchecked decision"
+    assert instructions =~ "Give one finding per root cause"
   end
 
   test "a documented tradeoff only blocks a merge for an independently supported reason" do
@@ -80,6 +82,8 @@ defmodule Ryker.Work.PromptTest do
       assert instructions =~ "Read the PR description for deliberate tradeoffs"
       assert instructions =~ "ask how the user recovers"
       assert instructions =~ "which requirement it violates or what additional harm you found"
+      assert instructions =~ "/ryker accept finding"
+      assert instructions =~ "new evidence changes the impact"
     end
 
     for unrelated <- [

@@ -350,7 +350,7 @@ defmodule Ryker.GitHub.Input do
       clean = if can_approve, do: "approve", else: "comment"
 
       request =
-        "Review this pull request and publish a native PR verdict with submit_github_review. Use request_changes for blockers and #{clean} when the reviewed head is ready."
+        "Review this pull request and publish a native PR verdict with submit_github_review. If Ryker reviewed an older commit, start with what changed since that review and verify any outstanding blockers. Use request_changes for blockers and #{clean} when the reviewed head is ready."
 
       content = Map.put(content, "request", request)
       if can_approve, do: Map.put(content, "prior_review_id", nil), else: content
