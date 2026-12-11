@@ -1,6 +1,6 @@
 # Every base image is pinned by digest as well as tag, so a moved tag never changes a build;
 # Dependabot proposes the next one (2026-10-04 review).
-ARG ELIXIR_IMAGE=hexpm/elixir:1.19.7-erlang-28.5.0.8-debian-bookworm-20261104-slim@sha256:d7e5e74384168cf89aea484736cbd922ed532c504502fbafab814ab6cd3ca6ad
+ARG ELIXIR_IMAGE=hexpm/elixir:1.19.7-erlang-28.5.0.10-debian-bookworm-20261123-slim@sha256:e38de83b4a135e49c512773282c941e4dc39e8001a1c82ff2210defc1ee57471
 
 FROM ${ELIXIR_IMAGE} AS build
 
@@ -20,12 +20,14 @@ WORKDIR /build
 # gave up on its registry at its default timeout and failed the build
 # (2026-10-01), so it waits longer.
 COPY mix.exs mix.lock release-assets.txt ./
+COPY scripts/install-rebar.sh ./scripts/
 ENV RYKER_ELIXIR_VERSION=0.0.0-dependencies \
     HEX_HTTP_TIMEOUT=120
 # Hex as scripts/elixir-mix.sh pins it, and
 # exactly the dependencies mix.lock names.
-RUN mix local.hex 2.7.0 --force \
- && mix local.rebar --force \
+RUN mix local.hex 2.8.0 --force \
+ && . ./scripts/install-rebar.sh \
+ && install_rebar \
  && mix deps.get --only prod --check-locked \
  && mix deps.compile
 
@@ -58,11 +60,11 @@ RUN test -n "$RYKER_VERSION" \
 # ffmpeg is built with only the audio demuxers and decoders a voice message or
 # video needs: 3 MB, where Debian's package added 386 MB of video codecs and X11
 # libraries, and far fewer parsers facing an untrusted upload. The release
-# tarball is FFmpeg's signed 9.0.2 (key FCF986EA15E6E293A5644F10B4322F04D67658D8).
-FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS ffmpeg
+# tarball is FFmpeg's signed 9.1 (key FCF986EA15E6E293A5644F10B4322F04D67658D8).
+FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS ffmpeg
 
-ARG FFMPEG_VERSION=9.0.2
-ARG FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+ARG FFMPEG_VERSION=9.1
+ARG FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential ca-certificates curl xz-utils \
@@ -87,7 +89,7 @@ RUN curl -fsSL --retry 3 -o /ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$
  && make install
 
 # GGML_NATIVE=OFF keeps whisper-cli portable to any CPU of the image's architecture.
-FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS whisper
+FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS whisper
 
 ARG WHISPER_MODEL_URL=https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
 ARG WHISPER_MODEL_SHA256=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
@@ -107,7 +109,7 @@ RUN curl -fsSL --retry 3 -o /opt/whisper/ggml-base.bin "$WHISPER_MODEL_URL" \
  && echo "$WHISPER_MODEL_SHA256  /opt/whisper/ggml-base.bin" | sha256sum -c -
 
 # Unpack the checksum-pinned native chart renderer in the build stage.
-FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS charts
+FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS charts
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates unzip \
  && rm -rf /var/lib/apt/lists/*
@@ -116,7 +118,7 @@ RUN sh /tmp/install-chart-renderer.sh /opt/vl-convert
 
 # The amd64 chart executable needs glibc 2.39. Bookworm-built release binaries
 # also run on Trixie; the worker toolchain retains its Bookworm build base.
-FROM debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS runtime
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 
 # The release's interactive Erlang terminal uses the terminfo library.
 RUN apt-get update \

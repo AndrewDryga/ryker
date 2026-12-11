@@ -8,7 +8,7 @@
 # about twice as fast as a generic build: 29 s instead of 54 s for 31 s of speech (2026-10-12).
 # GGML_NATIVE and GGML_CPU_ALL_VARIANTS both fail with bookworm's GCC 12. An older CPU cannot run
 # these servers, and Ryker's own model, built for any CPU, reads voice messages there.
-FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS build
+FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS build
 
 ARG TARGETARCH
 
@@ -35,7 +35,7 @@ RUN test -n "$MODEL_URL" && test -n "$MODEL_SHA256" \
  && curl -fsSL --retry 3 -o /opt/whisper/model.bin "$MODEL_URL" \
  && echo "$MODEL_SHA256  /opt/whisper/model.bin" | sha256sum -c -
 
-FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl libstdc++6 \

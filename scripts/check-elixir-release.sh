@@ -97,7 +97,7 @@ while IFS= read -r asset; do
   fi
 done <"$manifest"
 
-if find "$scratch/lib" -maxdepth 1 -type d \( -name 'credo-*' -o -name 'jsv-*' \) | grep -q .; then
+if find "$scratch/lib" -maxdepth 1 -type d \( -name 'credo-*' -o -name 'jsv-*' \) | grep . >/dev/null; then
   echo "release contains development or test dependencies" >&2
   exit 1
 fi

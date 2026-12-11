@@ -76,12 +76,14 @@ jobs:
         with:
           version-file: .tool-versions
           version-type: strict
+          install-hex: false
+          install-rebar: false
       - name: verify annotated tag and release notes
         env:
           TAG: ${{ github.ref_name }}
         run: |
           set -eu
-          printf '%s\n' "$TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' || {
+          grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' <<< "$TAG" || {
             echo "release tag must be semantic version vX.Y.Z" >&2
             exit 1
           }
@@ -188,9 +190,9 @@ jobs:
         with:
           name: release
           path: built
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v3.1.1
+          cosign-release: v3.1.6
       - name: sign the checksum manifest
         run: |
           set -eu

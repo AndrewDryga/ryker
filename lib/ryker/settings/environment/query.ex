@@ -7,18 +7,23 @@ defmodule Ryker.Settings.Environment.Query do
 
   @doc "A deleted ref is reserved while its attributable work or reports are retained."
   def retained_report_history(ref) do
+    # Repo.exists? wraps unions in a subquery, which requires a named projection.
     work =
-      from(s in "episode_work_sessions", where: s.environment_ref == ^ref, select: 1)
+      from(s in "episode_work_sessions", where: s.environment_ref == ^ref, select: %{present: 1})
 
     inputs =
       from(i in "ingress_inbox_entries",
         where: fragment("?::jsonb->>'environment_ref'", i.work_profile) == ^ref,
-        select: 1
+        select: %{present: 1}
       )
 
-    reports = from(r in "weekly_reports", where: r.environment_ref == ^ref, select: 1)
-    reviews = from(r in "weekly_report_reviews", where: r.environment_ref == ^ref, select: 1)
-    topics = from(t in "conversation_knowledge", where: t.environment_ref == ^ref, select: 1)
+    reports = from(r in "weekly_reports", where: r.environment_ref == ^ref, select: %{present: 1})
+
+    reviews =
+      from(r in "weekly_report_reviews", where: r.environment_ref == ^ref, select: %{present: 1})
+
+    topics =
+      from(t in "conversation_knowledge", where: t.environment_ref == ^ref, select: %{present: 1})
 
     work
     |> union_all(^inputs)

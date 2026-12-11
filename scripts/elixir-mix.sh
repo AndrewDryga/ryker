@@ -20,19 +20,21 @@ if [[ -z $running_elixir || $pinned_elixir != "$running_elixir"* ]]; then
 fi
 
 # Keep the host and Docker build on the same tested Hex release.
-hex_version=2.7.0
+hex_version=2.8.0
+# shellcheck source=scripts/install-rebar.sh
+. "$root/scripts/install-rebar.sh"
 
-# The checkout's own Hex and Mix homes; scripts/gate.sh points its worktree at
-# the source checkout's, so a gate never installs Hex again.
+# Share the download cache across gates. Keep archives apart by Elixir version:
+# a Hex archive installed by Elixir 1.20 can call functions absent in 1.19.
 elixir_home=${RYKER_ELIXIR_HOME:-$root/.elixir}
 export HEX_HOME=$elixir_home/hex
-export MIX_HOME=$elixir_home/mix-$hex_version
+export MIX_HOME=$elixir_home/mix-$pinned_elixir-hex-$hex_version-rebar-$rebar_version
 
 if [[ ! -d "$MIX_HOME/archives/hex-$hex_version" ]]; then
   mix local.hex "$hex_version" --force >/dev/null
 fi
 
-mix local.rebar --if-missing --force >/dev/null
+install_rebar >/dev/null
 
 cd "$root"
 

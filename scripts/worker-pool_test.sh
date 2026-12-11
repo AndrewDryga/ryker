@@ -111,7 +111,7 @@ echo 'ssh://operator@docker-host' >"$work/endpoint"
 echo absent >"$work/identity"
 echo idle >"$work/native"
 pool() { "$root/scripts/worker-pool.sh" "$1" --state-dir "$work/install"; }
-"$root/scripts/worker-pool.sh" status --state-dir "$work/fresh" | grep -q 'No dedicated'
+"$root/scripts/worker-pool.sh" status --state-dir "$work/fresh" | grep 'No dedicated' >/dev/null
 "$root/scripts/worker-pool.sh" maintain --state-dir "$work/fresh"
 "$root/scripts/worker-pool.sh" upgrade --state-dir "$work/fresh"
 [[ ! -e $work/fresh ]]
