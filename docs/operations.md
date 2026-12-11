@@ -1102,6 +1102,19 @@ installs, transfer any schedules you use to your scheduler and verify a backup a
 before unloading their old Ryker LaunchAgents. An old external-disk login job invokes a retired
 script. Configure the engine's startup against the correct disk before retiring that job.
 
+### Slack is connected but incoming messages have stopped
+
+The connection indicator checks the Socket Mode connection. Slack can keep that connection
+open while event subscriptions are off. Compare the last Slack input in Ryker with a later
+message in a joined channel. Check its author, thread and the channel's participation setting
+to establish whether Ryker should have received it.
+
+Match the Slack app ID to the affected installation. In the app's **Event Subscriptions**,
+check **Enable Events** as well as the subscribed bot events. If delivery should be active
+and the switch is off, re-enable it and reload the page to verify the saved setting. Opening
+Ryker's private App Home triggers an event and Ryker publishes a fresh view. Verify ordinary
+message ingestion separately by matching the next eligible message to its inbox receipt.
+
 ## Using a Coop preset for Models
 
 A preset is a Coop recipe: a lead model and the roles it can call. Build one under **Settings →

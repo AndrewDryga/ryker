@@ -132,6 +132,10 @@ retention before claiming the whole period. [Official range-query API](https://p
   recommend installing something from popularity alone, nor purchase it automatically.
 - Current settings, operational failures and current health are useful snapshots. Label them
   with collection time. They cannot reconstruct earlier history. Never dump account secrets.
+- When Slack input stops, compare native history and participation settings with inbox receipts.
+  Check the matched app's event subscription switch even if the socket is connected. The
+  [Slack recovery procedure](../../../../docs/operations.md#slack-is-connected-but-incoming-messages-have-stopped)
+  describes how to verify both the saved setting and resumed delivery.
 - Product usage beyond model billing may require another analytics source. Look for abandoned
   workflows, time to a useful result, repeated requests and completed outcomes; raw token
   counts are not user engagement or satisfaction.
