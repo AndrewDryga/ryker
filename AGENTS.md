@@ -168,3 +168,10 @@ reporting the first as if it were the second sends an operator to debug a Slack 
 code that is not the code producing it — which is exactly what happened, and why this rule exists.
 Never describe something you have not deployed as deployed. `scripts/status.sh` says what runs
 where: main and CI on it, this install's served and pinned versions, and every remote install's.
+
+## Files a person hands you
+
+A person can hand you a file with a message: a screenshot, a log, a document. Coop's desktop app
+copies it to `.agent/tmp/attachments/` in this checkout (a fork has its own) and names it in the
+message by its path from the checkout's folder, so read it there. These files are not part of the
+work: never commit one. Copy what a task must keep into that task's `artifacts/`.
