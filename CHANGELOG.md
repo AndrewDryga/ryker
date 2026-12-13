@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- An incident can send an offline verification task to a worker and receive the result back in the original investigation.
+- Ryker can finish an answer after correcting its own evidence. Later answers cannot cite the outdated evidence.
+- Projects with several Compose services share the worker budget across the agent and its services. Work that has never reached a worker picks up the smaller limits on retry.
+- Updated Mint to 1.12.0 for its security fixes.
+
 ## 0.13.3
 
 - Ryker skips older queued Slack edits once it has admitted a newer revision of the same message. Earlier revisions stay visible in the timeline.

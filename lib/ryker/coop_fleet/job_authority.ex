@@ -34,13 +34,37 @@ defmodule Ryker.CoopFleet.JobAuthority do
          job = document(session, snapshot.work, purpose, source, companions),
          {:ok, job} <- with_preset(job, snapshot.work),
          {:ok, job} <- with_setup(job, snapshot, reader),
+         job = budget_stack(job),
          {:ok, digest} <- JobSpec.digest(job) do
       pin(session, snapshot.installation.revision, job, digest)
     end
   end
 
   def ensure_pinned(%Work.Session{} = session, root, prepare, reader) do
-    with {:ok, session} <- validate(session), do: refresh_sources(session, root, prepare, reader)
+    with {:ok, session} <- validate(session),
+         {:ok, session} <- refresh_sources(session, root, prepare, reader) do
+      budget_unplaced_stack(session)
+    end
+  end
+
+  # Coop charges the same limit for the agent and each Compose service.
+  # Share the existing two-container budget across the whole stack. Smaller
+  # operator limits stay smaller. Services and their checks remain mandatory.
+  defp budget_stack(%{"runtime" => %{"max_services" => n}} = job) when n in 2..64 do
+    limits = JobTemplates.resources(true)
+
+    Enum.reduce(~w(cpu_millis memory_bytes), job, fn key, acc ->
+      update_in(acc, ["resources", key], &min(&1, div(2 * limits[key], n + 1)))
+    end)
+  end
+
+  defp budget_stack(job), do: job
+
+  defp budget_unplaced_stack(%{worker_job_document: job} = session) do
+    case budget_stack(job) do
+      ^job -> {:ok, session}
+      smaller -> repin(session, smaller)
+    end
   end
 
   defp with_preset(%{"preset_name" => name} = job, work) do
@@ -208,6 +232,9 @@ defmodule Ryker.CoopFleet.JobAuthority do
         Repo.rollback(:coop_worker_job_identity_changed)
 
       uncreated(session) != :ok ->
+        session
+
+      job["resources"] != session.worker_job_document["resources"] and not unstarted?(session) ->
         session
 
       true ->

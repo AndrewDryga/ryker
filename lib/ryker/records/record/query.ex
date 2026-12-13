@@ -401,8 +401,12 @@ defmodule Ryker.Records.Record.Query do
     |> without_corrected_evidence()
   end
 
-  def without_corrected_evidence(queryable) do
-    corrections = active_corrections()
+  def without_corrected_evidence(queryable, rechecking_turn_id \\ nil) do
+    corrections =
+      if is_nil(rechecking_turn_id),
+        do: active_corrections(),
+        else: where(active_corrections(), [c], c.turn_id != ^rechecking_turn_id)
+
     where(queryable, [episode_state_records: r], not exists(subquery(corrections)))
   end
 

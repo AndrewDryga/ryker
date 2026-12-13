@@ -2,6 +2,26 @@ defmodule Ryker.CoopFleet.RequestsTest do
   use Ryker.DataCase, async: true
   alias Ryker.CoopFleet.Requests
 
+  # One incident verification spent four minutes preparing a workspace and
+  # stopped before its first turn. Coop refused the controller's return flag.
+  test "an incident verification sends only the worker draft and keeps its return route" do
+    draft = %{
+      "offer_ref" => "record:task_offer:verify",
+      "title" => "Check disconnect cleanup",
+      "prompt" => "Run an offline check.",
+      "success_checks" => ["Compare with normal disconnect."],
+      "authority_limits" => ["No live requests."],
+      "instruction_ref" => "instruction:verify",
+      "source_refs" => ["record:finding:disconnect"]
+    }
+
+    task = Map.merge(draft, %{"purpose" => "verification", "return_to_incident" => true})
+    intent = %{"coop_session_id" => "session-verify", "expected_revision" => 1, "task" => task}
+
+    assert {:ok, %{"body" => body}} = Requests.encode("ensure_workspace", intent, nil)
+    assert body == %{"expected_revision" => 1, "task" => draft}
+  end
+
   test "every Work operation becomes an ordinary Coop API request" do
     intent = %{
       "coop_session_id" => "session-1",

@@ -191,6 +191,7 @@ defmodule Ryker.Records do
     episode_id
     |> Record.Query.by_episode_id()
     |> Record.Query.in_use()
+    |> Record.Query.without_corrected_evidence()
     |> Record.Query.ordered_by_sequence()
     |> Repo.all()
     |> Map.new(fn record ->

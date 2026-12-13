@@ -5,6 +5,10 @@ defmodule Ryker.CoopFleet.Requests do
   alias Ryker.{Artifacts, CanonicalJSON, Repo}
   alias Ryker.CoopFleet.WorkspaceCheckpointTransfer
 
+  # Coop decodes ControllerTaskDraft strictly. The controller keeps routing
+  # and verification metadata on the session, including the incident return.
+  @draft_fields ~w(offer_ref title prompt success_checks authority_limits instruction_ref source_refs)
+
   def encode(kind, payload, placement) do
     request_for(kind, payload, placement)
   rescue
@@ -66,7 +70,7 @@ defmodule Ryker.CoopFleet.Requests do
        session_path(payload) <> "/workspace",
        payload
        |> Map.take(~w(expected_revision task))
-       |> Map.update!("task", &Map.drop(&1, ~w(purpose verification_input_sha256)))
+       |> Map.update!("task", &Map.take(&1, @draft_fields))
      )}
   end
 

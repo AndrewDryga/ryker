@@ -1101,12 +1101,7 @@ defmodule Ryker.Work.Custody.Turns do
              measurement
            ),
          :ok <- Knowledge.KnowledgeSnapshot.authorize_session(episode, session),
-         :ok <-
-           Knowledge.KnowledgeSnapshot.authorize_submission(
-             episode,
-             session,
-             turn.submission
-           ),
+         :ok <- Knowledge.KnowledgeSnapshot.authorize_turn(episode, session, turn),
          command = %{command | consumed_input_refs: consumed_refs},
          {:ok, [transition]} <- Episodes.apply_batch_in_transaction([command]),
          :ok <-

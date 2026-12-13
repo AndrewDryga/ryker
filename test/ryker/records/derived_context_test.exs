@@ -379,6 +379,82 @@ defmodule Ryker.Records.DerivedContextTest do
     assert Repo.get!(Turn, recipient.turn.id).delivery_ref == nil
   end
 
+  # Four requests lost 53 finished turns after updating their own evidence.
+  # Every hourly check on one of them did the same work twice.
+  test "a turn can finish with its correction without making the old citation current" do
+    {recipient, original, corrected, _source} = correcting_turn!()
+    submission = recipient.turn.submission
+    assert [%{"ref" => ref}] = submission["context"]["records"]
+    assert ref == original.ref
+    assert corrected.ref != ref
+
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_submission(
+               recipient.episode,
+               recipient.session,
+               submission
+             )
+
+    assert {:ok, _} =
+             Custody.accept_result(
+               recipient.episode.id,
+               recipient.episode.key,
+               recipient.turn.turn_ref,
+               recipient.lease_ref,
+               recipient.turn.candidate_sha256,
+               recipient.turn.candidate_attempt,
+               "validation:derived-source"
+             )
+
+    assert Repo.get!(Turn, recipient.turn.id).submission == submission
+  end
+
+  test "the corrected evidence cannot be cited again as current in a final answer" do
+    {recipient, original, corrected, _source} = correcting_turn!()
+    current = Records.validation_records(recipient.episode.id)
+    assert Map.has_key?(current, corrected.ref)
+    refute Map.has_key?(current, original.ref)
+  end
+
+  test "a correction cannot authorize another turn or a withdrawn source" do
+    {recipient, _original, _corrected, source} = correcting_turn!()
+    turn = recipient.turn
+    other = %{turn | id: Ecto.UUID.generate()}
+
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_turn(recipient.episode, recipient.session, other)
+
+    assert KnowledgeSnapshot.authorize_turn(recipient.episode, recipient.session, turn) == :ok
+    KnowledgeFixtures.revoke!(source)
+
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             KnowledgeSnapshot.authorize_turn(recipient.episode, recipient.session, turn)
+  end
+
+  defp correcting_turn! do
+    {producer, source, original} = cited_source!()
+    recipient = replacement!(producer)
+    briefing = %{"records" => [Records.Record.document(original)]}
+    submission = %{"context" => briefing}
+
+    assert KnowledgeSnapshot.expose_submission(%{
+             recipient
+             | turn: %{recipient.turn | submission: submission}
+           }) == :ok
+
+    arguments =
+      captured()["arguments"]
+      |> Map.put("source_ref", "observation:#{source.id}")
+      |> Map.put("supersedes", [original.ref])
+
+    assert {:ok, %{"record_ref" => ref}} =
+             FixedTools.call("cite_source", arguments, %{binding: tool_binding(recipient)})
+
+    {:ok, [corrected]} = Records.fetch_for_episode(recipient.episode.id, [ref])
+    recipient = prepared!(recipient, corrected, briefing)
+    {recipient, original, corrected, source}
+  end
+
   test "an unchanged citation survives a fresh briefing with its exact source custody" do
     {producer, _source, record} = cited_source!()
     recipient = replacement!(producer)
@@ -778,13 +854,13 @@ defmodule Ryker.Records.DerivedContextTest do
     |> Repo.update!()
   end
 
-  defp prepared!(claim, record) do
+  defp prepared!(claim, record, context \\ %{}) do
     # A valid host-contract submission without optional history isolates the
     # get_work_state disclosure fence. Only ephemeral record identity is rebound;
     # the captured model's answer text and decision remain unchanged.
     {:ok, submission} =
       Submission.new(
-        %{},
+        context,
         "Host-contract source-custody fixture.",
         Final.json_schema(),
         "work-final-live-v3"

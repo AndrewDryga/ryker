@@ -61,11 +61,7 @@ defmodule Ryker.Work.Executor do
     result =
       with :ok <- Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session),
            :ok <-
-             Knowledge.KnowledgeSnapshot.authorize_submission(
-               claim.episode,
-               claim.session,
-               claim.turn.submission
-             ),
+             Knowledge.KnowledgeSnapshot.authorize_turn(claim.episode, claim.session, claim.turn),
            {:ok, remote_turn} <- Remote.fetch_bound_turn(claim, settings),
            {:ok, ^proof} <- Turns.completion_proof(claim, remote_turn) do
         Turns.finalize_completed(claim, remote_turn, proof, settings)
@@ -106,11 +102,7 @@ defmodule Ryker.Work.Executor do
   # again from what is current, once; withdrawn knowledge never reaches the
   # model either way.
   defp authorize_or_rebuild(claim, remote_session, settings, rebuilt? \\ false) do
-    case Knowledge.KnowledgeSnapshot.authorize_submission(
-           claim.episode,
-           claim.session,
-           claim.turn.submission
-         ) do
+    case Knowledge.KnowledgeSnapshot.authorize_turn(claim.episode, claim.session, claim.turn) do
       :ok ->
         {:ok, claim}
 

@@ -39,6 +39,14 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
     def read(_binding, _repository, _path, _ref), do: {:ok, :not_found}
   end
 
+  defmodule MultiServiceReader do
+    # The retained test stack has five separately reserved services.
+    def read(_, _, ".agent/compose.yml", _),
+      do: {:ok, "services: {db: {}, auth: {}, storage: {}, proxy: {}, broker: {}}"}
+
+    def read(_, _, _, _), do: {:ok, :not_found}
+  end
+
   defmodule EnvOnlyReader do
     def read(_binding, _repository, ".agent/project.yaml", ref) do
       value = if ref == String.duplicate("a", 40), do: "before", else: "after"
@@ -135,6 +143,55 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
       )
 
     %{session: session, snapshot: snapshot}
+  end
+
+  # A verification waited over 219 hours, even on idle workers. The agent
+  # and five services together requested 9 cores and 16.5 GiB per worker.
+  test "the complete test stack can start on one stock worker", %{session: session} do
+    assert {:ok, pinned} =
+             JobAuthority.ensure_pinned(
+               session,
+               "/private/source",
+               &prepare/3,
+               MultiServiceReader
+             )
+
+    job = pinned.worker_job_document
+    assert job["runtime"]["max_services"] == 5
+    assert job["resources"]["cpu_millis"] * 6 <= 3_000
+    assert job["resources"]["memory_bytes"] * 6 <= 5_632 * 1_048_576
+    assert {:ok, ^pinned} = JobAuthority.validate(pinned)
+  end
+
+  defp original_stack!(session) do
+    {:ok, pinned} =
+      JobAuthority.ensure_pinned(session, "/private/source", &prepare/3, MultiServiceReader)
+
+    original = Map.put(pinned.worker_job_document, "resources", JobTemplates.resources(true))
+    {:ok, digest} = JobSpec.digest(original)
+    pinned |> Session.Changeset.pin_worker_job(original, digest) |> Repo.update!()
+  end
+
+  test "even a retired placement keeps its original stack limits", %{session: session} do
+    placed = original_stack!(session)
+    retired_placement!(placed)
+
+    assert {:ok, ^placed} =
+             JobAuthority.ensure_pinned(placed, "/private/source", &prepare/3, FrozenSetupReader)
+  end
+
+  test "a never-placed stack can be resized on retry", %{session: session} do
+    waiting = original_stack!(session)
+
+    assert {:ok, recovered} =
+             JobAuthority.ensure_pinned(waiting, "/private/source", &prepare/3, FrozenSetupReader)
+
+    refute recovered.worker_job_digest == waiting.worker_job_digest
+
+    assert Map.delete(recovered.worker_job_document, "resources") ==
+             Map.delete(waiting.worker_job_document, "resources")
+
+    assert {:ok, ^recovered} = JobAuthority.validate(recovered)
   end
 
   test "a small operator job freezes the requested agent and sidecar caps", %{session: template} do
@@ -982,34 +1039,7 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
     # The companions' branches moved: they are pinned anew; the task's own
     # source stays at the commit it began from. The woken task was placed and
     # its create refused eight times; no worker holds a copy of its job.
-    worker_id = "worker-refused-#{session.id}"
-    now = DateTime.utc_now()
-    requirements = %{"workspace_ref" => "workspace-main"}
-
-    Repo.insert!(%Worker{
-      capabilities: [],
-      capacity: %{},
-      certificate_sha256: digest(worker_id),
-      id: worker_id,
-      last_seen_at: now,
-      state: :eligible,
-      workspace_ref: "workspace-main"
-    })
-
-    Repo.insert!(%Placement{
-      episode_id: session.episode_id,
-      generation: 1,
-      id: Ecto.UUID.generate(),
-      inserted_at: now,
-      lease_expires_at: DateTime.add(now, 3_600, :second),
-      lease_ref: "placement-lease:#{session.id}",
-      requirements: requirements,
-      requirements_fingerprint: Ryker.CanonicalJSON.digest(requirements),
-      session_id: session.id,
-      state: :retired,
-      updated_at: now,
-      worker_id: worker_id
-    })
+    retired_placement!(session)
 
     key = "ryker:work:create:#{session.id}:g1"
 
@@ -1494,6 +1524,37 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
         "resolved_at" => "2026-09-26T12:00:00Z"
       }
     }
+  end
+
+  defp retired_placement!(session) do
+    worker_id = "worker-refused-#{session.id}"
+    now = DateTime.utc_now()
+    requirements = %{"workspace_ref" => "workspace-main"}
+
+    Repo.insert!(%Worker{
+      capabilities: [],
+      capacity: %{},
+      certificate_sha256: digest(worker_id),
+      id: worker_id,
+      last_seen_at: now,
+      state: :eligible,
+      workspace_ref: "workspace-main"
+    })
+
+    Repo.insert!(%Placement{
+      episode_id: session.episode_id,
+      generation: 1,
+      id: Ecto.UUID.generate(),
+      inserted_at: now,
+      lease_expires_at: DateTime.add(now, 3_600, :second),
+      lease_ref: "placement-lease:#{session.id}",
+      requirements: requirements,
+      requirements_fingerprint: Ryker.CanonicalJSON.digest(requirements),
+      session_id: session.id,
+      state: :retired,
+      updated_at: now,
+      worker_id: worker_id
+    })
   end
 
   defp pinned_with_companions!(session) do

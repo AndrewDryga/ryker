@@ -31,10 +31,18 @@ defmodule Ryker.Records.DerivedContext do
     }
   end
 
-  def submission_documents(context) do
+  def submission_documents(context, rechecking_turn_id \\ nil) do
     previous = continuation_delivery(context)
 
-    Enum.map(context["records"] || [], &record/1) ++
+    # Only the bound turn can recheck its own frozen inputs after correcting
+    # one of them. Never carry this exception into outcomes or new disclosures.
+    records =
+      Enum.map(
+        context["records"] || [],
+        &Maps.put_present(record(&1), :rechecking_turn_id, rechecking_turn_id)
+      )
+
+    records ++
       Enum.map(context["related_outcomes"] || [], &outcome/1) ++
       Enum.map(Enum.reject([context["prior_outcome"], previous], &is_nil/1), &delivery/1) ++
       Enum.map(List.wrap(context["completion_review_feedback"]), fn feedback ->
@@ -295,11 +303,13 @@ defmodule Ryker.Records.DerivedContext do
   defp eligible?(proof, sessions, destination, repository),
     do: authorize_proof(proof, sessions, destination, repository, %{}) == :ok
 
-  defp proof(%{"kind" => "episode_record", "document" => document}, destination) do
-    with {:ok, %Record{} = record} <-
-           Repo.fetch(
-             Record.Query.without_corrected_evidence(Record.Query.by_ref(document["ref"]))
-           ),
+  defp proof(%{"kind" => "episode_record", "document" => document} = input, destination) do
+    query =
+      document["ref"]
+      |> Record.Query.by_ref()
+      |> Record.Query.without_corrected_evidence(input[:rechecking_turn_id])
+
+    with {:ok, %Record{} = record} <- Repo.fetch(query),
          true <- record.episode_id == destination.id,
          true <- record_projection?(document, record) do
       %{turn_ids: [record.turn_id], sources: []}

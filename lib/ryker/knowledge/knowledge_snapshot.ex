@@ -731,12 +731,35 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
 
   defp automatic_document?(_document, _environment_ref), do: false
 
-  def authorize_submission(
-        %Episodes.Episode{id: episode_id} = destination,
-        %Work.Session{episode_id: episode_id} = session,
-        submission
-      ) do
-    documents = submission_documents(submission)
+  @doc "Recheck the bound owner's original briefing, including evidence it has since corrected."
+  def authorize_turn(
+        %Episodes.Episode{id: episode_id, owner_ref: owner} = episode,
+        %Work.Session{id: session_id} = session,
+        %Work.Turn{
+          episode_id: episode_id,
+          session_id: session_id,
+          turn_ref: owner,
+          coop_turn_id: remote,
+          status: :pending
+        } = turn
+      )
+      when is_binary(remote) do
+    authorize_submission(episode, session, turn.submission, turn.id)
+  end
+
+  def authorize_turn(episode, session, turn),
+    do: authorize_submission(episode, session, turn.submission)
+
+  def authorize_submission(destination, session, submission),
+    do: authorize_submission(destination, session, submission, nil)
+
+  defp authorize_submission(
+         %Episodes.Episode{id: episode_id} = destination,
+         %Work.Session{episode_id: episode_id} = session,
+         submission,
+         rechecking_turn_id
+       ) do
+    documents = submission_documents(submission, rechecking_turn_id)
 
     case Repo.transaction(
            fn -> authorize_frozen_documents(destination, session, documents, submission) end,
@@ -747,7 +770,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     end
   end
 
-  def authorize_submission(_destination, _session, _submission),
+  defp authorize_submission(_destination, _session, _submission, _turn_id),
     do: stale(:destination_session_mismatch)
 
   defp authorize_frozen_documents(destination, session, documents, submission) do
@@ -831,7 +854,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
 
   defp observed_thread_updates(_context), do: []
 
-  defp submission_documents(submission) do
+  defp submission_documents(submission, rechecking_turn_id \\ nil) do
     briefing = (submission || %{})["context"] || %{}
     context = get_in(briefing, ["operator_context", "continuity"]) || %{}
 
@@ -847,7 +870,8 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     ([briefing["routing_clarification"]] ++
        work_input_documents(briefing) ++
        updates ++
-       guidance ++ memory ++ Records.DerivedContext.submission_documents(briefing))
+       guidance ++
+       memory ++ Records.DerivedContext.submission_documents(briefing, rechecking_turn_id))
     |> Enum.reject(&is_nil/1)
   end
 
