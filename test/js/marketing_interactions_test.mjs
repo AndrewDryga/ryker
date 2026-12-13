@@ -39,10 +39,10 @@ function node(properties = {}) {
   };
 }
 
-function copyPage(writeText, attributes = {}, code = "node scripts/build-site.mjs\n") {
+function copyPage(writeText, attributes = {}, code = "node scripts/build-site.mjs\n", properties = {}) {
   const created = [];
   const timers = [];
-  const pre = node({ textContent: code, attributes });
+  const pre = node({ textContent: code, attributes, ...properties });
   node().appendChild(pre);
   const selection = { ranges: [], removeAllRanges() { this.ranges = []; }, addRange(range) { this.ranges.push(range); } };
   const document = {
@@ -90,6 +90,108 @@ test("a denied clipboard selects the actual command and explains manual copying"
   assert.match(status.textContent, /Copy command/);
   assert.doesNotMatch(status.textContent, /⌘|Ctrl|Command/);
   assert.match(page.button.attributes["aria-label"], /Code selected/);
+});
+
+// "100 things to ask" has a hundred buttons named "Copy request". Each also has
+// to say which request it copies, and copying one is not copying code.
+test("a copied request is announced as a message and each button names its request", async () => {
+  const request = "Stop a retried job from emailing the same receipt twice.";
+  const message = { "data-copy-kind": "message", "data-copy-button": "Copy request" };
+  const copied = copyPage(async () => {}, message, request, { id: "ask-2" });
+  assert.equal(copied.button.attributes["aria-describedby"], "ask-2");
+  copied.button.dispatch("click");
+  await new Promise(setImmediate);
+  assert.equal(copied.button.attributes["aria-label"], "Message copied.");
+
+  const denied = copyPage(async () => { throw new Error("clipboard denied"); }, message, request);
+  assert.equal(denied.button.hasAttribute("aria-describedby"), false);
+  denied.button.dispatch("click");
+  await new Promise(setImmediate);
+  assert.match(denied.created.find(item => item.attributes.role === "status").textContent, /^Message selected/);
+});
+
+const asksSource = await readFile(new URL("../../site/assets/asks.js", import.meta.url), "utf8");
+
+function asksPage(topics) {
+  const created = [];
+  const contents = [node({ name: "toc" }), node({ name: "doc-toc" })];
+  const links = new Map();
+  const groups = topics.map(({ id, name, requests }) => {
+    links.set(id, contents.map(list => { const item = node(); item.appendChild(node({ tag: "a" })); list.appendChild(item); return item.children[0]; }));
+    const rows = requests.map(text => node({ textContent: text }));
+    const heading = node({ id, textContent: name });
+    return node({ heading, rows, querySelector: selector => selector === "h2" ? heading : null,
+      querySelectorAll: selector => selector === ".ask-list > li" ? rows : [] });
+  });
+  const main = node({ querySelector: selector => selector === ".doc-toc" ? contents[1] : null,
+    insertBefore(child, before) { this.inserted = { child, before }; } });
+  const document = {
+    querySelector: selector => selector === ".doc" ? main : null,
+    querySelectorAll(selector) {
+      if (selector === ".doc .asks") return groups;
+      if (selector === ".toc, .doc-toc") return contents;
+      const id = selector.match(/^\.toc a\[href="#([^"]+)"\]/);
+      return id ? links.get(id[1]) : [];
+    },
+    createElement(tag) { const element = node({ tag, value: "" }); created.push(element); return element; },
+    createElementNS(namespace, tag) { return node({ tag }); }
+  };
+  vm.runInNewContext(asksSource, { document });
+  const input = created.find(item => item.tag === "input");
+  const type = value => { input.value = value; input.dispatch("input"); };
+  return { main, groups, contents, links, input, type,
+    status: created.find(item => item.attributes.role === "status"),
+    clear: created.find(item => item.tag === "button") };
+}
+
+const storeTopics = [
+  { id: "code-changes", name: "Code changes", requests: ["Stop a retried job from emailing the same receipt twice.", "Add a dry run to the catalog importer."] },
+  { id: "on-call", name: "On call", requests: ["What’s the smallest rollback we could try?", "846 receipts are queued. Are orders still going through?"] },
+  { id: "team-memory", name: "Team memory", requests: ["Who volunteered to check the iOS rollout?"] }
+];
+
+// A search that hides every request under a topic must hide that topic and its
+// contents links too, or the page lists headings and links that lead nowhere.
+test("a search hides topics with no match and their contents links", () => {
+  const page = asksPage(storeTopics);
+  assert.equal(page.main.inserted.before, page.contents[1], "search comes before the contents list");
+  assert.ok(!page.status.textContent, "no result line before a search");
+  assert.equal(page.clear.hidden, true);
+
+  page.type("receipt");
+  assert.deepEqual(page.groups.map(group => group.hidden), [false, false, true]);
+  assert.deepEqual(page.groups[0].rows.map(row => row.hidden), [false, true]);
+  assert.deepEqual(page.links.get("team-memory").map(link => link.parentNode.hidden), [true, true]);
+  assert.deepEqual(page.links.get("on-call").map(link => link.parentNode.hidden), [false, false]);
+  assert.equal(page.status.textContent, "2 of 5 requests");
+  assert.equal(page.clear.hidden, false);
+
+  page.type("whats ON-CALL");
+  assert.deepEqual(page.groups.flatMap(group => group.rows.map(row => row.hidden)), [true, true, false, true, true],
+    "words match across the topic name, case, punctuation and apostrophes");
+
+  page.type("terraform");
+  assert.equal(page.status.textContent, "No request matches “terraform”.");
+  assert.deepEqual(page.contents.map(list => list.hidden), [true, true]);
+});
+
+test("clearing a search brings back every request and its contents", () => {
+  const page = asksPage(storeTopics);
+  const everything = () => page.groups.every(group => !group.hidden && group.rows.every(row => !row.hidden)) &&
+    page.contents.every(list => !list.hidden);
+
+  page.type("terraform");
+  page.clear.dispatch("click");
+  assert.ok(everything());
+  assert.equal(page.input.value, "");
+  assert.equal(page.input.focused, true);
+  assert.equal(page.status.textContent, "");
+
+  page.type("rollback");
+  const escape = page.input.dispatch("keydown", { key: "Escape" });
+  assert.equal(escape.prevented, true);
+  assert.ok(everything());
+  assert.equal(page.clear.hidden, true);
 });
 
 function taskTimeline(source, mobile = false, reduced = false) {

@@ -21,7 +21,7 @@
 <link rel="icon" href="../assets/brand/avatar.svg" type="image/svg+xml">
 <link rel="preload" href="../assets/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../assets/fonts/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../assets/site.css?v=code-blocks">
+<link rel="stylesheet" href="../assets/site.css?v=asks">
 </head>
 <body class="doc-page">
 
@@ -55,6 +55,7 @@
 <li><a href="../guides/investigate-an-alert.html">Alerts and incidents</a></li>
 </ul>
 <p class="grp">Workflow guides</p><ul>
+<li><a href="../guides/things-to-ask.html">100 things to ask</a></li>
 <li><a href="../guides/pull-request-workflows.html" class="on" aria-current="page">Pull request workflows</a></li>
 <li><a href="../guides/on-call-workflows.html">On-call workflows</a></li>
 <li><a href="../guides/customer-issue-workflows.html">Customer issue workflows</a></li>
@@ -108,7 +109,7 @@
 <p>Give this conversation an <a href="../docs/environments.html#environments">environment</a> with read access to the API and its client repositories.</p>
 <pre data-copy-kind="message" data-copy-button="Copy example"><code>@Ryker find every service in this environment that still calls /v1/export. Link the call sites, say what each service needs to change, and suggest the order to migrate them in. List any clients you couldn’t inspect.</code></pre>
 <p>Use the call-site inventory to plan the migration. If you also need to know which clients still call the API in production, add a tool that can read the relevant traffic data.</p>
-<nav class="doc-next" aria-label="Page navigation"><a href="../guides/investigate-an-alert.html" rel="prev"><span class="k">Previous</span><span class="t">Alerts and incidents</span></a><a class="next" href="../guides/on-call-workflows.html" rel="next"><span class="k">Next</span><span class="t">On-call workflows</span></a></nav>
+<nav class="doc-next" aria-label="Page navigation"><a href="../guides/things-to-ask.html" rel="prev"><span class="k">Previous</span><span class="t">100 things to ask</span></a><a class="next" href="../guides/on-call-workflows.html" rel="next"><span class="k">Next</span><span class="t">On-call workflows</span></a></nav>
 </main>
 
   <nav class="toc" aria-label="On this page"><p class="lbl">On this page</p><ul><li><a href="#stale-prs">Remind authors about PRs open more than 10 days</a></li>
@@ -139,6 +140,6 @@
   </div>
 </footer>
 
-<script src="../assets/site.js?v=code-blocks" defer></script>
+<script src="../assets/site.js?v=asks" defer></script>
 </body>
 </html>

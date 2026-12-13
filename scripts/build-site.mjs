@@ -14,6 +14,7 @@ export const pages = [
   "guides/first-code-change.html",
   "docs/github.html",
   "guides/investigate-an-alert.html",
+  "guides/things-to-ask.html",
   "guides/pull-request-workflows.html",
   "guides/on-call-workflows.html",
   "guides/customer-issue-workflows.html",
@@ -34,6 +35,10 @@ const guideDates = {
   "guides/investigate-an-alert.html": {
     "published": "2026-10-23",
     "modified": "2026-12-04"
+  },
+  "guides/things-to-ask.html": {
+    "published": "2026-12-13",
+    "modified": "2026-12-13"
   },
   "guides/on-call-workflows.html": {
     "published": "2026-12-04",

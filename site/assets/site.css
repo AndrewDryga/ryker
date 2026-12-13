@@ -1081,6 +1081,94 @@ time, .tag { font-variant-numeric: tabular-nums; }
 .next-grid .t::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .next-grid p { margin-top: 6px; color: var(--dim); font-size: var(--t-meta); line-height: var(--lh-tight); }
 
+/* 100 things to ask -------------------------------------------------------- */
+
+/* Each topic is a heading, a note on what its requests need, and one panel of
+   requests. The panel is a grid whose 1px gaps show the hairline colour, so a
+   search that hides rows never leaves a doubled or orphaned rule. */
+.doc > * + .asks { margin-top: var(--s-6); }
+.asks > * + * { margin-top: var(--s-2); }
+.asks > .ask-list { margin-top: var(--s-3); }
+.doc .ask-note { color: var(--dim); }
+
+.doc .ask-list {
+  display: grid;
+  gap: 1px;
+  max-width: none;
+  margin-bottom: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--line);
+}
+.doc .ask-list > li { padding: 0; background: var(--panel); transition: background-color .12s ease; }
+.doc .ask-list > li + li { margin-top: 0; }
+.doc .ask-list > li::before { display: none; }
+.doc .ask-list > li:hover { background: var(--panel-2); }
+.doc .ask-list pre { max-width: none; padding: 10px var(--s-2); border-radius: 0; background: transparent; }
+.ask-list .copy-wrap { padding: 2px 2px 2px var(--s-2); border-radius: 0; background: transparent; }
+.doc .ask-list .copy-wrap pre { padding: 10px 0; }
+
+/* Like the docs tables, the panel uses the column's gutters on wider screens,
+   so each request starts on the same edge as the prose above it. */
+@media (min-width: 720px) {
+  .doc .ask-list { width: calc(100% + var(--s-3) * 2); margin-inline: calc(var(--s-3) * -1); }
+  .doc .ask-list pre { padding-inline: var(--s-3); }
+  .ask-list .copy-wrap { padding-left: var(--s-3); }
+  .doc .ask-list .copy-wrap pre { padding-inline: 0; }
+}
+
+/* The result line sits in the space above the next section, so it can appear
+   while someone types without pushing the requests down. */
+.ask-search { position: relative; max-width: var(--measure); }
+.doc > .ask-search + * { margin-top: var(--s-7); }
+@media (min-width: 1180px) { .doc > .ask-search + .doc-toc + .asks { margin-top: var(--s-7); } }
+.ask-field { position: relative; display: block; }
+.ask-field svg {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  color: var(--dim);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.ask-field input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 11px 14px 11px 44px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 400 16px/24px var(--sans);
+  -webkit-appearance: none;
+  appearance: none;
+  transition: border-color .12s ease;
+}
+.ask-field input::placeholder { color: var(--dim); opacity: 1; }
+.ask-field input:hover { border-color: var(--dim); }
+/* Clear search below does this job in every browser, in the site's colours. */
+.ask-field input::-webkit-search-cancel-button { display: none; }
+.ask-status {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0 var(--s-2);
+  min-height: 44px;
+}
+.doc .ask-count { color: var(--dim); font-family: var(--mono); font-size: var(--t-micro); line-height: var(--lh-tight); letter-spacing: .02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-status .btn-quiet { flex: none; width: auto; border: 0; background: transparent; font-family: var(--sans); cursor: pointer; }
+.ask-status .btn-quiet[hidden],
+.toc[hidden],
+.doc-toc[hidden] { display: none; }
+
 /* Small screens ----------------------------------------------------------- */
 
 /* A table cannot be made narrower than its content, so below this width it
@@ -1107,7 +1195,7 @@ time, .tag { font-variant-numeric: tabular-nums; }
 }
 
 @media print {
-  .nav, .toc, .docs-nav, .doc-toc, .doc-next, .copy, .anchor, .foot { display: none; }
+  .nav, .toc, .docs-nav, .doc-toc, .doc-next, .copy, .anchor, .foot, .ask-search { display: none; }
   .copy-wrap { display: block; padding: 0; }
   .docs { display: block; }
   .doc { max-width: none; padding-block: 0; }

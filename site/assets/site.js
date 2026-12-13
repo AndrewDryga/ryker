@@ -76,8 +76,11 @@
         btn.type = "button";
         btn.className = "copy";
         var buttonDescription = pre.getAttribute("data-copy-button") || "Copy this code";
+        var thing = pre.getAttribute("data-copy-kind") === "message" ? "Message" : "Code";
         btn.setAttribute("aria-label", buttonDescription);
         btn.title = buttonDescription;
+        /* Where many buttons share one name, each also says what it copies. */
+        if (pre.id) btn.setAttribute("aria-describedby", pre.id);
         btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="copy-symbol"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></g><path class="copy-check" d="m5 12 4 4L19 6"/></svg>';
         wrap.appendChild(btn);
 
@@ -90,7 +93,7 @@
         btn.addEventListener("click", function () {
           status.textContent = "";
           navigator.clipboard.writeText(pre.textContent.replace(/\s+$/, "")).then(
-            function () { say("Code copied.", true); },
+            function () { say(thing + " copied.", true); },
             function () {
               var selection = window.getSelection();
               if (selection) {
@@ -99,7 +102,7 @@
                 selection.removeAllRanges();
                 selection.addRange(range);
               }
-              say(selection ? "Code selected. Use your browser’s Copy command." : "Select the code and use your browser’s Copy command.", false);
+              say(selection ? thing + " selected. Use your browser’s Copy command." : "Select the " + thing.toLowerCase() + " and use your browser’s Copy command.", false);
             }
           );
         });
