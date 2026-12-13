@@ -211,7 +211,27 @@ defmodule Ryker.Delivery.PresentationTest do
         record.ref
       end)
 
-    assert Presentation.validate(claim.episode, claim.turn, final!(:reply, refs)) == :ok
+    # One blocked answer walked the entire configuration 32 times under
+    # the owner lock. A new check must still see a rotated credential.
+    final = final!(:reply, refs)
+    trace = :trace.session_create(:presentation_cost, self(), [])
+    mfa = {Ryker.Config, :get_all_env, 0}
+
+    try do
+      assert :trace.process(trace, self(), true, [:call]) == 1
+      assert :trace.function(trace, mfa, true, [:call_time]) == 1
+      assert Presentation.validate(claim.episode, claim.turn, final) == :ok
+      assert {:call_time, calls} = :trace.info(trace, mfa, :call_time)
+      assert {_, 1, _, _} = List.keyfind(calls, self(), 0)
+    after
+      :trace.session_destroy(trace)
+    end
+
+    Ryker.Config.put_override(:presentation_test_token, "Completed bounded check 51.")
+
+    assert {:error, {:invalid_delivery_presentation, _}} =
+             Presentation.validate(claim.episode, claim.turn, final)
+
     assert length(Records.retained_records(claim.episode.id)) == 51
   end
 

@@ -10,6 +10,7 @@ defmodule Ryker.Slack.Renderer.Records do
   import Ryker.Slack.Renderer.Blocks
   import Ryker.Slack.Renderer.Fields
   alias Ryker.Delivery
+  alias Ryker.InspectionRedactor
   alias Ryker.Maps
   alias Ryker.Publication
   alias Ryker.Records
@@ -51,7 +52,16 @@ defmodule Ryker.Slack.Renderer.Records do
   def validate(_values), do: {:error, {:invalid_slack_render, :records}}
 
   @spec render([map()], :interactive | :read_only) :: {:ok, [map()]} | {:error, term()}
-  def render(records, mode \\ :interactive) do
+  def render(records, mode \\ :interactive)
+
+  # Validation runs under the turn locks. Recheck every payload against
+  # the same snapshot, then forget it before rendering another reply.
+  def render([_, _ | _] = records, mode),
+    do: InspectionRedactor.with_configured_secrets(fn -> render_records(records, mode) end)
+
+  def render(records, mode), do: render_records(records, mode)
+
+  defp render_records(records, mode) do
     result =
       records
       |> Enum.chunk_by(&open_approval?/1)
