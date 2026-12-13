@@ -368,7 +368,9 @@ defmodule Ryker.Evals.WorldRunnerTest do
     end
   end
 
-  test "a correction made during a world turn is delivered from a freshly validated briefing" do
+  # Four requests lost 53 turns to their own corrections. Reject the stale
+  # candidate, keep the original briefing and deliver the corrected answer once.
+  test "a world turn corrects a stale citation without repeating the turn" do
     {:ok, original} = WorldCase.fetch("ordinary-thread-question-gets-natural-answer")
     [first] = original.events
     first = %{first | "payload" => %{"text" => "Is the gateway backend available?"}}
@@ -445,14 +447,24 @@ defmodule Ryker.Evals.WorldRunnerTest do
 
     assert report.failures == []
     [_first, final] = report.runtime.turns
-    replacement = Repo.get!(Turn, final.turn_id)
-    assert replacement.turn_ref == "turn:rerun:#{claim.turn.id}"
-    assert replacement.delivery_document["message"] == "The backend recovered."
-    assert Repo.get!(Turn, claim.turn.id).status == :superseded
-    assert replacement.delivery_document["outcome"]["record_refs"] == [current.ref]
-    records = get_in(replacement.submission, ["context", "records"])
-    assert Enum.any?(records, &(&1["ref"] == current.ref))
-    refute Enum.any?(records, &(&1["ref"] == prior.ref))
+    assert final.turn_id == claim.turn.id
+    delivered = Repo.get!(Turn, final.turn_id)
+    assert delivered.status == :settled
+    assert delivered.candidate_attempt == 2
+    assert delivered.delivery_document["message"] == "The backend recovered."
+    assert delivered.delivery_document["outcome"]["record_refs"] == [current.ref]
+
+    records = get_in(delivered.submission, ["context", "records"])
+    assert Enum.any?(records, &(&1["ref"] == prior.ref))
+    refute Enum.any?(records, &(&1["ref"] == current.ref))
+
+    worker = FakeWorkCoopAPI.state(fake)
+    assert worker.submit_count == 2
+
+    assert [%{verdict: :accept}, %{verdict: :reject, violations: notes}, %{verdict: :accept}] =
+             worker.validations
+
+    assert Enum.any?(notes, &String.contains?(&1, prior.ref))
     assert length(report.deliveries) == 2
   end
 
