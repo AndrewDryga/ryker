@@ -105,14 +105,27 @@ defmodule Ryker.CoopFleet.JobSpec do
       resources?(job["resources"]) and runtime?(job) and JobPreset.valid?(job)
   end
 
-  defp runtime?(%{"runtime" => %{} = runtime, "source" => %{}, "repository_read_only" => false}) do
-    Maps.exact_keys?(runtime, ~w(version dockerfile compose environment), ~w(max_services)) and
-      service_count?(runtime) and
+  defp runtime?(
+         %{"runtime" => %{} = runtime, "source" => %{}, "repository_read_only" => false} = job
+       ) do
+    Maps.exact_keys?(
+      runtime,
+      ~w(version dockerfile compose environment),
+      ~w(max_services service_memory_bytes)
+    ) and
+      service_count?(runtime) and service_memory?(runtime, job["resources"]) and
       runtime["version"] === 1 and runtime_path?(runtime["dockerfile"]) and
       runtime_path?(runtime["compose"]) and runtime_environment?(runtime["environment"])
   end
 
   defp runtime?(job), do: not Map.has_key?(job, "runtime")
+
+  defp service_memory?(%{"service_memory_bytes" => bytes} = runtime, resources) do
+    runtime["max_services"] in 1..64 and is_integer(bytes) and
+      bytes >= 6 * 1_048_576 and bytes <= resources["memory_bytes"]
+  end
+
+  defp service_memory?(_runtime, _resources), do: true
 
   defp service_count?(%{"max_services" => count, "compose" => compose}),
     do: is_integer(count) and count in 0..64 and (count == 0 or compose != "")

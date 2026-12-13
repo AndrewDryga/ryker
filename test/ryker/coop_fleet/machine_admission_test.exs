@@ -111,6 +111,47 @@ defmodule Ryker.CoopFleet.MachineAdmissionTest do
     assert MachineResources.fits?(worker, %{session | worker_job_document: job}, Repo.now!())
   end
 
+  test "placement reserves the test box once and every service at its own cap", %{
+    certificate: cert,
+    session: session
+  } do
+    assert {:ok, _} =
+             ControlPlane.handle_poll_certificate(
+               cert,
+               report(poll("model-worker"), "a", 3_000, 6)
+             )
+
+    worker = Repo.get!(Worker, "model-worker")
+    resources = Map.put(JobTemplates.resources(true), "cpu_millis", 500)
+    per_service = div(resources["memory_bytes"], 5)
+
+    job = %{
+      "resources" => resources,
+      "runtime" => %{
+        "compose" => "test.yml",
+        "max_services" => 5,
+        "service_memory_bytes" => per_service
+      }
+    }
+
+    queued = %{session | worker_job_document: job}
+    bytes = resources["memory_bytes"] + 5 * per_service
+
+    available = fn n ->
+      %{worker | capacity: put_in(worker.capacity, ["machine", "free_memory_bytes"], n)}
+    end
+
+    assert MachineResources.fits?(available.(bytes), queued, Repo.now!())
+    refute MachineResources.fits?(available.(bytes - 1), queued, Repo.now!())
+    old = update_in(job, ["runtime"], &Map.delete(&1, "service_memory_bytes"))
+
+    refute MachineResources.fits?(
+             available.(bytes),
+             %{queued | worker_job_document: old},
+             Repo.now!()
+           )
+  end
+
   # Learning repeatedly crashed before it could start when a reporting machine
   # checked capacity for a session that had no database ID or frozen job yet.
   test "background work can check available capacity before a session exists", %{

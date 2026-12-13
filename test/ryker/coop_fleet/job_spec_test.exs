@@ -120,6 +120,32 @@ defmodule Ryker.CoopFleet.JobSpecTest do
     assert JobSpec.validate(writable) == :ok
   end
 
+  test "only counted services may have a separate digest-bound memory limit" do
+    runtime = %{
+      "version" => 1,
+      "dockerfile" => "",
+      "compose" => "compose.yml",
+      "environment" => %{},
+      "max_services" => 5
+    }
+
+    job = Map.merge(valid_job(), %{"repository_read_only" => false, "runtime" => runtime})
+    assert {:ok, before} = JobSpec.digest(job)
+    split = put_in(job, ["runtime", "service_memory_bytes"], 512 * 1_048_576)
+    assert {:ok, after_split} = JobSpec.digest(split)
+    refute before == after_split
+
+    for value <- [nil, 0, "1024", 6 * 1_048_576 - 1, job["resources"]["memory_bytes"] + 1] do
+      assert {:error, _} =
+               JobSpec.validate(put_in(split, ["runtime", "service_memory_bytes"], value))
+    end
+
+    assert {:error, _} = JobSpec.validate(put_in(split, ["runtime", "max_services"], 0))
+
+    assert {:error, _} =
+             JobSpec.validate(update_in(split, ["runtime"], &Map.delete(&1, "max_services")))
+  end
+
   test "runtime authority has canonical repository paths and an exact versioned shape" do
     job = Map.put(valid_job(), "repository_read_only", false)
     runtime = %{"version" => 1, "dockerfile" => "", "compose" => "", "environment" => %{}}

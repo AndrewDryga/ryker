@@ -159,7 +159,12 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
     job = pinned.worker_job_document
     assert job["runtime"]["max_services"] == 5
     assert job["resources"]["cpu_millis"] * 6 <= 3_000
-    assert job["resources"]["memory_bytes"] * 6 <= 5_632 * 1_048_576
+    # Equal shares fit but left the test box with 939 MiB. Even one test worker ran out.
+    box = job["resources"]["memory_bytes"]
+    service = job["runtime"]["service_memory_bytes"]
+    assert box == 2_816 * 1_048_576
+    assert service == div(box, 5)
+    assert box + service * 5 <= 5_632 * 1_048_576
     assert {:ok, ^pinned} = JobAuthority.validate(pinned)
   end
 
@@ -167,13 +172,34 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
     {:ok, pinned} =
       JobAuthority.ensure_pinned(session, "/private/source", &prepare/3, MultiServiceReader)
 
-    original = Map.put(pinned.worker_job_document, "resources", JobTemplates.resources(true))
+    original =
+      pinned.worker_job_document
+      |> Map.put("resources", JobTemplates.resources(true))
+      |> update_in(["runtime"], &Map.delete(&1, "service_memory_bytes"))
+
     {:ok, digest} = JobSpec.digest(original)
     pinned |> Session.Changeset.pin_worker_job(original, digest) |> Repo.update!()
   end
 
   test "even a retired placement keeps its original stack limits", %{session: session} do
     placed = original_stack!(session)
+    retired_placement!(placed)
+
+    assert {:ok, ^placed} =
+             JobAuthority.ensure_pinned(placed, "/private/source", &prepare/3, FrozenSetupReader)
+  end
+
+  test "a placed job keeps its digest when only the service limit would change", %{
+    session: session
+  } do
+    {:ok, pinned} =
+      JobAuthority.ensure_pinned(session, "/private/source", &prepare/3, MultiServiceReader)
+
+    original =
+      update_in(pinned.worker_job_document, ["runtime"], &Map.delete(&1, "service_memory_bytes"))
+
+    {:ok, digest} = JobSpec.digest(original)
+    placed = pinned |> Session.Changeset.pin_worker_job(original, digest) |> Repo.update!()
     retired_placement!(placed)
 
     assert {:ok, ^placed} =
@@ -188,7 +214,11 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
 
     refute recovered.worker_job_digest == waiting.worker_job_digest
 
-    assert Map.delete(recovered.worker_job_document, "resources") ==
+    assert recovered.worker_job_document["runtime"]["service_memory_bytes"] > 0
+
+    assert recovered.worker_job_document
+           |> update_in(["runtime"], &Map.delete(&1, "service_memory_bytes"))
+           |> Map.delete("resources") ==
              Map.delete(waiting.worker_job_document, "resources")
 
     assert {:ok, ^recovered} = JobAuthority.validate(recovered)
