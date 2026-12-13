@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.13.4
 
 - An incident can send an offline verification task to a worker and receive the result back in the original investigation.
