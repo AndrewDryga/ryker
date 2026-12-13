@@ -92,7 +92,7 @@ test("a denied clipboard selects the actual command and explains manual copying"
   assert.match(page.button.attributes["aria-label"], /Code selected/);
 });
 
-// "100 things to ask" has a hundred buttons named "Copy request". Each also has
+// "Things to ask" has two hundred buttons named "Copy request". Each also has
 // to say which request it copies, and copying one is not copying code.
 test("a copied request is announced as a message and each button names its request", async () => {
   const request = "Stop a retried job from emailing the same receipt twice.";
@@ -112,16 +112,29 @@ test("a copied request is announced as a message and each button names its reque
 
 const asksSource = await readFile(new URL("../../site/assets/asks.js", import.meta.url), "utf8");
 
-function asksPage(topics) {
+// The page groups topics (h3) under parts (h2), and its contents lists only
+// the parts, so only parts get links here.
+function asksPage(parts) {
   const created = [];
   const contents = [node({ name: "toc" }), node({ name: "doc-toc" })];
   const links = new Map();
-  const groups = topics.map(({ id, name, requests }) => {
-    links.set(id, contents.map(list => { const item = node(); item.appendChild(node({ tag: "a" })); list.appendChild(item); return item.children[0]; }));
-    const rows = requests.map(text => node({ textContent: text }));
+  const linkTo = id => links.set(id, contents.map(list => {
+    const item = node(); item.appendChild(node({ tag: "a" })); list.appendChild(item); return item.children[0];
+  }));
+  const groups = [];
+  const sections = parts.map(({ id, name, topics }) => {
+    linkTo(id);
+    const owned = topics.map(topic => {
+      const rows = topic.requests.map(text => node({ textContent: text }));
+      const heading = node({ id: topic.id, textContent: topic.name });
+      const group = node({ heading, rows, querySelector: selector => selector === "h2, h3" ? heading : null,
+        querySelectorAll: selector => selector === ".ask-list > li" ? rows : [] });
+      groups.push(group);
+      return group;
+    });
     const heading = node({ id, textContent: name });
-    return node({ heading, rows, querySelector: selector => selector === "h2" ? heading : null,
-      querySelectorAll: selector => selector === ".ask-list > li" ? rows : [] });
+    return node({ groups: owned, querySelector: selector => selector === "h2" ? heading : null,
+      querySelectorAll: selector => selector === ".asks" ? owned : [] });
   });
   const main = node({ querySelector: selector => selector === ".doc-toc" ? contents[1] : null,
     insertBefore(child, before) { this.inserted = { child, before }; } });
@@ -129,9 +142,10 @@ function asksPage(topics) {
     querySelector: selector => selector === ".doc" ? main : null,
     querySelectorAll(selector) {
       if (selector === ".doc .asks") return groups;
+      if (selector === ".doc .ask-part") return sections;
       if (selector === ".toc, .doc-toc") return contents;
       const id = selector.match(/^\.toc a\[href="#([^"]+)"\]/);
-      return id ? links.get(id[1]) : [];
+      return (id && links.get(id[1])) || [];
     },
     createElement(tag) { const element = node({ tag, value: "" }); created.push(element); return element; },
     createElementNS(namespace, tag) { return node({ tag }); }
@@ -139,46 +153,59 @@ function asksPage(topics) {
   vm.runInNewContext(asksSource, { document });
   const input = created.find(item => item.tag === "input");
   const type = value => { input.value = value; input.dispatch("input"); };
-  return { main, groups, contents, links, input, type,
+  const partLinks = id => links.get(id).map(link => link.parentNode.hidden);
+  return { main, parts: sections, groups, contents, partLinks, input, type,
     status: created.find(item => item.attributes.role === "status"),
     clear: created.find(item => item.tag === "button") };
 }
 
-const storeTopics = [
-  { id: "code-changes", name: "Code changes", requests: ["Stop a retried job from emailing the same receipt twice.", "Add a dry run to the catalog importer."] },
-  { id: "on-call", name: "On call", requests: ["What’s the smallest rollback we could try?", "846 receipts are queued. Are orders still going through?"] },
-  { id: "team-memory", name: "Team memory", requests: ["Who volunteered to check the iOS rollout?"] }
+const storeParts = [
+  { id: "code", name: "Code", topics: [
+    { id: "code-changes", name: "Code changes", requests: ["Stop a retried job from emailing the same receipt twice.", "Add a dry run to the catalog importer."] }] },
+  { id: "operations", name: "Operations", topics: [
+    { id: "alerts", name: "Alerts", requests: ["846 receipts are queued. Are orders still going through?"] },
+    { id: "infrastructure", name: "Infrastructure", requests: ["What’s the smallest rollback we could try?"] }] },
+  { id: "guidance-and-memory", name: "Guidance and memory", topics: [
+    { id: "team-memory", name: "Team memory", requests: ["Who volunteered to check the iOS rollout?"] }] }
 ];
 
-// A search that hides every request under a topic must hide that topic and its
-// contents links too, or the page lists headings and links that lead nowhere.
-test("a search hides topics with no match and their contents links", () => {
-  const page = asksPage(storeTopics);
+// A search that hides every request under a topic must hide that topic, and a
+// part whose topics are all hidden must go with its contents link, or the page
+// lists headings and links that lead nowhere.
+test("a search hides topics and parts with no match and their contents links", () => {
+  const page = asksPage(storeParts);
   assert.equal(page.main.inserted.before, page.contents[1], "search comes before the contents list");
   assert.ok(!page.status.textContent, "no result line before a search");
   assert.equal(page.clear.hidden, true);
 
   page.type("receipt");
-  assert.deepEqual(page.groups.map(group => group.hidden), [false, false, true]);
+  assert.deepEqual(page.groups.map(group => group.hidden), [false, false, true, true]);
   assert.deepEqual(page.groups[0].rows.map(row => row.hidden), [false, true]);
-  assert.deepEqual(page.links.get("team-memory").map(link => link.parentNode.hidden), [true, true]);
-  assert.deepEqual(page.links.get("on-call").map(link => link.parentNode.hidden), [false, false]);
+  assert.deepEqual(page.parts.map(part => part.hidden), [false, false, true]);
+  assert.deepEqual(page.partLinks("guidance-and-memory"), [true, true]);
+  assert.deepEqual(page.partLinks("operations"), [false, false], "one matching topic keeps its part");
   assert.equal(page.status.textContent, "2 of 5 requests");
   assert.equal(page.clear.hidden, false);
 
-  page.type("whats ON-CALL");
-  assert.deepEqual(page.groups.flatMap(group => group.rows.map(row => row.hidden)), [true, true, false, true, true],
+  page.type("whats INFRASTRUCTURE");
+  assert.deepEqual(page.groups.flatMap(group => group.rows.map(row => row.hidden)), [true, true, true, false, true],
     "words match across the topic name, case, punctuation and apostrophes");
+  assert.deepEqual(page.parts.map(part => part.hidden), [true, false, true]);
+
+  page.type("operations");
+  assert.equal(page.status.textContent, "No request matches “operations”.", "a part name alone matches nothing");
 
   page.type("terraform");
   assert.equal(page.status.textContent, "No request matches “terraform”.");
   assert.deepEqual(page.contents.map(list => list.hidden), [true, true]);
 });
 
-test("clearing a search brings back every request and its contents", () => {
-  const page = asksPage(storeTopics);
-  const everything = () => page.groups.every(group => !group.hidden && group.rows.every(row => !row.hidden)) &&
-    page.contents.every(list => !list.hidden);
+test("clearing a search brings back every request, part and contents link", () => {
+  const page = asksPage(storeParts);
+  const everything = () => page.parts.every(part => !part.hidden) &&
+    page.groups.every(group => !group.hidden && group.rows.every(row => !row.hidden)) &&
+    page.contents.every(list => !list.hidden) &&
+    storeParts.every(part => page.partLinks(part.id).every(hidden => !hidden));
 
   page.type("terraform");
   page.clear.dispatch("click");

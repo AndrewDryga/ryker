@@ -99,7 +99,7 @@ Each subject has one main home:
 | Your first code change | A step-by-step task and review |
 | GitHub and pull requests | App setup, publication rules, CI, and reviews |
 | Alerts and incidents | Investigation, Emisar approval, recovery, and incident rooms |
-| 100 things to ask | Example requests by kind of work, each topic linking the page that owns its setup |
+| Things to ask | Example requests by kind of work, each topic linking the page that owns its setup |
 | Pull request workflows | Stale PR reminders, review guidance and automation, CI repair, release notes, and API migrations |
 | On-call workflows | Alert-driven fixes, deployment verification, Terraform plans, handoffs, postmortems, and runbooks |
 | Customer issue workflows | Slack report investigations and GitHub issue triage |

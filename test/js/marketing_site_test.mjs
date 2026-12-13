@@ -48,6 +48,24 @@ test("documentation navigation follows one complete reading order", async () => 
   }
 });
 
+// Growing "Things to ask" from 100 requests to 200 meant finding the number in
+// every link, title and heading that carried it. Only the page's own title and
+// heading say how many there are now, and they count the requests on the page,
+// so adding or dropping one cannot leave a stale promise behind.
+test("only the things-to-ask page states its count, and the count is right", async () => {
+  const html = await readFile(path.join(root, "site/guides/things-to-ask.html"), "utf8");
+  const requests = String(html.match(/<li><pre id="ask-\d+" data-copy-kind="message"/g).length);
+  assert.equal(html.match(/<title>(\d+) things to ask — Ryker<\/title>/)?.[1], requests, "title");
+  assert.equal(html.match(/<h1>(\d+) things to ask Ryker<\/h1>/)?.[1], requests, "heading");
+  for (const relative of pages) {
+    const page = await readFile(path.join(root, "site", relative), "utf8");
+    for (const link of page.matchAll(/<a\b[^>]*href="[^"]*things-to-ask\.html[^"]*"[^>]*>([\s\S]*?)<\/a>/g)) {
+      assert.doesNotMatch(link[1], /\d/, `${relative}: ${link[1]}`);
+    }
+  }
+  assert.doesNotMatch(html.match(/<meta name="description" content="([^"]*)"/)[1], /\d|hundred/i, "description");
+});
+
 test("public site build emits one consistent origin and only the public inventory", async () => {
   const out = await mkdtemp(path.join(os.tmpdir(), "ryker-site-"));
   try {

@@ -3,25 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>100 things to ask — Ryker</title>
-<meta name="description" content="One hundred example requests for Ryker, from code changes, reviews and browser checks to on-call work, support questions, analytics and team memory.">
+<title>200 things to ask — Ryker</title>
+<meta name="description" content="Example requests for Ryker, from questions about code, reviews and browser checks to incidents, guidance, schedules and team memory.">
 <!-- The static build supplies absolute canonical and social URLs. -->
 <meta property="og:type" content="website">
-<meta property="og:title" content="100 things to ask — Ryker">
-<meta property="og:description" content="One hundred example requests for Ryker, from code changes, reviews and browser checks to on-call work, support questions, analytics and team memory.">
+<meta property="og:title" content="200 things to ask — Ryker">
+<meta property="og:description" content="Example requests for Ryker, from questions about code, reviews and browser checks to incidents, guidance, schedules and team memory.">
 <meta property="og:image" content="../assets/og.png">
 <meta property="og:image:width" content="1600">
 <meta property="og:image:height" content="840">
 <meta property="og:image:alt" content="Ryker">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="100 things to ask — Ryker">
-<meta name="twitter:description" content="One hundred example requests for Ryker, from code changes, reviews and browser checks to on-call work, support questions, analytics and team memory.">
+<meta name="twitter:title" content="200 things to ask — Ryker">
+<meta name="twitter:description" content="Example requests for Ryker, from questions about code, reviews and browser checks to incidents, guidance, schedules and team memory.">
 
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="../assets/brand/avatar.svg" type="image/svg+xml">
 <link rel="preload" href="../assets/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../assets/fonts/IBMPlexSans-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../assets/site.css?v=asks">
+<link rel="stylesheet" href="../assets/site.css?v=parts">
 </head>
 <body class="doc-page">
 
@@ -55,7 +55,7 @@
 <li><a href="../guides/investigate-an-alert.html">Alerts and incidents</a></li>
 </ul>
 <p class="grp">Workflow guides</p><ul>
-<li><a href="../guides/things-to-ask.html" class="on" aria-current="page">100 things to ask</a></li>
+<li><a href="../guides/things-to-ask.html" class="on" aria-current="page">Things to ask</a></li>
 <li><a href="../guides/pull-request-workflows.html">Pull request workflows</a></li>
 <li><a href="../guides/on-call-workflows.html">On-call workflows</a></li>
 <li><a href="../guides/customer-issue-workflows.html">Customer issue workflows</a></li>
@@ -76,193 +76,323 @@
   </aside>
 
   <main class="doc" id="main">
-<p class="crumb"><a href="../index.html">Ryker</a> <span>/</span> <a href="../docs/index.html">Docs</a> <span>/</span> <span>100 things to ask</span></p>
-<h1>100 things to ask Ryker</h1>
+<p class="crumb"><a href="../index.html">Ryker</a> <span>/</span> <a href="../docs/index.html">Docs</a> <span>/</span> <span>Things to ask</span></p>
+<h1>200 things to ask Ryker</h1>
 <p class="lede">Requests you can send Ryker today, grouped by the kind of work. Copy one, then change the names and numbers to your own.</p>
 <p>In Slack, mention @Ryker in a channel or thread it’s in. On GitHub, mention @ryker in a pull request or issue comment. The console’s <a href="../docs/control-plane.html#chat">browser chat</a> takes the same requests. The examples share one imaginary online store, so the same checkout bug on small phones turns up in several topics.</p>
-<details class="doc-toc"><summary>On this page</summary><ul><li><a href="#code-changes">Code changes</a></li>
-<li><a href="#pull-requests">Pull requests</a></li>
-<li><a href="#browser-testing">Browser testing</a></li>
-<li><a href="#on-call">On call</a></li>
-<li><a href="#customer-support">Customer support</a></li>
-<li><a href="#product-analytics">Product analytics</a></li>
-<li><a href="#team-memory">Team memory</a></li>
-<li><a href="#recurring-work">Recurring work</a></li>
-<li><a href="#files-and-voice-notes">Files and voice notes</a></li>
-<li><a href="#visual-design">Visual design</a></li></ul></details>
+<details class="doc-toc"><summary>On this page</summary><ul><li><a href="#code">Code</a></li>
+<li><a href="#operations">Operations</a></li>
+<li><a href="#customers-and-product">Customers and product</a></li>
+<li><a href="#guidance-and-memory">Guidance and memory</a></li>
+<li><a href="#routine-work">Routine work</a></li>
+<li><a href="#files-writing-and-images">Files, writing and images</a></li></ul></details>
+<section class="ask-part" aria-labelledby="code">
+<h2 id="code">Code</h2>
+<section class="asks" aria-labelledby="code-questions">
+<h3 id="code-questions">Questions about code</h3>
+<p class="ask-note">Ryker reads every repository in the conversation’s <a href="../docs/environments.html">environment</a>, read-only ones included, and links the files behind its answer.</p>
+<ul class="ask-list"><li><pre id="ask-1" data-copy-kind="message" data-copy-button="Copy request"><code>Where do we decide whether a shopper can pay as a guest? Link the code.</code></pre></li>
+<li><pre id="ask-2" data-copy-kind="message" data-copy-button="Copy request"><code>How does a refund reach the payment gateway? Walk me through it from the Refund button to the API call.</code></pre></li>
+<li><pre id="ask-3" data-copy-kind="message" data-copy-button="Copy request"><code>Which services read the orders table directly instead of calling the orders API?</code></pre></li>
+<li><pre id="ask-4" data-copy-kind="message" data-copy-button="Copy request"><code>What happens to a cart when a price changes in the middle of checkout? Point to the code that handles it.</code></pre></li>
+<li><pre id="ask-5" data-copy-kind="message" data-copy-button="Copy request"><code>Why do we retry receipt emails five times? Find the PR that set the limit and what it says about it.</code></pre></li>
+<li><pre id="ask-6" data-copy-kind="message" data-copy-button="Copy request"><code>Is the shipping estimate cached? For how long, and what clears it?</code></pre></li>
+<li><pre id="ask-7" data-copy-kind="message" data-copy-button="Copy request"><code>Which feature flags does checkout still read? Link where each one is checked.</code></pre></li>
+<li><pre id="ask-8" data-copy-kind="message" data-copy-button="Copy request"><code>I’m new to the storefront repo. Which files should I read first to understand checkout?</code></pre></li>
+<li><pre id="ask-9" data-copy-kind="message" data-copy-button="Copy request"><code>What’s the difference between an order’s status and its payment state? When can the two disagree?</code></pre></li>
+<li><pre id="ask-10" data-copy-kind="message" data-copy-button="Copy request"><code>How do we work out tax when one order ships to two addresses? Show me the test that covers it, if there is one.</code></pre></li></ul>
+</section>
 <section class="asks" aria-labelledby="code-changes">
-<h2 id="code-changes">Code changes</h2>
+<h3 id="code-changes">Code changes</h3>
 <p class="ask-note">Ryker makes the change in its own working copy, runs the tests and tells you which checks it ran. The repository needs read/write access in the conversation’s <a href="../docs/environments.html">environment</a>, and a draft pull request needs publishing turned on under <strong>Integrations&nbsp;›&nbsp;GitHub</strong>. <a href="first-code-change.html">Your first code change</a> follows one task from the request to the review.</p>
-<ul class="ask-list">
-<li><pre id="ask-1" data-copy-kind="message" data-copy-button="Copy request"><code>In your-team/storefront, move the chat button 12 px above the payment bar. Test the tap that used to open support, then open a draft PR.</code></pre></li>
-<li><pre id="ask-2" data-copy-kind="message" data-copy-button="Copy request"><code>Stop a retried job from emailing the same receipt twice.</code></pre></li>
-<li><pre id="ask-3" data-copy-kind="message" data-copy-button="Copy request"><code>The daily sales report cuts off at midnight UTC. Switch it to New York time and test both daylight saving changes.</code></pre></li>
-<li><pre id="ask-4" data-copy-kind="message" data-copy-button="Copy request"><code>Opening order history runs one query per item. Batch those lookups and compare query counts on the same fixture.</code></pre></li>
-<li><pre id="ask-5" data-copy-kind="message" data-copy-button="Copy request"><code>Reuse the refund’s idempotency key when the gateway times out. Test the case where the gateway accepted the first request but the response never arrived.</code></pre></li>
-<li><pre id="ask-6" data-copy-kind="message" data-copy-button="Copy request"><code>Add a dry run to the catalog importer. Show how many items it would create, update or skip.</code></pre></li>
-<li><pre id="ask-7" data-copy-kind="message" data-copy-button="Copy request"><code>Keep the headers in the orders CSV when no rows match. Add a test for an empty date range.</code></pre></li>
-<li><pre id="ask-8" data-copy-kind="message" data-copy-button="Copy request"><code>Let shoppers move through search suggestions with the arrow keys and close them with Escape. Add keyboard tests.</code></pre></li>
-<li><pre id="ask-9" data-copy-kind="message" data-copy-button="Copy request"><code>Warn shoppers before they leave an edited shipping address, but not after they save it. Open a draft PR when the tests pass.</code></pre></li>
-<li><pre id="ask-10" data-copy-kind="message" data-copy-button="Copy request"><code>The setup guide skips the test database. Try it in a fresh checkout, fix the missing steps and rerun the smoke test.</code></pre></li>
-</ul>
+<ul class="ask-list"><li><pre id="ask-11" data-copy-kind="message" data-copy-button="Copy request"><code>In your-team/storefront, move the chat button 12 px above the payment bar. Test the tap that used to open support, then open a draft PR.</code></pre></li>
+<li><pre id="ask-12" data-copy-kind="message" data-copy-button="Copy request"><code>Stop a retried job from emailing the same receipt twice.</code></pre></li>
+<li><pre id="ask-13" data-copy-kind="message" data-copy-button="Copy request"><code>The daily sales report cuts off at midnight UTC. Switch it to New York time and test both daylight saving changes.</code></pre></li>
+<li><pre id="ask-14" data-copy-kind="message" data-copy-button="Copy request"><code>Opening order history runs one query per item. Batch those lookups and compare query counts on the same fixture.</code></pre></li>
+<li><pre id="ask-15" data-copy-kind="message" data-copy-button="Copy request"><code>Reuse the refund’s idempotency key when the gateway times out. Test the case where the gateway accepted the first request but the response never arrived.</code></pre></li>
+<li><pre id="ask-16" data-copy-kind="message" data-copy-button="Copy request"><code>Add a dry run to the catalog importer. Show how many items it would create, update or skip.</code></pre></li>
+<li><pre id="ask-17" data-copy-kind="message" data-copy-button="Copy request"><code>Keep the headers in the orders CSV when no rows match. Add a test for an empty date range.</code></pre></li>
+<li><pre id="ask-18" data-copy-kind="message" data-copy-button="Copy request"><code>Let shoppers move through search suggestions with the arrow keys and close them with Escape. Add keyboard tests.</code></pre></li>
+<li><pre id="ask-19" data-copy-kind="message" data-copy-button="Copy request"><code>Warn shoppers before they leave an edited shipping address, but not after they save it. Open a draft PR when the tests pass.</code></pre></li>
+<li><pre id="ask-20" data-copy-kind="message" data-copy-button="Copy request"><code>The setup guide skips the test database. Try it in a fresh checkout, fix the missing steps and rerun the smoke test.</code></pre></li></ul>
+</section>
+<section class="asks" aria-labelledby="code-review">
+<h3 id="code-review">Code review</h3>
+<p class="ask-note">Mention @ryker on the pull request, or paste its link in Slack. Ryker leaves inline comments marked Blocking or Suggestion and records the commit it reviewed. On GitHub, the person asking needs write access, and approving pull requests is a repository setting, off by default. <a href="pull-request-workflows.html#automatic-reviews">Review PRs automatically</a> sets up a review for every new PR.</p>
+<ul class="ask-list"><li><pre id="ask-21" data-copy-kind="message" data-copy-button="Copy request"><code>Review this PR. Focus on the payment retry path and tell me which cases the tests miss.</code></pre></li>
+<li><pre id="ask-22" data-copy-kind="message" data-copy-button="Copy request"><code>Review #231 for security. Does anything trust a price sent by the browser or skip an ownership check?</code></pre></li>
+<li><pre id="ask-23" data-copy-kind="message" data-copy-button="Copy request"><code>I pushed fixes for your review. Check the new commit and tell me which findings are resolved.</code></pre></li>
+<li><pre id="ask-24" data-copy-kind="message" data-copy-button="Copy request"><code>Review this migration for locks and rollback. Leave inline comments on the lines that matter.</code></pre></li>
+<li><pre id="ask-25" data-copy-kind="message" data-copy-button="Copy request"><code>Does #244 do what issue #212 asked for? List anything it leaves out.</code></pre></li>
+<li><pre id="ask-26" data-copy-kind="message" data-copy-button="Copy request"><code>Is this safe to ship behind the flag? Check what still runs while the flag is off.</code></pre></li>
+<li><pre id="ask-27" data-copy-kind="message" data-copy-button="Copy request"><code>Read this PR as someone new to the code. Which names or comments would confuse you?</code></pre></li>
+<li><pre id="ask-28" data-copy-kind="message" data-copy-button="Copy request"><code>Your review says the retry can charge twice. Show me the order of calls that gets there.</code></pre></li>
+<li><pre id="ask-29" data-copy-kind="message" data-copy-button="Copy request"><code>Which open PRs touch checkout? Tell me which to review first and why.</code></pre></li>
+<li><pre id="ask-30" data-copy-kind="message" data-copy-button="Copy request"><code>If this PR adds an endpoint without an authorization test, request changes and point to the endpoint.</code></pre></li></ul>
 </section>
 <section class="asks" aria-labelledby="pull-requests">
-<h2 id="pull-requests">Pull requests</h2>
-<p class="ask-note">Ask on the pull request, or paste its link in Slack. Ryker reads the diff, the discussion and the CI results, and your team decides what merges. <a href="pull-request-workflows.html">Pull request workflows</a> sets up automatic reviews, CI repair and release notes.</p>
-<ul class="ask-list">
-<li><pre id="ask-11" data-copy-kind="message" data-copy-button="Copy request"><code>Could the timeout retry in #231 refund an order twice?</code></pre></li>
-<li><pre id="ask-12" data-copy-kind="message" data-copy-button="Copy request"><code>The guest checkout test is red. Run it on the base branch too. Did this PR introduce the failure?</code></pre></li>
-<li><pre id="ask-13" data-copy-kind="message" data-copy-button="Copy request"><code>Can this migration block new orders? Show me which statement takes the lock, and for how long if you can tell.</code></pre></li>
-<li><pre id="ask-14" data-copy-kind="message" data-copy-button="Copy request"><code>Does this API change break the last iOS release? Check the shipping estimate against the app’s decoder.</code></pre></li>
-<li><pre id="ask-15" data-copy-kind="message" data-copy-button="Copy request"><code>Fix the failing cart test on this PR branch. Reproduce it first and tell me which checks you ran before pushing.</code></pre></li>
-<li><pre id="ask-16" data-copy-kind="message" data-copy-button="Copy request"><code>Did the last push to #226 cover landscape? Link the new test and tell me what it asserts.</code></pre></li>
-<li><pre id="ask-17" data-copy-kind="message" data-copy-button="Copy request"><code>Add the landscape case at 665 × 375 to this branch. Show me the results in both orientations.</code></pre></li>
-<li><pre id="ask-18" data-copy-kind="message" data-copy-button="Copy request"><code>Before we remove the old shipping endpoint, check the web and iOS repos for callers. Link any you find.</code></pre></li>
-<li><pre id="ask-19" data-copy-kind="message" data-copy-button="Copy request"><code>What’s holding up this PR? Separate unresolved review comments from pending checks and link the blockers.</code></pre></li>
-<li><pre id="ask-20" data-copy-kind="message" data-copy-button="Copy request"><code>Draft release notes from the storefront PRs merged since the last tag. Link each change and flag anything still waiting to ship.</code></pre></li>
-</ul>
+<h3 id="pull-requests">Pull requests and CI</h3>
+<p class="ask-note">Ask on the pull request, or paste its link in Slack. Ryker reads the diff, the discussion and the CI results, and your team decides what merges. <a href="pull-request-workflows.html">Pull request workflows</a> sets up CI repair, reminders and release notes.</p>
+<ul class="ask-list"><li><pre id="ask-31" data-copy-kind="message" data-copy-button="Copy request"><code>Could the timeout retry in #231 refund an order twice?</code></pre></li>
+<li><pre id="ask-32" data-copy-kind="message" data-copy-button="Copy request"><code>The guest checkout test is red. Run it on the base branch too. Did this PR introduce the failure?</code></pre></li>
+<li><pre id="ask-33" data-copy-kind="message" data-copy-button="Copy request"><code>Can this migration block new orders? Show me which statement takes the lock, and for how long if you can tell.</code></pre></li>
+<li><pre id="ask-34" data-copy-kind="message" data-copy-button="Copy request"><code>Does this API change break the last iOS release? Check the shipping estimate against the app’s decoder.</code></pre></li>
+<li><pre id="ask-35" data-copy-kind="message" data-copy-button="Copy request"><code>Fix the failing cart test on this PR branch. Reproduce it first and tell me which checks you ran before pushing.</code></pre></li>
+<li><pre id="ask-36" data-copy-kind="message" data-copy-button="Copy request"><code>Did the last push to #226 cover landscape? Link the new test and tell me what it asserts.</code></pre></li>
+<li><pre id="ask-37" data-copy-kind="message" data-copy-button="Copy request"><code>Add the landscape case at 665 × 375 to this branch. Show me the results in both orientations.</code></pre></li>
+<li><pre id="ask-38" data-copy-kind="message" data-copy-button="Copy request"><code>Before we remove the old shipping endpoint, check the web and iOS repos for callers. Link any you find.</code></pre></li>
+<li><pre id="ask-39" data-copy-kind="message" data-copy-button="Copy request"><code>What’s holding up this PR? Separate unresolved review comments from pending checks and link the blockers.</code></pre></li>
+<li><pre id="ask-40" data-copy-kind="message" data-copy-button="Copy request"><code>Draft release notes from the storefront PRs merged since the last tag. Link each change and flag anything still waiting to ship.</code></pre></li></ul>
 </section>
 <section class="asks" aria-labelledby="browser-testing">
-<h2 id="browser-testing">Browser testing</h2>
+<h3 id="browser-testing">Browser testing</h3>
 <p class="ask-note">Browser checks run inside a <a href="first-code-change.html">code task</a>. Ryker starts your app from the repository, opens it in a headless browser at the screen sizes you name, and reports each check as passed, failed or blocked, with screenshots. It never uses your own browser or saved logins, so give it test accounts and test cards.</p>
-<ul class="ask-list">
-<li><pre id="ask-21" data-copy-kind="message" data-copy-button="Copy request"><code>Run checkout at 375 × 665 and 665 × 375 with a test card. Show me the receipt or the step that failed in each run.</code></pre></li>
-<li><pre id="ask-22" data-copy-kind="message" data-copy-button="Copy request"><code>Can you get from the cart to order confirmation using just the keyboard? Tell me where focus gets stuck.</code></pre></li>
-<li><pre id="ask-23" data-copy-kind="message" data-copy-button="Copy request"><code>On a 375 × 665 screen, tap Pay at its center and at its right edge. Does each tap start the payment?</code></pre></li>
-<li><pre id="ask-24" data-copy-kind="message" data-copy-button="Copy request"><code>Try the same tap at 399 and 400 px wide. Which control gets it on each side of the breakpoint?</code></pre></li>
-<li><pre id="ask-25" data-copy-kind="message" data-copy-button="Copy request"><code>Add two items, enter a promo code and reload checkout. Do the cart and discount both survive?</code></pre></li>
-<li><pre id="ask-26" data-copy-kind="message" data-copy-button="Copy request"><code>Filter for size 8, open a product and hit Back. Do I keep my filters and scroll position?</code></pre></li>
-<li><pre id="ask-27" data-copy-kind="message" data-copy-button="Copy request"><code>Open the size guide with the keyboard and press Escape. Does focus return to the size selector?</code></pre></li>
-<li><pre id="ask-28" data-copy-kind="message" data-copy-button="Copy request"><code>Use our longest translated plan name at 320 px. Does the price still fit on screen?</code></pre></li>
-<li><pre id="ask-29" data-copy-kind="message" data-copy-button="Copy request"><code>Capture the receipt page in light and dark mode. Can you read the order total in both?</code></pre></li>
-<li><pre id="ask-30" data-copy-kind="message" data-copy-button="Copy request"><code>Open an expired invite in a fresh browser. Can a teammate request a replacement without signing in?</code></pre></li>
-</ul>
+<ul class="ask-list"><li><pre id="ask-41" data-copy-kind="message" data-copy-button="Copy request"><code>Run checkout at 375 × 665 and 665 × 375 with a test card. Show me the receipt or the step that failed in each run.</code></pre></li>
+<li><pre id="ask-42" data-copy-kind="message" data-copy-button="Copy request"><code>Can you get from the cart to order confirmation using just the keyboard? Tell me where focus gets stuck.</code></pre></li>
+<li><pre id="ask-43" data-copy-kind="message" data-copy-button="Copy request"><code>On a 375 × 665 screen, tap Pay at its center and at its right edge. Does each tap start the payment?</code></pre></li>
+<li><pre id="ask-44" data-copy-kind="message" data-copy-button="Copy request"><code>Try the same tap at 399 and 400 px wide. Which control gets it on each side of the breakpoint?</code></pre></li>
+<li><pre id="ask-45" data-copy-kind="message" data-copy-button="Copy request"><code>Add two items, enter a promo code and reload checkout. Do the cart and discount both survive?</code></pre></li>
+<li><pre id="ask-46" data-copy-kind="message" data-copy-button="Copy request"><code>Filter for size 8, open a product and hit Back. Do I keep my filters and scroll position?</code></pre></li>
+<li><pre id="ask-47" data-copy-kind="message" data-copy-button="Copy request"><code>Open the size guide with the keyboard and press Escape. Does focus return to the size selector?</code></pre></li>
+<li><pre id="ask-48" data-copy-kind="message" data-copy-button="Copy request"><code>Use our longest translated plan name at 320 px. Does the price still fit on screen?</code></pre></li>
+<li><pre id="ask-49" data-copy-kind="message" data-copy-button="Copy request"><code>Capture the receipt page in light and dark mode. Can you read the order total in both?</code></pre></li>
+<li><pre id="ask-50" data-copy-kind="message" data-copy-button="Copy request"><code>Open an expired invite in a fresh browser. Can a teammate request a replacement without signing in?</code></pre></li></ul>
 </section>
-<section class="asks" aria-labelledby="on-call">
-<h2 id="on-call">On call</h2>
-<p class="ask-note">Ryker reads the alerts your tools already post in Slack and inspects running systems through Emisar. Emisar’s policy decides which actions run and which wait for a person to approve them. <a href="investigate-an-alert.html">Alerts and incidents</a> covers the setup, and <a href="on-call-workflows.html">On-call workflows</a> has more to try.</p>
-<ul class="ask-list">
-<li><pre id="ask-31" data-copy-kind="message" data-copy-button="Copy request"><code>846 receipts are queued. Are orders still going through?</code></pre></li>
-<li><pre id="ask-32" data-copy-kind="message" data-copy-button="Copy request"><code>Did the first checkout timeout come before or after the release? Put the deploy and error times in UTC.</code></pre></li>
-<li><pre id="ask-33" data-copy-kind="message" data-copy-button="Copy request"><code>Is checkout slow everywhere? Compare the last 15 minutes of p95 latency by region with the previous hour.</code></pre></li>
-<li><pre id="ask-34" data-copy-kind="message" data-copy-button="Copy request"><code>When did the email worker last finish a job? Compare that timestamp with its last heartbeat.</code></pre></li>
-<li><pre id="ask-35" data-copy-kind="message" data-copy-button="Copy request"><code>The rollout says complete. Which build is each storefront instance actually serving?</code></pre></li>
-<li><pre id="ask-36" data-copy-kind="message" data-copy-button="Copy request"><code>Would this Terraform plan replace the orders database? Quote the affected resource and the field driving the change.</code></pre></li>
-<li><pre id="ask-37" data-copy-kind="message" data-copy-button="Copy request"><code>What’s the smallest rollback we could try for checkout? Check for incompatible migrations and give me a plan only.</code></pre></li>
-<li><pre id="ask-38" data-copy-kind="message" data-copy-button="Copy request"><code>Restart the email worker on worker-2 only. Watch the queue depth and check that new jobs finish.</code></pre></li>
-<li><pre id="ask-39" data-copy-kind="message" data-copy-button="Copy request"><code>Write a handoff for the next shift. Include the last queue reading, what we tried and who’s checking delivery.</code></pre></li>
-<li><pre id="ask-40" data-copy-kind="message" data-copy-button="Copy request"><code>Draft the incident timeline from the alert, the approval and the queue samples. Can we confirm any deliveries after the queue drained?</code></pre></li>
-</ul>
 </section>
+<section class="ask-part" aria-labelledby="operations">
+<h2 id="operations">Operations</h2>
+<section class="asks" aria-labelledby="alerts">
+<h3 id="alerts">Alerts</h3>
+<p class="ask-note">Ryker reads the alerts your tools already post in Slack and checks logs, metrics and deploys through the actions Emisar allows. <a href="investigate-an-alert.html">Alerts and incidents</a> covers the setup, and <a href="on-call-workflows.html">On-call workflows</a> has more to try.</p>
+<ul class="ask-list"><li><pre id="ask-51" data-copy-kind="message" data-copy-button="Copy request"><code>846 receipts are queued. Are orders still going through?</code></pre></li>
+<li><pre id="ask-52" data-copy-kind="message" data-copy-button="Copy request"><code>Did the first checkout timeout come before or after the release? Put the deploy and error times in UTC.</code></pre></li>
+<li><pre id="ask-53" data-copy-kind="message" data-copy-button="Copy request"><code>Is checkout slow everywhere? Compare the last 15 minutes of p95 latency by region with the previous hour.</code></pre></li>
+<li><pre id="ask-54" data-copy-kind="message" data-copy-button="Copy request"><code>When did the email worker last finish a job? Compare that timestamp with its last heartbeat.</code></pre></li>
+<li><pre id="ask-55" data-copy-kind="message" data-copy-button="Copy request"><code>The rollout says complete. Which build is each storefront instance actually serving?</code></pre></li>
+<li><pre id="ask-56" data-copy-kind="message" data-copy-button="Copy request"><code>Is this alert real? Check whether the error rate moved before it fired.</code></pre></li>
+<li><pre id="ask-57" data-copy-kind="message" data-copy-button="Copy request"><code>This alert fired three times today. Is it the same cause each time?</code></pre></li>
+<li><pre id="ask-58" data-copy-kind="message" data-copy-button="Copy request"><code>Which pod restarted at 14:02? Show me the last lines its previous container logged.</code></pre></li>
+<li><pre id="ask-59" data-copy-kind="message" data-copy-button="Copy request"><code>Did anything deploy in the 30 minutes before this alert? Link the deploy and its PR.</code></pre></li>
+<li><pre id="ask-60" data-copy-kind="message" data-copy-button="Copy request"><code>The orders database disk is at 91%. What’s growing, and how long until it fills?</code></pre></li></ul>
+</section>
+<section class="asks" aria-labelledby="incidents">
+<h3 id="incidents">Incidents</h3>
+<p class="ask-note">An incident room is a Slack channel for one investigation. When you ask for one, an operator confirms Ryker’s offer. The room’s pinned card links the timeline, the evidence, a handoff summary and a postmortem draft. See <a href="investigate-an-alert.html#incidents">incident rooms</a>.</p>
+<ul class="ask-list"><li><pre id="ask-61" data-copy-kind="message" data-copy-button="Copy request"><code>This needs an incident room. Open one and bring over what we know so far.</code></pre></li>
+<li><pre id="ask-62" data-copy-kind="message" data-copy-button="Copy request"><code>Post a status update: what shoppers see, what we’ve ruled out and when we’ll check next.</code></pre></li>
+<li><pre id="ask-63" data-copy-kind="message" data-copy-button="Copy request"><code>What have we ruled out so far? Link the evidence for each.</code></pre></li>
+<li><pre id="ask-64" data-copy-kind="message" data-copy-button="Copy request"><code>Who’s doing what right now? List the open actions in this room and who took each one.</code></pre></li>
+<li><pre id="ask-65" data-copy-kind="message" data-copy-button="Copy request"><code>Which alerts from the last 24 hours belong to this incident?</code></pre></li>
+<li><pre id="ask-66" data-copy-kind="message" data-copy-button="Copy request"><code>Draft the status page note. Say what’s affected and when we’ll update next, and nothing we haven’t confirmed.</code></pre></li>
+<li><pre id="ask-67" data-copy-kind="message" data-copy-button="Copy request"><code>Write a handoff for the next shift. Include the last queue reading, what we tried and who’s checking delivery.</code></pre></li>
+<li><pre id="ask-68" data-copy-kind="message" data-copy-button="Copy request"><code>Draft the incident timeline from the alert, the approval and the queue samples. Can we confirm any deliveries after the queue drained?</code></pre></li>
+<li><pre id="ask-69" data-copy-kind="message" data-copy-button="Copy request"><code>Errors have been normal for an hour. Check that it held, then draft the note that closes the incident.</code></pre></li>
+<li><pre id="ask-70" data-copy-kind="message" data-copy-button="Copy request"><code>Draft a postmortem from this room. Include customer impact, how we recovered and the follow-ups we agreed on.</code></pre></li></ul>
+</section>
+<section class="asks" aria-labelledby="infrastructure">
+<h3 id="infrastructure">Infrastructure</h3>
+<p class="ask-note">Ryker reaches running systems only through the Emisar actions the conversation’s <a href="../docs/environments.html#emisar">environment</a> allows. Emisar’s policy decides which actions run at once and which wait for a person to approve them there. A reply in Slack never counts as approval.</p>
+<ul class="ask-list"><li><pre id="ask-71" data-copy-kind="message" data-copy-button="Copy request"><code>Would this Terraform plan replace the orders database? Quote the affected resource and the field driving the change.</code></pre></li>
+<li><pre id="ask-72" data-copy-kind="message" data-copy-button="Copy request"><code>What’s the smallest rollback we could try for checkout? Check for incompatible migrations and give me a plan only.</code></pre></li>
+<li><pre id="ask-73" data-copy-kind="message" data-copy-button="Copy request"><code>Restart the email worker on worker-2 only. Watch the queue depth and check that new jobs finish.</code></pre></li>
+<li><pre id="ask-74" data-copy-kind="message" data-copy-button="Copy request"><code>Scale the receipt workers from 2 to 4 for the sale weekend. Send it through Emisar and link the approval.</code></pre></li>
+<li><pre id="ask-75" data-copy-kind="message" data-copy-button="Copy request"><code>Is staging running the same checkout image as production? List any differences in image and settings.</code></pre></li>
+<li><pre id="ask-76" data-copy-kind="message" data-copy-button="Copy request"><code>Compare the checkout settings in the repo with what’s running. What has drifted?</code></pre></li>
+<li><pre id="ask-77" data-copy-kind="message" data-copy-button="Copy request"><code>What changed in production since 6 PM yesterday? Put deploys, setting changes and scaling in one timeline.</code></pre></li>
+<li><pre id="ask-78" data-copy-kind="message" data-copy-button="Copy request"><code>How much headroom does the orders database have before the sale? Check connections, CPU and storage.</code></pre></li>
+<li><pre id="ask-79" data-copy-kind="message" data-copy-button="Copy request"><code>Which TLS certificates expire in the next 30 days?</code></pre></li>
+<li><pre id="ask-80" data-copy-kind="message" data-copy-button="Copy request"><code>Roll checkout back to the previous release. Ask for approval in Emisar and watch the error rate afterward.</code></pre></li></ul>
+</section>
+</section>
+<section class="ask-part" aria-labelledby="customers-and-product">
+<h2 id="customers-and-product">Customers and product</h2>
 <section class="asks" aria-labelledby="customer-support">
-<h2 id="customer-support">Customer support</h2>
+<h3 id="customer-support">Customer support</h3>
 <p class="ask-note">Share reports in an internal channel with personal details removed. Ryker needs read access to the code, issues and logs behind them. <a href="customer-issue-workflows.html">Customer issue workflows</a> covers triage from Slack and GitHub.</p>
-<ul class="ask-list">
-<li><pre id="ask-41" data-copy-kind="message" data-copy-button="Copy request"><code>This buyer has an order number but no email. Can you trace the receipt job using the request ID in the ticket?</code></pre></li>
-<li><pre id="ask-42" data-copy-kind="message" data-copy-button="Copy request"><code>These shoppers tapped Pay and got the support chat instead. Which phones were they using?</code></pre></li>
-<li><pre id="ask-43" data-copy-kind="message" data-copy-button="Copy request"><code>Was this order placed twice, or did we send the same confirmation twice? Check the two order IDs.</code></pre></li>
-<li><pre id="ask-44" data-copy-kind="message" data-copy-button="Copy request"><code>Is the blank invoice PDF a known issue? Link any reports that also mention a discount code.</code></pre></li>
-<li><pre id="ask-45" data-copy-kind="message" data-copy-button="Copy request"><code>Who’s affected by the missing Returns tab? Break down the reports by plan and app version.</code></pre></li>
-<li><pre id="ask-46" data-copy-kind="message" data-copy-button="Copy request"><code>Support can’t reproduce this crash. What’s the one question we should ask the shopper next?</code></pre></li>
-<li><pre id="ask-47" data-copy-kind="message" data-copy-button="Copy request"><code>Turn this thread into a bug report. Include the screen width, where the shopper tapped and what opened.</code></pre></li>
-<li><pre id="ask-48" data-copy-kind="message" data-copy-button="Copy request"><code>Does switching to landscape still let someone finish checkout on the old build? Try it with a test card.</code></pre></li>
-<li><pre id="ask-49" data-copy-kind="message" data-copy-button="Copy request"><code>Can you explain “authorization expired” in plain English? The buyer wants to know whether to try again.</code></pre></li>
-<li><pre id="ask-50" data-copy-kind="message" data-copy-button="Copy request"><code>Draft a reply for people still waiting for receipts. Say what we’ve verified and leave out any delivery estimate we can’t back up.</code></pre></li>
-</ul>
+<ul class="ask-list"><li><pre id="ask-81" data-copy-kind="message" data-copy-button="Copy request"><code>This buyer has an order number but no email. Can you trace the receipt job using the request ID in the ticket?</code></pre></li>
+<li><pre id="ask-82" data-copy-kind="message" data-copy-button="Copy request"><code>These shoppers tapped Pay and got the support chat instead. Which phones were they using?</code></pre></li>
+<li><pre id="ask-83" data-copy-kind="message" data-copy-button="Copy request"><code>Was this order placed twice, or did we send the same confirmation twice? Check the two order IDs.</code></pre></li>
+<li><pre id="ask-84" data-copy-kind="message" data-copy-button="Copy request"><code>Is the blank invoice PDF a known issue? Link any reports that also mention a discount code.</code></pre></li>
+<li><pre id="ask-85" data-copy-kind="message" data-copy-button="Copy request"><code>Who’s affected by the missing Returns tab? Break down the reports by plan and app version.</code></pre></li>
+<li><pre id="ask-86" data-copy-kind="message" data-copy-button="Copy request"><code>Support can’t reproduce this crash. What’s the one question we should ask the shopper next?</code></pre></li>
+<li><pre id="ask-87" data-copy-kind="message" data-copy-button="Copy request"><code>Turn this thread into a bug report. Include the screen width, where the shopper tapped and what opened.</code></pre></li>
+<li><pre id="ask-88" data-copy-kind="message" data-copy-button="Copy request"><code>Does switching to landscape still let someone finish checkout on the old build? Try it with a test card.</code></pre></li>
+<li><pre id="ask-89" data-copy-kind="message" data-copy-button="Copy request"><code>Can you explain “authorization expired” in plain English? The buyer wants to know whether to try again.</code></pre></li>
+<li><pre id="ask-90" data-copy-kind="message" data-copy-button="Copy request"><code>Draft a reply for people still waiting for receipts. Say what we’ve verified and leave out any delivery estimate we can’t back up.</code></pre></li></ul>
+</section>
+<section class="asks" aria-labelledby="github-issues">
+<h3 id="github-issues">GitHub issues</h3>
+<p class="ask-note">Turn on issue triage for the repository in the console, or ask on the issue. Ryker links related reports, adds labels the repository already has and saves a plan a writer can build. See <a href="customer-issue-workflows.html#github-triage">Triage new GitHub issues</a>.</p>
+<ul class="ask-list"><li><pre id="ask-91" data-copy-kind="message" data-copy-button="Copy request"><code>Triage this report. Check for related issues and suggest the smallest fix we can test.</code></pre></li>
+<li><pre id="ask-92" data-copy-kind="message" data-copy-button="Copy request"><code>Is this a duplicate? Link the closest issue and say what’s different here.</code></pre></li>
+<li><pre id="ask-93" data-copy-kind="message" data-copy-button="Copy request"><code>Add the labels that fit and ask the reporter which app version they’re on.</code></pre></li>
+<li><pre id="ask-94" data-copy-kind="message" data-copy-button="Copy request"><code>Write a plan to fix this. List the files you’d change and the tests you’d add.</code></pre></li>
+<li><pre id="ask-95" data-copy-kind="message" data-copy-button="Copy request"><code>The plan looks right. Fix it and open a draft PR that closes this issue.</code></pre></li>
+<li><pre id="ask-96" data-copy-kind="message" data-copy-button="Copy request"><code>Which open issues mention checkout on small phones? Group them by symptom.</code></pre></li>
+<li><pre id="ask-97" data-copy-kind="message" data-copy-button="Copy request"><code>Follow the steps in this issue on the main branch. Where does what you see stop matching the report?</code></pre></li>
+<li><pre id="ask-98" data-copy-kind="message" data-copy-button="Copy request"><code>Sum up this issue’s 80 comments: what we decided, what’s still open and who’s waiting on whom.</code></pre></li>
+<li><pre id="ask-99" data-copy-kind="message" data-copy-button="Copy request"><code>Which bugs reported against 4.2 are still open? Sort them by how many people reported each.</code></pre></li>
+<li><pre id="ask-100" data-copy-kind="message" data-copy-button="Copy request"><code>#226 fixed this. Reply here with what changed and ask the reporter to confirm.</code></pre></li></ul>
 </section>
 <section class="asks" aria-labelledby="product-analytics">
-<h2 id="product-analytics">Product analytics</h2>
+<h3 id="product-analytics">Product analytics</h3>
 <p class="ask-note">Attach the data, or give Ryker a read-only tool that can query it. Say how each number is defined, which timezone to use, and whether the latest import has finished. Charts come back as images when the configured model has a tool that can draw them. <a href="daily-product-analytics.html">Product analytics</a> sets up a daily report.</p>
-<ul class="ask-list">
-<li><pre id="ask-51" data-copy-kind="message" data-copy-button="Copy request"><code>Did signups dip, or is yesterday’s import still running?</code></pre></li>
-<li><pre id="ask-52" data-copy-kind="message" data-copy-button="Copy request"><code>Where do guests drop out of checkout? Compare the address, payment and confirmation steps with signed-in shoppers.</code></pre></li>
-<li><pre id="ask-53" data-copy-kind="message" data-copy-button="Copy request"><code>The orders dashboard is ahead of Finance by 23. Are they counting cancellations or using different cutoff times?</code></pre></li>
-<li><pre id="ask-54" data-copy-kind="message" data-copy-button="Copy request"><code>Compare orders by hour with last Friday. Stop at the last full hour so we don’t count a partial one.</code></pre></li>
-<li><pre id="ask-55" data-copy-kind="message" data-copy-button="Copy request"><code>Of the teams that started a trial on Monday, how many invited someone in the first 24 hours?</code></pre></li>
-<li><pre id="ask-56" data-copy-kind="message" data-copy-button="Copy request"><code>We went from 42 to 89 completed checkouts per 100 starts on small phones. Did the other screen sizes move too?</code></pre></li>
-<li><pre id="ask-57" data-copy-kind="message" data-copy-button="Copy request"><code>Chart how many of today’s checkout starts finished, split into desktop, phones under 400 px wide and larger phones.</code></pre></li>
-<li><pre id="ask-58" data-copy-kind="message" data-copy-button="Copy request"><code>Do first-time buyers come back to track a package or to buy again? Check their next session.</code></pre></li>
-<li><pre id="ask-59" data-copy-kind="message" data-copy-button="Copy request"><code>When should we put a second person on support? Make a heatmap from four weeks of tickets in two-hour UTC blocks.</code></pre></li>
-<li><pre id="ask-60" data-copy-kind="message" data-copy-button="Copy request"><code>Plot upload time against photo size. Are the slowest uploads all coming from the iOS app?</code></pre></li>
-</ul>
+<ul class="ask-list"><li><pre id="ask-101" data-copy-kind="message" data-copy-button="Copy request"><code>Did signups dip, or is yesterday’s import still running?</code></pre></li>
+<li><pre id="ask-102" data-copy-kind="message" data-copy-button="Copy request"><code>Where do guests drop out of checkout? Compare the address, payment and confirmation steps with signed-in shoppers.</code></pre></li>
+<li><pre id="ask-103" data-copy-kind="message" data-copy-button="Copy request"><code>The orders dashboard is ahead of Finance by 23. Are they counting cancellations or using different cutoff times?</code></pre></li>
+<li><pre id="ask-104" data-copy-kind="message" data-copy-button="Copy request"><code>Compare orders by hour with last Friday. Stop at the last full hour so we don’t count a partial one.</code></pre></li>
+<li><pre id="ask-105" data-copy-kind="message" data-copy-button="Copy request"><code>Of the teams that started a trial on Monday, how many invited someone in the first 24 hours?</code></pre></li>
+<li><pre id="ask-106" data-copy-kind="message" data-copy-button="Copy request"><code>We went from 42 to 89 completed checkouts per 100 starts on small phones. Did the other screen sizes move too?</code></pre></li>
+<li><pre id="ask-107" data-copy-kind="message" data-copy-button="Copy request"><code>Chart how many of today’s checkout starts finished, split into desktop, phones under 400 px wide and larger phones.</code></pre></li>
+<li><pre id="ask-108" data-copy-kind="message" data-copy-button="Copy request"><code>Do first-time buyers come back to track a package or to buy again? Check their next session.</code></pre></li>
+<li><pre id="ask-109" data-copy-kind="message" data-copy-button="Copy request"><code>When should we put a second person on support? Make a heatmap from four weeks of tickets in two-hour UTC blocks.</code></pre></li>
+<li><pre id="ask-110" data-copy-kind="message" data-copy-button="Copy request"><code>Plot upload time against photo size. Are the slowest uploads all coming from the iOS app?</code></pre></li></ul>
+</section>
+</section>
+<section class="ask-part" aria-labelledby="guidance-and-memory">
+<h2 id="guidance-and-memory">Guidance and memory</h2>
+<section class="asks" aria-labelledby="guidance">
+<h3 id="guidance">Guidance</h3>
+<p class="ask-note">Guidance is advice in your own words, for you, a channel, a repository or the whole workspace. Ryker shows it on a card before saving it, and an operator’s direct correction is saved straight away. Pause or delete guidance under <strong>Instructions</strong>. See <a href="../docs/memory.html#feedback">Teach it through feedback</a>.</p>
+<ul class="ask-list"><li><pre id="ask-111" data-copy-kind="message" data-copy-button="Copy request"><code>For PR reviews in your-team/storefront, check retries and idempotency first and leave formatting to the linter.</code></pre></li>
+<li><pre id="ask-112" data-copy-kind="message" data-copy-button="Copy request"><code>When you answer me, lead with the answer and put the evidence after it.</code></pre></li>
+<li><pre id="ask-113" data-copy-kind="message" data-copy-button="Copy request"><code>For future incident updates in this channel, lead with what shoppers are seeing and when we last checked.</code></pre></li>
+<li><pre id="ask-114" data-copy-kind="message" data-copy-button="Copy request"><code>That reply buried the answer. Next time, put the customer impact first.</code></pre></li>
+<li><pre id="ask-115" data-copy-kind="message" data-copy-button="Copy request"><code>In deploy reviews here, always show the replica counts before and after.</code></pre></li>
+<li><pre id="ask-116" data-copy-kind="message" data-copy-button="Copy request"><code>In this repo, every new database column needs a default and a backfill plan. Flag migrations that skip either.</code></pre></li>
+<li><pre id="ask-117" data-copy-kind="message" data-copy-button="Copy request"><code>When a test fails once, rerun it before calling it a failure, and say that you did.</code></pre></li>
+<li><pre id="ask-118" data-copy-kind="message" data-copy-button="Copy request"><code>For the whole workspace: keep customer emails and order totals out of public channels.</code></pre></li>
+<li><pre id="ask-119" data-copy-kind="message" data-copy-button="Copy request"><code>When you suggest a fix for a released bug, say whether it also needs to go to the release branch.</code></pre></li>
+<li><pre id="ask-120" data-copy-kind="message" data-copy-button="Copy request"><code>What guidance are you following in this channel?</code></pre></li></ul>
+</section>
+<section class="asks" aria-labelledby="preferences">
+<h3 id="preferences">Preferences</h3>
+<p class="ask-note">Preferences set how deep Ryker checks, how much detail it gives and whether it answers in a thread or the channel. Yours come first, then the channel’s, the repository’s and the workspace’s. Only you can confirm your own, and one for a whole repository or workspace is confirmed in a public channel. See <a href="../docs/memory.html#preferences">Set preferences and guidance</a>.</p>
+<ul class="ask-list"><li><pre id="ask-121" data-copy-kind="message" data-copy-button="Copy request"><code>Keep your answers to me short from now on. Save it as my preference.</code></pre></li>
+<li><pre id="ask-122" data-copy-kind="message" data-copy-button="Copy request"><code>Save a preference for this channel: reply in a thread so the channel stays readable.</code></pre></li>
+<li><pre id="ask-123" data-copy-kind="message" data-copy-button="Copy request"><code>For this repository, save deep health checks as the default.</code></pre></li>
+<li><pre id="ask-124" data-copy-kind="message" data-copy-button="Copy request"><code>Quick checks are enough in this channel. Save that as its default.</code></pre></li>
+<li><pre id="ask-125" data-copy-kind="message" data-copy-button="Copy request"><code>Save a preference for me: detailed answers until Friday, while I learn the billing code.</code></pre></li>
+<li><pre id="ask-126" data-copy-kind="message" data-copy-button="Copy request"><code>Make posting in the channel, not in a thread, the workspace default.</code></pre></li>
+<li><pre id="ask-127" data-copy-kind="message" data-copy-button="Copy request"><code>Save short replies for this channel until 6 PM UTC, while the incident is busy.</code></pre></li>
+<li><pre id="ask-128" data-copy-kind="message" data-copy-button="Copy request"><code>Make standard health checks the default for the whole workspace.</code></pre></li>
+<li><pre id="ask-129" data-copy-kind="message" data-copy-button="Copy request"><code>Save this for me: answer in the thread if I wrote in one, and in the channel if I didn’t.</code></pre></li>
+<li><pre id="ask-130" data-copy-kind="message" data-copy-button="Copy request"><code>Reconfigure this channel.</code></pre></li></ul>
 </section>
 <section class="asks" aria-labelledby="team-memory">
-<h2 id="team-memory">Team memory</h2>
+<h3 id="team-memory">Team memory</h3>
 <p class="ask-note">Ryker answers from the conversations it keeps and the sources it can still open. A fact you ask it to remember waits for an operator to confirm it. <a href="../docs/memory.html">Memory and learning</a> explains what it keeps and for how long.</p>
-<ul class="ask-list">
-<li><pre id="ask-61" data-copy-kind="message" data-copy-button="Copy request"><code>Find the thread where we moved the summer sale to Monday. What was the reason?</code></pre></li>
-<li><pre id="ask-62" data-copy-kind="message" data-copy-button="Copy request"><code>What worked the last time receipt emails stalled? Tell me what we’d still need to check today.</code></pre></li>
-<li><pre id="ask-63" data-copy-kind="message" data-copy-button="Copy request"><code>I missed the checkout thread. Give me the symptom, what we changed and the result in three sentences.</code></pre></li>
-<li><pre id="ask-64" data-copy-kind="message" data-copy-button="Copy request"><code>Do guests have to sign in to pay, or just to save a card?</code></pre></li>
-<li><pre id="ask-65" data-copy-kind="message" data-copy-button="Copy request"><code>Who volunteered to check the iOS rollout? Link the message so I can follow up.</code></pre></li>
-<li><pre id="ask-66" data-copy-kind="message" data-copy-button="Copy request"><code>Which questions from yesterday’s design review are still open? Did we settle on a spot for chat?</code></pre></li>
-<li><pre id="ask-67" data-copy-kind="message" data-copy-button="Copy request"><code>Since the last handoff, have we confirmed actual email delivery or only that the queue emptied?</code></pre></li>
-<li><pre id="ask-68" data-copy-kind="message" data-copy-button="Copy request"><code>Was saving a card optional in the final decision? Find the original review comment on #218.</code></pre></li>
-<li><pre id="ask-69" data-copy-kind="message" data-copy-button="Copy request"><code>Remember that we need the old shipping endpoint until the iOS rollout finishes. Keep this for the team for 30 days.</code></pre></li>
-<li><pre id="ask-70" data-copy-kind="message" data-copy-button="Copy request"><code>For future incident updates in this channel, lead with what shoppers are seeing and when we last checked.</code></pre></li>
-</ul>
+<ul class="ask-list"><li><pre id="ask-131" data-copy-kind="message" data-copy-button="Copy request"><code>Find the thread where we moved the summer sale to Monday. What was the reason?</code></pre></li>
+<li><pre id="ask-132" data-copy-kind="message" data-copy-button="Copy request"><code>What worked the last time receipt emails stalled? Tell me what we’d still need to check today.</code></pre></li>
+<li><pre id="ask-133" data-copy-kind="message" data-copy-button="Copy request"><code>I missed the checkout thread. Give me the symptom, what we changed and the result in three sentences.</code></pre></li>
+<li><pre id="ask-134" data-copy-kind="message" data-copy-button="Copy request"><code>Do guests have to sign in to pay, or just to save a card?</code></pre></li>
+<li><pre id="ask-135" data-copy-kind="message" data-copy-button="Copy request"><code>Who volunteered to check the iOS rollout? Link the message so I can follow up.</code></pre></li>
+<li><pre id="ask-136" data-copy-kind="message" data-copy-button="Copy request"><code>Which questions from yesterday’s design review are still open? Did we settle on a spot for chat?</code></pre></li>
+<li><pre id="ask-137" data-copy-kind="message" data-copy-button="Copy request"><code>Since the last handoff, have we confirmed actual email delivery or only that the queue emptied?</code></pre></li>
+<li><pre id="ask-138" data-copy-kind="message" data-copy-button="Copy request"><code>Was saving a card optional in the final decision? Find the original review comment on #218.</code></pre></li>
+<li><pre id="ask-139" data-copy-kind="message" data-copy-button="Copy request"><code>Remember that we need the old shipping endpoint until the iOS rollout finishes. Keep this for the team for 30 days.</code></pre></li>
+<li><pre id="ask-140" data-copy-kind="message" data-copy-button="Copy request"><code>What do you remember here, and when does each fact expire?</code></pre></li></ul>
 </section>
-<section class="asks" aria-labelledby="recurring-work">
-<h2 id="recurring-work">Recurring work</h2>
-<p class="ask-note">A schedule runs at set times and a rule answers a kind of event. Someone with the right access confirms each one before it runs. A follow-up picks up a request already in progress after a wait. <a href="../docs/actions.html">Schedules and follow-ups</a> explains who confirms what.</p>
-<ul class="ask-list">
-<li><pre id="ask-71" data-copy-kind="message" data-copy-button="Copy request"><code>Weekdays at 9 AM UTC, compare yesterday’s signups with the same weekday last week. Flag incomplete imports.</code></pre></li>
-<li><pre id="ask-72" data-copy-kind="message" data-copy-button="Copy request"><code>Each Monday at noon UTC, list storefront PRs open longer than ten days. Skip drafts and group the links by author.</code></pre></li>
-<li><pre id="ask-73" data-copy-kind="message" data-copy-button="Copy request"><code>Daily at 8 AM UTC, check yesterday’s orders export. If it’s late, show the first stalled step and the last successful run.</code></pre></li>
-<li><pre id="ask-74" data-copy-kind="message" data-copy-button="Copy request"><code>Fridays at 3 PM UTC, show the three alerts that repeated most this week. Link one example of each.</code></pre></li>
-<li><pre id="ask-75" data-copy-kind="message" data-copy-button="Copy request"><code>When a Terraform plan lands here, flag replacements and permission changes in its thread. Name the resources.</code></pre></li>
-<li><pre id="ask-76" data-copy-kind="message" data-copy-button="Copy request"><code>When Support posts a new bug here, look for related issues. Ask for one missing detail if you can’t reproduce it.</code></pre></li>
-<li><pre id="ask-77" data-copy-kind="message" data-copy-button="Copy request"><code>When a non-draft PR opens in this repo, review payment retries for duplicate charges. Point to the relevant lines.</code></pre></li>
-<li><pre id="ask-78" data-copy-kind="message" data-copy-button="Copy request"><code>When this PR merges, draft a short note here for Support explaining how guest checkout changed.</code></pre></li>
-<li><pre id="ask-79" data-copy-kind="message" data-copy-button="Copy request"><code>We shipped #226. At 4:30 PM UTC, recheck small phones.</code></pre></li>
-<li><pre id="ask-80" data-copy-kind="message" data-copy-button="Copy request"><code>Check the backfill again in 30 minutes. How many rows are left, and has the error count grown?</code></pre></li>
-</ul>
 </section>
+<section class="ask-part" aria-labelledby="routine-work">
+<h2 id="routine-work">Routine work</h2>
+<section class="asks" aria-labelledby="schedules">
+<h3 id="schedules">Schedules</h3>
+<p class="ask-note">A schedule runs at set times and posts where you asked for it. An operator confirms it in Slack, or someone with write access on GitHub. Run, pause or resume one under <strong>Automations&nbsp;›&nbsp;Schedules</strong> or in Slack App Home. See <a href="../docs/actions.html#schedules">Schedule a check</a>.</p>
+<ul class="ask-list"><li><pre id="ask-141" data-copy-kind="message" data-copy-button="Copy request"><code>Weekdays at 9 AM UTC, compare yesterday’s signups with the same weekday last week. Flag incomplete imports.</code></pre></li>
+<li><pre id="ask-142" data-copy-kind="message" data-copy-button="Copy request"><code>Each Monday at noon UTC, list storefront PRs open longer than ten days. Skip drafts and group the links by author.</code></pre></li>
+<li><pre id="ask-143" data-copy-kind="message" data-copy-button="Copy request"><code>Daily at 8 AM UTC, check yesterday’s orders export. If it’s late, show the first stalled step and the last successful run.</code></pre></li>
+<li><pre id="ask-144" data-copy-kind="message" data-copy-button="Copy request"><code>Fridays at 3 PM UTC, show the three alerts that repeated most this week. Link one example of each.</code></pre></li>
+<li><pre id="ask-145" data-copy-kind="message" data-copy-button="Copy request"><code>On the first of each month, compare refund rates by payment method with the month before.</code></pre></li>
+<li><pre id="ask-146" data-copy-kind="message" data-copy-button="Copy request"><code>Every 15 minutes during Friday’s sale, check the checkout error rate. Post here only if it goes above 2%, and stop at midnight UTC.</code></pre></li>
+<li><pre id="ask-147" data-copy-kind="message" data-copy-button="Copy request"><code>Every weekday at 9 AM New York time, post yesterday’s top three support topics and anything new.</code></pre></li>
+<li><pre id="ask-148" data-copy-kind="message" data-copy-button="Copy request"><code>Once, at 6 PM UTC today, check that the sale prices ended and the regular prices are back.</code></pre></li>
+<li><pre id="ask-149" data-copy-kind="message" data-copy-button="Copy request"><code>Move the daily orders export check from 8 to 7:30 AM UTC.</code></pre></li>
+<li><pre id="ask-150" data-copy-kind="message" data-copy-button="Copy request"><code>Pause the Monday PR report while we’re on holiday. I’ll ask you to resume it.</code></pre></li></ul>
+</section>
+<section class="asks" aria-labelledby="rules">
+<h3 id="rules">Rules</h3>
+<p class="ask-note">A rule answers one kind of event from Slack, GitHub or a webhook. Ryker proposes what it will match, where it will reply and when the rule ends, and an operator confirms it. On GitHub, someone with Maintain or Admin access confirms with <code>/ryker confirm</code>. See <a href="../docs/actions.html#rules">Respond to an event</a>.</p>
+<ul class="ask-list"><li><pre id="ask-151" data-copy-kind="message" data-copy-button="Copy request"><code>When a Terraform plan lands here, flag replacements and permission changes in its thread. Name the resources.</code></pre></li>
+<li><pre id="ask-152" data-copy-kind="message" data-copy-button="Copy request"><code>When Support posts a new bug here, look for related issues. Ask for one missing detail if you can’t reproduce it.</code></pre></li>
+<li><pre id="ask-153" data-copy-kind="message" data-copy-button="Copy request"><code>When a non-draft PR opens in this repo, review payment retries for duplicate charges. Point to the relevant lines.</code></pre></li>
+<li><pre id="ask-154" data-copy-kind="message" data-copy-button="Copy request"><code>When the nightly build fails on main, find the first failing test and the commit that broke it. Reply in the build’s thread.</code></pre></li>
+<li><pre id="ask-155" data-copy-kind="message" data-copy-button="Copy request"><code>When a PR adds a database migration, check it for long locks and comment on the PR.</code></pre></li>
+<li><pre id="ask-156" data-copy-kind="message" data-copy-button="Copy request"><code>When the payments webhook reports a failed payout, check the payout log and post the cause here.</code></pre></li>
+<li><pre id="ask-157" data-copy-kind="message" data-copy-button="Copy request"><code>When a deploy message mentions checkout, check the error rate ten minutes later and reply in its thread.</code></pre></li>
+<li><pre id="ask-158" data-copy-kind="message" data-copy-button="Copy request"><code>When someone here asks for a refund on an order, look up the order and draft the reply for Support.</code></pre></li>
+<li><pre id="ask-159" data-copy-kind="message" data-copy-button="Copy request"><code>When a dependency update PR opens, run the tests and say what the update changes for us.</code></pre></li>
+<li><pre id="ask-160" data-copy-kind="message" data-copy-button="Copy request"><code>Stop the Terraform rule in this channel. Plans go to #infra-plans now.</code></pre></li></ul>
+</section>
+<section class="asks" aria-labelledby="follow-ups">
+<h3 id="follow-ups">Follow-ups</h3>
+<p class="ask-note">A follow-up picks up a request already in progress after a wait for a time, an event or someone’s answer. It survives restarts and uses no model while it waits, and closing the request stops it. See <a href="../docs/actions.html#followups">Continue existing work after a wait</a>.</p>
+<ul class="ask-list"><li><pre id="ask-161" data-copy-kind="message" data-copy-button="Copy request"><code>When this PR merges, draft a short note here for Support explaining how guest checkout changed.</code></pre></li>
+<li><pre id="ask-162" data-copy-kind="message" data-copy-button="Copy request"><code>We shipped #226. At 4:30 PM UTC, recheck small phones.</code></pre></li>
+<li><pre id="ask-163" data-copy-kind="message" data-copy-button="Copy request"><code>Check the backfill again in 30 minutes. How many rows are left, and has the error count grown?</code></pre></li>
+<li><pre id="ask-164" data-copy-kind="message" data-copy-button="Copy request"><code>Check the queue again in two minutes. Is it still growing?</code></pre></li>
+<li><pre id="ask-165" data-copy-kind="message" data-copy-button="Copy request"><code>Come back when #231 merges and tell me whether CI passed on main.</code></pre></li>
+<li><pre id="ask-166" data-copy-kind="message" data-copy-button="Copy request"><code>Wait for the CI run on this PR to finish, then tell me which tests failed.</code></pre></li>
+<li><pre id="ask-167" data-copy-kind="message" data-copy-button="Copy request"><code>Ask the payments team which retry limit they want. Pick this up again when they answer.</code></pre></li>
+<li><pre id="ask-168" data-copy-kind="message" data-copy-button="Copy request"><code>Check the error rate 15, 30 and 60 minutes after the deploy. Tell me if it climbs back.</code></pre></li>
+<li><pre id="ask-169" data-copy-kind="message" data-copy-button="Copy request"><code>When the iOS release goes out, check that it reads the new shipping estimate.</code></pre></li>
+<li><pre id="ask-170" data-copy-kind="message" data-copy-button="Copy request"><code>Look at this again tomorrow at 10 AM UTC and post the refund numbers in this thread.</code></pre></li></ul>
+</section>
+</section>
+<section class="ask-part" aria-labelledby="files-writing-and-images">
+<h2 id="files-writing-and-images">Files, writing and images</h2>
 <section class="asks" aria-labelledby="files-and-voice-notes">
-<h2 id="files-and-voice-notes">Files and voice notes</h2>
+<h3 id="files-and-voice-notes">Files and voice notes</h3>
 <p class="ask-note">Attach up to two files, 8 MiB in total, including recordings up to five minutes long. Ryker works from a transcript of each recording. <a href="../docs/slack.html#progress">Working in Slack</a> lists the formats it reads.</p>
-<ul class="ask-list">
-<li><pre id="ask-81" data-copy-kind="message" data-copy-button="Copy request"><code>Here’s the CI log. Find the first failing test and quote the assertion above the retry noise.</code></pre></li>
-<li><pre id="ask-82" data-copy-kind="message" data-copy-button="Copy request"><code>Look at this screenshot. Is the support button sitting on top of Pay, or is the payment bar cut off?</code></pre></li>
-<li><pre id="ask-83" data-copy-kind="message" data-copy-button="Copy request"><code>Maya left a voice note after visiting the store. Where does she say shoppers get stuck?</code></pre></li>
-<li><pre id="ask-84" data-copy-kind="message" data-copy-button="Copy request"><code>From this meeting clip, who’s covering the Friday rush? Flag any hours we left open.</code></pre></li>
-<li><pre id="ask-85" data-copy-kind="message" data-copy-button="Copy request"><code>Compare these two shipping PDFs. Which regions lost free returns, and when does that start?</code></pre></li>
-<li><pre id="ask-86" data-copy-kind="message" data-copy-button="Copy request"><code>Are the repeated order IDs in this CSV duplicate purchases or separate items in one cart?</code></pre></li>
-<li><pre id="ask-87" data-copy-kind="message" data-copy-button="Copy request"><code>These two JSON payloads show the same order. Which field tells iOS whether the estimate is in hours or days?</code></pre></li>
-<li><pre id="ask-88" data-copy-kind="message" data-copy-button="Copy request"><code>Compare these redacted YAML files. Why does staging run two receipt workers and production only one?</code></pre></li>
-<li><pre id="ask-89" data-copy-kind="message" data-copy-button="Copy request"><code>Turn this Markdown setup note into a quick start. What’s the first step a new teammate couldn’t follow?</code></pre></li>
-<li><pre id="ask-90" data-copy-kind="message" data-copy-button="Copy request"><code>Translate this returns notice into Spanish. Keep the amounts, dates and order reference unchanged.</code></pre></li>
-</ul>
+<ul class="ask-list"><li><pre id="ask-171" data-copy-kind="message" data-copy-button="Copy request"><code>Here’s the CI log. Find the first failing test and quote the assertion above the retry noise.</code></pre></li>
+<li><pre id="ask-172" data-copy-kind="message" data-copy-button="Copy request"><code>Look at this screenshot. Is the support button sitting on top of Pay, or is the payment bar cut off?</code></pre></li>
+<li><pre id="ask-173" data-copy-kind="message" data-copy-button="Copy request"><code>Maya left a voice note after visiting the store. Where does she say shoppers get stuck?</code></pre></li>
+<li><pre id="ask-174" data-copy-kind="message" data-copy-button="Copy request"><code>From this meeting clip, who’s covering the Friday rush? Flag any hours we left open.</code></pre></li>
+<li><pre id="ask-175" data-copy-kind="message" data-copy-button="Copy request"><code>Compare these two shipping PDFs. Which regions lost free returns, and when does that start?</code></pre></li>
+<li><pre id="ask-176" data-copy-kind="message" data-copy-button="Copy request"><code>Are the repeated order IDs in this CSV duplicate purchases or separate items in one cart?</code></pre></li>
+<li><pre id="ask-177" data-copy-kind="message" data-copy-button="Copy request"><code>These two JSON payloads show the same order. Which field tells iOS whether the estimate is in hours or days?</code></pre></li>
+<li><pre id="ask-178" data-copy-kind="message" data-copy-button="Copy request"><code>Compare these redacted YAML files. Why does staging run two receipt workers and production only one?</code></pre></li>
+<li><pre id="ask-179" data-copy-kind="message" data-copy-button="Copy request"><code>Turn this Markdown setup note into a quick start. What’s the first step a new teammate couldn’t follow?</code></pre></li>
+<li><pre id="ask-180" data-copy-kind="message" data-copy-button="Copy request"><code>Translate this returns notice into Spanish. Keep the amounts, dates and order reference unchanged.</code></pre></li></ul>
+</section>
+<section class="asks" aria-labelledby="writing">
+<h3 id="writing">Writing</h3>
+<p class="ask-note">Ryker writes from what it can read: the thread, attached files, your repositories and your tools. Drafts stay in the conversation for your team to edit and publish, and posting one somewhere else needs your confirmation.</p>
+<ul class="ask-list"><li><pre id="ask-181" data-copy-kind="message" data-copy-button="Copy request"><code>Turn this thread into a one-page spec: the problem, what we agreed and what’s still open.</code></pre></li>
+<li><pre id="ask-182" data-copy-kind="message" data-copy-button="Copy request"><code>Write a migration guide for the v2 orders API from the PRs that changed it.</code></pre></li>
+<li><pre id="ask-183" data-copy-kind="message" data-copy-button="Copy request"><code>Draft this week’s engineering update from what merged and what broke.</code></pre></li>
+<li><pre id="ask-184" data-copy-kind="message" data-copy-button="Copy request"><code>Write the empty state for order history. Two short lines, friendly, no exclamation marks.</code></pre></li>
+<li><pre id="ask-185" data-copy-kind="message" data-copy-button="Copy request"><code>Draft an announcement about Friday’s maintenance window. Say what’s affected and for how long.</code></pre></li>
+<li><pre id="ask-186" data-copy-kind="message" data-copy-button="Copy request"><code>Review this RFC draft. Which decision does it skip, and which risks does it leave out?</code></pre></li>
+<li><pre id="ask-187" data-copy-kind="message" data-copy-button="Copy request"><code>Cut this release note to three bullets a customer would care about.</code></pre></li>
+<li><pre id="ask-188" data-copy-kind="message" data-copy-button="Copy request"><code>Turn these meeting notes into action items. Keep the owner and date we gave each one.</code></pre></li>
+<li><pre id="ask-189" data-copy-kind="message" data-copy-button="Copy request"><code>Write a runbook entry for restarting the receipt workers, based on what we did last night.</code></pre></li>
+<li><pre id="ask-190" data-copy-kind="message" data-copy-button="Copy request"><code>Draft a reply to the email provider about last night’s outage. Ask for their timeline.</code></pre></li></ul>
 </section>
 <section class="asks" aria-labelledby="visual-design">
-<h2 id="visual-design">Visual design</h2>
+<h3 id="visual-design">Visual design</h3>
 <p class="ask-note">Attach a screenshot or describe what you want. Drawings and mockups need an image tool on the configured model, and Ryker returns up to five images in the thread. See <a href="../docs/slack.html#visuals">Charts and images</a>.</p>
-<ul class="ask-list">
-<li><pre id="ask-91" data-copy-kind="message" data-copy-button="Copy request"><code>Mock up checkout at 375 px wide. Keep the total visible and put chat clear of the Pay button.</code></pre></li>
-<li><pre id="ask-92" data-copy-kind="message" data-copy-button="Copy request"><code>Both buttons here say Continue. What should we call them so it’s clear which one saves a card?</code></pre></li>
-<li><pre id="ask-93" data-copy-kind="message" data-copy-button="Copy request"><code>Show me two mobile layouts for this pricing table. Keep the monthly price and return limit together.</code></pre></li>
-<li><pre id="ask-94" data-copy-kind="message" data-copy-button="Copy request"><code>Mock up an offline state for order tracking. Show the last update time and a way to retry.</code></pre></li>
-<li><pre id="ask-95" data-copy-kind="message" data-copy-button="Copy request"><code>Write alt text for these two checkout screenshots. Focus on what changed around the Pay button.</code></pre></li>
-<li><pre id="ask-96" data-copy-kind="message" data-copy-button="Copy request"><code>Draw a three-panel guide to returns. Show packing the item, attaching the label and dropping it off.</code></pre></li>
-<li><pre id="ask-97" data-copy-kind="message" data-copy-button="Copy request"><code>Sketch a little paper plane for our empty inbox. No text.</code></pre></li>
-<li><pre id="ask-98" data-copy-kind="message" data-copy-button="Copy request"><code>Make a wide banner for the summer sale. Put the sandals on the right so we can add a headline on the left.</code></pre></li>
-<li><pre id="ask-99" data-copy-kind="message" data-copy-button="Copy request"><code>Illustrate the maintenance page with a repair crew fixing a shopping cart. Use the colors in the screenshot.</code></pre></li>
-<li><pre id="ask-100" data-copy-kind="message" data-copy-button="Copy request"><code>Draw a sticker for Friday’s bug bash. A tiny beetle pushing a shopping cart would be fun.</code></pre></li>
-</ul>
+<ul class="ask-list"><li><pre id="ask-191" data-copy-kind="message" data-copy-button="Copy request"><code>Mock up checkout at 375 px wide. Keep the total visible and put chat clear of the Pay button.</code></pre></li>
+<li><pre id="ask-192" data-copy-kind="message" data-copy-button="Copy request"><code>Both buttons here say Continue. What should we call them so it’s clear which one saves a card?</code></pre></li>
+<li><pre id="ask-193" data-copy-kind="message" data-copy-button="Copy request"><code>Show me two mobile layouts for this pricing table. Keep the monthly price and return limit together.</code></pre></li>
+<li><pre id="ask-194" data-copy-kind="message" data-copy-button="Copy request"><code>Mock up an offline state for order tracking. Show the last update time and a way to retry.</code></pre></li>
+<li><pre id="ask-195" data-copy-kind="message" data-copy-button="Copy request"><code>Write alt text for these two checkout screenshots. Focus on what changed around the Pay button.</code></pre></li>
+<li><pre id="ask-196" data-copy-kind="message" data-copy-button="Copy request"><code>Draw a three-panel guide to returns. Show packing the item, attaching the label and dropping it off.</code></pre></li>
+<li><pre id="ask-197" data-copy-kind="message" data-copy-button="Copy request"><code>Sketch a little paper plane for our empty inbox. No text.</code></pre></li>
+<li><pre id="ask-198" data-copy-kind="message" data-copy-button="Copy request"><code>Make a wide banner for the summer sale. Put the sandals on the right so we can add a headline on the left.</code></pre></li>
+<li><pre id="ask-199" data-copy-kind="message" data-copy-button="Copy request"><code>Illustrate the maintenance page with a repair crew fixing a shopping cart. Use the colors in the screenshot.</code></pre></li>
+<li><pre id="ask-200" data-copy-kind="message" data-copy-button="Copy request"><code>Draw a sticker for Friday’s bug bash. A tiny beetle pushing a shopping cart would be fun.</code></pre></li></ul>
+</section>
 </section>
 <nav class="doc-next" aria-label="Page navigation"><a href="../guides/investigate-an-alert.html" rel="prev"><span class="k">Previous</span><span class="t">Alerts and incidents</span></a><a class="next" href="../guides/pull-request-workflows.html" rel="next"><span class="k">Next</span><span class="t">Pull request workflows</span></a></nav>
 </main>
 
-  <nav class="toc" aria-label="On this page"><p class="lbl">On this page</p><ul><li><a href="#code-changes">Code changes</a></li>
-<li><a href="#pull-requests">Pull requests</a></li>
-<li><a href="#browser-testing">Browser testing</a></li>
-<li><a href="#on-call">On call</a></li>
-<li><a href="#customer-support">Customer support</a></li>
-<li><a href="#product-analytics">Product analytics</a></li>
-<li><a href="#team-memory">Team memory</a></li>
-<li><a href="#recurring-work">Recurring work</a></li>
-<li><a href="#files-and-voice-notes">Files and voice notes</a></li>
-<li><a href="#visual-design">Visual design</a></li></ul></nav>
+  <nav class="toc" aria-label="On this page"><p class="lbl">On this page</p><ul><li><a href="#code">Code</a></li>
+<li><a href="#operations">Operations</a></li>
+<li><a href="#customers-and-product">Customers and product</a></li>
+<li><a href="#guidance-and-memory">Guidance and memory</a></li>
+<li><a href="#routine-work">Routine work</a></li>
+<li><a href="#files-writing-and-images">Files, writing and images</a></li></ul></nav>
 
 </div>
 </div>
@@ -286,6 +416,6 @@
 </footer>
 
 <script src="../assets/site.js?v=asks" defer></script>
-<script src="../assets/asks.js?v=asks" defer></script>
+<script src="../assets/asks.js?v=parts" defer></script>
 </body>
 </html>

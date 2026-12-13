@@ -1081,12 +1081,19 @@ time, .tag { font-variant-numeric: tabular-nums; }
 .next-grid .t::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .next-grid p { margin-top: 6px; color: var(--dim); font-size: var(--t-meta); line-height: var(--lh-tight); }
 
-/* 100 things to ask -------------------------------------------------------- */
+/* Things to ask ------------------------------------------------------------ */
 
-/* Each topic is a heading, a note on what its requests need, and one panel of
-   requests. The panel is a grid whose 1px gaps show the hairline colour, so a
-   search that hides rows never leaves a doubled or orphaned rule. */
-.doc > * + .asks { margin-top: var(--s-6); }
+/* A part is a heading over a run of topics, and the rule above it marks where
+   one kind of work ends. Each topic is a heading, a note on what its requests
+   need, and one panel of requests. The panel is a grid whose 1px gaps show the
+   hairline colour, so a search that hides rows never leaves a doubled or
+   orphaned rule. */
+.doc > * + .ask-part { margin-top: var(--s-8); }
+.ask-part > h2 { padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.doc > .doc-toc + .ask-part { margin-top: var(--s-6); }
+.doc > .ask-part:first-of-type > h2 { padding-top: 0; border-top: 0; }
+.ask-part > h2 + .asks { margin-top: var(--s-4); }
+.ask-part > .asks + .asks { margin-top: var(--s-6); }
 .asks > * + * { margin-top: var(--s-2); }
 .asks > .ask-list { margin-top: var(--s-3); }
 .doc .ask-note { color: var(--dim); }
@@ -1123,7 +1130,7 @@ time, .tag { font-variant-numeric: tabular-nums; }
    while someone types without pushing the requests down. */
 .ask-search { position: relative; max-width: var(--measure); }
 .doc > .ask-search + * { margin-top: var(--s-7); }
-@media (min-width: 1180px) { .doc > .ask-search + .doc-toc + .asks { margin-top: var(--s-7); } }
+@media (min-width: 1180px) { .doc > .ask-search + .doc-toc + .ask-part { margin-top: var(--s-7); } }
 .ask-field { position: relative; display: block; }
 .ask-field svg {
   position: absolute;
