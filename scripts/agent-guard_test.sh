@@ -11,10 +11,15 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 failures=0
 
+# The test writes each hook event with the same node the guard prefers.
+event() {
+  PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" node -e \
+    'process.stdout.write(JSON.stringify({tool_name:"Bash", tool_input:{command:process.argv[1]}}))' -- "$1"
+}
+
 decide() {
   local status=0
-  node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash", tool_input:{command:process.argv[1]}}))' -- "$1" |
-    "$root/scripts/agent-guard.sh" >/dev/null 2>&1 || status=$?
+  event "$1" | "$root/scripts/agent-guard.sh" >/dev/null 2>&1 || status=$?
   if [[ $status == 2 ]]; then echo refused; else echo allowed; fi
 }
 
@@ -63,6 +68,26 @@ for event in 'malformed' '{"tool_input":{"command":17}}'; do
   rc=0
   printf '%s' "$event" | "$root/scripts/agent-guard.sh" >/dev/null 2>&1 || rc=$?
   if [[ $rc != 2 ]]; then echo 'FAIL unreadable hook event was accepted'; failures=$((failures + 1)); fi
+done
+
+# On 2026-12-13 an asdf node shim came first on PATH and refused in this checkout, whose
+# .tool-versions names no Node. The guard could not read any command, so every Bash call of
+# every agent session here was refused until the hook was edited by hand.
+shim=$(mktemp -d)
+trap 'rm -rf "$shim"' EXIT
+printf '#!/bin/sh\necho "No version is set for command node" >&2\nexit 126\n' >"$shim/node"
+chmod +x "$shim/node"
+for check in 'allowed:ls' 'refused:git stash'; do
+  rc=0
+  event "${check#*:}" | PATH="$shim:$PATH" "$root/scripts/agent-guard.sh" >/dev/null 2>&1 || rc=$?
+  actual=allowed
+  [[ $rc == 2 ]] && actual=refused
+  if [[ $actual == "${check%%:*}" ]]; then
+    printf 'ok   %s behind a refusing node shim: %s\n' "$actual" "${check#*:}"
+  else
+    printf 'FAIL %s behind a refusing node shim, wanted %s: %s\n' "$actual" "${check%%:*}" "${check#*:}"
+    failures=$((failures + 1))
+  fi
 done
 
 if ((failures > 0)); then

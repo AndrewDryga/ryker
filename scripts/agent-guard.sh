@@ -21,7 +21,10 @@
 # commands is refused too; write such text with an editor.
 set -uo pipefail
 
-command=$(NODE_OPTIONS='' NODE_PATH='' node -e '
+# Homebrew's node comes first: an asdf node shim earlier on PATH refuses in this
+# checkout, whose .tool-versions names no Node, and every Bash call was then
+# refused (2026-12-13).
+command=$(PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" NODE_OPTIONS='' NODE_PATH='' node -e '
   const command = JSON.parse(require("node:fs").readFileSync(0, "utf8")).tool_input.command
   if (typeof command !== "string") process.exit(1)
   process.stdout.write(command)
