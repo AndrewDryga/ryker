@@ -323,6 +323,18 @@ Two repair rounds are allowed per consecutive failure episode, including checks 
 Ryker's own fix. Passing CI resets that budget. Publishing a fix does not mean CI has passed,
 and no repair merges the PR. Missing GitHub access or an incomplete label read starts no repair.
 
+If GitHub cannot supply source before the first submission, Ryker waits without spending
+execution attempts. After ten minutes it checks every five minutes, then every fifteen
+minutes after an hour. After a day from turn creation, the ordinary failure limit applies.
+A later ambient update from the same Slack app in the same channel can join this first
+submission when routing has assigned it to the same work. Ryker keeps frozen submissions
+unchanged.
+
+For an authorized automatic repair blocked solely by that source failure, a fresh cycle
+from pending to failing checks on the same commit permits one retry within the original
+round. A repeat observation of failing checks does nothing. A new commit retires an
+unopened repair of the old commit. Operator stops and work a worker has taken are preserved.
+
 Ryker creates two standard labels in connected repositories where the App can review:
 
 - `ryker:review` requests a review of an open PR's current commit. Ryker consumes

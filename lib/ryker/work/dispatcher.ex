@@ -13,6 +13,7 @@ defmodule Ryker.Work.Dispatcher do
   alias Ryker.CoopFleet
   alias Ryker.ErrorDetail
   alias Ryker.Reference
+  alias Ryker.Repo
   alias Ryker.Work.{Custody, Executor}
   alias Ryker.Work.Custody.Turns
   require Logger
@@ -141,6 +142,31 @@ defmodule Ryker.Work.Dispatcher do
       )
 
       {:error, {:work_host_exception, error.__struct__, ErrorDetail.crash_site(__STACKTRACE__)}}
+  end
+
+  # A source outage can span hours. Reopening the source before the first
+  # submission is safe. Keep the failure visible and bound the wait by the
+  # age of the original turn, even across restarts.
+  defp execution_failure(
+         %{
+           turn: %{
+             status: :pending,
+             submission: nil,
+             coop_turn_id: nil,
+             remote_operation_kind: nil,
+             completion_receipt: nil,
+             candidate: nil
+           }
+         } = claim,
+         :coop_worker_source_unavailable = reason,
+         settings
+       ) do
+    case DateTime.diff(Repo.now!(), claim.turn.inserted_at, :second) do
+      age when age >= 86_400 -> retry_or_block(claim, reason, settings)
+      age when age >= 3_600 -> wait_for_capacity(claim, reason, 900)
+      age when age >= 600 -> wait_for_capacity(claim, reason, 300)
+      _recent -> wait_for_capacity(claim, reason, settings.retry_max_seconds)
+    end
   end
 
   # A person stopped the turn, or its lease ran out and another worker took it. Whoever holds

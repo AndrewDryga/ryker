@@ -1,5 +1,5 @@
 defmodule Ryker.Admission.BatchRouting do
-  @moduledoc "Routes separately retained pieces of one person's Slack request from one frozen reading."
+  @moduledoc "Groups separately retained Slack inputs for the opening Work submission."
   alias Ryker.Admission
   alias Ryker.Admission.{Decision, Prompt}
   alias Ryker.Delivery
@@ -245,7 +245,61 @@ defmodule Ryker.Admission.BatchRouting do
     end
   end
 
+  # Admission already chose same_work under the conversation and episode
+  # locks. A source outage can outlast the alert. Give Work the full sequence
+  # on its first read without interpreting Slack text as proof of recovery.
+  def join_active_ref(
+        %{
+          input_entry:
+            %{
+              source_kind: "slack",
+              actor_kind: kind,
+              event_kind: :message,
+              slack_audience: :ambient
+            } = entry
+        },
+        %Episodes.Episode{
+          owner_kind: :turn,
+          active_input_refs: [opening | _],
+          queued_input_refs: []
+        } = episode
+      )
+      when kind in [:app, :bot] do
+    with %Work.Turn{
+           status: :pending,
+           last_error_code: "coop_worker_source_unavailable",
+           submission: nil,
+           lease_ref: nil,
+           coop_turn_id: nil,
+           remote_operation_kind: nil
+         } <- Repo.peek(Work.Turn.Query.current(episode)),
+         true <- same_notifications?(episode, entry) do
+      opening
+    else
+      _other -> nil
+    end
+  end
+
   def join_active_ref(_context, _episode), do: nil
+
+  defp same_notifications?(episode, entry) do
+    inputs =
+      episode.id
+      |> Episodes.Origin.Query.by_episode_id()
+      |> Episodes.Origin.Query.by_input_refs(episode.active_input_refs)
+      |> Episodes.Origin.Query.with_joined_routing_decision()
+      |> Repo.all()
+
+    length(inputs) == length(episode.active_input_refs) and
+      Enum.all?(inputs, fn
+        {_origin, %{event_kind: :message, slack_audience: :ambient} = previous} ->
+          Map.take(previous, @same_scope) == Map.take(entry, @same_scope) and
+            DateTime.before?(previous.occurred_at, entry.occurred_at)
+
+        _other ->
+          false
+      end)
+  end
 
   defp unstarted?(nil), do: true
   defp unstarted?(%Work.Turn{status: :pending, submission: nil, lease_ref: nil}), do: true

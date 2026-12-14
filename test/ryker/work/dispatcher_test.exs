@@ -43,6 +43,58 @@ defmodule Ryker.Work.DispatcherTest do
     assert Dispatcher.run_once(options({:error, reason})) == {:ok, :idle}
   end
 
+  # More than thirty notifications exhausted their attempts before a worker
+  # could even open the source. Waiting must not spend model attempts.
+  test "a recoverable source outage preserves the first execution attempt and resumes" do
+    command = create_episode!("source-outage")
+    reason = :coop_worker_source_unavailable
+
+    for _ <- 1..10 do
+      assert {:ok, {:deferred, ^reason}} = Dispatcher.run_once(options({:error, reason}))
+      turn = Repo.get_by!(Turn, episode_id: command.episode_id)
+      assert turn.work_attempt_count == 0
+      assert turn.last_error_code == "coop_worker_source_unavailable"
+      assert turn.status == :pending
+      assert turn.lease_ref == nil
+      assert DateTime.diff(turn.next_attempt_at, Repo.now!()) in 55..60
+      Repo.update_all(from(t in Turn, where: t.id == ^turn.id), set: [next_attempt_at: @now])
+    end
+
+    assert Dispatcher.run_once(options({:ok, %{resumed: true}})) ==
+             {:ok, {:executed, %{resumed: true}}}
+
+    assert Repo.get_by!(Turn, episode_id: command.episode_id).work_attempt_count == 1
+  end
+
+  test "a prolonged source outage backs off without using execution attempts" do
+    command = create_episode!("source-backoff")
+
+    for {seconds, delay} <- [{600, 300}, {3600, 900}] do
+      {:ok, claim} = Custody.claim_next("backoff", 60, :work)
+      old = DateTime.add(Repo.now!(), -seconds, :second)
+      claim = put_in(claim, [:turn, Access.key!(:inserted_at)], old)
+      reason = :coop_worker_source_unavailable
+      assert {:ok, {:deferred, ^reason}} = Dispatcher.run_claim(claim, options({:error, reason}))
+      turn = Repo.get_by!(Turn, episode_id: command.episode_id)
+      assert turn.work_attempt_count == 0
+      assert DateTime.diff(turn.next_attempt_at, Repo.now!()) in (delay - 5)..delay
+      Repo.update!(Ecto.Changeset.change(turn, next_attempt_at: @now))
+    end
+  end
+
+  test "a persistent missing source still reaches a visible stop after a day" do
+    command = create_episode!("persistent-source")
+    assert {:ok, claim} = Custody.claim_next("persistent", 60, :work)
+    yesterday = DateTime.add(Repo.now!(), -86_401, :second)
+    claim = put_in(claim, [:turn, Access.key!(:inserted_at)], yesterday)
+    reason = :coop_worker_source_unavailable
+
+    assert {:ok, {:deferred, {:work_stop_pending, {:work_retry_exhausted, ^reason}}}} =
+             Dispatcher.run_claim(claim, Keyword.put(options({:error, reason}), :max_attempts, 1))
+
+    assert Repo.get_by!(Turn, episode_id: command.episode_id).status == :cancel_pending
+  end
+
   # On 2026-10-27 a storage-starved worker exhausted the queue's retry budget
   # without running a model. Waiting for a slot or disk must not spend it.
   test "capacity waits outlast the failure budget and resume when the worker can accept work" do

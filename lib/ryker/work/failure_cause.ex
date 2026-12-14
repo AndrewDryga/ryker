@@ -189,9 +189,7 @@ defmodule Ryker.Work.FailureCause do
     # error reason, it's super hard to tell what went wrong for a human".
     {"coop_worker_source_unavailable",
      %{
-       cause:
-         "Ryker couldn't get the repository's code from GitHub to give the worker, " <>
-           "and stopped after retrying for about two minutes.",
+       cause: "Ryker couldn't get the repository's code from GitHub after repeated attempts.",
        next_step:
          "This is usually brief, for example right after repositories are added. Run the task " <>
            "again. If it stops the same way, check the repository's page and that the GitHub " <>

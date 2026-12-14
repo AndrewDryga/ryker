@@ -462,6 +462,7 @@ defmodule Ryker.Work.RecoveryTest do
     assert unavailable.next_step =~ "Run the task again"
     refute unavailable.cause =~ "doesn't say what went wrong"
     refute unavailable.cause =~ "coop_worker_source_unavailable"
+    refute unavailable.cause =~ "two minutes"
   end
 
   # tenantcorp/tenant-core, read-only in a tenant environment, vendors skypjack/entt, which Ryker

@@ -342,6 +342,14 @@ defmodule Ryker.Admission.Executor do
       {:error, {:admission_rejected, {:clarification_context_unavailable, _cause}} = reason} ->
         close_then(session, entry, settings, generation_spent(reason))
 
+      # Another conversation claimed the same work after routing started.
+      # A frozen start decision cannot select the winner. Let one fresh
+      # generation reconsider under the current scope and permission checks.
+      {:error, {:admission_rejected, :occurrence_claimed, _details} = reason} ->
+        if entry.execution_generation == 1,
+          do: close_then(session, entry, settings, generation_spent(reason)),
+          else: block_after_close(session, entry, settings, reason)
+
       {:error, {:admission_rejected, :context_stale, _, _} = reason} ->
         close_then(session, entry, settings, generation_spent(reason))
 

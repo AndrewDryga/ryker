@@ -4,7 +4,8 @@ defmodule Ryker.GitHub.CIRepairs do
   alias Ryker.CanonicalJSON
   alias Ryker.Delivery
   alias Ryker.ErrorDetail
-  alias Ryker.GitHub.{CIRepair, CIRepairMessages, CIRepairPolicy, CIRepairRequests, CIRepairRound}
+  alias Ryker.GitHub.{CIRepair, CIRepairMessages, CIRepairPolicy}
+  alias Ryker.GitHub.{CIRepairRecovery, CIRepairRequests, CIRepairRound}
   alias Ryker.GitObject
   alias Ryker.Ingress
   alias Ryker.Lease
@@ -127,7 +128,8 @@ defmodule Ryker.GitHub.CIRepairs do
       configured = configuration!(repair)
       round = current_round(repair)
       round = finish_round(round, repair.allowed)
-      decide(repair, round, pull, configured)
+      projected = decide(repair, round, pull, configured)
+      CIRepairRecovery.reconcile(repair, projected)
     end)
   end
 

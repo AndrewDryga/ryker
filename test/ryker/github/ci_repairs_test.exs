@@ -430,6 +430,181 @@ defmodule Ryker.GitHub.CIRepairsTest do
     assert Repo.aggregate(Work.Session, :count) == sessions
   end
 
+  # A new commit superseded an untouched automatic repair. A permanent stop
+  # kept its obsolete head in Failures even after the replacement merged.
+  @tag isolation: "REPEATABLE READ"
+  test "a verified replacement head retires the unopened automatic repair" do
+    {first, episode} = unopened_repair!()
+    {:ok, _released} = delivered!(first)
+    {:ok, _nudge} = CIRepairs.nudge(runtime_binding(), 12, @next)
+    stopped = evaluate!(snapshot(@next))
+    refute stopped.repair.allowed
+    assert stopped.repair.status == "head_changed"
+    assert GitHub.CIRepairStop.request(stopped) == :ok
+    assert Repo.get!(Ryker.Episodes.Episode, episode.id).state == :cancelled
+    assert stopped.repair.rounds == 1
+  end
+
+  # Three authorized repairs stayed blocked while the poller read the same
+  # failing head. Only a fresh CI cycle can reopen such an untouched request.
+  @tag isolation: "REPEATABLE READ"
+  test "a fresh failed check cycle retries a missing source once on the same authorized head" do
+    {first, episode} = unopened_repair!(:history_only)
+    assert episode.linked_episode_id
+    turn = block_source!(episode)
+    {:ok, _released} = delivered!(first)
+    unchanged = refresh!("failing")
+    assert Repo.get!(Work.Turn, turn.id).status == :blocked
+    {:ok, _released} = delivered!(unchanged)
+    pending = refresh!("pending")
+    assert Repo.get!(Work.Turn, turn.id).status == :blocked
+    {:ok, _released} = delivered!(pending)
+    retry = refresh!("failing")
+    assert retry.round.id == first.round.id
+    assert retry.repair.rounds == 1
+    assert Repo.get!(Work.Turn, turn.id).status == :superseded
+    second = block_source!(Repo.get!(Ryker.Episodes.Episode, episode.id))
+    {:ok, _released} = delivered!(retry)
+    {:ok, _released} = delivered!(refresh!("pending"))
+    refresh!("failing")
+    assert Repo.get!(Work.Turn, second.id).status == :blocked
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "a fresh check cycle cannot undo a deliberate stop" do
+    {first, episode} = unopened_repair!()
+
+    {:ok, stopped} =
+      Work.Custody.request_stop(
+        episode.id,
+        episode.key,
+        episode.owner_ref,
+        "user-stop",
+        "Stop this repair."
+      )
+
+    {:ok, _released} = delivered!(first)
+    {:ok, _released} = delivered!(refresh!("pending"))
+    refresh!("failing")
+    assert Repo.get!(Work.Turn, stopped.turn.id).status == :blocked
+    assert Repo.get!(Ryker.Episodes.Episode, episode.id).owner_ref == episode.owner_ref
+  end
+
+  defp refresh!(state) do
+    {:ok, _repair} = CIRepairs.nudge(runtime_binding(), 12, @head)
+
+    checks = %{
+      "state" => state,
+      "total" => 1,
+      "passed" => 0,
+      "failed" => if(state == "pending", do: 0, else: 1)
+    }
+
+    evaluate!(Map.put(snapshot(@head), "checks", checks))
+  end
+
+  defp block_source!(episode) do
+    {:ok, claim} = Work.Custody.claim_next("source", 60, :work)
+    assert claim.episode.id == episode.id
+    reason = "work_retry_exhausted: {:work_retry_exhausted, :coop_worker_source_unavailable}"
+
+    {:ok, _request} =
+      Work.Custody.request_block(
+        episode.id,
+        episode.key,
+        episode.owner_ref,
+        claim.lease_ref,
+        reason
+      )
+
+    {:ok, stop} = Work.Custody.claim_next("stop", 60, :work)
+
+    {:ok, receipt} =
+      Work.Cancellation.absent_receipt(
+        Work.OperationKeys.create(stop.session),
+        nil,
+        nil,
+        nil,
+        nil
+      )
+
+    {:ok, settled} =
+      Work.Custody.settle_cancellation(
+        episode.id,
+        episode.key,
+        episode.owner_ref,
+        stop.lease_ref,
+        receipt
+      )
+
+    settled.turn
+  end
+
+  defp unopened_repair!(relation \\ :unrelated) do
+    {:ok, _repair} = CIRepairs.nudge(runtime_binding(), 12, @head)
+    first = evaluate!(snapshot(@head))
+    entry = Repo.get!(Ingress.Inbox.Entry, first.round.entry_id)
+    ref = Ingress.Inbox.ref(entry)
+
+    if relation == :history_only do
+      destination = %{
+        transport: entry.destination_transport,
+        conversation_ref: entry.destination_conversation_ref,
+        thread_ref: entry.destination_thread_ref
+      }
+
+      history =
+        Ryker.Fixtures.Episodes.admit_input(%{
+          destination: destination,
+          occurred_at: DateTime.add(entry.occurred_at, -120, :second)
+        })
+
+      {:ok, _admitted} = Ryker.Episodes.apply(history)
+
+      {:ok, _done} =
+        Ryker.Episodes.apply(
+          Ryker.Fixtures.Episodes.accept_result(%{
+            decision_reason: "The earlier work completed.",
+            delivery: :none,
+            delivery_ref: nil,
+            occurred_at: DateTime.add(entry.occurred_at, -119, :second)
+          })
+        )
+    end
+
+    {:ok, context} =
+      Ryker.Admission.context(ref,
+        now: Repo.now!(),
+        continuation_window: 1800,
+        history_window: 86_400,
+        candidate_limit: 20
+      )
+
+    {:ok, decision} =
+      Ryker.Admission.Decision.parse(%{
+        "action" => "start_episode",
+        "episode_ref" => if(relation == :history_only, do: hd(context.candidates).ref),
+        "messages" => nil,
+        "reactions" => nil,
+        "relation" => Atom.to_string(relation),
+        "repository" => nil,
+        "repository_source" => nil,
+        "reason" => "This pull request needs a review.",
+        "work_class" => "standard"
+      })
+
+    {:ok, started} = Ryker.Admission.commit(context, decision, "ci:#{entry.id}")
+
+    {:ok, _session} =
+      Ryker.Fixtures.WorkSessions.pin_episode(
+        started.episode.id,
+        "work-read-only",
+        String.duplicate("a", 64)
+      )
+
+    {first, started.episode}
+  end
+
   # A recovered plan left an obsolete repair in Failures with a manual Stop
   # label after every check passed and the PR merged (2026-12-04).
   for signal <- [:skip, :passing, :closed] do

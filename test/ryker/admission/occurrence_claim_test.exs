@@ -29,6 +29,62 @@ defmodule Ryker.Admission.OccurrenceClaimTest do
     assert details[:owner_episode_id] == result.episode.id
   end
 
+  # A competing review already had the PR. Replaying a frozen start decision
+  # eight times could never attach the second request to the winning owner.
+  test "a lost occurrence race refreshes routing instead of replaying the rejected start" do
+    {:ok, owner} = admit(record!("eval", 4120, "Please review pull request 4120"))
+    entry = record!("eval", 4120, "Reminder: pull request 4120 is still open")
+    ref = Inbox.ref(entry)
+
+    start =
+      Jason.encode!(%{
+        "action" => "start_episode",
+        "episode_ref" => nil,
+        "messages" => nil,
+        "reactions" => nil,
+        "relation" => "unrelated",
+        "reason" => "This pull request needs a review.",
+        "repository" => nil,
+        "repository_source" => nil,
+        "work_class" => "standard"
+      })
+
+    {:ok, fake} = Ryker.TestSupport.FakeCoopAPI.start_link([start])
+
+    opts = [
+      api: Ryker.TestSupport.FakeCoopAPI,
+      client: fake,
+      max_polls: 10,
+      now: fn -> @now end,
+      policy: "admission-read-only",
+      policy_digest: String.duplicate("a", 64),
+      poll_interval_ms: 0,
+      sleep: fn _ -> :ok end
+    ]
+
+    settings = [executor_options: opts, now: fn -> @now end, worker_ref: "router"]
+
+    assert {:ok, {:deferred, ^ref, {:admission_rejected, :occurrence_claimed, details}}} =
+             Admission.Dispatcher.run_once(settings)
+
+    assert {:ok, %{execution_generation: 2, status: :pending, admission_context: nil}} =
+             Inbox.fetch(ref)
+
+    assert details[:owner_episode_id] == owner.episode.id
+    assert Ryker.TestSupport.FakeCoopAPI.state(fake).session["state"] == "closed"
+
+    now = fn -> DateTime.add(@now, 61, :second) end
+    {:ok, retry} = Ryker.TestSupport.FakeCoopAPI.start_link([start])
+    next = Keyword.merge(opts, client: retry, now: now)
+
+    assert {:ok, {:blocked, ^ref, {:admission_rejected, :occurrence_claimed, _}}} =
+             Admission.Dispatcher.run_once(
+               Keyword.merge(settings, executor_options: next, now: now)
+             )
+
+    assert {:ok, %{execution_generation: 2, status: :blocked}} = Inbox.fetch(ref)
+  end
+
   test "a different object in the same repository is its own occurrence" do
     first = record!("eval", 4120, "Please review pull request 4120")
     second = record!("eval", 4121, "Please review pull request 4121")
@@ -97,6 +153,79 @@ defmodule Ryker.Admission.OccurrenceClaimTest do
 
     {:ok, second} = admit(record!("eval", 5001, "Reopened: pull request 5001 needs review"))
     refute second.episode.id == first.episode.id
+  end
+
+  # A recovery arrived during a source outage. The first submission still saw
+  # only the alert, leaving the recovery queued behind the obsolete request.
+  test "the first source retry sees the same app's admitted recovery" do
+    {:ok, started} = admit(alert!(1, "New incident for Service"))
+    wait_for_source!(started.episode)
+
+    {:ok, joined} =
+      continue(alert!(2, "Automatically resolved Service incident"), started.episode)
+
+    assert joined.episode.queued_input_refs == []
+    assert length(joined.episode.active_input_refs) == 2
+
+    {:ok, claim} = Ryker.Work.Custody.claim_next("retry", 60, :work)
+    :ok = Ryker.Knowledge.KnowledgeSnapshot.expose(claim, [])
+    assert {:ok, submission} = Inspectors.submission(claim)
+    assert length(submission["context"]["inputs"]["items"]) == 2
+  end
+
+  test "an independent app cannot expand another sender's opening while source is down" do
+    {:ok, started} = admit(alert!(1, "New incident for Service"))
+    wait_for_source!(started.episode)
+
+    {:ok, joined} =
+      continue(alert!(2, "Automatically resolved Service incident", "ASECOND"), started.episode)
+
+    assert joined.episode.active_input_refs == started.episode.active_input_refs
+    assert length(joined.episode.queued_input_refs) == 1
+  end
+
+  defp wait_for_source!(episode) do
+    {:ok, _session} =
+      Ryker.Fixtures.WorkSessions.pin_episode(
+        episode.id,
+        "work-read-only",
+        String.duplicate("a", 64)
+      )
+
+    {:ok, claim} = Ryker.Work.Custody.claim_next("source", 60, :work)
+
+    {:ok, turn} =
+      Ryker.Work.Custody.wait_for_capacity(
+        episode.id,
+        episode.owner_ref,
+        claim.lease_ref,
+        60,
+        "coop_worker_source_unavailable",
+        "source unavailable"
+      )
+
+    Repo.update!(Ecto.Changeset.change(turn, next_attempt_at: @now))
+  end
+
+  defp alert!(n, text, actor \\ "AFIRST") do
+    {:ok, input} =
+      Ryker.Slack.Input.new(%{
+        actor: %{kind: :app, ref: actor},
+        channel_ref: "CDEVOPS",
+        content: %{"text" => text},
+        event_kind: :message,
+        event_ref: "notice-#{n}",
+        message_ref: "178900000#{n}.000100",
+        occurred_at: DateTime.add(@now, n - 5, :second),
+        revision: 1,
+        thread_ref: nil,
+        workspace_ref: "TOCCURRENCE"
+      })
+
+    {:ok, %{entry: entry}} =
+      Inbox.record(input, slack_audience: :ambient, slack_bot_user_ref: "UROUTER")
+
+    entry
   end
 
   defp admit(entry) do
