@@ -878,6 +878,109 @@ defmodule Ryker.ControlPlane.UsagePageTest do
              UsageProjection.page(%{}).users
   end
 
+  # 1,467 reruns were reported as unclassified, hiding almost two fifths
+  # of the cost. Link a replacement to its own predecessor, never its successor.
+  test "rerun spend follows the saved transfer reason and opens the matching work type" do
+    first = turn!("turn:event-wait:" <> Ecto.UUID.generate())
+    rerun = "turn:rerun:" <> first.id
+    reason = Ryker.ErrorDetail.detail(:work_validation_state_changed)
+
+    {:ok, intent} =
+      Ryker.Work.Cancellation.new_transfer(rerun, "transfer:rerun:" <> first.id, nil, reason)
+
+    previous =
+      Ecto.Changeset.change(first,
+        last_error_code: "owner_transferred",
+        last_error_detail: reason,
+        cancellation_intent: intent
+      )
+
+    Repo.update!(previous)
+
+    for ref <- [
+          rerun,
+          "turn:rerun:quota:1:0:" <> Ecto.UUID.generate(),
+          "turn:rerun:2:" <> Ecto.UUID.generate(),
+          "turn:rerun:missing"
+        ] do
+      turn =
+        Repo.insert!(%Turn{
+          episode_id: first.episode_id,
+          session_id: first.session_id,
+          turn_ref: ref,
+          status: :pending
+        })
+
+      execution!("work",
+        source_id: turn.id,
+        episode_id: first.episode_id,
+        usage_cost_recorded: true,
+        usage_cost_usd: Decimal.new("0.25")
+      )
+    end
+
+    snapshot = UsageProjection.page(%{})
+
+    assert Map.new(snapshot.kinds, &{&1.work_kind, &1.attempts}) ==
+             %{"rerun_validation" => 1, "rerun_quota" => 1, "rerun" => 2}
+
+    assert Decimal.equal?(snapshot.totals.cost_usd, 1)
+    html = snapshot |> UsagePage.render() |> IO.iodata_to_binary()
+    assert html =~ "Rerun after validation changed"
+    assert html =~ "usage_work_kind=rerun_validation"
+    assert html =~ "Rerun after provider limit"
+  end
+
+  test "an evidence rerun can itself be replaced without losing the first cause" do
+    first = turn!("turn:event-wait:" <> Ecto.UUID.generate())
+
+    Enum.reduce([:work_knowledge_context_stale, :work_wait_state_changed], first, fn reason,
+                                                                                     parent ->
+      ref = "turn:rerun:" <> parent.id
+      detail = Ryker.ErrorDetail.detail(reason)
+
+      {:ok, intent} =
+        Ryker.Work.Cancellation.new_transfer(ref, "transfer:rerun:" <> parent.id, nil, detail)
+
+      Repo.update!(
+        Ecto.Changeset.change(parent, last_error_detail: detail, cancellation_intent: intent)
+      )
+
+      child =
+        Repo.insert!(%Turn{
+          episode_id: parent.episode_id,
+          session_id: parent.session_id,
+          turn_ref: ref,
+          status: :pending
+        })
+
+      execution!("work", source_id: child.id, episode_id: parent.episode_id)
+      child
+    end)
+
+    assert Enum.sort(Enum.map(UsageProjection.page(%{}).kinds, & &1.work_kind)) ==
+             ["rerun_knowledge", "rerun_wait"]
+  end
+
+  test "cost per resolved request includes all its attempts and excludes unfinished and unrelated work" do
+    {:ok, %{episode: episode}} = Episodes.apply(EpisodeFixtures.admit_input())
+    {:ok, _} = Episodes.apply(EpisodeFixtures.accept_result())
+    {:ok, _} = Episodes.apply(EpisodeFixtures.confirm_delivery())
+    open = turn!("turn:after:" <> Ecto.UUID.generate())
+
+    for {id, cost} <- [{episode.id, "0.10"}, {episode.id, "0.15"}, {open.episode_id, "5.00"}] do
+      execution!("work",
+        episode_id: id,
+        usage_cost_recorded: true,
+        usage_cost_usd: Decimal.new(cost)
+      )
+    end
+
+    execution!("learning", usage_cost_recorded: true, usage_cost_usd: Decimal.new("9.00"))
+    html = UsageProjection.page(%{}) |> UsagePage.render() |> IO.iodata_to_binary()
+    assert html =~ "$0.25 per resolved request"
+  end
+
   # Each execution found its message through a join on two ORed conditions,
   # one of them on a reference built from every message, which only a loop
   # can answer: every execution read every message in the inbox (2026-10-04

@@ -326,9 +326,12 @@ and no repair merges the PR. Missing GitHub access or an incomplete label read s
 If GitHub cannot supply source before the first submission, Ryker waits without spending
 execution attempts. After ten minutes it checks every five minutes, then every fifteen
 minutes after an hour. After a day from turn creation, the ordinary failure limit applies.
-A later ambient update from the same Slack app in the same channel can join this first
-submission when routing has assigned it to the same work. Ryker keeps frozen submissions
-unchanged.
+
+An ambient Slack update routed to the same work can join the opening alert before a
+worker claims it or while the source is unavailable. Both notices must have the same
+sender, channel and access scope. Ryker keeps them in order. A human thread update
+received after preparation can refresh an unsent briefing once. After submission starts,
+Ryker keeps the original briefing and checks for updates before writes and delivery.
 
 For an authorized automatic repair blocked solely by that source failure, a fresh cycle
 from pending to failing checks on the same commit permits one retry within the original

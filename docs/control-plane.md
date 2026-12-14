@@ -824,7 +824,7 @@ Tokens, over a selectable window (24h, 7d, 30d, everything), broken down by:
   chooses between), and Learning (the background memory learner). Follow-on
   Work turns carry no admission decision, so they are typed by their turn
   family instead: continuation, resumed work, task, event wait, scheduled run,
-  publication follow-up and approval. Every Coop turn Ryker submits is one
+  publication follow-up, approval and rerun. Every Coop turn Ryker submits is one
   ledger row whose counters are Coop's cumulative figures for that turn,
   including schema and semantic repairs.
 - Cache hit rate: cached input over all input read
@@ -893,6 +893,13 @@ the saved prices through `Ryker.Accounting.Pricing`. An unpriced model reports
 A new installation starts with prices for the models Ryker offers; after that
 only the saved prices count. Provider-reported money always wins; removing a
 rate leaves turns that reported no money unpriced.
+
+**Cost per resolved request** divides priced spend in the selected window on currently
+completed requests by the number of those requests with a price. It includes earlier
+attempts in the window. Open and cancelled requests and background learning stay in
+overall spend. **By work type** groups reruns by the reason saved when the previous
+turn handed over the work. The cost belongs to the new execution. A rerun can deliver
+a successful answer.
 
 ### Wall-clock — recorded per attempt, except the split inside the provider
 

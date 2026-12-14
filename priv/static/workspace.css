@@ -3006,6 +3006,7 @@ html:has(.kit-modal) { overflow:hidden; }
 .usage-stat > span { display:block; color:var(--secondary); font-size:15px; margin-bottom:4px; }
 .usage-stat > strong { display:block; color:var(--ink); font-size:clamp(26px,3.5cqi,34px); line-height:1.2; letter-spacing:-.03em; font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .usage-cost > strong { color:var(--green); }
+.usage-resolved { padding-bottom:12px; overflow-wrap:anywhere; }
 .usage-token-groups { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border-top:1px solid var(--stroke); background:var(--ryker-surface-sunken); }
 .usage-token-group { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; row-gap:8px; padding-block:16px 20px; }
 .usage-token-group + .usage-token-group { box-shadow:inset 1px 0 var(--stroke); }

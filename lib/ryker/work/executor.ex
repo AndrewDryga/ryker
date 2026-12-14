@@ -102,12 +102,14 @@ defmodule Ryker.Work.Executor do
   # again from what is current, once; withdrawn knowledge never reaches the
   # model either way.
   defp authorize_or_rebuild(claim, remote_session, settings, rebuilt? \\ false) do
-    case Knowledge.KnowledgeSnapshot.authorize_turn(claim.episode, claim.session, claim.turn) do
+    case check_briefing(claim) do
       :ok ->
         {:ok, claim}
 
-      {:error, {:work_knowledge_context_stale, _, _} = reason}
-      when not rebuilt? and is_nil(claim.turn.coop_turn_id) and
+      {:error, reason}
+      when (reason == :work_validation_state_changed or
+              (is_tuple(reason) and elem(reason, 0) == :work_knowledge_context_stale)) and
+             not rebuilt? and is_nil(claim.turn.coop_turn_id) and
              is_nil(claim.turn.remote_operation_kind) ->
         Logger.warning(fn ->
           "work turn #{claim.turn.id} rebuilding briefing after #{ErrorDetail.detail(reason)}"
@@ -125,6 +127,17 @@ defmodule Ryker.Work.Executor do
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  # New Slack messages do not invalidate knowledge already in the briefing.
+  # Include them before the first inference. Once submission might have begun,
+  # keep the exact original and let the tool and final checks handle changes.
+  defp check_briefing(%{episode: episode, session: session, turn: turn}) do
+    with :ok <- Knowledge.KnowledgeSnapshot.authorize_turn(episode, session, turn) do
+      if is_nil(turn.coop_turn_id) and is_nil(turn.remote_operation_kind),
+        do: Ryker.Work.ThreadUpdates.verify(episode, turn),
+        else: :ok
     end
   end
 

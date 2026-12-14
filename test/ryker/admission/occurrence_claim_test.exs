@@ -155,6 +155,37 @@ defmodule Ryker.Admission.OccurrenceClaimTest do
     refute second.episode.id == first.episode.id
   end
 
+  # A recovery behind an unstarted alert can cost a whole extra investigation.
+  # Only a same-work routing decision for the same sender can combine them.
+  test "an unclaimed alert and its admitted recovery share the first investigation" do
+    {:ok, started} = admit(alert!(1, "New incident for Service"))
+
+    {:ok, joined} =
+      continue(alert!(2, "Automatically resolved Service incident"), started.episode)
+
+    assert joined.episode.queued_input_refs == []
+    assert length(joined.episode.active_input_refs) == 2
+  end
+
+  test "a recovery arriving after a worker takes the alert stays queued" do
+    {:ok, started} = admit(alert!(1, "New incident for Service"))
+
+    {:ok, _session} =
+      Ryker.Fixtures.WorkSessions.pin_episode(
+        started.episode.id,
+        "work-read-only",
+        String.duplicate("a", 64)
+      )
+
+    {:ok, _claim} = Ryker.Work.Custody.claim_next("running", 60, :work)
+
+    {:ok, joined} =
+      continue(alert!(2, "Automatically resolved Service incident"), started.episode)
+
+    assert joined.episode.active_input_refs == started.episode.active_input_refs
+    assert length(joined.episode.queued_input_refs) == 1
+  end
+
   # A recovery arrived during a source outage. The first submission still saw
   # only the alert, leaving the recovery queued behind the obsolete request.
   test "the first source retry sees the same app's admitted recovery" do

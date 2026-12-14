@@ -5,6 +5,7 @@ defmodule Ryker.ControlPlane.Usage.Query do
   the page breaks it down by, the breakdowns, the days, and the totals.
   """
   use Ryker, :query
+  alias Ryker.Episodes
   alias Ryker.Ingress
   alias Ryker.Work
 
@@ -22,6 +23,16 @@ defmodule Ryker.ControlPlane.Usage.Query do
       on:
         turn.id ==
           fragment("CASE WHEN ? = 'work' THEN ? ELSE ? END", e.kind, e.source_id, review.turn_id),
+      # The new owner carries its predecessor's ID. Only use a reason saved
+      # for this transfer, even if either turn has since been rerun again.
+      left_join: prior in Work.Turn,
+      on:
+        prior.id ==
+          fragment(
+            "substring(? from '^turn:rerun:[0-9:]*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')::uuid",
+            turn.turn_ref
+          ) and prior.episode_id == turn.episode_id and
+          fragment("?::jsonb ->> 'new_turn_ref'", prior.cancellation_intent) == turn.turn_ref,
       left_join: entry in Ingress.Inbox.Entry,
       on:
         entry.id ==
@@ -78,13 +89,39 @@ defmodule Ryker.ControlPlane.Usage.Query do
         # most of the spend on the live page behind one unopenable row.
         work_kind:
           fragment(
-            "CASE WHEN ? = 'admission' THEN 'admission' WHEN ? = 'learning' THEN 'learning' WHEN ? = 'improvement' THEN 'self_analysis' WHEN ? = 'knowledge' THEN 'repository_knowledge' WHEN ? = 'completion_review' THEN 'completion_review' WHEN ? = 'weekly_review' THEN 'weekly_review' WHEN ? LIKE 'turn:after:%' THEN 'continuation' WHEN ? LIKE 'turn:resume-%' THEN 'resumed' WHEN ? LIKE 'turn:task:%' THEN 'task' WHEN ? LIKE 'turn:event-wait:%' THEN 'event_wait' WHEN ? LIKE 'turn:schedule:%' THEN 'schedule' WHEN ? LIKE 'turn:publication-%' THEN 'publication' WHEN ? LIKE 'turn:emisar-approval:%' THEN 'approval' ELSE COALESCE(?::jsonb ->> 'work_class', 'unclassified') END",
+            """
+            CASE WHEN ? = 'admission' THEN 'admission'
+                 WHEN ? = 'learning' THEN 'learning'
+                 WHEN ? = 'improvement' THEN 'self_analysis'
+                 WHEN ? = 'knowledge' THEN 'repository_knowledge'
+                 WHEN ? = 'completion_review' THEN 'completion_review'
+                 WHEN ? = 'weekly_review' THEN 'weekly_review'
+                 WHEN ? LIKE 'turn:rerun:quota:%' THEN 'rerun_quota'
+                 WHEN ? LIKE 'turn:rerun:%' THEN
+                   CASE WHEN ? = ':work_validation_state_changed' THEN 'rerun_validation'
+                        WHEN strpos(?, ':work_knowledge_context_stale') > 0 THEN 'rerun_knowledge'
+                        WHEN ? = ':work_wait_state_changed' THEN 'rerun_wait'
+                        ELSE 'rerun' END
+                 WHEN ? LIKE 'turn:after:%' THEN 'continuation'
+                 WHEN ? LIKE 'turn:resume-%' THEN 'resumed'
+                 WHEN ? LIKE 'turn:task:%' THEN 'task'
+                 WHEN ? LIKE 'turn:event-wait:%' THEN 'event_wait'
+                 WHEN ? LIKE 'turn:schedule:%' THEN 'schedule'
+                 WHEN ? LIKE 'turn:publication-%' THEN 'publication'
+                 WHEN ? LIKE 'turn:emisar-approval:%' THEN 'approval'
+                 ELSE COALESCE(?::jsonb ->> 'work_class', 'unclassified') END
+            """,
             e.kind,
             e.kind,
             e.kind,
             e.kind,
             e.kind,
             e.kind,
+            turn.turn_ref,
+            turn.turn_ref,
+            prior.last_error_detail,
+            prior.last_error_detail,
+            prior.last_error_detail,
             turn.turn_ref,
             turn.turn_ref,
             turn.turn_ref,
@@ -187,6 +224,21 @@ defmodule Ryker.ControlPlane.Usage.Query do
       },
       order_by: [e.source, e.workspace, e.actor, e.conversation_ref],
       limit: ^limit
+    )
+  end
+
+  @doc "Window spend on currently completed episodes with at least one priced execution."
+  def resolved_cost(queryable) do
+    from(e in queryable,
+      join: episode in Episodes.Episode,
+      on: episode.id == e.episode_id,
+      where: episode.state == :complete,
+      where: not is_nil(e.usage_cost_usd) or not is_nil(e.estimated_cost_usd),
+      select: %{
+        requests: count(e.episode_id, :distinct),
+        amount: sum(coalesce(e.usage_cost_usd, e.estimated_cost_usd)),
+        estimated: count(e.estimated_cost_usd)
+      }
     )
   end
 

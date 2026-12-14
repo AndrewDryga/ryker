@@ -246,8 +246,8 @@ defmodule Ryker.Admission.BatchRouting do
   end
 
   # Admission already chose same_work under the conversation and episode
-  # locks. A source outage can outlast the alert. Give Work the full sequence
-  # on its first read without interpreting Slack text as proof of recovery.
+  # locks. A recovery can arrive before the first claim or while source
+  # preparation is stalled. Preserve every notice in the opening briefing.
   def join_active_ref(
         %{
           input_entry:
@@ -265,19 +265,9 @@ defmodule Ryker.Admission.BatchRouting do
         } = episode
       )
       when kind in [:app, :bot] do
-    with %Work.Turn{
-           status: :pending,
-           last_error_code: "coop_worker_source_unavailable",
-           submission: nil,
-           lease_ref: nil,
-           coop_turn_id: nil,
-           remote_operation_kind: nil
-         } <- Repo.peek(Work.Turn.Query.current(episode)),
-         true <- same_notifications?(episode, entry) do
-      opening
-    else
-      _other -> nil
-    end
+    if unstarted?(Repo.peek(Work.Turn.Query.current(episode))) and
+         same_notifications?(episode, entry),
+       do: opening
   end
 
   def join_active_ref(_context, _episode), do: nil
@@ -302,7 +292,16 @@ defmodule Ryker.Admission.BatchRouting do
   end
 
   defp unstarted?(nil), do: true
-  defp unstarted?(%Work.Turn{status: :pending, submission: nil, lease_ref: nil}), do: true
+
+  defp unstarted?(%Work.Turn{
+         status: :pending,
+         submission: nil,
+         lease_ref: nil,
+         coop_turn_id: nil,
+         remote_operation_kind: nil
+       }),
+       do: true
+
   defp unstarted?(_turn), do: false
 
   # The grouping came from the whole reading. A change to a third message,

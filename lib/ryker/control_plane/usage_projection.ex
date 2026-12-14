@@ -89,6 +89,7 @@ defmodule Ryker.ControlPlane.UsageProjection do
 
   def snapshot(query) do
     prices = Accounting.Pricing.used(query)
+    resolved = query |> Usage.Query.resolved_cost() |> Repo.one!()
     query = Usage.Query.dimensions(query)
 
     targets =
@@ -101,6 +102,7 @@ defmodule Ryker.ControlPlane.UsageProjection do
 
     %{
       totals: totals(query),
+      resolved: resolved,
       profiles: groups(query, [:provider, :profile]),
       targets: targets,
       models: groups(query, [:provider, :model, :effort]),

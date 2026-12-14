@@ -16,7 +16,7 @@ defmodule Ryker.ControlPlane.UsagePage do
   alias Ryker.Work
 
   # Every work type the projection can name; anything else is a missing identity.
-  @work_kinds ~w(admission learning self_analysis repository_knowledge completion_review weekly_review conversational standard deep continuation resumed task event_wait schedule publication approval)
+  @work_kinds ~w(admission learning self_analysis repository_knowledge completion_review weekly_review conversational standard deep continuation resumed task event_wait schedule publication approval rerun_quota rerun_validation rerun_knowledge rerun_wait rerun)
 
   def work_kinds, do: @work_kinds
 
@@ -42,7 +42,9 @@ defmodule Ryker.ControlPlane.UsagePage do
       stat("Requests", Wording.number(value(totals, :requests))),
       stat("Executions", Wording.number(totals.attempts)),
       stat("Total tokens", Units.compact(value(totals, :tokens))),
-      "</div><div class=\"usage-token-groups\"><div class=\"usage-token-group\" role=\"group\" aria-labelledby=\"usage-input-heading\">",
+      "</div>",
+      resolved_cost(snapshot[:resolved]),
+      "<div class=\"usage-token-groups\"><div class=\"usage-token-group\" role=\"group\" aria-labelledby=\"usage-input-heading\">",
       "<div class=\"usage-group-heading\"><span class=\"usage-group-label\" id=\"usage-input-heading\">Input</span>",
       "<span class=\"usage-cache-rate\">Cache hit rate <strong>",
       e(percent(totals.cache_hit_rate)),
@@ -76,6 +78,20 @@ defmodule Ryker.ControlPlane.UsagePage do
       "</div>"
     ]
   end
+
+  defp resolved_cost(%{requests: count, amount: amount, estimated: estimated}) when count > 0 do
+    [
+      "<div class=\"usage-stat usage-resolved\"><span>",
+      e(Units.money(Decimal.div(amount, count), estimated > 0)),
+      " per resolved request · Based on priced work in this window for ",
+      e(Wording.number(count)),
+      " ",
+      Wording.word(count, "completed request"),
+      "</span></div>"
+    ]
+  end
+
+  defp resolved_cost(_), do: []
 
   defp performance([], _), do: []
 
@@ -436,6 +452,11 @@ defmodule Ryker.ControlPlane.UsagePage do
   def kind_name("resumed"), do: "Resumed work"
   def kind_name("task"), do: "Task"
   def kind_name("event_wait"), do: "Event wait"
+  def kind_name("rerun_quota"), do: "Rerun after provider limit"
+  def kind_name("rerun_validation"), do: "Rerun after validation changed"
+  def kind_name("rerun_knowledge"), do: "Rerun after evidence changed"
+  def kind_name("rerun_wait"), do: "Rerun after wait changed"
+  def kind_name("rerun"), do: "Other rerun"
   def kind_name("schedule"), do: "Scheduled run"
   def kind_name("publication"), do: "Publication follow-up"
   def kind_name("approval"), do: "Approval"

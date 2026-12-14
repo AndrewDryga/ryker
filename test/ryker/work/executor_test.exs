@@ -452,6 +452,79 @@ defmodule Ryker.Work.ExecutorTest do
     refute answered.submission_fingerprint == turn.submission_fingerprint
   end
 
+  # Two busy threads replaced 111 turns after validation changed. A handoff
+  # already received before submit belongs in the first inference.
+  test "a Slack handoff after freezing reaches the first model call without expanding authority" do
+    [_, workspace, channel] = String.split(EpisodeFixtures.conversation_ref(), ":")
+    thread = "1787832000.000100"
+
+    record = fn text, message, parent, actor ->
+      {:ok, input} =
+        Ryker.Slack.Input.new(%{
+          actor: %{kind: :user, ref: actor},
+          channel_ref: channel,
+          content: %{"text" => text},
+          event_kind: :message,
+          event_ref: "Ev-" <> message,
+          message_ref: message,
+          occurred_at: @now,
+          revision: 1,
+          thread_ref: parent,
+          workspace_ref: workspace
+        })
+
+      {:ok, _entry} = Ryker.Ingress.Inbox.record(input)
+      input
+    end
+
+    request = record.("Which URL do I use?", thread, nil, "UASK")
+
+    claim =
+      claim_episode!(
+        "handoff",
+        Ryker.Ingress.Input.document(request),
+        :live,
+        nil,
+        nil,
+        nil,
+        "slack:user:UASK"
+      )
+
+    {:ok, session} =
+      Custody.bind_session(
+        claim.episode.id,
+        claim.turn.turn_ref,
+        claim.lease_ref,
+        claim.session.generation,
+        claim.session.create_generation,
+        "remote:#{claim.episode.id}"
+      )
+
+    claim = %{claim | session: session}
+    {:ok, prepared} = Ryker.Work.SubmissionBuilder.prepare(claim)
+    assert %{"inputs" => []} = prepared.thread_receipt
+
+    {:ok, frozen} =
+      Custody.freeze_submission(
+        claim.episode.id,
+        claim.turn.turn_ref,
+        claim.lease_ref,
+        prepared.submission,
+        thread_receipt: prepared.thread_receipt
+      )
+
+    claim = %{claim | turn: frozen}
+    record.("I’m doing it rn", "1787832001.000100", thread, "UHELP")
+    {:ok, fake} = fake_for(claim, [simple_candidate(), reply("Answered from what is current.")])
+    result = Executor.run(claim, options(fake))
+    assert [submitted] = FakeAPI.state(fake).submissions
+    assert submitted.prompt =~ "I’m doing it rn"
+    assert [%{verdict: :accept}] = FakeAPI.state(fake).validations
+    assert {:ok, %{status: :accepted, turn: answered}} = result
+    assert [_opening] = answered.submission["context"]["inputs"]["items"]
+    assert [%{"actor_ref" => "UHELP"}] = answered.submission["context"]["thread_updates"]
+  end
+
   # Fresh recall was scoped, but saved automatic context still authorized the
   # wrong product. Rebuild unsent work without spending another native session.
   test "a saved foreign automatic briefing is rebuilt before the provider sees it" do

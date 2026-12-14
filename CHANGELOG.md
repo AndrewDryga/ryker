@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.7
+
+- Related alerts and recoveries from the same Slack app can share an investigation before a worker takes it. Ryker refreshes an unsent briefing when new human replies arrive.
+- Usage shows the cost per resolved request and breaks down reruns by cause. Each rerun group opens the corresponding requests in Activity.
+
 ## 0.13.6
 
 - Workers install PostgreSQL packages for the Debian release in their execution image. This fixes startup after upgrading Coop to a Trixie base.
