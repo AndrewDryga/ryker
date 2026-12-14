@@ -48,6 +48,42 @@ defmodule Ryker.CoopFleet.BridgeTest do
     assert placement.worker_id == worker
   end
 
+  test "a split reservation requires proof of both counting and separate memory limits" do
+    worker = "worker-split-budget"
+    ready_worker!(worker)
+    session = session!()
+    options = [workspace_ref: "workspace-main", capability_names: ["controller-tools"]]
+
+    job =
+      Map.put(session.worker_job_document, "runtime", %{
+        "version" => 1,
+        "dockerfile" => "",
+        "compose" => "compose.test.yml",
+        "environment" => %{},
+        "max_services" => 5,
+        "service_memory_bytes" => 512 * 1_048_576
+      })
+
+    assert {:ok, digest} = JobSpec.digest(job)
+    session = session |> Work.Session.Changeset.pin_worker_job(job, digest) |> Repo.update!()
+
+    for {label, extra, ready?} <- [
+          {"count-only", ~w(project-service-budget), false},
+          {"memory-only", ~w(project-service-memory), false},
+          {"both", ~w(project-service-budget project-service-memory), true}
+        ] do
+      capabilities =
+        Enum.map(
+          ~w(controller-tools project-runtime) ++ extra,
+          &%{"name" => &1, "version" => "1"}
+        )
+
+      advertised = put_in(poll(worker, label), ["worker", "capabilities"], capabilities)
+      assert {:ok, _} = ControlPlane.handle_poll_certificate(worker, advertised)
+      assert Bridge.accepts?(session, options) == ready?
+    end
+  end
+
   test "a preset job requires both the recipe and the other capabilities of its execution" do
     worker = "worker-preset-review"
     ready_worker!(worker)

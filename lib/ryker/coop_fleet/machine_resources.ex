@@ -91,7 +91,8 @@ defmodule Ryker.CoopFleet.MachineResources do
         entire(machine)
 
       is_integer(services) and services in 0..64 ->
-        {cpu * (1 + services), memory * (1 + services)}
+        {cpu * (1 + services),
+         memory + services * Map.get(runtime, "service_memory_bytes", memory)}
 
       true ->
         {cpu, memory}

@@ -47,15 +47,17 @@ defmodule Ryker.CoopFleet.JobAuthority do
     end
   end
 
-  # Coop charges the same limit for the agent and each Compose service.
-  # Share the existing two-container budget across the whole stack. Smaller
-  # operator limits stay smaller. Services and their checks remain mandatory.
+  # Keep a full test box. Equal memory shares gave a five-service suite
+  # only 939 MiB and it failed even with a single test process. The services
+  # share the second container's allowance, within each operator cap.
   defp budget_stack(%{"runtime" => %{"max_services" => n}} = job) when n in 2..64 do
     limits = JobTemplates.resources(true)
+    box = job["resources"]["memory_bytes"]
+    service = min(box, div(limits["memory_bytes"], n))
 
-    Enum.reduce(~w(cpu_millis memory_bytes), job, fn key, acc ->
-      update_in(acc, ["resources", key], &min(&1, div(2 * limits[key], n + 1)))
-    end)
+    job
+    |> update_in(["resources", "cpu_millis"], &min(&1, div(2 * limits["cpu_millis"], n + 1)))
+    |> update_in(["runtime", "service_memory_bytes"], &min(&1 || service, service))
   end
 
   defp budget_stack(job), do: job
@@ -234,12 +236,18 @@ defmodule Ryker.CoopFleet.JobAuthority do
       uncreated(session) != :ok ->
         session
 
-      job["resources"] != session.worker_job_document["resources"] and not unstarted?(session) ->
+      budget_changed?(job, session.worker_job_document) and not unstarted?(session) ->
         session
 
       true ->
         session |> Work.Session.Changeset.pin_worker_job(job, digest) |> Repo.update!()
     end
+  end
+
+  defp budget_changed?(job, frozen) do
+    job["resources"] != frozen["resources"] or
+      get_in(job, ["runtime", "service_memory_bytes"]) !=
+        get_in(frozen, ["runtime", "service_memory_bytes"])
   end
 
   # No worker holds a copy of the job of a session none of whose creates got

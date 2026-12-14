@@ -183,6 +183,10 @@ defmodule Ryker.CoopFleet.Bridge do
 
   defp input_capability(versions, _job), do: versions
 
+  defp service_budget_capability(versions, %{"runtime" => %{"service_memory_bytes" => _}}) do
+    Map.merge(versions, %{"project-service-budget" => "1", "project-service-memory" => "1"})
+  end
+
   defp service_budget_capability(versions, %{"runtime" => %{"max_services" => count}})
        when count > 0,
        do: Map.put(versions, "project-service-budget", "1")
