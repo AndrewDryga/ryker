@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.6
+
+- Workers install PostgreSQL packages for the Debian release in their execution image. This fixes startup after upgrading Coop to a Trixie base.
+
 ## 0.13.5
 
 - Ryker waits for unavailable source code without spending execution attempts for up to a day. Related updates from the same Slack app can join the first submission while it waits.

@@ -535,6 +535,28 @@ defmodule Ryker.ComposeDistributionTest do
     end
   end
 
+  # One worker could not reconnect after the box moved to Trixie. Bookworm's
+  # PostgreSQL needed libicu72 and libldap-2.5-0, neither available in Trixie.
+  @tag :tmp_dir
+  test "PostgreSQL packages match the running box distribution", %{tmp_dir: dir} do
+    box = read("deploy/compose/coop/Box.Dockerfile")
+
+    [source] =
+      Regex.run(
+        ~r/sha256sum -c - \\\n(.*?)> \/etc\/apt\/sources\.list\.d\/pgdg\.list/s,
+        box,
+        capture: :all_but_first
+      )
+
+    command = "true " <> String.replace(source, "/etc/os-release", "./os-release")
+
+    for suite <- ~w(trixie bookworm) do
+      File.write!(Path.join(dir, "os-release"), "VERSION_CODENAME=#{suite}\n")
+      {line, 0} = System.cmd("sh", ["-c", command], cd: dir)
+      assert line =~ "https://apt.postgresql.org/pub/repos/apt #{suite}-pgdg main\n"
+    end
+  end
+
   # Ryker's draft-PR reviews of its own repository run `make dev-check` in the
   # trusted box, which gets no Docker and no sidecar. On 2026-10-02 that box had
   # neither Elixir nor a PostgreSQL server, so every such review failed its gate.
