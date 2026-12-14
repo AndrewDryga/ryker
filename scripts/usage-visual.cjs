@@ -20,7 +20,7 @@ const {chromium} = require(process.env.RYKER_PLAYWRIGHT_MODULE || 'playwright');
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       page.on('console', message => {if (message.type() === 'error') errors.push(message.text());});
-      const response = await page.goto(origin + '/usage');
+      const response = await page.goto(origin + '/usage?mode=live&window=30d');
       assert.equal(response.status(), 200);
       await page.locator('#ryker-shell[data-connection-state=connected]').waitFor();
       await page.locator('.usage-summary').waitFor();
@@ -35,7 +35,17 @@ const {chromium} = require(process.env.RYKER_PLAYWRIGHT_MODULE || 'playwright');
       const contentWidth = await summary.evaluate(element => element.clientWidth);
       assert(Math.abs(headlineRow.width - contentWidth) <= 1, 'Headline metrics span the summary');
       assert(Math.abs(tokenRow.width - contentWidth) <= 1, 'Token breakdown spans the summary');
-      assert(Math.abs(tokenRow.y - headlineRow.y - headlineRow.height) <= 1, 'The two rows meet edge to edge');
+      // Only windows with priced, completed requests have the extra row.
+      const resolved = summary.locator('.usage-resolved');
+      let previousRow = headlineRow;
+      if (await resolved.count()) {
+        assert.match(await resolved.innerText(), /per resolved request/);
+        const costRow = await resolved.boundingBox();
+        assert(Math.abs(costRow.width - contentWidth) <= 1, 'Resolved cost spans the summary');
+        assert(Math.abs(costRow.y - headlineRow.y - headlineRow.height) <= 1, 'Resolved cost touches the headline row');
+        previousRow = costRow;
+      }
+      assert(Math.abs(tokenRow.y - previousRow.y - previousRow.height) <= 1, 'Token breakdown touches the preceding row');
 
       assert.equal(await page.locator('.usage-page > :last-child').getAttribute('id'), 'cost-method');
       assert(await page.locator('#usage-profiles tbody > tr').count() > 0, 'Use actual populated execution data');
@@ -59,8 +69,12 @@ const {chromium} = require(process.env.RYKER_PLAYWRIGHT_MODULE || 'playwright');
         assert.equal(await page.locator('#usage-users').getByText(label, {exact: true}).count(), 0);
       }
       for (const href of await page.locator('#usage-users .usage-identity > a').evaluateAll(es => es.map(e => e.href))) {
-        assert.equal(new URL(href).searchParams.get('usage_actor_kind'), 'user');
-        assert.notEqual(new URL(href).searchParams.get('usage_source'), 'control_plane');
+        const params = new URL(href).searchParams;
+        assert.equal(params.get('usage_actor_kind'), 'user');
+        assert(params.get('usage_actor'), 'Each user link identifies a person');
+        if (params.get('usage_source') === 'control_plane') {
+          assert.notEqual(params.get('usage_actor'), 'local-operator', 'Exclude the shared Chat operator');
+        }
       }
       const peopleBounds = await page.locator('#usage-users table').evaluate(e => [e.getBoundingClientRect().width, e.parentElement.clientWidth]);
       assert(peopleBounds[0] <= peopleBounds[1], 'The compact people table fits without horizontal scrolling');
