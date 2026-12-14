@@ -176,14 +176,31 @@ defmodule Ryker.Records.DerivedContext do
     {:error, {:work_knowledge_context_stale, {__MODULE__, site}, %{source_id: id}}}
   end
 
-  @doc "Check an existing reply's exact projections for display after ordinary source edits."
+  @doc "Check a delivered reply for read-only display after source edits or evidence corrections."
   def visible_for_repaint?(documents, %Episodes.Episode{} = destination, repository, receiver)
       when is_struct(receiver, Work.Session) do
-    {proofs, sessions} = context(documents, destination, repository, receiver, &repaint_sources/3)
+    {proofs, sessions} =
+      context(
+        documents,
+        destination,
+        repository,
+        receiver,
+        {&repaint_proof/2, &repaint_sources/3}
+      )
+
     Enum.all?(proofs, fn {_, proof} -> eligible?(proof, sessions, destination, repository) end)
   end
 
   def visible_for_repaint?(_documents, _destination, _repository, _receiver), do: false
+
+  # A later measurement invalidates the old citation for new work. The original
+  # reply may still show it with the changed-source notice. Check the exact
+  # record and every contributing session, even for indirect citations.
+  defp repaint_proof(%{"kind" => "episode_record", "document" => document}, destination) do
+    record_proof(Record.Query.by_ref(document["ref"]), document, destination)
+  end
+
+  defp repaint_proof(input, destination), do: proof(input, destination)
 
   defp repaint_sources(destination, producer, receiver) do
     case Knowledge.KnowledgeSnapshot.producer_sources(destination, producer, receiver) do
@@ -225,12 +242,13 @@ defmodule Ryker.Records.DerivedContext do
          destination,
          repository,
          receiver,
-         source_reader \\ &Knowledge.KnowledgeSnapshot.producer_sources/3
+         readers \\ {&proof/2, &Knowledge.KnowledgeSnapshot.producer_sources/3}
        )
 
-  defp context(documents, %Episodes.Episode{} = destination, repository, receiver, source_reader)
+  defp context(documents, %Episodes.Episode{} = destination, repository, receiver, readers)
        when is_struct(receiver, Work.Session) or is_nil(receiver) do
-    proofs = Enum.map(documents, &{&1, proof(&1, destination)})
+    {proof_reader, source_reader} = readers
+    proofs = Enum.map(documents, &{&1, proof_reader.(&1, destination)})
 
     ids =
       proofs
@@ -271,7 +289,7 @@ defmodule Ryker.Records.DerivedContext do
     {proofs, contexts}
   end
 
-  defp context(_documents, _destination, _repository, _receiver, _source_reader) do
+  defp context(_documents, _destination, _repository, _receiver, _readers) do
     {:error, reason} = stale(:derived_context_arguments, %{})
     Repo.rollback(reason)
   end
@@ -303,12 +321,7 @@ defmodule Ryker.Records.DerivedContext do
   defp eligible?(proof, sessions, destination, repository),
     do: authorize_proof(proof, sessions, destination, repository, %{}) == :ok
 
-  defp proof(%{"kind" => "episode_record", "document" => document} = input, destination) do
-    query =
-      document["ref"]
-      |> Record.Query.by_ref()
-      |> Record.Query.without_corrected_evidence(input[:rechecking_turn_id])
-
+  defp record_proof(query, document, destination) do
     with {:ok, %Record{} = record} <- Repo.fetch(query),
          true <- record.episode_id == destination.id,
          true <- record_projection?(document, record) do
@@ -316,6 +329,13 @@ defmodule Ryker.Records.DerivedContext do
     else
       _ -> nil
     end
+  end
+
+  defp proof(%{"kind" => "episode_record", "document" => document} = input, destination) do
+    document["ref"]
+    |> Record.Query.by_ref()
+    |> Record.Query.without_corrected_evidence(input[:rechecking_turn_id])
+    |> record_proof(document, destination)
   end
 
   defp proof(%{"kind" => "episode_delivery", "document" => document}, destination) do

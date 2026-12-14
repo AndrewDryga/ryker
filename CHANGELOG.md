@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.8
+
+- Slack monitoring updates keep the original reply and flag it as outdated when a follow-up replaces an earlier measurement. Ryker still hides replies whose sources have been withdrawn.
+
 ## 0.13.7
 
 - Related alerts and recoveries from the same Slack app can share an investigation before a worker takes it. Ryker refreshes an unsent briefing when new human replies arrive.

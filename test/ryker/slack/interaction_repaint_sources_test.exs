@@ -620,6 +620,69 @@ defmodule Ryker.Slack.InteractionRepaintSourcesTest do
     refute_received {:updated, _, _, _, _}
   end
 
+  # On 2026-12-14 a monitoring refresh erased a delivered investigation when
+  # five newer measurements superseded evidence behind two of its findings.
+  test "a monitoring refresh keeps the original answer after a newer measurement replaces its evidence" do
+    Config.put_override(:control_public_url, "https://ryker.example.com")
+    fixture = fixture!(:structured, nil, true)
+    original = fixture.record
+    payload = Map.put(original.payload, "supersedes", [original.ref])
+    id = Repo.generate_id()
+
+    Repo.insert!(%Records.Record{
+      id: id,
+      episode_id: original.episode_id,
+      turn_id: original.turn_id,
+      kind: "evidence",
+      status: :open,
+      ref: "record:evidence:#{id}",
+      operation_id: id,
+      payload: payload,
+      payload_fingerprint: CanonicalJSON.digest(payload)
+    })
+
+    assert Monitoring.reconcile_episode(fixture.claim.episode.id) == :ok
+    assert [audit] = Repo.all(InteractionAudit)
+    assert repaint(audit) == :ok
+    assert_received {:updated, _, _, document, delivery}
+    assert document["message"] == fixture.turn.delivery_document["message"]
+    assert document["source_notice"] == "changed"
+    assert delivery == fixture.turn.delivery_ref
+    assert {:ok, status} = Monitoring.snapshot(fixture.turn)
+    assert {:ok, rendered} = Renderer.render(document)
+
+    assert rendered["text"] =~
+             "View checks: https://ryker.example.com/timeline/#{fixture.turn.episode_id}"
+
+    assert Enum.any?(document["records"], &(get_in(&1, ["presentation", "monitoring"]) == status))
+    assert Repo.get!(Turn, fixture.turn.id).delivery_document == fixture.turn.delivery_document
+
+    # The old citation still cannot authorize new work, and a subsequent
+    # revocation must win over the display-only exception.
+    source = Records.DerivedContext.record(Records.Record.document(original))
+    session = fixture.claim.session
+
+    refute Records.DerivedContext.visible_for_repaint?(
+             [put_in(source, ["document", "payload"], payload)],
+             fixture.claim.episode,
+             session.repository_ref,
+             session
+           )
+
+    assert {:error, {:work_knowledge_context_stale, _, _}} =
+             Records.DerivedContext.resolve(
+               [source],
+               fixture.claim.episode,
+               session.repository_ref,
+               session
+             )
+
+    KnowledgeFixtures.revoke!(fixture.source)
+    assert repaint(audit) == :ok
+    assert_received {:updated, _, _, withdrawn, _}
+    assert_neutral(withdrawn)
+  end
+
   test "quiet follow-ups durably repaint the original reply and never rewrite its answer" do
     # The three real accepted results left this footer stale for hours. Rebind
     # only identities to this test's source-authorized delivered reply.

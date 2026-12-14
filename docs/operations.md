@@ -42,8 +42,11 @@ shows its last check and next scheduled check, and links to the request history
 when `RYKER_CONTROL_PUBLIC_URL` is HTTPS. This is a receipt of checks, not proof that
 the monitored resource is healthy. Failed, stopped and cancelled monitoring are
 labelled explicitly. Reconciliation recovers after restart; Slack update failures
-use the same durable retry and Failures queue as control repaints. The original
-answer and its audit history are not rewritten.
+use the same durable retry and Failures queue as control repaints. When a newer
+measurement supersedes earlier evidence, the original answer stays visible
+with an out-of-date notice and a read-only footer. Ryker still checks access
+to every source and excludes the old evidence from new work. The saved answer
+and its audit history stay unchanged.
 
 For Slack’s native Stop button, add the `agent_session_stopped` bot event to an
 existing app or install from the current manifest. Ryker accepts the click from
