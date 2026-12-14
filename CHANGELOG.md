@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.13.5
+
+- Ryker waits for unavailable source code without spending execution attempts for up to a day. Related updates from the same Slack app can join the first submission while it waits.
+- When two requests race to start the same work, Ryker checks once more for the existing owner.
+- An automatic CI repair can recover once after a source outage when fresh checks fail on the same commit. A newer commit retires an unopened repair of the old one.
+- Workers reserve memory separately for tests and their Compose services. Service containers can read verified inputs in new private checkouts.
+- Ryker checks all records in one Slack reply against the same credential snapshot, reducing repeated work during validation.
 
 ## 0.13.4
 
