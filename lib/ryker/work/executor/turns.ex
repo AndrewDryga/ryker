@@ -17,7 +17,7 @@ defmodule Ryker.Work.Executor.Turns do
   alias Ryker.Records
   alias Ryker.Work.{Activity, Custody}
   alias Ryker.Work.Executor.{Remote, States, Validation}
-  alias Ryker.Work.{FailureCause, Final, Measurement}
+  alias Ryker.Work.{FailureCause, Measurement}
   alias Ryker.Work.{OperationKeys, StateBinding, ValidationIntent}
 
   @turn_waiting_states States.waiting()
@@ -481,7 +481,7 @@ defmodule Ryker.Work.Executor.Turns do
   end
 
   defp create_publication_offer(task, turn, result) do
-    with {:ok, body} <- publication_offer_body(turn.candidate, result, task),
+    with {:ok, body} <- publication_offer_body(turn, result, task),
          {:ok, _record} <-
            Records.create(
              Records.token(turn),
@@ -500,20 +500,11 @@ defmodule Ryker.Work.Executor.Turns do
     end
   end
 
-  defp publication_offer_body(candidate, result, task) do
-    with {:ok, document} <- Jason.decode(candidate),
-         {:ok, %Final{pull_request_body: body}} when is_binary(body) <- Final.parse(document) do
-      {:ok, String.trim(body)}
-    else
-      _no_description -> recorded_offer_body(result, task)
-    end
-  end
-
-  # Retained turns without a description use their recorded answer or task title.
-  defp recorded_offer_body(result, task) do
+  defp publication_offer_body(turn, result, task) do
+    body = Publication.Description.authored_body(turn)
     message = get_in(result.delivery_document || %{}, ["message"])
 
-    case Enum.find_value([message, result.decision_reason, task["title"]], &offer_text/1) do
+    case Enum.find_value([body, message, result.decision_reason, task["title"]], &offer_text/1) do
       nil -> {:error, {:invalid_work_result, :publication_offer}}
       body -> {:ok, body}
     end

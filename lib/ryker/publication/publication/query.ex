@@ -19,10 +19,10 @@ defmodule Ryker.Publication.Publication.Query do
   def by_record_id(queryable \\ all(), record_id),
     do: where(queryable, [episode_publications: p], p.record_id == ^record_id)
 
-  @doc "Live confirmed repository tasks whose first draft is stopped at local verification."
+  @doc "Confirmed implementations and PR corrections waiting on a local check."
   def blocked_draft_tasks do
     blocked_draft_candidates()
-    |> select([blocked_task: e, blocked_turn: t], {e, t.id})
+    |> select([blocked_task: e, blocked_turn: t, blocked_session: s], {e, t.id, s.repository_ref})
   end
 
   def blocked_draft_task(episode_id, turn_id) do
@@ -50,6 +50,7 @@ defmodule Ryker.Publication.Publication.Query do
           task.ref == fragment("?::jsonb->>'offer_ref'", session.workspace_task)
     )
     |> current_blocked_work()
+    |> with_reviewable_session()
     |> granted_implementation()
     |> with_local_check_blocker()
     |> where(not exists(other_draft_request()) and exists(committed_checkpoint()))
@@ -65,8 +66,7 @@ defmodule Ryker.Publication.Publication.Query do
       where:
         blocker.kind == "goal_state" and goal.kind == "goal" and
           fragment("?::jsonb->>'stage' = 'self_review'", goal.payload) and
-          fragment("?::jsonb->>'kind' = 'check'", goal.payload) and
-          fragment("?::jsonb->>'authority' = 'read_only'", goal.payload)
+          fragment("?::jsonb->>'kind' = 'check'", goal.payload)
     )
   end
 
@@ -81,13 +81,21 @@ defmodule Ryker.Publication.Publication.Query do
     )
   end
 
+  defp with_reviewable_session(queryable) do
+    where(
+      queryable,
+      [blocked_session: s],
+      not is_nil(s.coop_session_id) and is_nil(s.closed_at) and is_nil(s.discarded_at) and
+        s.cleanup_status in [:active, :grace]
+    )
+  end
+
   defp granted_implementation(queryable) do
     where(
       queryable,
       [blocked_session: s, confirmed_task: r],
-      not is_nil(s.coop_session_id) and
-        (is_nil(s.publication_target) or
-           fragment("?::jsonb #> '{check,argv}' = '[]'::jsonb", s.worker_job_document)) and
+      (is_nil(s.publication_target) or
+         fragment("?::jsonb #> '{check,argv}' = '[]'::jsonb", s.worker_job_document)) and
         fragment("?::jsonb->>'purpose' IS DISTINCT FROM 'verification'", s.workspace_task) and
         r.kind == "task_offer" and r.status == :confirmed and
         fragment("?::jsonb->>'repository' = ?", r.payload, s.repository_ref)
@@ -115,6 +123,23 @@ defmodule Ryker.Publication.Publication.Query do
           is_nil(p.discarded_reason) or p.discarded_reason != :review_session_closed or
           p.session_id == parent_as(:blocked_session).id,
       select: 1
+    )
+    |> excluding_open_pr_updates()
+  end
+
+  # A newer correction can reuse this task's open PR. A moved head, ended
+  # PR or another review in progress must keep its existing custody.
+  defp excluding_open_pr_updates(queryable) do
+    from(p in queryable,
+      left_join: f in Followup,
+      on:
+        f.publication_id == p.id and f.episode_id == p.episode_id and f.pr_state == :open and
+          p.status == :published and is_nil(p.expected_remote_head_sha) and
+          p.repository == parent_as(:blocked_session).repository_ref and
+          is_nil(parent_as(:blocked_session).publication_target) and
+          like(p.review_request_ref, "task-readiness:%") and
+          p.published_at < parent_as(:blocked_turn).accepted_at,
+      where: is_nil(f.id)
     )
   end
 

@@ -1,6 +1,19 @@
 defmodule Ryker.Publication.Description do
-  @moduledoc "The original discussion a repository reviewer can follow from a Slack-initiated task."
-  alias Ryker.{ConversationRef, Episodes, Repo, Slack, Text}
+  @moduledoc "The authored pull request description and its original discussion."
+  alias Ryker.{ConversationRef, Episodes, Repo, Slack, Text, Work}
+
+  @doc "The reviewed description from a saved answer, separate from its chat reply."
+  def authored_body(%Work.Turn{candidate: candidate}) when is_binary(candidate) do
+    with {:ok, document} <- Jason.decode(candidate),
+         {:ok, %Work.Final{pull_request_body: body}} when is_binary(body) <-
+           Work.Final.parse(document) do
+      String.trim(body)
+    else
+      _no_description -> nil
+    end
+  end
+
+  def authored_body(%Work.Turn{}), do: nil
 
   @doc "Resolve a bound implementation's original workspace-visible conversation before freezing its briefing."
   def discussion_url(

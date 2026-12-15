@@ -18,7 +18,7 @@ defmodule Ryker.Publication.CustodyTest do
   alias Ryker.Records
   alias Ryker.Repo
   alias Ryker.Slack.Renderer
-  alias Ryker.Work.{Cancellation, Custody, DeliveryReceipt, Result, Session}
+  alias Ryker.Work.{Cancellation, Custody, DeliveryReceipt, Final, Result, Session}
   alias Ryker.Work.{Submission, Turn}
 
   @now ~U[2026-08-28 12:00:00.000000Z]
@@ -1307,10 +1307,127 @@ defmodule Ryker.Publication.CustodyTest do
     assert publication.status == :review_pending
   end
 
-  test "incomplete implementation or an absent saved commit cannot start a draft review" do
+  # A review reply said the tests were removed, but 185 deleted lines stayed
+  # in a saved commit when a dependency exception expired on the old base.
+  test "a blocked local check on a saved correction still updates the task's open PR" do
+    suffix = "blocked-pr-correction"
+    %{claim: claim} = task_episode!(suffix)
+    %{claim: first} = corrected_candidate!(claim, suffix, "one", checkpoint: "2")
+    published = publish_task_publication!(first, suffix, "one")
+
+    body =
+      "Remove the added demo alert tests and module-output assertions as requested in review."
+
+    %{claim: work, turn: turn} =
+      blocked_candidate!(first, suffix,
+        checkpoint: "a",
+        source: %{
+          "selected_commit" => published.commit_sha,
+          "admitted_tree" => published.review_document["candidate_tree"]
+        },
+        check: %{"authority" => "repository_write", "writable_repository" => "ryker"},
+        detail: "The required full tooling gate remains failed.",
+        candidate: %{
+          "message" =>
+            "Removed the added demo alert tests requested in [#91](https://github.com/acme/ryker/pull/91), " <>
+              "keeping the alert fix unchanged. Infrastructure and existing demo checks passed; " <>
+              "the tooling gate stopped on an unchanged dependency exception that expired December 13.",
+          "pull_request_body" => body
+        }
+      )
+
+    assert {:ok, %{publication: pending, lease_ref: lease}} =
+             PublicationCustody.claim_next("publication:review-correction", 60)
+
+    assert pending.id == published.id
+    assert pending.status == :review_pending
+    assert pending.review_generation == published.review_generation + 1
+    assert pending.review_request_ref == "task-readiness:#{turn.id}"
+    assert pending.body =~ body
+    assert is_nil(pending.approval_ref)
+    assert {:ok, _frozen} = PublicationCustody.freeze_review_revision(pending.ref, lease, 7)
+
+    review =
+      Map.merge(review_document(work), %{
+        "source_head" => String.duplicate("a", 40),
+        "source_tree" => String.duplicate("c", 40),
+        "candidate_head" => String.duplicate("9", 40),
+        "candidate_tree" => String.duplicate("8", 40)
+      })
+
+    assert {:ok, _ready} =
+             PublicationCustody.store_review(
+               pending.ref,
+               lease,
+               pending.review_generation,
+               review,
+               nil
+             )
+
+    assert {:ok, result} = PublicationCustody.claim_next("publication:correction-reviewed", 60)
+
+    assert {:ok, %Publication{status: :publish_pending} = approved} =
+             PublicationCustody.settle_task_phase(pending.ref, result.lease_ref)
+
+    assert {:ok, request} = PublicationRequest.new(approved)
+    assert request.existing_pull_request["number"] == published.pull_request_number
+    assert request.existing_pull_request["ref"] == published.branch_ref
+    assert request.existing_pull_request["head_commit"] == published.commit_sha
+    assert request.review["candidate_head"] == review["candidate_head"]
+
+    repositories = %{"ryker" => %{base_branch: "main", branch_prefix: "ryker"}}
+    assert {:ok, push} = PublicationRequest.worker_body(request, repositories)
+    assert push["expected_head"] == published.commit_sha
+    assert push["candidate_head"] == review["candidate_head"]
+  end
+
+  test "a blocked check requires a changed commit, a current open PR and a live session" do
+    for {state, checkpoint} <- [
+          unchanged: "1",
+          closed: "2",
+          merged: "2",
+          stale: "2",
+          closed_session: "2"
+        ] do
+      suffix = "blocked-pr-#{state}"
+      %{claim: claim} = task_episode!(suffix)
+      %{claim: first} = corrected_candidate!(claim, suffix, "one", checkpoint: "1")
+      published = publish_task_publication!(first, suffix, "one")
+
+      %{turn: turn} = blocked_candidate!(first, suffix, checkpoint: checkpoint)
+
+      if state in [:closed, :merged, :stale] do
+        {1, _rows} =
+          Repo.update_all(from(f in Followup, where: f.publication_id == ^published.id),
+            set: [pr_state: state]
+          )
+      end
+
+      if state == :stale do
+        published
+        |> Publication.Changeset.update(%{expected_remote_head_sha: String.duplicate("d", 40)})
+        |> Repo.update!()
+      end
+
+      if state == :closed_session do
+        {1, _rows} =
+          Repo.update_all(from(s in Session, where: s.id == ^turn.session_id),
+            set: [closed_at: @now]
+          )
+      end
+
+      assert PublicationCustody.claim_next("publication:#{suffix}", 60) == {:ok, nil}
+      refute Repo.get_by(Records.Record, turn_id: turn.id, kind: "publication_offer")
+      assert Repo.get!(Publication, published.id).review_generation == published.review_generation
+    end
+  end
+
+  test "a draft needs a saved implementation with only local checks remaining" do
     for {suffix, options} <- [
           {"unfinished-implementation", [implemented: false]},
           {"blocked-code-repair", [goal_kind: "engineering"]},
+          {"check-in-another-repository",
+           [check: %{"authority" => "repository_write", "writable_repository" => "coop"}]},
           {"incomplete-independent-check", [independent_check: true]},
           {"missing-checkpoint", [checkpoint: nil]},
           {"base-checkpoint", [checkpoint: "b"]}
@@ -2850,16 +2967,23 @@ defmodule Ryker.Publication.CustodyTest do
                    })
         end
 
+        check = %{
+          "authority" => "read_only",
+          "completion_contract" => "The full check ran on the committed version.",
+          "id" => "checks",
+          "kind" => Keyword.get(options, :goal_kind, "check"),
+          "requested_outcome" => "Run the full check",
+          "required" => true,
+          "stage" => stage
+        }
+
         assert {:ok, _goal} =
-                 Records.create(token, "goal-checks", "goal", %{
-                   "authority" => "read_only",
-                   "completion_contract" => "The full check ran on the committed version.",
-                   "id" => "checks",
-                   "kind" => Keyword.get(options, :goal_kind, "check"),
-                   "requested_outcome" => "Run the full check",
-                   "required" => true,
-                   "stage" => stage
-                 })
+                 Records.create(
+                   token,
+                   "goal-checks",
+                   "goal",
+                   Map.merge(check, options[:check] || %{})
+                 )
 
         if options[:independent_check] do
           assert {:ok, _independent} =
@@ -2876,7 +3000,8 @@ defmodule Ryker.Publication.CustodyTest do
 
         assert {:ok, blocker} =
                  Records.create(token, "block-checks", "goal_state", %{
-                   "detail" => "The full check exhausted the worker's memory.",
+                   "detail" =>
+                     options[:detail] || "The full check exhausted the worker's memory.",
                    "goal_id" => "checks",
                    "state" => "blocked"
                  })
@@ -2889,6 +3014,7 @@ defmodule Ryker.Publication.CustodyTest do
             "message",
             "Focused tests passed. The full check exhausted the worker's memory."
           )
+          |> Map.merge(options[:candidate] || %{})
 
         continuation = %{
           "kind" => "wait",
@@ -2964,7 +3090,8 @@ defmodule Ryker.Publication.CustodyTest do
                1
              )
 
-    assert {:ok, result} = Result.new(:reply, final, nil, continuation)
+    assert {:ok, answer} = Final.parse(final)
+    assert {:ok, result} = Result.new(:reply, Final.delivery_document(answer), nil, continuation)
 
     assert {:ok, _intent} =
              Custody.prepare_validation(

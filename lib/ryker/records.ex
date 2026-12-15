@@ -334,7 +334,7 @@ defmodule Ryker.Records do
   def goals(_episode_id), do: []
 
   @doc "Whether the current blocker and all unfinished required goals are local checks."
-  def only_local_verification_open?(%Episodes.Episode{id: id, owner_ref: owner_ref}) do
+  def only_local_verification_open?(%Episodes.Episode{id: id, owner_ref: owner_ref}, repository) do
     records = goal_records(id)
     goals = Map.new(goals_from_records(records), &{&1["id"], &1})
     open = current_required_goals(records)
@@ -346,9 +346,21 @@ defmodule Ryker.Records do
         definition["stage"] == "self_review" and
           (goal["blocked_by_dependency"] == true or
              (goal["state"] == "blocked" and definition["kind"] == "check" and
-                definition["authority"] == "read_only"))
+                local_check_authority?(definition, repository)))
       end)
   end
+
+  # A check that also commits the reviewed edits needs write access. The
+  # confirmed task still determines which repository can be published.
+  defp local_check_authority?(%{"authority" => "read_only"}, _repository), do: true
+
+  defp local_check_authority?(
+         %{"authority" => "repository_write", "writable_repository" => repository},
+         repository
+       )
+       when is_binary(repository), do: true
+
+  defp local_check_authority?(_goal, _repository), do: false
 
   @doc """
   Internal — a task's plan from its goal records: the current goals of each

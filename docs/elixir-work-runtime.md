@@ -589,8 +589,11 @@ request cannot silently disappear. A repository task with an unavailable require
 return `blocked` with the record from its latest blocked goal update. The host checkpoints the
 working copy, retains the open goal and delivers the reason. When a confirmed implementation
 has a saved commit and only local checks are blocked, Ryker sends that commit through the trusted
-review and draft workflow. The draft can start repository CI. The review and publication receipts
-can resume the owning task without a human follow-up. Other blockers remain on their owning goal.
+review and draft workflow. This includes corrections to the task's open PR, even when a check
+needs write access to commit edits in the same repository. Ryker verifies the new checkpoint
+and reviews it against the current base before updating the expected PR head. The draft can
+start repository CI. Review and publication receipts can resume the owning task without a
+human follow-up. Other blockers remain on their owning goal.
 The other outcomes are `complete`, `waiting_for_input` and `waiting_for_event`.
 A waiting result names every open wait its task holds, and one of them owns the
 task's wait: the question for `waiting_for_input`, otherwise the timed wait that falls due first,

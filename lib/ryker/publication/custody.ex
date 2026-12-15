@@ -17,7 +17,7 @@ defmodule Ryker.Publication.Custody do
   alias Ryker.GitObject
   alias Ryker.Lease
   alias Ryker.Maps
-  alias Ryker.Publication.{Card, CheckOverride, Completion, ConflictReceipt}
+  alias Ryker.Publication.{Card, CheckOverride, Completion, ConflictReceipt, Description}
   alias Ryker.Publication.{FixLoop, Followup, Followups, GateOutput, Publication, Receipt, Review}
   alias Ryker.Records
   alias Ryker.Reference
@@ -446,11 +446,13 @@ defmodule Ryker.Publication.Custody do
   defp queue_blocked_draft do
     Publication.Query.blocked_draft_tasks()
     |> Repo.all()
-    |> Stream.filter(fn {episode, _turn_id} -> Records.only_local_verification_open?(episode) end)
+    |> Stream.filter(fn {episode, _turn_id, repository} ->
+      Records.only_local_verification_open?(episode, repository)
+    end)
     |> Enum.find_value({:ok, nil}, &queue_one_draft/1)
   end
 
-  defp queue_one_draft({episode, turn_id}) do
+  defp queue_one_draft({episode, turn_id, _repository}) do
     case Repo.transaction(fn -> queue_blocked_draft_locked(episode, turn_id) end) do
       {:ok, :queued} -> :queued
       {:ok, :ineligible} -> nil
@@ -462,18 +464,28 @@ defmodule Ryker.Publication.Custody do
     with :ok <- Episodes.ConversationLock.lock(Completion.episode_destination(candidate)),
          {:ok, %{id: ^episode_id}} <-
            Episodes.fetch_and_lock_current_in_transaction(candidate.key),
+         # The poller can observe a moved or closed PR until we hold its publication lock.
+         _current <- fetch_and_lock_episode_publication(episode_id),
          {episode, turn, session, task} <-
            Repo.peek(Publication.Query.blocked_draft_task(episode_id, turn_id)),
          true <- Completion.turn_owns_verification_wait?(turn, episode),
-         true <- Records.only_local_verification_open?(episode),
+         true <- Records.only_local_verification_open?(episode, session.repository_ref),
          commit when is_binary(commit) <- blocked_checkpoint_commit(turn, session),
+         false <- __MODULE__.unchanged_since_requested?(turn),
          {:ok, %Work.Result{delivery: :reply}} <-
            Work.ValidationIntent.result(turn.validation_intent) do
+      body =
+        Description.authored_body(turn) ||
+          "Local verification is incomplete. GitHub CI can check the change.\n\n" <>
+            "Ryker saved implementation commit `#{commit}`."
+
       payload = %{
         "title" => task.payload["title"],
         "body" =>
-          "Local verification is incomplete. GitHub CI can check the change.\n\n" <>
-            "Ryker saved implementation commit `#{commit}`."
+          Description.with_discussion(
+            body,
+            get_in(turn.submission, ["context", "publication_source_url"])
+          )
       }
 
       with {:ok, _offer} <-
