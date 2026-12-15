@@ -233,6 +233,16 @@ defmodule Ryker.ComposeDistributionTest do
     refute dockerfile =~ "npm install"
   end
 
+  # OTP 29 printed a missing libsctp warning on stdout before the model plan.
+  # That blocked all three model services and can pollute the box's Elixir version check.
+  test "the release and trusted box supply the socket library for the copied Erlang runtime" do
+    [_, runtime] = String.split(read("Dockerfile"), " AS runtime\n")
+
+    for stage <- [runtime, read("deploy/compose/coop/Box.Dockerfile")] do
+      assert stage =~ ~r/apt-get install[^\n]*\blibsctp1\b/
+    end
+  end
+
   # 2026-10-07: the release became root's so a compromised Ryker cannot rewrite it, and the
   # first such deploy failed: scripts/deploy.sh builds from a worktree made under umask 077,
   # the release carried its runtime.exs and migrations owner-only, and the ryker user could

@@ -123,7 +123,7 @@ FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e7436
 
 # The release's interactive Erlang terminal uses the terminfo library.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git openssl libstdc++6 libtinfo6 \
+ && apt-get install -y --no-install-recommends ca-certificates curl git openssl libsctp1 libstdc++6 libtinfo6 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 ryker \
  && useradd --uid 1000 --gid ryker --home-dir /var/lib/ryker --create-home --shell /usr/sbin/nologin ryker

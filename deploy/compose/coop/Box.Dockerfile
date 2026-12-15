@@ -29,7 +29,7 @@ RUN rm -f /etc/apt/apt.conf.d/docker-clean \
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get update \
- && apt-get install -y --no-install-recommends chromium-headless-shell imagemagick python3-venv \
+ && apt-get install -y --no-install-recommends chromium-headless-shell imagemagick libsctp1 python3-venv \
  && python3 -m venv /tmp/ryker-venv-check \
  && /tmp/ryker-venv-check/bin/python -m pip --version \
  && rm -rf /tmp/ryker-venv-check
