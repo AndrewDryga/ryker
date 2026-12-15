@@ -501,6 +501,9 @@ defmodule Ryker.Work.Session.Query do
   def select_create_generation(queryable),
     do: select(queryable, [episode_work_sessions: s], s.create_generation)
 
+  def select_publication_target(queryable),
+    do: select(queryable, [episode_work_sessions: s], s.publication_target)
+
   def select_generation(queryable),
     do: select(queryable, [episode_work_sessions: s], s.generation)
 

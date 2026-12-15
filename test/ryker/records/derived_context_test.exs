@@ -646,6 +646,19 @@ defmodule Ryker.Records.DerivedContextTest do
              )
   end
 
+  # Work repeatedly lost its 15-second database checkout while checking sources.
+  # Adding an empty group must not expand a whole topic's history again.
+  test "reading one topic does not re-expand it for absent inputs, updates or inherited records" do
+    receiver = claim!("topic-only")
+    {_source, topic} = KnowledgeFixtures.learn!(receiver.episode, "tenant-infra", "topic-only")
+
+    assert {:ok, reads} = source_expansions(fn -> KnowledgeSnapshot.expose(receiver, [topic]) end)
+    # Normalize the topic, bound the transcript, then check the topic and
+    # the disclosure separately (one expansion and one scope read each).
+    assert reads in 1..6
+    assert Repo.get!(Session, receiver.session.id).knowledge_exposure_count == 1
+  end
+
   # On the tenant install a session's 181 topic versions rested on 16,605 sources, 499 of them
   # distinct, and authorizing it expanded and checked each version's sources on its own: 2.3 s
   # on 2026-11-03, growing with every topic the alerts channel learned. The sources of all the

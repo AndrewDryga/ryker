@@ -189,6 +189,10 @@ with the original request, even if the root never reached Ryker. Retries preserv
 the first parent snapshot. Replies to Ryker's own review findings keep their separate
 review and acceptance checks. A comment alone grants no publication authority.
 
+Automatic check and lifecycle notices say “this PR” when the GitHub destination matches
+the publishing session's verified binding, repository and PR number. Other destinations
+keep the number. A passing check reports the counts without promising merge approval.
+
 When a human comment on the App's own open PR starts a new engineering task, Ryker checks
 the sender's current Write access and reads the PR from GitHub before taking the task locks.
 The PR must still belong to this App, use the same repository for both branches and target

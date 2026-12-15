@@ -6,7 +6,7 @@ defmodule Ryker.Publication.FollowupsTest do
   alias Ryker.ControlPlane.{FailureExplanation, FailureProjection}
   alias Ryker.Episodes
   alias Ryker.Episodes.{Command, Event}
-  alias Ryker.Fixtures.DatabaseClock
+  alias Ryker.Fixtures.{DatabaseClock, GitHubActions}
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.Publication, as: PublicationFixture
   alias Ryker.Ingress.{Inbox, Input}
@@ -24,6 +24,7 @@ defmodule Ryker.Publication.FollowupsTest do
   alias Ryker.Work.Cancellation
   alias Ryker.Work.Custody, as: WorkCustody
   alias Ryker.Work.DeliveryReceipt
+  alias Ryker.Work.Session
 
   # A GitHub that reports the status it was given and says it was asked.
   defmodule GitHubReports do
@@ -1851,6 +1852,34 @@ defmodule Ryker.Publication.FollowupsTest do
     assert Followups.observe_input(unauthorized) == {:ok, 0}
   end
 
+  # All twelve checks passed after a correction. The automatic notice in
+  # the very review thread that asked for it still named the PR by number.
+  for {thread, state} <- [
+        {"github:github-main:pull:91", "passing"},
+        {"github:github-main:pull:91:review-thread:9000", "passing"},
+        {"github:github-main:pull:91:review-thread:9000", "failing"}
+      ] do
+    test "a #{state} checks notice refers to this PR on #{thread}" do
+      message = github_checks_notice!(unquote(thread), 17, unquote(state))
+      assert message =~ "this PR"
+      refute message =~ "91"
+      refute message =~ "ready for human review or merge"
+      if unquote(state) == "passing", do: assert(message =~ "(12 of 12)")
+    end
+  end
+
+  for {thread, repository_id} <- [
+        {"github:github-main:pull:92", 17},
+        {"github:github-main:issue:91", 17},
+        {"github:github-main:pull:91", 99}
+      ] do
+    test "a checks notice identifies the published PR on #{thread} in repository #{repository_id}" do
+      message = github_checks_notice!(unquote(thread), unquote(repository_id), "passing")
+      assert message =~ "#91"
+      refute message =~ "this PR"
+    end
+  end
+
   test "a lifecycle update keeps exact lease and receipt custody until it is delivered" do
     %{publication: publication} = PublicationFixture.published!("manual-check")
 
@@ -1875,6 +1904,7 @@ defmodule Ryker.Publication.FollowupsTest do
     assert renewed_event.lease_ref == delivery_claim.lease_ref
     assert {:ok, request} = Followups.delivery_request(renewed_event)
     assert request.document["message"] =~ "GitHub checks passed"
+    assert request.document["message"] =~ "#91"
 
     assert {:ok, deferred} =
              Followups.defer_delivery(event.ref, delivery_claim.lease_ref, 1, :slack_unavailable)
@@ -2327,6 +2357,45 @@ defmodule Ryker.Publication.FollowupsTest do
 
         deliver_pending!()
     end
+  end
+
+  defp github_checks_notice!(thread, repository_id, state) do
+    %{publication: publication} = PublicationFixture.published!("github-checks-notice")
+
+    target =
+      GitHubActions.publication_target(%{
+        "number" => publication.pull_request_number,
+        "head_ref" => publication.branch_ref
+      })
+
+    Repo.update_all(Session.Query.by_id(publication.session_id),
+      set: [publication_target: target]
+    )
+
+    Repo.update_all(Publication.Query.by_id(publication.id),
+      set: [
+        destination_transport: "github",
+        destination_conversation_ref: "github:github-main:repository:#{repository_id}",
+        destination_thread_ref: thread
+      ]
+    )
+
+    assert {:ok, claim} = Followups.claim_poll("github-checks-notice", 60)
+    status = lifecycle_status(publication, state, false)
+    failed = if state == "failing", do: 1, else: 0
+
+    checks = %{
+      status
+      | "checks_total" => 12,
+        "checks_passed" => 12 - failed,
+        "checks_failed" => failed
+    }
+
+    assert {:ok, _} = Followups.store_poll(publication.ref, claim.lease_ref, checks)
+    event = Repo.get_by!(LifecycleEvent, publication_id: publication.id, kind: :checks)
+    assert {:ok, request} = Followups.delivery_request(event)
+    assert request.thread_ref == thread
+    request.document["message"]
   end
 
   defp lifecycle_status(publication, checks_state, merged, merge_sha \\ nil) do

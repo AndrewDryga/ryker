@@ -12,12 +12,55 @@ defmodule Ryker.Publication.Followups.Store do
   alias Ryker.CanonicalJSON
   alias Ryker.Crypto
   alias Ryker.Episodes
+  alias Ryker.GitHub
   alias Ryker.Publication.Custody
   alias Ryker.Publication.{Followup, LifecycleEvent}
   alias Ryker.Reference
   alias Ryker.Repo
+  alias Ryker.Work
 
   # --- entries --------------------------------------------------------------
+
+  # A number alone is ambiguous across repositories. Match the delivery
+  # thread to the immutable target of the session that published the update.
+  def on_published_pull?(%{
+        destination_transport: "github",
+        destination_conversation_ref: conversation,
+        destination_thread_ref: thread,
+        pull_request_number: number,
+        repository: repository,
+        session_id: session_id
+      })
+      when is_binary(conversation) and is_binary(thread) and is_binary(session_id) do
+    case GitHub.Target.destination(conversation, thread) do
+      {:ok, %{binding: binding, repository_id: id, thread: %{kind: kind, number: ^number}}}
+      when kind in ["pull", "review_thread"] ->
+        target =
+          session_id
+          |> Work.Session.Query.by_id()
+          |> Work.Session.Query.select_publication_target()
+          |> Repo.one()
+
+        case target do
+          %{
+            "kind" => "existing_pull_request",
+            "binding_ref" => ^binding,
+            "repository_id" => ^id,
+            "repository_ref" => ^repository,
+            "number" => ^number
+          } ->
+            true
+
+          _other ->
+            false
+        end
+
+      _other ->
+        false
+    end
+  end
+
+  def on_published_pull?(_publication), do: false
 
   @doc "Runs `fun` in one transaction; the reason it rolled back with is the error."
   @spec transaction((-> term())) :: {:ok, term()} | {:error, term()}

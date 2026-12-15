@@ -92,7 +92,12 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
          documents,
          kind
        ) do
-    case Repo.transaction(fn -> expose_locked(destination, session, turn, documents, kind) end) do
+    # Disclosure reauthorizes the entire retained transcript under the
+    # session lock, just as submission and result acceptance do.
+    case Repo.transaction(
+           fn -> expose_locked(destination, session, turn, documents, kind) end,
+           timeout: authorization_timeout()
+         ) do
       {:ok, :ok} ->
         :ok
 
@@ -317,10 +322,9 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
           |> Enum.map(&Learning.LearningSources.document_sources/1)
           |> Learning.LearningSources.merge()
 
-        recalled = Learning.LearningSources.merge([inherited.sources, direct_memories])
-        memories = Learning.LearningSources.merge([recalled, thread_updates])
-
-        sources = Learning.LearningSources.merge([inputs, memories])
+        recalled = merge_checked(inherited.sources, direct_memories)
+        memories = merge_checked(recalled, thread_updates)
+        sources = merge_checked(inputs, memories)
 
         knowledge =
           Enum.filter(
@@ -350,6 +354,13 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
 
   defp document_context!(_destination, _session, _documents),
     do: stale!(:document_context_arguments)
+
+  # Each group above already passed through LearningSources.merge/1.
+  # Only a union needs new bounds and expansion. Preserve invalid groups
+  # as nil so the disclosure check still refuses them.
+  defp merge_checked([], sources), do: sources
+  defp merge_checked(sources, []), do: sources
+  defp merge_checked(left, right), do: Learning.LearningSources.merge([left, right])
 
   defp record_inherited_knowledge([], _session, _turn), do: :ok
 

@@ -64,15 +64,7 @@ defmodule Ryker.Learning.LearningSources do
          sources = List.flatten(groups),
          true <- Enum.all?(sources, &(valid_shape?(&1) or reference?(&1))),
          {references, raw} = Enum.split_with(sources, &reference?/1),
-         raw = earliest_receipts(raw),
-         sources =
-           if(references == [],
-             do: raw,
-             else: Enum.sort_by(Enum.uniq(references) ++ raw, &CanonicalJSON.encode!/1)
-           ),
-         true <-
-           length(sources) <= @maximum_sources and
-             byte_size(CanonicalJSON.encode!(sources)) <= @maximum_bytes,
+         sources when is_list(sources) <- normalized_sources(references, raw),
          # Raw receipts are already validated, normalized, ordered and bounded.
          # Re-expanding them repeated that work three times inside custody;
          # historical oversized transcripts exhausted the transaction timeout.
@@ -85,6 +77,19 @@ defmodule Ryker.Learning.LearningSources do
   end
 
   defp resolve(_), do: nil
+
+  defp normalized_sources(references, raw) do
+    raw = earliest_receipts(raw)
+
+    sources =
+      if references == [],
+        do: raw,
+        else: Enum.sort_by(Enum.uniq(references) ++ raw, &CanonicalJSON.encode!/1)
+
+    if length(sources) <= @maximum_sources and
+         CanonicalJSON.encoded_size(sources) <= @maximum_bytes,
+       do: sources
+  end
 
   @doc "Expand host references to terminal receipts; no recursive dependency graph or truncation."
   def expand(sources) when is_list(sources) and length(sources) <= @maximum_sources do
@@ -730,13 +735,8 @@ defmodule Ryker.Learning.LearningSources do
   """
   def validated_disclosures(inputs, memories, scope) when is_list(inputs) and is_list(memories) do
     with :ok <- check_sources(Enum.all?(inputs, &valid_shape?/1), :input_receipt_shape),
-         {:ok, {_normalized, memory_roots} = memory} <-
-           resolve_disclosures([memories], :resolve_memory_receipts),
-         {:ok, {sources, roots}} <-
-           if(inputs == [],
-             do: {:ok, memory},
-             else: resolve_disclosures([inputs, memories], :merge_receipts)
-           ),
+         {:ok, {_sources, memory_roots} = memory} <- resolve_disclosures(memories),
+         {:ok, {sources, roots}} <- merge_disclosures(inputs, memory),
          input_only = MapSet.difference(source_keys(inputs), source_keys(memory_roots)),
          {:ok, roots} <- validate_roots(sources, roots, scope, input_only) do
       {:ok, %{roots: roots, input_only: input_only}}
@@ -745,10 +745,26 @@ defmodule Ryker.Learning.LearningSources do
 
   def validated_disclosures(_, _, _), do: source_error(:disclosure_receipt_lists)
 
-  defp resolve_disclosures(groups, check) do
-    case resolve(groups) do
+  defp resolve_disclosures(memories) do
+    case resolve([memories]) do
       {_sources, _roots} = result -> {:ok, result}
-      _ -> source_error(check)
+      _ -> source_error(:resolve_memory_receipts)
+    end
+  end
+
+  # Inputs cannot add references. Keep both the compact and expanded bounds
+  # without asking PostgreSQL to expand the same knowledge a second time.
+  defp merge_disclosures([], memory), do: {:ok, memory}
+
+  defp merge_disclosures(inputs, {sources, memory_roots}) do
+    {references, raw} = Enum.split_with(sources, &reference?/1)
+
+    with compact when is_list(compact) <- normalized_sources(references, inputs ++ raw),
+         roots when is_list(roots) <-
+           if(references == [], do: compact, else: normalized_sources([], inputs ++ memory_roots)) do
+      {:ok, {compact, roots}}
+    else
+      _ -> source_error(:merge_receipts)
     end
   end
 

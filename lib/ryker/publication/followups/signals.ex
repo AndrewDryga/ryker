@@ -143,7 +143,9 @@ defmodule Ryker.Publication.Followups.Signals do
   defp source_summary(publication, kind, state) do
     label = if kind == "terraform", do: "Terraform", else: "Deployment"
 
-    "#{label} #{state} for draft PR ##{publication.pull_request_number}; the source named this pull request."
+    if Store.on_published_pull?(publication),
+      do: "#{label} #{state} for this PR.",
+      else: "#{label} #{state} for PR ##{publication.pull_request_number}."
   end
 
   # --- GitHub review feedback -----------------------------------------------

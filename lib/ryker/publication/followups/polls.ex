@@ -252,27 +252,39 @@ defmodule Ryker.Publication.Followups.Polls do
 
   defp transition(followup, publication, _status, :merged) when followup.pr_state != :merged do
     {:merged, :succeeded,
-     "Draft PR ##{publication.pull_request_number} was merged. I'll continue the task's remaining verification and wait for deployment or access if it is not ready yet."}
+     "#{subject(publication)} was merged. I'll continue the task's remaining verification and wait for deployment or access if it is not ready yet."}
   end
 
   defp transition(followup, publication, _status, :closed) when followup.pr_state != :closed do
     {:closed, :stopped,
-     "Draft PR ##{publication.pull_request_number} was closed without merging. Automatic delivery tracking stopped."}
+     "#{subject(publication)} was closed without merging. Automatic delivery tracking stopped."}
   end
 
   defp transition(%{checks_state: old}, publication, %{"checks_state" => "failing"}, _pr)
        when old != :failing do
     {:checks, :failed,
-     "GitHub checks are failing for PR ##{publication.pull_request_number}. Open the PR to see which checks failed."}
+     "GitHub checks are failing for #{checks_target(publication)}. See the Checks tab for details."}
   end
 
   defp transition(%{checks_state: old}, publication, %{"checks_state" => "passing"} = status, _pr)
        when old != :passing do
     {:checks, :succeeded,
-     "GitHub checks passed for PR ##{publication.pull_request_number} (#{status["checks_passed"]} of #{status["checks_total"]}). It is ready for human review or merge."}
+     "GitHub checks passed for #{checks_target(publication)} (#{status["checks_passed"]} of #{status["checks_total"]})."}
   end
 
   defp transition(_followup, _publication, _status, _pr_state), do: nil
+
+  defp subject(publication) do
+    if Store.on_published_pull?(publication),
+      do: "This PR",
+      else: "Draft PR ##{publication.pull_request_number}"
+  end
+
+  defp checks_target(publication) do
+    if Store.on_published_pull?(publication),
+      do: "this PR",
+      else: "PR ##{publication.pull_request_number}"
+  end
 
   # A merge can unblock the task's original verification, such as checking
   # diagnostic access after its IAM change. It grants no deploy or mutation

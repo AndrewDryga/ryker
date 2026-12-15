@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.13
+
+- Automatic GitHub updates say “this PR” in the matching pull request or review thread. Check results no longer imply that a PR can be merged.
+- Ryker avoids repeated reads of the same evidence while checking a task's saved context. These checks use the same one-minute database timeout as other source authorization steps.
+
 ## 0.13.12
 
 - A reviewer can follow up on their own inline request on Ryker's open PR after tracking ends. Ryker checks who wrote both comments and keeps the original request with the reply.

@@ -7,6 +7,7 @@ defmodule Ryker.Learning.LearningSourcesTest do
   alias Ryker.Episodes.Episode
   alias Ryker.Fixtures.Knowledge, as: KnowledgeFixtures
   alias Ryker.Fixtures.Learning, as: LearningFixtures
+  alias Ryker.Knowledge
   alias Ryker.Learning.ConversationObservation
   alias Ryker.Learning.LearningSources
   alias Ryker.Learning.Observations
@@ -90,6 +91,69 @@ defmodule Ryker.Learning.LearningSourcesTest do
 
     sources = LearningSources.document_sources(document)
     assert {:ok, scope} = Continuity.destination_context(entry, nil)
+
+    assert_one_expansion(fn reference ->
+      # This global handler once counted another async test's query and failed
+      # an otherwise green repository gate. Observe only this caller's lookup.
+      Task.async(fn -> LearningSources.expand(sources) end) |> Task.await()
+      refute_receive {^reference, :expanded}, 0
+      assert LearningSources.valid?(sources, scope)
+    end)
+  end
+
+  # A 15-second Work transaction timed out in source expansion. This mixed
+  # briefing reproduced two lookups for the same knowledge in one check.
+  test "mixed disclosures expand memory once and keep its authority and earliest lifetime" do
+    entry =
+      "testdata/learning/retained-draft-keep-thread.json"
+      |> File.read!()
+      |> Jason.decode!()
+      |> Map.fetch!("inputs")
+      |> hd()
+      |> LearningFixtures.isolate_retained_input()
+      |> LearningFixtures.retained_input!(%{
+        policy: "fixture",
+        policy_digest: String.duplicate("a", 64)
+      })
+
+    proposal =
+      "testdata/learning/recorded-draft-retention-create.json"
+      |> File.read!()
+      |> Jason.decode!()
+      |> get_in(["result", "updates"])
+      |> hd()
+      |> Map.drop(~w(action source_input_ids))
+
+    assert Repo.transaction(fn -> KnowledgeFixtures.record_topic(entry, proposal, []) end) ==
+             {:ok, :ok}
+
+    # A second source keeps the topic present when the first is forgotten.
+    [original] = Knowledge.context(entry, entry.repository_ref)
+
+    {other, built} =
+      KnowledgeFixtures.learn!(entry, entry.repository_ref, "built-topic", [original])
+
+    [receipt] = LearningSources.for_entry(entry)
+    [second] = LearningSources.for_entry(other)
+    [%{"kind" => "knowledge_sources"}] = memories = LearningSources.document_sources(built)
+    {:ok, scope} = Continuity.destination_context(entry, entry.repository_ref)
+    earlier = %{receipt | "retained_at" => DateTime.to_iso8601(DateTime.add(Repo.now!(), -600))}
+    expected = LearningSources.merge([[earlier, second]])
+
+    assert_one_expansion(fn _reference ->
+      assert {:ok, %{roots: ^expected, input_only: only}} =
+               LearningSources.validated_disclosures([earlier], memories, scope)
+
+      assert only == MapSet.new()
+    end)
+
+    assert KnowledgeFixtures.forget!(entry) == :ok
+
+    assert {:error, {:source_receipt_invalid, {LearningSources, :source_forgotten}, _}} =
+             LearningSources.validated_disclosures([earlier], memories, scope)
+  end
+
+  defp assert_one_expansion(check) do
     handler = {__MODULE__, make_ref()}
     reference = make_ref()
 
@@ -102,11 +166,7 @@ defmodule Ryker.Learning.LearningSourcesTest do
       )
 
     try do
-      # This global handler once counted another async test's query and failed
-      # an otherwise green repository gate. Observe only this caller's lookup.
-      Task.async(fn -> LearningSources.expand(sources) end) |> Task.await()
-      refute_receive {^reference, :expanded}, 0
-      assert LearningSources.valid?(sources, scope)
+      check.(reference)
       assert_receive {^reference, :expanded}
       refute_receive {^reference, :expanded}, 0
     after
