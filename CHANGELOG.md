@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.13.9
+## 0.13.10
 
 - You can start an inline review thread on an open PR Ryker created without mentioning Ryker, even after it stops polling the PR.
 - Saved corrections to an existing PR can reach review when a local check blocks. Ryker still checks the branch and commit before pushing.
 - Delivery waits for rate limits to clear. Temporary provider delays and worker capacity limits no longer look like permanent failures.
-- Updated Elixir to 1.20.5 and Erlang/OTP to 29.2.
+- Updated Postgrex to 0.23.1 for a SCRAM authentication fix, Elixir to 1.20.5 and Erlang/OTP to 29.2.
 
 ## 0.13.8
 
