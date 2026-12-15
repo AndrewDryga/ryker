@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.11
+
+- When a comment on Ryker's own open pull request starts a new engineering task, Ryker verifies the original branch and commit before making changes. If verification fails, Ryker stops instead of opening a second PR.
+- GitHub replies now refer to the current pull request as “this PR” and keep links to other PRs and specific evidence.
+- Rebase guidance now distinguishes a failed local fetch from the authenticated checks Ryker runs before publishing.
+
 ## 0.13.10
 
 - You can start an inline review thread on an open PR Ryker created without mentioning Ryker, even after it stops polling the PR.
