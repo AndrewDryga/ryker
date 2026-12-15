@@ -38,12 +38,15 @@ while (($# > 0)); do
 done
 
 home=${RYKER_GATE_HOME:-$HOME/.cache/ryker-gate}
+mkdir -p "$home/passed"
+# Mix links priv relative to the physical checkout. Use the same path for
+# its build root when the cache is reached through a symlink such as /tmp.
+home=$(cd "$home" && pwd -P)
 lock=${RYKER_GATE_LOCK:-/tmp/ryker-gate.lock}
 tree=$home/tree
 log=$home/last.log
 # More failed files than this is a broken host or database, not load.
 rerun_limit=30
-mkdir -p "$home/passed"
 find "$home/passed" -type f -mtime +7 -delete
 started=$(date +%s)
 

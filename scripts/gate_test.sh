@@ -45,6 +45,7 @@ target=${*: -1}
 echo "make $target" >>"$GATE_TEST_STATE/calls"
 case $target in
   static-check)
+    printf '%s\n' "$MIX_BUILD_ROOT" >"$GATE_TEST_STATE/build-root"
     [[ ${GATE_TEST_STATIC:-0} == 0 ]] || { echo "credo: a house rule broken" && exit 2; }
     ;;
   elixir-partitions)
@@ -99,8 +100,15 @@ echo untracked >"$repo/untracked.txt"
 status_before=$(git -C "$repo" status --porcelain)
 index_before=$(git -C "$repo" ls-files --stage)
 
+# A cache under /tmp on macOS put Mix one directory short when it linked
+# priv into the build. The native chart check could no longer find its fonts.
+mkdir "$work/cache"
+ln -s cache "$work/home"
+
 gate
 check "a green suite passes the gate" 0 "$?"
+check "Mix builds beside the physical snapshot even through a symlink" \
+  "$(cd "$work/cache" && pwd -P)/_build" "$(cat "$work/build-root")"
 check "the gate tests the edit, the staged file and the untracked one" \
   "edited staged untracked" "$(tr '\n' ' ' <"$work/tree" | sed 's/ $//')"
 check "the checkout's status is untouched" "$status_before" "$(git -C "$repo" status --porcelain)"
