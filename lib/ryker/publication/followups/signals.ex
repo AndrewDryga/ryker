@@ -231,13 +231,21 @@ defmodule Ryker.Publication.Followups.Signals do
   # change is in review or publishing still reaches the task (Andrew, 2026-09-30: a comment on
   # PR #2 was filed as noise while its update was pending). Polling alone waits for the update.
   defp github_feedback_publications(input, repository, pull_request_number) do
-    repository
-    |> Publication.Query.for_review_feedback(
-      pull_request_number,
-      is_map(GitHub.Input.commented_pull(input))
-    )
-    |> Publication.Query.lock_for_update()
-    |> Repo.all()
+    matches =
+      repository
+      |> Publication.Query.for_review_feedback(
+        pull_request_number,
+        is_map(GitHub.Input.commented_pull(input))
+      )
+      |> Publication.Query.lock_for_update()
+      |> Repo.all()
+
+    # Tracking can start after admission took the comment. Leave retries
+    # with the inbox that holds its first receipt, including the parent.
+    # A later edit is a new revision and can still wake the publication.
+    if matches != [] and Repo.exists?(Ingress.Inbox.Entry.Query.same_revision(input)),
+      do: [],
+      else: matches
   end
 
   defp record_github_feedback(input, publication) do

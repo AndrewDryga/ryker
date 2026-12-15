@@ -1,5 +1,5 @@
 defmodule Ryker.GitHub.ReviewReply do
-  @moduledoc "Verifies that a review reply addresses this App's comment on the bound pull request."
+  @moduledoc "Verifies replies to this App and a reviewer's own follow-ups on the App's open PR."
   alias Ryker.Delivery
   alias Ryker.GitHub
   alias Ryker.GitHub.Binding
@@ -9,12 +9,14 @@ defmodule Ryker.GitHub.ReviewReply do
     {"x-github-api-version", "2022-11-28"}
   ]
 
-  @spec check(Binding.t(), map(), term(), keyword()) :: {:ok, boolean()} | {:error, term()}
+  @type result :: {:ok, boolean() | {:same_reviewer, map()}} | {:error, term()}
+  @spec check(Binding.t(), map(), term(), keyword()) :: result()
   def check(binding, payload, http, options \\ [])
 
   def check(
         %Binding{} = binding,
-        %{"comment" => %{"in_reply_to_id" => id}, "pull_request" => %{"number" => number}},
+        %{"comment" => %{"in_reply_to_id" => id}, "pull_request" => %{"number" => number}} =
+          payload,
         http,
         options
       ) do
@@ -25,7 +27,7 @@ defmodule Ryker.GitHub.ReviewReply do
 
       result(
         requester.request(http, :get, path, nil, @headers),
-        binding.ryker_actor_id,
+        {binding.ryker_actor_id, payload},
         id,
         subject
       )
@@ -46,11 +48,40 @@ defmodule Ryker.GitHub.ReviewReply do
               "user" => %{"id" => actor, "type" => "Bot"}
             }
           }},
-         actor,
+         {actor, _payload},
          id,
          subject
        ),
        do: {:ok, true}
+
+  # A nudge like "^" can be the first delivery we take in this thread. Only
+  # carry the earlier request when the same human wrote both comments.
+  defp result(
+         {:ok,
+          %{
+            status: 200,
+            body:
+              %{
+                "id" => id,
+                "pull_request_url" => subject,
+                "body" => body,
+                "user" => %{"type" => "User", "id" => reviewer}
+              } = parent
+          }},
+         {actor,
+          %{
+            "pull_request" => %{"state" => "open", "user" => %{"id" => actor, "type" => "Bot"}},
+            "sender" => %{"id" => reviewer, "type" => "User"},
+            "comment" => %{"user" => %{"id" => reviewer, "type" => "User"}}
+          }},
+         id,
+         subject
+       )
+       when is_binary(body) and is_integer(reviewer) and reviewer > 0 do
+    if is_nil(parent["in_reply_to_id"]) and String.trim(body) != "",
+      do: {:ok, {:same_reviewer, Map.take(parent, ~w(id body))}},
+      else: {:ok, false}
+  end
 
   defp result({:ok, %{status: status}}, _actor, _id, _subject) when status in [200, 404],
     do: {:ok, false}

@@ -68,7 +68,7 @@ defmodule Ryker.GitHub.Server do
           ip: :inet.ip_address(),
           port: pos_integer(),
           repository_access: (Binding.t(), map() -> :ok | {:error, term()}),
-          review_reply: (Binding.t(), map() -> {:ok, boolean()} | {:error, term()}),
+          review_reply: (Binding.t(), map() -> Ryker.GitHub.ReviewReply.result()),
           secret: Secret.t()
         }
   def options!(configuration) do

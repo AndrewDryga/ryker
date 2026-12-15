@@ -17,6 +17,7 @@ defmodule Ryker.GitHub.Engagement do
   """
   @spec reason(Ingress.Input.t(), Binding.t(), String.t() | nil, function()) ::
           {:yes, :review_request | :revision | :continuation | :standing_rule | :mention | :reply}
+          | {:same_reviewer, map()}
           | :metadata
           | {:error, term()}
   def reason(%Ingress.Input{} = input, %Binding{} = binding, bot_login, review_reply) do
@@ -69,6 +70,7 @@ defmodule Ryker.GitHub.Engagement do
        when action in ["created", "edited"] and is_integer(id) and id > 0 do
     case review_reply.(binding, payload) do
       {:ok, true} -> {:yes, :reply}
+      {:ok, {:same_reviewer, _parent} = reply} -> reply
       {:ok, false} -> :metadata
       {:error, reason} -> {:error, reason}
     end

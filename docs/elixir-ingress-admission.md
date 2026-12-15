@@ -182,8 +182,12 @@ On an open pull request authored by the bound Ryker App, an authorized person ca
 top-level comment or start an inline review thread without mentioning Ryker. After polling
 expires, either can wake the retained task without restarting polling. If the task is gone,
 the signed PR author identifies the App and the comment goes through ordinary admission.
-Replies in an existing inline thread still use the thread's own routing rules. A comment
-alone grants no publication authority.
+When a reviewer follows up in their own thread on this App's open PR after tracking
+ends, Ryker verifies the root comment with GitHub. The parent must belong to this PR
+and the same human must have written both comments. Routing sees the reply together
+with the original request, even if the root never reached Ryker. Retries preserve
+the first parent snapshot. Replies to Ryker's own review findings keep their separate
+review and acceptance checks. A comment alone grants no publication authority.
 
 When a human comment on the App's own open PR starts a new engineering task, Ryker checks
 the sender's current Write access and reads the PR from GitHub before taking the task locks.

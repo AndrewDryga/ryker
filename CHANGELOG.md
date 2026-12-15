@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.12
+
+- A reviewer can follow up on their own inline request on Ryker's open PR after tracking ends. Ryker checks who wrote both comments and keeps the original request with the reply.
+
 ## 0.13.11
 
 - When a comment on Ryker's own open pull request starts a new engineering task, Ryker verifies the original branch and commit before making changes. If verification fails, Ryker stops instead of opening a second PR.

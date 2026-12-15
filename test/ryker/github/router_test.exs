@@ -7,8 +7,7 @@ defmodule Ryker.GitHub.RouterTest do
   alias Ryker.Config
   alias Ryker.ControlPlane.{EpisodePage, EpisodeProjection, ModelRequests}
   alias Ryker.Fixtures.Publication, as: PublicationFixture
-  alias Ryker.GitHub.{Auth, Binding, Router}
-  alias Ryker.GitHub.ReviewRecovery
+  alias Ryker.GitHub.{Auth, Binding, ReviewRecovery, ReviewReply, Router}
   alias Ryker.Ingress.Inbox
   alias Ryker.Inspectors
   alias Ryker.Knowledge.KnowledgeSnapshot
@@ -16,6 +15,7 @@ defmodule Ryker.GitHub.RouterTest do
   alias Ryker.Learning.LearningSources
   alias Ryker.Operator.{Action, Failures}
   alias Ryker.Publication.{Followup, Followups, LifecycleEvent}
+  alias Ryker.TestSupport.GitHubRequester
   alias Ryker.Work.{Cancellation, Custody, OperationKeys}
 
   @secret String.duplicate("s", 32)
@@ -337,6 +337,77 @@ defmodule Ryker.GitHub.RouterTest do
     entry = Repo.one!(Inbox.Entry)
     assert entry.destination_thread_ref == "github:github-main:pull:42:review-thread:7002"
     assert entry.engagement_receipt == %{"reason" => "reply"}
+  end
+
+  # Two missed inline requests outlived polling. All three follow-ups
+  # went unanswered because the verified parent belonged to the reviewer.
+  test "a reviewer can follow up on an untracked inline request with the original context" do
+    # The webhook alone can fill the input budget before the parent is read.
+    root =
+      own_inline_comment()
+      |> put_in(["comment", "body"], "Drop the tests from PR")
+      |> put_in(
+        ["pull_request", "body"],
+        String.duplicate("A paragraph of the pull request's description. ", 2_000)
+      )
+
+    entry = assert_inline_followup(root, 7_003, "Ryker do it")
+
+    # Only GitHub's lookup changed. The signed reply is the same event.
+    edited = put_in(root["comment"]["body"], "Rebase it")
+    duplicate = inline_followup(edited, 7_003, "Ryker do it", root["sender"], "redelivery")
+    assert duplicate.status == 202
+    assert Jason.decode!(duplicate.resp_body)["status"] == "duplicate"
+    assert Repo.one!(Inbox.Entry).content == entry.content
+  end
+
+  for {id, text} <- [{7_013, "^"}, {7_014, "Ryker?"}] do
+    test "the original reviewer can follow up with #{inspect(text)} on Ryker's untracked open PR" do
+      root =
+        own_inline_comment()
+        |> put_in(["pull_request", "number"], 43)
+        |> put_in(["comment", "id"], 7_012)
+
+      assert_inline_followup(root, unquote(id), unquote(text))
+    end
+  end
+
+  test "a human thread stays quiet on other PRs or when another reviewer replies" do
+    root = own_inline_comment()
+    human_pr = put_in(root["pull_request"]["user"], payload()["sender"])
+    closed = put_in(root["pull_request"]["state"], "closed")
+
+    for response <- [
+          inline_followup(human_pr, 7_003, "Ryker do it", root["sender"]),
+          inline_followup(root, 7_004, "^", payload()["sender"]),
+          inline_followup(closed, 7_005, "Ryker?", root["sender"])
+        ] do
+      assert response.status == 200
+      assert Jason.decode!(response.resp_body)["reason"] == "no_request_or_rule"
+    end
+
+    assert Repo.aggregate(Inbox.Entry, :count) == 0
+  end
+
+  test "redelivery after publication tracking starts cannot act on the same reply twice" do
+    root = own_inline_comment()
+    entry = assert_inline_followup(root, 7_003, "Ryker?")
+
+    %{publication: publication} =
+      PublicationFixture.published!("newly-tracked-inline",
+        github_repository: "octo/example",
+        pull_request_number: 42
+      )
+
+    response = inline_followup(root, 7_003, "Ryker?", root["sender"], "new-header")
+    assert Jason.decode!(response.resp_body)["status"] == "duplicate"
+    assert Repo.get!(Inbox.Entry, entry.id).content == entry.content
+
+    refute Repo.exists?(
+             from(e in LifecycleEvent,
+               where: e.publication_id == ^publication.id and e.kind == :review_feedback
+             )
+           )
   end
 
   test "a root comment with a null parent stays in its thread even when it reports a fix" do
@@ -2580,6 +2651,65 @@ defmodule Ryker.GitHub.RouterTest do
       },
       "sender" => %{"id" => 7, "login" => "octocat", "type" => "User"}
     }
+  end
+
+  defp assert_inline_followup(root, id, text) do
+    response = inline_followup(root, id, text, root["sender"])
+    assert response.status == 202, inspect(Jason.decode!(response.resp_body))
+
+    entry = Repo.one!(Inbox.Entry)
+    number = root["pull_request"]["number"]
+    root_id = root["comment"]["id"]
+
+    assert entry.destination_thread_ref ==
+             "github:github-main:pull:#{number}:review-thread:#{root_id}"
+
+    assert entry.engagement_receipt == %{"reason" => "reply"}
+    assert entry.content["payload"]["comment"]["body"] == text
+    assert entry.content["review_parent"]["id"] == root_id
+    assert entry.content["review_parent"]["body"] == root["comment"]["body"]
+
+    event = %{
+      event_name: entry.content["event_name"],
+      delivery_ref: entry.content["delivery_ref"],
+      event_ref: entry.event_ref,
+      payload: entry.content["payload"]
+    }
+
+    assert {:ok, signed} = Ryker.GitHub.Input.normalize(event, binding!())
+    assert Ryker.Ingress.Input.fingerprint(signed) == entry.event_fingerprint
+    preview = Ryker.Ingress.Input.model_document(%{signed | content: entry.content})["content"]
+    assert preview["review_parent"] == entry.content["review_parent"]
+    assert preview["text"] == text
+    assert preview["number"] == number
+    entry
+  end
+
+  defp inline_followup(root, id, text, sender, delivery \\ "first") do
+    number = root["pull_request"]["number"]
+
+    parent =
+      root["comment"]
+      |> Map.put("user", root["sender"])
+      |> Map.put("pull_request_url", "https://api.github.com/repos/octo/example/pulls/#{number}")
+
+    {:ok, requester} = GitHubRequester.start([{:ok, %{status: 200, body: parent}}])
+
+    reply =
+      root
+      |> Map.put("sender", sender)
+      |> put_in(["comment", "user"], sender)
+      |> put_in(["comment", "id"], id)
+      |> put_in(["comment", "body"], text)
+      |> put_in(["comment", "in_reply_to_id"], parent["id"])
+
+    request(Jason.encode!(reply),
+      delivery_ref: "inline-followup-#{id}-#{delivery}",
+      event_name: "pull_request_review_comment",
+      review_reply: fn binding, payload ->
+        ReviewReply.check(binding, payload, requester, requester: GitHubRequester)
+      end
+    )
   end
 
   defp own_inline_comment do

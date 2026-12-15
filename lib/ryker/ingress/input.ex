@@ -11,6 +11,7 @@ defmodule Ryker.Ingress.Input do
   alias Ryker.Maps
   alias Ryker.Publication
   alias Ryker.Reference
+  alias Ryker.Text
   alias Ryker.Transcription
   alias Ryker.UTCDateTime
 
@@ -191,6 +192,43 @@ defmodule Ryker.Ingress.Input do
 
   defp trim_text(content), do: content
 
+  @doc "Keep a verified review parent's words as context without changing the signed comment."
+  def with_review_parent(%__MODULE__{source: %{kind: "github"}} = input, %{
+        "id" => id,
+        "body" => body
+      }) do
+    content = Map.put(input.content, "review_parent", %{"id" => id, "body" => ""})
+    available = @content_limit - byte_size(CanonicalJSON.encode!(content))
+    # An escaped JSON character takes at most six bytes. Leave the payload
+    # intact even when the signed webhook already used its entire budget.
+    limit = min(4_096, div(available, 6))
+
+    if limit >= 3,
+      do: %{input | content: put_in(content, ["review_parent", "body"], Text.cut(body, limit))},
+      else: input
+  end
+
+  # Keep both sides of a short follow-up ahead of a potentially very long
+  # PR description. The original payload stays available to Work.
+  defp model_content(%{
+         "event_name" => "pull_request_review_comment",
+         "review_parent" => parent,
+         "payload" => %{"pull_request" => pull, "comment" => comment}
+       }) do
+    preview = %{
+      "event_name" => "pull_request_review_comment",
+      "number" => pull["number"],
+      "review_parent" => parent,
+      "text" => comment["body"],
+      "path" => comment["path"]
+    }
+
+    case Ryker.GitHub.Payload.fit(preview, @model_content_limit) do
+      {:ok, fitted} -> fitted
+      {:error, :too_large} -> model_content(preview)
+    end
+  end
+
   # A large GitHub issue description can take the entire preview. Keep the matched
   # question, intervening discussion and actual human reply together for routing.
   defp model_content(%{
@@ -311,9 +349,10 @@ defmodule Ryker.Ingress.Input do
 
   # GitHub authenticates the raw request body, not the delivery header. Keep
   # the first observed header for audit without letting a rewritten header
-  # turn one captured signed body into a second event.
+  # turn one captured signed body into a second event. The verified parent
+  # was read separately, and a retry must keep its first observed text.
   defp fingerprint_document(%__MODULE__{source: %{kind: "github"}} = input) do
-    update_in(document(input), ["content"], &Map.delete(&1, "delivery_ref"))
+    update_in(document(input), ["content"], &Map.drop(&1, ~w(delivery_ref review_parent)))
   end
 
   defp fingerprint_document(input), do: document(input)

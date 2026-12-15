@@ -495,6 +495,12 @@ defmodule Ryker.GitHub.Router do
     end
   end
 
+  # A reply to the reviewer's own request cannot accept a finding from Ryker.
+  defp record_review_reply(conn, input, binding, options, {:same_reviewer, parent}) do
+    enriched = Ingress.Input.with_review_parent(input, parent)
+    record_engaged(conn, enriched, binding, options, {:yes, :reply})
+  end
+
   defp record_review_reply(conn, input, binding, options, {:yes, :reply} = engagement) do
     case GitHub.ReviewFollowup.reply_request(input, binding, options.outstanding_review) do
       {:ok, review} -> record_engaged(conn, review, binding, options, {:yes, :review_request})
