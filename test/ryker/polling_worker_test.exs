@@ -72,6 +72,7 @@ defmodule Ryker.PollingWorkerTest do
     @impl Ryker.PollingWorker
     def poll(state) do
       send(state.parent, {:polled, self(), System.monotonic_time(:millisecond)})
+      if state[:outage], do: raise(DBConnection.ConnectionError, "pool exhausted")
       state.interval_ms
     end
   end
@@ -137,6 +138,22 @@ defmodule Ryker.PollingWorkerTest do
              with_pool(pool, fn ->
                Observability.ready(check_runtimes: false, check_progress: false)
              end)
+  end
+
+  # A stream of ordinary activity announcements woke every subscribed lane
+  # immediately after a failed checkout, piling more work onto a starved pool.
+  test "announcements cannot shorten a failed poll's database backoff" do
+    topic = "polling-worker-test:#{System.unique_integer([:positive])}"
+
+    worker =
+      start_supervised!(
+        {WokenWorker, parent: self(), topic: topic, interval_ms: 10, outage: true}
+      )
+
+    assert_receive {:polled, ^worker, first}, 1_000
+    Ryker.PubSub.broadcast(topic, {:changed, 1})
+    assert_receive {:polled, ^worker, retry}, 2_000
+    assert retry - first >= 1_000
   end
 
   test "polling does not swallow programming errors" do

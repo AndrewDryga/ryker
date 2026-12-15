@@ -213,14 +213,18 @@ defmodule Ryker.PollingWorker do
   # starts after each of them was received and so reads what they announced.
   defp wake do
     unless Process.get(@woken) do
-      # credo:disable-for-next-line Ryker.Checks.NoProcessDictionary
-      Process.put(@woken, true)
+      mark_woken()
 
       case wake_wait() do
         0 -> send(self(), :poll)
         wait -> poll_within(wait)
       end
     end
+  end
+
+  defp mark_woken do
+    # credo:disable-for-next-line Ryker.Checks.NoProcessDictionary
+    Process.put(@woken, true)
   end
 
   # The bucket, kept as milliseconds of credit: each wake spends one refill
@@ -270,6 +274,10 @@ defmodule Ryker.PollingWorker do
       # A statement the database refused is the same outage seen one step later;
       # its code names the refusal without the statement or its parameters.
       delay = max(interval_ms, @minimum_database_retry_ms)
+
+      # Coalesce announcements into the scheduled retry. The next poll
+      # clears this flag, just as it does for a normal burst of wakes.
+      if Process.get(@wakes), do: mark_woken()
 
       Logger.warning(
         "database polling unavailable; retrying after backoff (#{lane}, #{delay} ms#{refusal(error)})"

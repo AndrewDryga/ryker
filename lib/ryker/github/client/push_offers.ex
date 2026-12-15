@@ -6,7 +6,7 @@ defmodule Ryker.GitHub.Client.PushOffers do
 
   def current_head(configured, offer) do
     with {:ok, pull} <-
-           CIRepair.target(
+           CIRepair.identity(
              configured.read,
              configured.repository_full_name,
              offer.repository_id,

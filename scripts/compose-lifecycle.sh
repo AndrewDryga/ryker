@@ -155,6 +155,19 @@ compose_env_value() {
     sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
 }
 
+# Both deploy.sh and a source upgrade use the bare version for an annotated
+# release tag. Only untagged builds carry their commit in the version itself.
+release_commit() (
+  case $2 in
+    ''|*[!0-9A-Za-z.-]*) return 1 ;;
+  esac
+  commit=$(printf '%s' "$2" | sed -n 's/.*[.-]g\([0-9a-f]\{7,40\}\)$/\1/p')
+  if [ -z "$commit" ]; then
+    commit="refs/tags/v$2^{tag}"
+  fi
+  git -C "$1" rev-parse --verify -q "$commit^{commit}" 2>/dev/null
+)
+
 # Where the host reaches the console: the address it is published on
 # (RYKER_CONTROL_BIND, which Ryker requires to be 127.0.0.1 or ::1) and its
 # port. The probes asked 127.0.0.1 whatever the bind, or wrote ::1 into a URL

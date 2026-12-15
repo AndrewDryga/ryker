@@ -378,16 +378,6 @@ defmodule Ryker.RepositoryKnowledge.Custody do
   @impl true
   def current(run_id), do: Repo.fetch!(Run.Query.by_id(run_id))
 
-  @doc "A repository's latest run."
-  @spec fetch_last_run(String.t()) :: {:ok, Run.t()} | {:error, :not_found}
-  def fetch_last_run(ref) do
-    ref
-    |> Run.Query.by_repository()
-    |> Run.Query.ordered_by_generation_desc()
-    |> Run.Query.limit_to(1)
-    |> Repo.fetch()
-  end
-
   @doc """
   Freezes the next attempt: the prompt and schema the turn will get, the
   commit it reads, and the policy it runs under. An attempt prepared earlier
@@ -433,22 +423,17 @@ defmodule Ryker.RepositoryKnowledge.Custody do
     end)
   end
 
-  @doc """
-  Whether the last attempt of the write under way failed its contract or
-  named nothing the repository holds, so the next prompt says so.
-  """
-  def retry?(%Entry{start_count: 0}), do: false
+  @doc "The last failure of this write, independent of any later GitHub hold."
+  @spec last_error_code(Entry.t()) :: String.t() | nil
+  def last_error_code(%Entry{start_count: 0}), do: nil
 
-  def retry?(%Entry{repository_ref: ref}) do
-    last_error =
-      ref
-      |> Run.Query.by_repository()
-      |> Run.Query.ordered_by_generation_desc()
-      |> Run.Query.limit_to(1)
-      |> Run.Query.select_error_codes()
-      |> Repo.one()
-
-    last_error in ~w(output_contract_failed invalid_repository_knowledge repository_knowledge_unusable)
+  def last_error_code(%Entry{repository_ref: ref}) do
+    ref
+    |> Run.Query.by_repository()
+    |> Run.Query.ordered_by_generation_desc()
+    |> Run.Query.limit_to(1)
+    |> Run.Query.select_error_codes()
+    |> Repo.one()
   end
 
   defp next_generation(ref) do
@@ -868,10 +853,13 @@ defmodule Ryker.RepositoryKnowledge.Custody do
   # The worker refused the session or the turn, so no model ever read the repository. Every
   # such run read "the model stopped before it answered" until 2026-10-12, which sent the reader
   # to the provider for what was the worker's own setup.
-  defp failed_operation_code(%{"error_code" => "network_unavailable"}),
-    do: "repository_knowledge_network_unavailable"
-
-  defp failed_operation_code(_operation), do: "repository_knowledge_worker_refused"
+  defp failed_operation_code(operation) do
+    case Coop.Documents.worker_refusal(operation) do
+      :account -> "repository_knowledge_account_unavailable"
+      :network -> "repository_knowledge_network_unavailable"
+      :other -> "repository_knowledge_worker_refused"
+    end
+  end
 
   @doc """
   Closes a run none of whose turns can still be running, on local proof

@@ -15,6 +15,7 @@ defmodule Ryker.Retention.Dispatcher do
   # Matches the fleet's heartbeat staleness: a worker seen inside this window
   # is reachable enough to retry the cleanup its outage deferred.
   @worker_reconnect_seconds 60
+  @gateway_failures [502, 503, 504]
 
   @type pass :: %{
           attempted: non_neg_integer(),
@@ -231,7 +232,7 @@ defmodule Ryker.Retention.Dispatcher do
   # The worker answered that it failed this one session: worth trying again,
   # up to the attempts, but no reason to stop cleaning its other sessions.
   defp transient?({:coop_error, status, _code, _detail}) when status >= 500, do: true
-  defp transient?(reason), do: outage?(reason)
+  defp transient?(_reason), do: false
 
   defp outage?({:coop_unavailable, _reason}), do: true
   defp outage?({:coop_transport_error, _reason}), do: true
@@ -241,7 +242,7 @@ defmodule Ryker.Retention.Dispatcher do
   # A gateway that cannot reach the worker, or a worker that says it is
   # unavailable. A 500 is the worker answering that it failed this one
   # session; it is still there for every other session (2026-09-28).
-  defp outage?({:coop_error, status, _code, _detail}) when status in [502, 503, 504],
+  defp outage?({:coop_error, status, _code, _detail}) when status in @gateway_failures,
     do: true
 
   # The worker holding the session is handing it over (for at most a lease) or
@@ -254,8 +255,13 @@ defmodule Ryker.Retention.Dispatcher do
 
   # The durable error codes an outage leaves behind, for reconnect recovery.
   defp outage_error_codes do
-    ~w(coop_unavailable coop_transport_error coop_worker_capacity_unavailable coop_worker_command_timeout coop_error coop_session_replacement_pending retention_worker_unavailable retention_database_unavailable)
+    ~w(coop_unavailable coop_transport_error coop_worker_capacity_unavailable coop_worker_command_timeout coop_gateway_unavailable coop_session_replacement_pending retention_worker_unavailable retention_database_unavailable)
   end
+
+  # A heartbeat can resolve a gateway outage, but says nothing about a
+  # session failure or rate limit. Leave those on their own retry clocks.
+  defp describe({:coop_error, status, _, _} = reason) when status in @gateway_failures,
+    do: {"coop_gateway_unavailable", ErrorDetail.detail(reason)}
 
   defp describe(reason), do: ErrorDetail.describe(reason, :retention_failed)
 

@@ -848,9 +848,67 @@ defmodule Ryker.RepositoryKnowledge.LaneTest do
       assert written.status == :applied
 
       assert RepositoryKnowledge.failure(:repository_knowledge_network_unavailable) =~
-               "the worker is not set up for the restricted network"
+               "the worker could not prepare the restricted network"
 
       refute RepositoryKnowledge.failure(:repository_knowledge_worker_refused) =~ "model"
+    end
+
+    @account_refusal %{
+      "error_code" => "network_unavailable",
+      "error_detail" =>
+        "network_unavailable: controller job network rules: native account is removed or needs host recovery"
+    }
+
+    # Retrying a failed GitHub read for the fallback outline should not spend
+    # a second job on a worker that already refused this account.
+    test "the first outline can retry GitHub without repeating a refused account" do
+      ready!()
+      coop = coop!([answer_json()], fail_first_operation: @account_refusal)
+      settings = settings(coop, retry_delay_seconds: 60)
+
+      FakeGitHubRepository.update(
+        &%{&1 | errors: %{read: {:error, {:github_onboarding, :response}}}}
+      )
+
+      drain(settings)
+      retry_due!()
+      drain(settings)
+      assert length(runs()) == 1
+
+      assert Inspectors.repository_knowledge("emisar").error_code ==
+               "repository_knowledge_github_unavailable"
+
+      FakeGitHubRepository.update(&%{&1 | errors: %{}})
+      retry_due!()
+      drain(settings)
+      entry = Inspectors.repository_knowledge("emisar")
+      assert entry.document_by == :outline
+      assert entry.error_code == "repository_knowledge_account_unavailable"
+      assert [%{status: :rejected}] = runs()
+    end
+
+    # Three repositories spent both daily starts on a worker account refusal for
+    # days. Network setup had already passed, so repeating it could not help.
+    test "a refused native account keeps the last document until recovery or the next check" do
+      old = written!(coop!([answer_json()]))
+      coop = coop!([answer_json()], fail_first_operation: @account_refusal)
+
+      assert RepositoryKnowledge.refresh("emisar", @actor) == {:ok, :requested}
+      drain(settings(coop))
+
+      entry = Inspectors.repository_knowledge("emisar")
+      assert entry.error_code == "repository_knowledge_account_unavailable"
+      assert entry.error =~ "worker"
+      assert entry.error =~ "model account"
+      assert entry.phase == :idle
+      assert DateTime.diff(entry.next_check_at, Repo.now!()) > 86_000
+      assert entry.document_run_id == old.document_run_id
+      assert [_, %{status: :rejected, stop_receipt: %{"kind" => "failed_operation"}}] = runs()
+
+      assert RepositoryKnowledge.refresh("emisar", @actor) == {:ok, :requested}
+      drain(settings(coop))
+      assert applied_runs() == 2
+      assert is_nil(Inspectors.repository_knowledge("emisar").error_code)
     end
 
     test "a session the worker cannot address before the turn is sent is given up" do

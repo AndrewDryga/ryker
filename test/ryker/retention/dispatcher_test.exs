@@ -980,6 +980,30 @@ defmodule Ryker.Retention.DispatcherTest do
     refute Repo.get!(Session, broken.id).cleanup_status == :blocked
   end
 
+  # A live worker heartbeats throughout a session failure or a rate limit.
+  # Treating every HTTP error as an outage erased the backoff at each beat,
+  # spending a session's retries early and hammering an overloaded worker.
+  test "a heartbeat only expedites a failed HTTP cleanup when the worker was unreachable" do
+    for {status, expected} <- [{503, 1}, {500, 0}, {429, 0}] do
+      session = terminal_session!("heartbeat-#{status}")
+      worker = "worker-http-#{status}"
+      place!(session, worker)
+
+      options = [
+        executor: __MODULE__.ReturningExecutor,
+        retry_base_seconds: 300,
+        retry_max_seconds: 300
+      ]
+
+      error = {:error, {:coop_error, status, "failure", "retry later"}}
+      assert {:ok, %{deferred: 1}} = run_pass(error, "cleanup:http", options)
+      heartbeat!(worker)
+      assert {:ok, pass} = run_pass(error, "cleanup:heartbeat", options)
+      assert {status, pass.attempted} == {status, expected}
+      stop_cleanup!(session.id)
+    end
+  end
+
   test "a reconnected worker makes its own deferred cleanup due before the backoff" do
     session = terminal_session!("reconnect")
     place!(session, "worker-reconnect")

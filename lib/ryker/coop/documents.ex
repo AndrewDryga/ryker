@@ -7,6 +7,21 @@ defmodule Ryker.Coop.Documents do
   """
   alias Ryker.Crypto
 
+  @doc "The worker setup that refused a restricted run before any call to the provider."
+  @spec worker_refusal(map()) :: :account | :network | :other
+  # Coop reports a revoked local account under the same error code as a
+  # failed network setup. Only recognize its specific refusal. Worker text
+  # may contain private details and must not be copied into the explanation.
+  def worker_refusal(%{
+        "error_code" => "network_unavailable",
+        "error_detail" =>
+          "network_unavailable: controller job network rules: native account is removed or needs host recovery"
+      }),
+      do: :account
+
+  def worker_refusal(%{"error_code" => "network_unavailable"}), do: :network
+  def worker_refusal(_operation), do: :other
+
   @doc """
   Whether `session` is isolated: no Ryker tools, no workspace task and no
   companions, its repository read-only, and neither the project's environment

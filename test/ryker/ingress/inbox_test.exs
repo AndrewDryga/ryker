@@ -926,6 +926,42 @@ defmodule Ryker.Ingress.InboxTest do
              {:ok, nil}
   end
 
+  # A full batch waiting on a person could hide every later message from
+  # automatic recovery until its one-hour window closed.
+  test "worker recovery reaches messages behind a batch of operator-only stops" do
+    for index <- 1..50 do
+      input =
+        input!(event_ref: "Ev-uncertain-#{index}", message_ref: "1787832#{100 + index}.000100")
+
+      assert {:ok, %{entry: entry}} = Inbox.record(input)
+      assert {:ok, %{lease_ref: lease}} = Inbox.claim_next("executor:test", @occurred_at, 60)
+
+      assert {:ok, _} =
+               Inbox.block(
+                 Inbox.ref(entry),
+                 lease,
+                 "operation_uncertain",
+                 "Coop cannot prove whether validation was accepted"
+               )
+    end
+
+    assert {:ok, %{entry: latest}} = Inbox.record(input!(event_ref: "Ev-outage"))
+    assert {:ok, %{lease_ref: lease}} = Inbox.claim_next("executor:test", @occurred_at, 60)
+    ref = Inbox.ref(latest)
+
+    assert {:ok, _} =
+             Inbox.block_after_worker_failure(
+               ref,
+               lease,
+               "acp_process_error",
+               "ACP child closed before its response",
+               :execution
+             )
+
+    assert Inbox.recover_after_worker_failure(latest.inserted_at) == {:ok, 1}
+    assert {:ok, %{status: :pending}} = Inbox.fetch(ref)
+  end
+
   test "an operator can rearm one exact blocked admission without changing its frozen decision context" do
     assert {:ok, %{entry: entry}} = Inbox.record(input!(event_ref: "Ev-operator-rearm"))
 

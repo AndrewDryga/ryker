@@ -24,6 +24,25 @@ defmodule Ryker.Schedules.ScheduleRecurrenceTest do
     assert autumn == ~U[2026-11-01 14:00:00.000000Z]
   end
 
+  # Confirming or resuming an automation during a clock change skipped
+  # the run PostgreSQL had already chosen for that day, sometimes for a month.
+  test "a clock change cannot hide a still-future run or schedule it twice" do
+    zone = "America/New_York"
+
+    for {time, before, during, run} <- [
+          {"02:30:00", ~U[2026-03-08 06:59:00Z], ~U[2026-03-08 07:15:00Z],
+           ~U[2026-03-08 07:30:00.000000Z]},
+          {"01:30:00", ~U[2026-11-01 05:10:00Z], ~U[2026-11-01 05:45:00Z],
+           ~U[2026-11-01 06:30:00.000000Z]}
+        ] do
+      daily = %{"kind" => "daily", "time" => time}
+      assert ScheduleRecurrence.next_after(daily, zone, before) == {:ok, run}
+      assert ScheduleRecurrence.next_after(daily, zone, during) == {:ok, run}
+      assert {:ok, next} = ScheduleRecurrence.next_after(daily, zone, run)
+      assert Date.diff(DateTime.to_date(next), DateTime.to_date(run)) == 1
+    end
+  end
+
   # QA, 2026-09-25: "every weekday at 9:00" had no recurrence to land in. The
   # tool refused the model's weekday bundle, the model fell back to Monday
   # alone, and confirming the card created "Every Monday at 09:00 UTC" under a

@@ -451,7 +451,7 @@ defmodule Ryker.Memories do
   defdelegate home_reviews(workspace_ref, actor_ref, options \\ []), to: Reviews
 
   @doc "Returns the oldest pending reviews across every workspace."
-  defdelegate pending_reviews(limit \\ 20), to: Reviews
+  defdelegate pending_reviews(limit), to: Reviews
   defdelegate pending_review_count(), to: Reviews
   defdelegate pending_review(review_ref), to: Reviews
 

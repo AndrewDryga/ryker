@@ -18,13 +18,18 @@ defmodule Ryker.GitHub.Client.CIRepair do
 
   @doc "Reads the identity and opt-out again immediately before publication."
   def target(client, repository, repository_id, number) do
-    with :ok <- Fields.target(repository, number),
-         {:ok, response} <-
-           Transport.request(client, :get, "/repos/#{repository}/pulls/#{number}", nil),
-         {:ok, pull} <- pull(response, repository_id, number),
+    with {:ok, pull} <- identity(client, repository, repository_id, number),
          {:ok, labels} <- labels(client, repository, number, 1, []) do
       {:ok, Map.put(pull, "labels", labels)}
     end
+  end
+
+  @doc "The current PR identity without spending label requests on a head check."
+  def identity(client, repository, repository_id, number) do
+    with :ok <- Fields.target(repository, number),
+         {:ok, response} <-
+           Transport.request(client, :get, "/repos/#{repository}/pulls/#{number}", nil),
+         do: pull(response, repository_id, number)
   end
 
   @doc "Finds candidate PRs for check events whose payload omits them."

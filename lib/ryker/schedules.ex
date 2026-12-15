@@ -1139,7 +1139,7 @@ defmodule Ryker.Schedules do
 
   @doc "When a schedule runs, in words, in its time zone."
   @spec describe_cadence(map(), String.t(), keyword()) :: String.t()
-  defdelegate describe_cadence(recurrence, timezone, options \\ []),
+  defdelegate describe_cadence(recurrence, timezone, options),
     to: Ryker.Schedules.ScheduleCadence,
     as: :describe
 end

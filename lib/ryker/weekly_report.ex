@@ -160,7 +160,7 @@ defmodule Ryker.WeeklyReport do
   end
 
   @doc "Queues each due Work environment report independently and returns the next wake time."
-  def run_once(options \\ []) do
+  def run_once(options) do
     now = Keyword.get_lazy(options, :now, &DateTime.utc_now/0)
     database = database(options)
 
@@ -200,9 +200,9 @@ defmodule Ryker.WeeklyReport do
   end
 
   @doc "Internal — the due review interval for ReviewWorker, or :off outside its preparation window."
-  def review_period(environment_ref, options \\ []) do
-    now = Keyword.get_lazy(options, :now, &Repo.now!/0)
-    database = database(options)
+  def review_period(environment_ref) do
+    now = Repo.now!()
+    database = Calendar.get_time_zone_database()
 
     with {:ok, configured} <- configured(environment_ref),
          {:ok, latest} <- Schedule.latest(configured.schedule, now, database),

@@ -85,7 +85,9 @@ server_pid=$!
 node "$root/test/fixtures/compose-console.mjs" "$fake" ::1 port6 2>/dev/null &
 server6_pid=$!
 for _ in $(seq 1 50); do [[ -s $fake/port && -s $fake/port6 ]] && break; sleep 0.1; done
-port=$(cat "$fake/port")
+# Never fall back to the real installation's default port if Node failed.
+port=$(cat "$fake/port") || exit 1
+[[ $port =~ ^[0-9]+$ ]] || exit 1
 port6=$(cat "$fake/port6" 2>/dev/null)
 
 ready() { printf '200' >"$fake/readyz.code"; printf 'ready\n' >"$fake/readyz.body"; }
@@ -330,7 +332,9 @@ mkdir -p "$remote"
 node "$root/test/fixtures/compose-console.mjs" "$remote" &
 remote_pid=$!
 for _ in $(seq 1 50); do [[ -s $remote/port ]] && break; sleep 0.1; done
-remote_origin="http://127.0.0.1:$(cat "$remote/port")"
+remote_port=$(cat "$remote/port") || exit 1
+[[ $remote_port =~ ^[0-9]+$ ]] || exit 1
+remote_origin="http://127.0.0.1:$remote_port"
 printf 'RYKER_WATCH_REMOTE=%s\n' "$remote_origin" >>"$install/compose.env"
 reset; ready; metrics 'ryker_work_total{status="settled"} 1'
 printf '503' >"$remote/readyz.code"
@@ -361,9 +365,24 @@ again=$(WATCHDOG_MAIN_REPOSITORY="$history" WATCHDOG_REMOTE_LAG_HOURS=0 run)
 refute "being behind main repeats only once a day" "behind main" "$again"
 fresh=$(WATCHDOG_MAIN_REPOSITORY="$history" run)
 refute "a lag younger than the allowed hours stays quiet" "behind main" "$fresh"
+check "an install within the allowed lag exits cleanly" "exit=0" "$fresh"
 printf '0.1.0-source.g%s\n' "$(git -C "$history" rev-parse --short=12 main)" >"$remote/version"
 caught_up=$(WATCHDOG_MAIN_REPOSITORY="$history" WATCHDOG_REMOTE_LAG_HOURS=0 run)
 refute "a remote install on main is not behind" "behind main" "$caught_up"
+
+# Tagged installs serve a plain version. Ignoring it disabled lag alarms on
+# precisely the machines upgraded with published releases.
+git -C "$history" -c user.email=w@example.com -c user.name=w tag -a v1.2.3 "$first" -m release
+printf '1.2.3\n' >"$remote/version"
+tagged=$(WATCHDOG_MAIN_REPOSITORY="$history" WATCHDOG_REMOTE_LAG_HOURS=0 run)
+check "a published release behind main also alarms" "ALERT Ryker at $remote_origin is 1 commit behind main" "$tagged"
+check "the tagged release check exits cleanly" "exit=0" "$tagged"
+git -C "$history" tag v1.2.4 "$first"
+printf '1.2.4\n' >"$remote/version"
+reset
+lightweight=$(WATCHDOG_MAIN_REPOSITORY="$history" WATCHDOG_REMOTE_LAG_HOURS=0 run)
+refute "a lightweight tag is not a release" "behind main" "$lightweight"
+check "an unknown version is not a failed watchdog run" "exit=0" "$lightweight"
 
 kill "$remote_pid" 2>/dev/null
 wait "$remote_pid" 2>/dev/null

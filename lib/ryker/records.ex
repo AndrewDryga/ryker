@@ -99,7 +99,7 @@ defmodule Ryker.Records do
   """
   @spec create_reusing_open_source_wait(String.t(), String.t(), map(), keyword() | map()) ::
           {:ok, Record.t()} | {:error, term()}
-  def create_reusing_open_source_wait(state_token, operation_id, payload, options \\ []) do
+  def create_reusing_open_source_wait(state_token, operation_id, payload, options) do
     create(state_token, operation_id, "event_wait", payload, options, true)
   end
 

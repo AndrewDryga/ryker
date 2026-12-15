@@ -465,9 +465,10 @@ defmodule Ryker.Publication.Custody do
          {:ok, %{id: ^episode_id}} <-
            Episodes.fetch_and_lock_current_in_transaction(candidate.key),
          # The poller can observe a moved or closed PR until we hold its publication lock.
-         _current <- fetch_and_lock_episode_publication(episode_id),
+         current <- fetch_and_lock_episode_publication(episode_id),
          {episode, turn, session, task} <-
            Repo.peek(Publication.Query.blocked_draft_task(episode_id, turn_id)),
+         true <- repair_source_current?(current, turn),
          true <- Completion.turn_owns_verification_wait?(turn, episode),
          true <- Records.only_local_verification_open?(episode, session.repository_ref),
          commit when is_binary(commit) <- blocked_checkpoint_commit(turn, session),
@@ -499,6 +500,11 @@ defmodule Ryker.Publication.Custody do
       _ineligible -> :ineligible
     end
   end
+
+  defp repair_source_current?({:ok, %Publication{status: :blocked} = publication}, turn),
+    do: match?({:ok, _}, GitHub.PushOffers.completed_repair_generation(publication, turn))
+
+  defp repair_source_current?(_other, _turn), do: true
 
   defp blocked_checkpoint_commit(turn, session) do
     case Repo.peek(

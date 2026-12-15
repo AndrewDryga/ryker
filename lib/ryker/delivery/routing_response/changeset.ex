@@ -3,6 +3,7 @@ defmodule Ryker.Delivery.RoutingResponse.Changeset do
   use Ryker, :changeset
   alias Ryker.Delivery.RoutingResponse
   alias Ryker.Ingress
+  alias Ryker.Lease
 
   @spec insert(
           Ingress.Inbox.Entry.t(),
@@ -105,6 +106,7 @@ defmodule Ryker.Delivery.RoutingResponse.Changeset do
       :lease_ref,
       :next_attempt_at
     ])
+    |> Lease.Changeset.delivery_attempt(:attempt_count)
     |> validate_required([:last_error_code, :last_error_detail, :next_attempt_at])
     |> validate_length(:last_error_code, min: 1, max: 128, count: :codepoints)
     |> validate_length(:last_error_detail, min: 1, max: 4_096, count: :codepoints)

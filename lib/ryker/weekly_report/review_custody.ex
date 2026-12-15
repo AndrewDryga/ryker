@@ -487,8 +487,14 @@ defmodule Ryker.WeeklyReport.ReviewCustody do
                Reference.valid?(operation_id, 1024) and is_nil(operation["resource_id"]),
              do: Repo.rollback(:weekly_review_absence_unconfirmed)
 
-      review =
-        review |> Review.Changeset.end_attempt(:weekly_review_provider_failed) |> Repo.update!()
+      reason =
+        case Coop.Documents.worker_refusal(operation) do
+          :account -> :weekly_review_account_unavailable
+          :network -> :weekly_review_network_unavailable
+          :other -> :weekly_review_worker_refused
+        end
+
+      review = review |> Review.Changeset.end_attempt(reason) |> Repo.update!()
 
       store_stop(review, %{
         "kind" => "failed_operation",

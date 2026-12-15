@@ -1307,6 +1307,133 @@ defmodule Ryker.Publication.CustodyTest do
     assert publication.status == :review_pending
   end
 
+  # A configured gate used to skip the review that could actually run it.
+  # The selected PR then got neither the verified fix nor a check decision.
+  test "a saved fix for an existing PR queues independent review with a configured check" do
+    suffix = "configured-target-check"
+    %{claim: claim} = task_episode!(suffix)
+    target = Ryker.Fixtures.GitHubActions.publication_target()
+
+    job =
+      put_in(claim.session.worker_job_document, ["check", "argv"], ["./run", "gate", "review"])
+
+    {:ok, digest} = Ryker.CoopFleet.JobSpec.digest(job)
+
+    session =
+      claim.session
+      |> Ecto.Changeset.change(
+        publication_target: target,
+        worker_job_document: job,
+        worker_job_digest: digest
+      )
+      |> Repo.update!()
+
+    %{turn: turn} = blocked_candidate!(%{claim | session: session}, suffix, checkpoint: "2")
+
+    assert {:ok, %{publication: review, session: %{publication_target: ^target}}} =
+             PublicationCustody.claim_next("publication:configured-check", 60)
+
+    assert review.review_request_ref == "task-readiness:#{turn.id}"
+    assert review.status == :review_pending
+    assert is_nil(review.approval_ref)
+    assert PublicationRequest.new(review) == {:error, :publication_not_approved}
+  end
+
+  # A repair can save a new commit and then hit the same local blocker.
+  # Its prior refusal held the new version forever, even with rounds left.
+  test "a repair parked on local checks sends only a changed candidate back for review" do
+    for {scenario, checkpoint} <- [unchanged: "2", exhausted: "d", changed: "a"] do
+      suffix = "repair-check-#{scenario}"
+      %{claim: claim} = task_episode!(suffix)
+      %{claim: first} = corrected_candidate!(claim, suffix, "one", checkpoint: "2")
+      publication = Repo.get_by!(Publication, episode_id: claim.episode.id)
+
+      if scenario == :exhausted do
+        publication |> Publication.Changeset.update(%{fix_rounds: 3}) |> Repo.update!()
+      end
+
+      refused =
+        review_task_publication!(publication, first, suffix, "one",
+          gate: "failed",
+          reasons: ["gate_failed"]
+        )
+
+      assert refused.status == :blocked
+
+      expected_round = if scenario != :exhausted, do: refused.review_generation
+      assert refused.fix_review_generation == expected_round
+
+      %{turn: turn} = blocked_candidate!(first, suffix, checkpoint: checkpoint, resume: true)
+      result = PublicationCustody.claim_next("publication:#{suffix}", 60)
+
+      if scenario != :changed do
+        assert result == {:ok, nil}
+        refute Repo.get_by(Records.Record, turn_id: turn.id, kind: "publication_offer")
+      else
+        assert {:ok, %{publication: next}} = result
+        assert next.id == refused.id
+        assert next.review_request_ref == "task-readiness:#{turn.id}"
+        assert next.status == :review_pending
+        assert next.review_generation == refused.review_generation + 1
+        assert next.fix_rounds == 1
+        assert is_nil(next.approval_ref)
+      end
+    end
+  end
+
+  # A maintainer who asked to keep trying lost the new fix if its own local
+  # check also failed. The closed offer belongs to the old version only.
+  test "a maintainer-requested repair can return a new saved commit for review" do
+    suffix = "requested-check-repair"
+    %{claim: claim} = task_episode!(suffix)
+    %{claim: first} = corrected_candidate!(claim, suffix, "one")
+    publication = Repo.get_by!(Publication, episode_id: claim.episode.id)
+
+    ready =
+      review_task_publication!(publication, first, suffix, "one",
+        gate: "startup_error",
+        reasons: ["gate_startup_error"],
+        settle: false
+      )
+
+    target =
+      Ryker.Fixtures.GitHubActions.publication_target(%{
+        "head_commit" => ready.review_document["parent_head"]
+      })
+
+    Ryker.Fixtures.PushOffer.place_review!(ready, target)
+    assert {:ok, delivery} = PublicationCustody.claim_next("publication:review-failed", 60)
+    assert {:ok, blocked} = PublicationCustody.settle_task_phase(ready.ref, delivery.lease_ref)
+    assert blocked.status == :blocked
+    assert is_nil(blocked.fix_review_generation)
+    corrected_candidate!(first, suffix, "report", resume: true, publication: false)
+
+    offer =
+      Repo.get_by!(Ryker.GitHub.PushOffer, publication_id: blocked.id)
+      |> Ryker.GitHub.PushOffer.Changeset.update(%{
+        status: :open,
+        offered_at: Repo.now!(),
+        comment_id: 101
+      })
+      |> Repo.update!()
+
+    actor = %{id: 70, login: "reviewer"}
+    assert Ryker.GitHub.PushOffers.decide(offer, :keep_trying, actor) == :ok
+    %{turn: turn} = blocked_candidate!(first, suffix, checkpoint: "9", resume: true)
+
+    assert Ryker.GitHub.PushOffers.completed_repair_generation(blocked, turn) ==
+             {:ok, blocked.recovery_generation + 1}
+
+    assert {:ok, %{publication: next}} =
+             PublicationCustody.claim_next("publication:requested", 60)
+
+    assert next.id == blocked.id
+    assert next.review_request_ref == "task-readiness:#{turn.id}"
+    assert next.status == :review_pending
+    assert is_nil(next.approval_ref)
+    assert Repo.reload!(offer).status == :closed
+  end
+
   # A review reply said the tests were removed, but 185 deleted lines stayed
   # in a saved commit when a dependency exception expired on the old base.
   test "a blocked local check on a saved correction still updates the task's open PR" do
@@ -2953,6 +3080,7 @@ defmodule Ryker.Publication.CustodyTest do
 
     corrected_candidate!(claim, suffix, "blocked",
       publication: false,
+      resume: options[:resume],
       checkpoint: Keyword.get(options, :checkpoint, "a"),
       source: options[:source],
       result: fn work, final ->

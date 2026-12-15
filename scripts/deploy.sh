@@ -85,9 +85,6 @@ if [[ $head != "$main" && $allow_not_main -ne 1 ]]; then
   fail "HEAD ${head:0:12} is not main's HEAD ${main:0:12}; deploy from main, or pass --allow-not-main on purpose"
 fi
 
-version=$(scripts/elixir-release-version.sh)
-image="ryker:$version"
-
 # --- where it would run ----------------------------------------------------
 for tool in git docker curl tar; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
@@ -119,8 +116,12 @@ cleanup() {
 trap cleanup EXIT
 take_lifecycle_lock deploy
 worktree=$(mktemp -d "${TMPDIR:-/tmp}/ryker-deploy.XXXXXX")
-git worktree add --detach "$worktree" HEAD >/dev/null 2>&1 ||
-  fail "could not create a worktree of HEAD at $worktree"
+# Another commit can land while Docker is being checked. Derive the release
+# identity and build context from the same immutable selection.
+git worktree add --detach "$worktree" "$head" >/dev/null 2>&1 ||
+  fail "could not create a worktree of $head at $worktree"
+version=$("$worktree/scripts/elixir-release-version.sh")
+image="ryker:$version"
 compose=(docker compose --env-file "$env_file" --file "$worktree/compose.yml")
 
 say "deploying ryker $version (commit ${head:0:12}) from a clean worktree at $worktree"

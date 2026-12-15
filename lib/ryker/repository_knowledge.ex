@@ -129,8 +129,12 @@ defmodule Ryker.RepositoryKnowledge do
             ],
        do: "the worker could not give the model a read-only copy of the repository."
 
+  defp cause(:repository_knowledge_account_unavailable) do
+    "the worker checked a removed local model account. Check that Coop uses the controller's account for restricted jobs."
+  end
+
   defp cause(:repository_knowledge_network_unavailable),
-    do: "the worker is not set up for the restricted network a repository read runs in."
+    do: "the worker could not prepare the restricted network for a repository read."
 
   defp cause(:repository_knowledge_worker_refused),
     do: "the worker did not start the read."

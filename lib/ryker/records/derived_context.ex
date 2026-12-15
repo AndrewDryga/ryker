@@ -31,7 +31,7 @@ defmodule Ryker.Records.DerivedContext do
     }
   end
 
-  def submission_documents(context, rechecking_turn_id \\ nil) do
+  def submission_documents(context, rechecking_turn_id) do
     previous = continuation_delivery(context)
 
     # Only the bound turn can recheck its own frozen inputs after correcting

@@ -368,20 +368,13 @@ defmodule Ryker.Slack.Publisher do
   end
 
   defp settle_note(reason) do
-    if retry_note?(reason) do
+    if Delivery.Retry.retryable?(reason) do
       {:halt, {:error, reason}}
     else
       Logger.warning("a note pointing at an answer was not posted: #{inspect(reason, limit: 5)}")
       {:cont, :ok}
     end
   end
-
-  defp retry_note?({kind, _reason})
-       when kind in [:delivery_uncertain, :delivery_reconciliation_failed],
-       do: true
-
-  defp retry_note?({:delivery_rate_limited, _delay, _error}), do: true
-  defp retry_note?(_reason), do: false
 
   defp point(binding, request, place, link) do
     with {:ok, note} <- note_request(request, place, link),

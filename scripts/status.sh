@@ -34,12 +34,10 @@ ago() {
 }
 
 # against_main VERSION: where the commit a release was built from stands
-# against main. Versions end in -g<sha> (deploy.sh) or .g<sha> (a source
-# install's upgrade).
+# against main.
 against_main() {
   local commit behind
-  commit=$(printf '%s' "$1" | sed -n 's/.*[.-]g\([0-9a-f]\{7,40\}\)$/\1/p')
-  commit=$(git rev-parse --verify -q "$commit^{commit}" 2>/dev/null) || {
+  commit=$(release_commit "$repository" "$1") || {
     echo "a commit this checkout does not have"
     return
   }

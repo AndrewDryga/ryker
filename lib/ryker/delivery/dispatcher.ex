@@ -434,22 +434,27 @@ defmodule Ryker.Delivery.Dispatcher do
   end
 
   defp handle_error(custody, reason, settings, failure) do
-    cond do
-      lease_error?(reason) ->
-        {:error, reason}
+    case Retry.rate_limited(reason) do
+      {:ok, seconds} ->
+        # A missing Retry-After must not cause an endless one-second loop.
+        delay = max(seconds || 30, backoff(custody, settings))
+        defer(custody, reason, delay, {"delivery_rate_limited", ErrorDetail.detail(failure)})
 
-      Retry.retryable?(reason) and custody.attempt_count < settings.max_attempts ->
-        defer(custody, reason, settings, failure)
+      :error ->
+        cond do
+          lease_error?(reason) ->
+            {:error, reason}
 
-      true ->
-        block(custody, reason, failure)
+          Retry.retryable?(reason) and custody.attempt_count < settings.max_attempts ->
+            defer(custody, reason, backoff(custody, settings), describe_error(failure))
+
+          true ->
+            block(custody, reason, failure)
+        end
     end
   end
 
-  defp defer(custody, reason, settings, failure) do
-    retry_seconds = retry_delay(reason, custody.attempt_count, settings)
-    {error_code, error_detail} = describe_error(failure)
-
+  defp defer(custody, reason, retry_seconds, {error_code, error_detail}) do
     case custody.defer.(retry_seconds, error_code, error_detail, Retry.uploaded(reason)) do
       {:ok, _deferred} -> {:ok, {:deferred, custody.kind, custody.ref, reason}}
       {:error, defer_reason} -> delivery_error(reason, defer_reason)
@@ -474,14 +479,8 @@ defmodule Ryker.Delivery.Dispatcher do
   defp lease_error?(:weekly_report_lease_lost), do: true
   defp lease_error?(_reason), do: false
 
-  defp retry_delay(reason, attempt_count, settings) do
-    backoff =
-      Backoff.delay(attempt_count, settings.retry_base_seconds, settings.retry_max_seconds)
-
-    case Retry.rate_limited(reason) do
-      {:ok, delay} when is_integer(delay) -> max(delay, backoff)
-      _none -> backoff
-    end
+  defp backoff(custody, settings) do
+    Backoff.delay(custody.attempt_count, settings.retry_base_seconds, settings.retry_max_seconds)
   end
 
   defp describe_error(reason), do: ErrorDetail.describe(reason, :delivery_failed)

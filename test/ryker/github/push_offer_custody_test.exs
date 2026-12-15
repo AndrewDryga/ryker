@@ -4,6 +4,44 @@ defmodule Ryker.GitHub.PushOfferCustodyTest do
   alias Ryker.GitHub
   alias Ryker.GitHub.{PushOffer, PushOffers}
 
+  defmodule Unanswered do
+    def approver(_configured, _offer), do: :none
+    def current_head(configured, _offer), do: configured.head
+  end
+
+  # Polling only reactions left an old offer open after the PR moved. A
+  # second offer on the same PR then made every written answer ambiguous.
+  test "an unanswered offer closes when the branch moves and survives a transient lookup failure" do
+    %{publication: publication, offer: offer} = Fixtures.PushOffer.open!("unanswered")
+    Fixtures.PushOffer.place_review!(publication, offer.target)
+    assert PushOffers.action(offer) == :open
+
+    binding = %{
+      repository_id: offer.repository_id,
+      installation_id: offer.target["installation_id"],
+      ryker_actor_id: offer.target["app_actor_id"]
+    }
+
+    for {head, expected} <- [
+          {:ok, :open},
+          {{:error, :timeout}, :open},
+          {{:error, :offer_stale}, :closed}
+        ] do
+      offer |> PushOffer.Changeset.update(%{next_attempt_at: Repo.now!()}) |> Repo.update!()
+
+      options = %{
+        api: Unanswered,
+        bindings: %{offer.binding_ref => %{binding: binding, head: head}}
+      }
+
+      assert GitHub.PushOfferWorker.poll(options) == 0
+      saved = Repo.reload!(offer)
+      assert saved.status == expected
+      assert is_nil(saved.decision)
+      assert is_nil(saved.next_attempt_at) == (expected == :closed)
+    end
+  end
+
   test "a reply belongs to a delivered question on this PR, including same-second replies" do
     %{offer: offer} = Fixtures.PushOffer.open!("reply-after-offer")
 

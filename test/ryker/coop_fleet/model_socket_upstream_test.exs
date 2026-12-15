@@ -20,6 +20,23 @@ defmodule Ryker.CoopFleet.ModelSocketUpstreamTest do
     end
   end
 
+  # Ignoring the socket close lost a provider's cooldown and spent the full
+  # handshake timeout on each retry of this valid HTTP refusal.
+  test "a connection-close delimited refusal keeps its provider retry advice" do
+    {server, port} =
+      server(fn socket, _request ->
+        :ok =
+          :gen_tcp.send(
+            socket,
+            "HTTP/1.1 429 Refused\r\nConnection: close\r\nRetry-After: 30\r\n\r\nrefused"
+          )
+      end)
+
+    assert {:error, {:provider_response, 429, headers, "refused"}} = connect(port)
+    assert {"retry-after", "30"} in headers
+    Task.await(server)
+  end
+
   test "upgraded provider frames move both ways and close with their owner" do
     owner = self()
 

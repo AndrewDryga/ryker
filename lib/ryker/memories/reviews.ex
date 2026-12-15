@@ -129,8 +129,6 @@ defmodule Ryker.Memories.Reviews do
   end
 
   @spec pending_reviews(pos_integer()) :: [map()]
-  def pending_reviews(limit \\ 20)
-
   def pending_reviews(limit) when is_integer(limit) and limit in 1..@maximum_reviews do
     MemoryReviewItem.Query.pending()
     |> MemoryReviewItem.Query.ordered_by_oldest()

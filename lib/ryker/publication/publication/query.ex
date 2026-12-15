@@ -90,13 +90,13 @@ defmodule Ryker.Publication.Publication.Query do
     )
   end
 
+  # A configured gate belongs to the independent review. The local check
+  # blocking this turn neither replaces that gate nor authorizes a push.
   defp granted_implementation(queryable) do
     where(
       queryable,
       [blocked_session: s, confirmed_task: r],
-      (is_nil(s.publication_target) or
-         fragment("?::jsonb #> '{check,argv}' = '[]'::jsonb", s.worker_job_document)) and
-        fragment("?::jsonb->>'purpose' IS DISTINCT FROM 'verification'", s.workspace_task) and
+      fragment("?::jsonb->>'purpose' IS DISTINCT FROM 'verification'", s.workspace_task) and
         r.kind == "task_offer" and r.status == :confirmed and
         fragment("?::jsonb->>'repository' = ?", r.payload, s.repository_ref)
     )
@@ -125,6 +125,22 @@ defmodule Ryker.Publication.Publication.Query do
       select: 1
     )
     |> excluding_open_pr_updates()
+    |> excluding_possible_repairs()
+  end
+
+  # Custody checks the exact automatic or maintainer-requested repair
+  # under lock. A refusal on its own cannot authorize another review.
+  defp excluding_possible_repairs(queryable) do
+    where(
+      queryable,
+      [p, open_pr: f],
+      not (p.status == :blocked and (is_nil(p.pull_request_number) or not is_nil(f.id)) and
+             p.session_id == parent_as(:blocked_session).id and
+             p.repository == parent_as(:blocked_session).repository_ref and
+             is_nil(p.approval_ref) and is_nil(p.expected_remote_head_sha) and
+             like(p.review_request_ref, "task-readiness:%") and
+             p.reviewed_at < parent_as(:blocked_turn).accepted_at)
+    )
   end
 
   # A newer correction can reuse this task's open PR. A moved head, ended
@@ -132,14 +148,14 @@ defmodule Ryker.Publication.Publication.Query do
   defp excluding_open_pr_updates(queryable) do
     from(p in queryable,
       left_join: f in Followup,
-      on:
-        f.publication_id == p.id and f.episode_id == p.episode_id and f.pr_state == :open and
-          p.status == :published and is_nil(p.expected_remote_head_sha) and
-          p.repository == parent_as(:blocked_session).repository_ref and
-          is_nil(parent_as(:blocked_session).publication_target) and
-          like(p.review_request_ref, "task-readiness:%") and
-          p.published_at < parent_as(:blocked_turn).accepted_at,
-      where: is_nil(f.id)
+      as: :open_pr,
+      on: f.publication_id == p.id and f.episode_id == p.episode_id and f.pr_state == :open,
+      where:
+        not (not is_nil(f.id) and p.status == :published and is_nil(p.expected_remote_head_sha) and
+               p.repository == parent_as(:blocked_session).repository_ref and
+               is_nil(parent_as(:blocked_session).publication_target) and
+               like(p.review_request_ref, "task-readiness:%") and
+               p.published_at < parent_as(:blocked_turn).accepted_at)
     )
   end
 

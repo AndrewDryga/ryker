@@ -78,7 +78,9 @@ server_pid=$!
 node "$root/test/fixtures/compose-console.mjs" "$fake" ::1 port6 2>/dev/null &
 server6_pid=$!
 for _ in $(seq 1 50); do [[ -s $fake/port && -s $fake/port6 ]] && break; sleep 0.1; done
-port=$(cat "$fake/port")
+# Never fall back to the real installation's default port if Node failed.
+port=$(cat "$fake/port") || exit 1
+[[ $port =~ ^[0-9]+$ ]] || exit 1
 port6=$(cat "$fake/port6" 2>/dev/null)
 
 # The fake Docker records every call and answers as the Compose project
@@ -88,7 +90,12 @@ cat >"$work/bin/docker" <<'SH'
 fake=$DEPLOY_TEST_FAKE
 printf '%s\n' "$*" >>"$fake/calls"
 case " $* " in
-  *" compose version "*) echo "Docker Compose version v-fake" ;;
+  *" compose version "*)
+    if [[ -f $fake/advance-main ]]; then
+      git -C "$DEPLOY_TEST_REPO" commit -q --allow-empty -m "concurrent landing" || exit 1
+    fi
+    echo "Docker Compose version v-fake"
+    ;;
   *" exec -T database pg_isready "*) [[ -f $fake/database.down ]] && exit 1 ;;
   *" exec -T database pg_dump "*) printf 'PGDMP fake dump\n' ;;
   *" exec -T database pg_restore --list "*)
@@ -133,6 +140,10 @@ case " $* " in
     [[ -f $fake/migrate.fail ]] && { echo "fake: a migration failed" >&2; exit 1; }
     ;;
   *" build ryker "*)
+    if [[ -f $fake/advance-main ]]; then
+      while [[ $# -gt 1 && $1 != --file ]]; do shift; done
+      git -C "$(dirname "$2")" rev-parse HEAD >"$fake/built-commit" || exit 1
+    fi
     printf 'RYKER_VERSION=%s RYKER_IMAGE=%s\n' "${RYKER_VERSION:-}" "${RYKER_IMAGE:-}" >>"$fake/build.env"
     [[ -f $fake/build.fail ]] && { echo "fake: the image did not build" >&2; exit 1; }
     ;;
@@ -1179,6 +1190,18 @@ check "a failed atomic rename fails its writer" 1 "$write_status"
 check "failed rename preserves all earlier archives" 2 "$(find "$rolling" -maxdepth 1 -name '*.tar.gz' | wc -l | tr -d ' ')"
 check "failed rename removes its incomplete archive" 0 "$(find "$rolling" -name '.partial-*' | wc -l | tr -d ' ')"
 check "failed rename preserves the valid predecessor" same "$(cmp -s "$rolling/ryker-latest.tar.gz" "$work/last-valid-rolling.tar.gz" && echo same)"
+
+# A second commit can land during Docker discovery in the shared checkout.
+# Building moving HEAD under the first commit's name makes even a matching
+# version header falsely attest to the wrong code.
+seed
+selected=$(git -C "$repo" rev-parse HEAD)
+touch "$fake/advance-main"
+out=$(DEPLOY_TEST_REPO="$repo" run)
+check "concurrent work does not interrupt a deploy" "exit=0" "$out"
+refute "main advanced during the deploy" "$selected" "$(git -C "$repo" rev-parse HEAD)"
+check "the deploy builds the exact commit it named" "$selected" "$(cat "$fake/built-commit")"
+check "the deploy pins that commit" "RYKER_VERSION=0.1.0-g$selected" "$(cat "$state/compose.env")"
 
 if [[ $failures -gt 0 ]]; then
   echo "$failures deploy check(s) failed"

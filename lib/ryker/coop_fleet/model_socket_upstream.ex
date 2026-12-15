@@ -2,6 +2,7 @@ defmodule Ryker.CoopFleet.ModelSocketUpstream do
   @moduledoc false
   use GenServer
   alias Ryker.Secret
+  require Mint.HTTP
 
   defmodule State do
     @moduledoc false
@@ -170,10 +171,8 @@ defmodule Ryker.CoopFleet.ModelSocketUpstream do
   end
 
   defp handshake(conn, request, deadline, response) do
-    socket = Mint.HTTP.get_socket(conn)
-
     receive do
-      {kind, ^socket, _data} = message when kind in [:ssl, :tcp, :ssl_error, :tcp_error] ->
+      message when Mint.HTTP.is_connection_message(conn, message) ->
         case Mint.WebSocket.stream(conn, message) do
           {:ok, conn, events} ->
             case collect(events, request, response) do

@@ -855,6 +855,13 @@ CLI and Buildx from its daemon's own image, which setup builds with. A failed se
 (`docker logs ryker-ryker-coop-1`) and leaves only filtered jobs refused; the next worker start
 tries again.
 
+If Coop reports that a native account was removed while checking the network rules, check
+which account the worker validated. A restricted job using controller credentials needs a
+worker that honors those credentials during network checks. Repeating network setup cannot
+restore a revoked account. Keep the restricted policy in place. Ryker keeps the last model
+document or builds a file outline, then waits for the next daily check. After fixing the
+worker, use **Refresh knowledge** to retry immediately. Weekly reviews use the same policy.
+
 For a worker-protocol change, first verify that the bundled-worker build pin or supplied image
 actually speaks the new protocol, and plan the worker and controller cutover together. The normal
 Ryker-only deploy does not upgrade Coop. Do not run a broad Compose upgrade against a controller
@@ -1075,6 +1082,10 @@ grow from 1, 2, 4 and 8 minutes to a 10-minute cap. HTTP 429 responses wait a mi
 These waits do not spend the host's failure attempts. A terminal provider turn gets fresh operation
 keys on retry; an HTTP 429 while submitting or saving reconciles the same operation. A completed
 answer stays saved while its checkpoint waits. Sign-in failures still require operator attention.
+
+When Slack or GitHub rate-limits a reply, reaction, action or weekly report, Ryker keeps the
+same delivery reference and waits at least as long as the provider requests. If no delay is
+available, it waits at least 30 seconds. These waits preserve the remaining delivery attempts.
 
 | Endpoint | Meaning |
 | --- | --- |

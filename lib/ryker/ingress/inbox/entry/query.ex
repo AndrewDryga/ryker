@@ -2,6 +2,7 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
   @moduledoc "Recorded messages and events, for every read of `ingress_inbox_entries`."
   use Ryker, :query
   alias Ryker.Ingress.Inbox.Entry
+  alias Ryker.Ingress.InputCustodyTransition
 
   def all, do: from(entries in Entry, as: :ingress_inbox_entries)
 
@@ -207,6 +208,26 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
 
   def blocked(queryable \\ all()),
     do: where(queryable, [ingress_inbox_entries: e], e.status == :blocked)
+
+  @doc "Only the last stop decides who can retry. A worker gets one automatic recovery."
+  def recoverable_after_worker_failure(queryable, failure_ref, recovery_ref) do
+    transitions =
+      from(t in InputCustodyTransition.Query.all(),
+        where: t.input_id == parent_as(:ingress_inbox_entries).id
+      )
+
+    last_stop =
+      from(t in transitions,
+        where: t.kind == :blocked,
+        order_by: [desc: t.sequence],
+        limit: 1,
+        select: t.owner_ref
+      )
+
+    recovered = from(t in transitions, where: t.kind == :rearmed and t.owner_ref == ^recovery_ref)
+
+    where(queryable, subquery(last_stop) == ^failure_ref and not exists(subquery(recovered)))
+  end
 
   def inserted_since(queryable, %DateTime{} = since),
     do: where(queryable, [ingress_inbox_entries: e], e.inserted_at >= ^since)

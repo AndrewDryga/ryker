@@ -339,6 +339,19 @@ defmodule Ryker.WeeklyReport.SchedulerTest do
     assert List.last(Agent.get(agent, & &1.calls)).document == refused.document
   end
 
+  # A report could exhaust every attempt waiting for Slack to allow the post.
+  test "waiting for Slack preserves the report and its retry budget" do
+    connect!(%{weekday: 1, local_time: ~T[09:00:00]})
+    last_saved!(~U[2026-09-01 00:00:00.000000Z])
+    assert {:ok, preview} = send_preview(~U[2026-10-07 12:00:00Z])
+    wait = {:delivery_reconciliation_failed, {:slack_http_error, 429, ""}}
+    agent = start_supervised!({Agent, fn -> %{calls: [], responses: [{:error, wait}]} end})
+    assert {:ok, {:deferred, :report, ref, ^wait}} = deliver(agent)
+    assert ref == preview.delivery_ref
+    assert [%{attempt_count: 0, status: :pending, lease_ref: nil}] = reports()
+    assert deliver(agent) == {:ok, :idle}
+  end
+
   # Andrew, 2026-09-28: "why not to send real report to configured channel
   # as a preview?" The page's preview showed words in the console only; the
   # way to know what the channel gets is to post it there. A preview is the

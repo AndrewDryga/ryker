@@ -18,7 +18,6 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
   alias Ryker.Backoff
   alias Ryker.CoopFleet
   alias Ryker.RepositoryKnowledge.{Custody, Document, Executor, FleetSession, Prompt, Refresh}
-  alias Ryker.RepositoryKnowledge.Run
   alias Ryker.Settings
   require Logger
 
@@ -42,6 +41,7 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
     "invalid_repository_knowledge_candidate" => :invalid_repository_knowledge_candidate,
     "repository_knowledge_unusable" => :repository_knowledge_unusable,
     "repository_knowledge_provider_failed" => :repository_knowledge_provider_failed,
+    "repository_knowledge_account_unavailable" => :repository_knowledge_account_unavailable,
     "repository_knowledge_network_unavailable" => :repository_knowledge_network_unavailable,
     "repository_knowledge_worker_refused" => :repository_knowledge_worker_refused,
     "repository_knowledge_execution_timeout" => :repository_knowledge_execution_timeout,
@@ -149,21 +149,30 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
 
   # -- Writing -----------------------------------------------------------------------
 
-  defp write(
-         %{entry: %{start_count: count, start_limit: limit}} = claim,
-         _snapshot,
-         target,
-         settings
-       )
-       when count >= limit,
-       do: exhausted(claim, target, settings)
+  defp write(%{entry: entry} = claim, snapshot, {repository, _binding} = target, settings) do
+    # Use the stopped run, not the entry's most recent hold. An outline can
+    # temporarily lose GitHub without making the refused account usable.
+    reason =
+      Map.get(@codes, Custody.last_error_code(entry), :repository_knowledge_retry_exhausted)
 
-  defp write(claim, snapshot, {repository, _binding} = target, settings),
-    do: start(claim, policy(snapshot, repository.ref), target, settings)
+    if entry.start_count >= entry.start_limit or
+         reason == :repository_knowledge_account_unavailable do
+      exhausted(claim, target, settings, reason)
+    else
+      retry? =
+        reason in [
+          :output_contract_failed,
+          :invalid_repository_knowledge,
+          :repository_knowledge_unusable
+        ]
+
+      start(claim, policy(snapshot, repository.ref), target, settings, retry?)
+    end
+  end
 
   # No read-only policy yet (the source is not pinned), or no worker would
   # take the session: the write waits, says why, and no start is spent.
-  defp start(claim, nil, _target, _settings) do
+  defp start(claim, nil, _target, _settings, _retry?) do
     Custody.hold(
       claim,
       "repository_knowledge_policy_unavailable",
@@ -172,9 +181,9 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
     )
   end
 
-  defp start(claim, policy, {repository, _binding} = target, settings) do
+  defp start(claim, policy, {repository, _binding} = target, settings, retry?) do
     if FleetSession.placeable?(settings, repository.ref, policy),
-      do: begin(claim, target, policy, settings),
+      do: begin(claim, target, policy, settings, retry?),
       else:
         Custody.hold(
           claim,
@@ -196,7 +205,7 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
     end)
   end
 
-  defp begin(claim, {repository, binding} = target, policy, settings) do
+  defp begin(claim, {repository, binding} = target, policy, settings, retry?) do
     remote = settings.remote
 
     result =
@@ -206,7 +215,7 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
            {:ok, run} <-
              Custody.prepare(
                claim,
-               attempt(claim.entry, repository, binding, policy, head, entries, history)
+               attempt(claim.entry, target, policy, head, entries, history, retry?)
              ),
            do: Custody.begin_execution(claim, run.id)
 
@@ -217,7 +226,7 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
     end
   end
 
-  defp attempt(entry, repository, binding, policy, head, entries, history) do
+  defp attempt(entry, {repository, binding}, policy, head, entries, history, retry?) do
     tree = Document.tree(entries)
 
     # What Ryker wrote last is worth keeping in the words it has only when a
@@ -234,7 +243,7 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
           recent_commits: history,
           current_document: kept
         },
-        Custody.retry?(entry)
+        retry?
       )
 
     prompt = Prompt.render(request)
@@ -277,11 +286,14 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
       {:ok, :stopped} ->
         stopped = Custody.current(run.id)
 
-        Custody.release(
-          claim,
-          Map.get(@codes, stopped.error_code, :repository_knowledge_execution_failed),
-          settings.retry_delay_seconds
-        )
+        reason = Map.get(@codes, stopped.error_code, :repository_knowledge_execution_failed)
+
+        delay =
+          if reason == :repository_knowledge_account_unavailable,
+            do: 0,
+            else: settings.retry_delay_seconds
+
+        Custody.release(claim, reason, delay)
 
       {:error, :repository_knowledge_lease_lost} ->
         {:error, :repository_knowledge_lease_lost}
@@ -348,14 +360,11 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
     end
   end
 
-  # Every start of this write is spent. A document a model wrote stays, and
+  # No more starts can help this write. A document a model wrote stays, and
   # the entry says why it was not updated; the outline stands in only where
   # there is nothing better, no document or an earlier outline.
-  defp exhausted(claim, {repository, binding}, settings) do
-    entry = claim.entry
-    reason = last_failure(entry.repository_ref)
-
-    if entry.document_by == :model do
+  defp exhausted(claim, {repository, binding}, settings, reason) do
+    if claim.entry.document_by == :model do
       Custody.give_up_write(claim, reason)
     else
       case outline(settings.remote, binding, repository) do
@@ -371,16 +380,6 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
          tree = Document.tree(entries),
          {:ok, readme} <- readme(remote, binding, repository, tree, head),
          do: {:ok, {Document.outline(tree, readme, head, Date.utc_today()), head}}
-  end
-
-  defp last_failure(ref) do
-    case Custody.fetch_last_run(ref) do
-      {:ok, %Run{error_code: code}} ->
-        Map.get(@codes, code, :repository_knowledge_retry_exhausted)
-
-      {:error, :not_found} ->
-        :repository_knowledge_retry_exhausted
-    end
   end
 
   # A README Ryker cannot read gives the outline no words, as none would.

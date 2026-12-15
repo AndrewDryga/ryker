@@ -1101,6 +1101,40 @@ defmodule Ryker.Delivery.DispatcherTest do
     assert Enum.max(waits) <= 5 * 60
   end
 
+  # A 429 on the last attempt sent the user's answer to manual recovery even
+  # though the provider told Ryker exactly when it could try again.
+  test "provider waits never spend the last delivery attempt" do
+    turn = delivery_pending!("limited-reply").turn
+    response = reaction_pending!("limited-response", "eyes")
+    action = platform_action_pending!("limited-action")
+    wait = {:delivery_rate_limited, 45, {:slack_http_error, 429, ""}}
+
+    for {kind, schema, id, counter} <- [
+          {:message, Turn, turn.id, :delivery_attempt_count},
+          {:routing, RoutingResponse, response.id, :attempt_count},
+          {:action, PlatformAction, action.id, :attempt_count}
+        ] do
+      {:ok, publisher} =
+        Agent.start_link(fn ->
+          %{calls: [], responses: [{:error, wait}, {:error, {:slack_api_error, "ratelimited"}}]}
+        end)
+
+      options = dispatcher_options(kind, publisher, Publisher, max_attempts: 1)
+
+      assert {:ok, {:deferred, ^kind, ref, ^wait}} = Dispatcher.run_once(options)
+      deferred = Repo.get!(schema, id)
+      assert Map.fetch!(deferred, counter) == 0
+      assert DateTime.diff(deferred.next_attempt_at, Repo.now!()) in 43..45
+      assert Dispatcher.run_once(options) == {:ok, :idle}
+
+      Repo.update_all(from(row in schema, where: row.id == ^id), set: [next_attempt_at: @now])
+      assert {:ok, {:deferred, ^kind, ^ref, _}} = Dispatcher.run_once(options)
+      assert Map.fetch!(Repo.get!(schema, id), counter) == 0
+      Repo.update_all(from(row in schema, where: row.id == ^id), set: [next_attempt_at: @now])
+      assert {:ok, {:delivered, ^kind, ^ref}} = Dispatcher.run_once(options)
+    end
+  end
+
   test "provider rate-limit timing outranks generic retry backoff" do
     accepted = delivery_pending!("provider-rate-limit")
     before = DateTime.utc_now()

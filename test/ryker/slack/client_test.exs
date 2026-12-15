@@ -202,6 +202,74 @@ defmodule Ryker.Slack.ClientTest do
            ]
   end
 
+  # Once the answer is visible, a deleted sibling thread must not put the
+  # entire reply in blocked delivery or strand the notes for other questions.
+  @tag capture_log: true
+  test "a missing thread skips only its note while a transient lookup still retries" do
+    answer = "1787832001.000200"
+    empty = slack(%{"messages" => []})
+
+    missing =
+      {:ok, %{status: 200, headers: [], body: %{"ok" => false, "error" => "thread_not_found"}}}
+
+    limited = {:ok, %{status: 429, headers: [{"retry-after", "120"}], body: "rate limited"}}
+
+    posted =
+      slack(%{
+        "messages" => [
+          %{
+            "ts" => answer,
+            "metadata" => %{
+              "event_type" => "ryker_delivery",
+              "event_payload" => %{"id" => "delivery:slack:1"}
+            }
+          }
+        ]
+      })
+
+    {:ok, requester} =
+      FakeRequester.start([
+        empty,
+        slack(%{"ts" => answer}),
+        limited,
+        posted,
+        missing,
+        empty,
+        slack(%{"ts" => "1787832002.000200"})
+      ])
+
+    {:ok, request} =
+      Request.new(%{
+        transport: "slack",
+        kind: :message,
+        ref: "delivery:slack:1",
+        conversation_ref: "slack:T123:C456",
+        thread_ref: "1787832000.000100",
+        source_item_ref: nil,
+        document: %{"message" => "Done."},
+        also_answered:
+          for thread <- ["1787831990.000100", "1787831995.000100"] do
+            %{
+              "conversation_ref" => "slack:T123:C456",
+              "thread_ref" => thread,
+              "transport" => "slack"
+            }
+          end
+      })
+
+    binding = %{workspaces: %{"T123" => %{api: Client, client: client(requester)}}}
+
+    assert {:error, {:delivery_reconciliation_failed, {:delivery_rate_limited, 120, _}}} =
+             Publisher.publish_message(request, binding)
+
+    assert {:ok, %{"message_ref" => ^answer}} = Publisher.publish_message(request, binding)
+
+    assert for(
+             {:post, "/chat.postMessage", body, _} <- FakeRequester.requests(requester),
+             do: body["thread_ts"]
+           ) == [request.thread_ref, "1787831995.000100"]
+  end
+
   test "posts Slack messages with opaque metadata and the exact optional thread" do
     {:ok, requester} = FakeRequester.start([slack(%{"ts" => "1787832001.000200"})])
     client = client(requester)

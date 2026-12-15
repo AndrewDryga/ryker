@@ -165,6 +165,41 @@ defmodule Ryker.Runtime.OwnerTest do
     assert Config.get_env(:retention).audit_data_seconds == 60 * 86_400
   end
 
+  # An outage after child startup left a revision pending until another
+  # settings edit or restart. Reconciliation kept answering :unchanged.
+  test "a refused application receipt is retried without restarting healthy children", %{
+    supervisor: supervisor,
+    bootstrap: bootstrap
+  } do
+    {:ok, _saved} = initialize()
+
+    Repo.query!("""
+    CREATE FUNCTION pg_temp.refuse_application() RETURNS trigger AS $$
+    BEGIN
+      RAISE EXCEPTION 'temporarily unavailable' USING ERRCODE = '55P03';
+    END
+    $$ LANGUAGE plpgsql
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER refuse_application BEFORE UPDATE OF applied_revision
+    ON installation_settings FOR EACH ROW EXECUTE FUNCTION pg_temp.refuse_application()
+    """)
+
+    owner = start_owner(supervisor, bootstrap, retry_ms: 100)
+    assert Owner.reconcile(owner) == {:error, :settings_unavailable}
+    assert Owner.applied_revision(owner) == nil
+    assert [console] = console_pids(supervisor)
+    Repo.query!("DROP TRIGGER refuse_application ON installation_settings")
+
+    assert eventually(fn ->
+             {:ok, current} = Settings.fetch()
+             Settings.application_status(current) == :applied
+           end)
+
+    assert console_pids(supervisor) == [console]
+  end
+
   # Nothing told the owner about a save. It reconciled once at boot and again
   # only while the database was unreachable, so every save sat "pending" until
   # the next deploy restarted the release; the settings page and docs promised

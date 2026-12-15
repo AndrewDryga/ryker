@@ -314,6 +314,7 @@ defmodule Ryker.Ingress.Inbox do
   def recover_after_worker_failure(%DateTime{} = now) do
     Entry.Query.blocked()
     |> Entry.Query.inserted_since(DateTime.add(now, -@recovery_window_seconds, :second))
+    |> Entry.Query.recoverable_after_worker_failure(@worker_failure_ref, @recovered_ref)
     |> Entry.Query.ordered_by_oldest()
     |> Entry.Query.limit_to(@recovery_batch)
     |> Entry.Query.select_ids()
@@ -330,8 +331,13 @@ defmodule Ryker.Ingress.Inbox do
   end
 
   defp recover_locked(id) do
+    recoverable =
+      id
+      |> Entry.Query.by_id()
+      |> Entry.Query.recoverable_after_worker_failure(@worker_failure_ref, @recovered_ref)
+
     with {:ok, %Entry{status: :blocked} = entry} <- fetch_and_lock_entry(id),
-         true <- stopped_by_worker_and_never_recovered?(id) do
+         true <- Repo.exists?(recoverable) do
       changeset = Entry.Changeset.rearm(entry)
 
       case Repo.update(changeset) do
@@ -345,19 +351,6 @@ defmodule Ryker.Ingress.Inbox do
     else
       _not_recoverable -> :kept
     end
-  end
-
-  defp stopped_by_worker_and_never_recovered?(id) do
-    transitions =
-      id
-      |> InputCustodyTransition.Query.by_input_id()
-      |> InputCustodyTransition.Query.ordered_by_input_and_sequence()
-      |> Repo.all()
-
-    last_stop = transitions |> Enum.filter(&(&1.kind == :blocked)) |> List.last()
-
-    match?(%InputCustodyTransition{owner_ref: @worker_failure_ref}, last_stop) and
-      not Enum.any?(transitions, &(&1.kind == :rearmed and &1.owner_ref == @recovered_ref))
   end
 
   defp block_generation(generation) when generation in [:same, :execution, :validation], do: :ok
@@ -1143,7 +1136,7 @@ defmodule Ryker.Ingress.Inbox do
   end
 
   @doc false
-  def record_transition_in_transaction(%Entry{} = entry, kind, attributes \\ [])
+  def record_transition_in_transaction(%Entry{} = entry, kind, attributes)
       when is_list(attributes) do
     append_transition!(entry, kind, attributes)
     :ok

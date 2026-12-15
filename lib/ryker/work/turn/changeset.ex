@@ -2,6 +2,7 @@ defmodule Ryker.Work.Turn.Changeset do
   @moduledoc false
   use Ryker, :changeset
   alias Ryker.Crypto
+  alias Ryker.Lease
   alias Ryker.Work.Turn
 
   @maximum_candidate_bytes 256 * 1_024
@@ -301,6 +302,7 @@ defmodule Ryker.Work.Turn.Changeset do
       :next_attempt_at,
       :status
     ])
+    |> Lease.Changeset.delivery_attempt(:delivery_attempt_count)
     |> validate_required([:last_error_code, :last_error_detail, :next_attempt_at, :status])
     |> validate_length(:last_error_code, min: 1, max: 128, count: :codepoints)
     |> validate_length(:last_error_detail, min: 1, max: 4_096, count: :codepoints)

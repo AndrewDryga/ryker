@@ -250,8 +250,12 @@ defmodule Ryker.Runtime.Owner do
   defp start_children(state, revision, desired) do
     case reconcile_children(state, desired) do
       {state, []} ->
-        record(revision, :ok)
-        {{:ok, :applied}, %{state | revision: revision}}
+        # Keep the running children but retry the receipt. Caching this
+        # revision before the write succeeds would skip it on every retry.
+        case record(revision, :ok) do
+          :ok -> {{:ok, :applied}, %{state | revision: revision}}
+          {:error, :settings_unavailable} -> {{:error, :settings_unavailable}, state}
+        end
 
       {state, [failure | _rest]} ->
         # The children that did start keep the new configuration; the revision
@@ -438,6 +442,7 @@ defmodule Ryker.Runtime.Owner do
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error] ->
       Logger.warning("settings application not recorded: #{inspect(error.__struct__)}")
+      {:error, :settings_unavailable}
   end
 
   defp read_settings do

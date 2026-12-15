@@ -157,6 +157,37 @@ defmodule Ryker.WeeklyReport.ReviewTest do
     assert ReviewCustody.claim("rival", 300) == {:ok, :idle}
   end
 
+  # Filtered sessions were refused before the provider ever saw a request.
+  # Calling this a model failure directed the operator to the wrong account.
+  test "a refused worker account ends the weekly review before inference", %{
+    now: now,
+    period: period
+  } do
+    answer!("CPUBLIC", false, false, @answer, now, "1793100000.000100")
+
+    {:ok, coop} =
+      FakeCoopAPI.start_link([],
+        async_create: true,
+        fail_first_operation: %{
+          "error_code" => "network_unavailable",
+          "error_detail" =>
+            "network_unavailable: controller job network rules: native account is removed or needs host recovery"
+        }
+      )
+
+    settings = settings(coop)
+    {:ok, _review} = ReviewCustody.prepare(period, settings)
+    {:ok, claim} = ReviewCustody.claim("review-test", 300)
+    {:ok, review} = ReviewCustody.begin_execution(claim)
+    {:ok, _session} = ReviewFleetSession.ensure(review)
+    assert {:ok, :stopped} in steps(claim, review, settings)
+    saved = ReviewCustody.current(review.id)
+    assert saved.error_code == "weekly_review_account_unavailable"
+    assert saved.status == :rejected
+    assert saved.remote_stopped_at != nil
+    assert FakeCoopAPI.state(coop).turn_keys == []
+  end
+
   test "an invalid recommendation stops the only turn rather than starting a repair loop", %{
     now: now,
     period: period

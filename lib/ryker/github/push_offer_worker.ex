@@ -76,7 +76,7 @@ defmodule Ryker.GitHub.PushOfferWorker do
          result <- options.api.current_head(configured, offer) do
       approve_reaction(result, offer, actor, options)
     else
-      :none -> {:poll, 1, poll_seconds(offer.offered_at)}
+      :none -> reschedule_if_current(configured, offer, options)
       {:next_page, page} -> {:poll, page, 60}
       error -> error
     end
@@ -100,6 +100,13 @@ defmodule Ryker.GitHub.PushOfferWorker do
   end
 
   defp perform(:close, _offer, _configured, _options), do: :close
+
+  # Once the PR moves, its old question would make a new one ambiguous.
+  # Check once per full scan even when no maintainer has reacted.
+  defp reschedule_if_current(configured, offer, options) do
+    with :ok <- options.api.current_head(configured, offer),
+         do: {:poll, 1, poll_seconds(offer.offered_at)}
+  end
 
   defp approve_reaction(:ok, offer, actor, _options) do
     with :ok <- PushOffers.decide(offer, :approve, actor), do: {:later, 30}

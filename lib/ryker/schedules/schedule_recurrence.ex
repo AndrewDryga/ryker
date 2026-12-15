@@ -162,117 +162,38 @@ defmodule Ryker.Schedules.ScheduleRecurrence do
   def next_after(%{"kind" => kind} = recurrence, timezone, after_datetime)
       when kind in ["daily", "weekdays", "weekly", "monthly"] do
     with :ok <- timezone(timezone),
-         {:ok, local_after} <- local_datetime(after_datetime, timezone) do
-      local_candidate(recurrence, local_after, timezone, 0)
+         {:ok, local_after} <- local_datetime(after_datetime, timezone),
+         {:ok, clock} <- time(recurrence["time"]) do
+      today = NaiveDateTime.to_date(local_after)
+
+      today
+      |> Date.range(Date.add(today, 370))
+      |> Stream.filter(&scheduled_day?(recurrence, &1))
+      |> Enum.find_value(
+        {:error, {:invalid_schedule, :recurrence}},
+        &future_run(&1, clock, timezone, after_datetime)
+      )
     end
   end
 
   def next_after(_recurrence, _timezone, _after_datetime),
     do: {:error, {:invalid_schedule, :recurrence}}
 
-  defp local_candidate(_recurrence, _local_after, _timezone, attempts) when attempts > 370,
-    do: {:error, {:invalid_schedule, :recurrence}}
+  defp scheduled_day?(%{"kind" => "daily"}, _date), do: true
+  defp scheduled_day?(%{"kind" => "weekdays"}, date), do: Date.day_of_week(date) <= 5
 
-  defp local_candidate(%{"kind" => "daily", "time" => time}, local_after, timezone, attempts) do
-    {:ok, time} = time(time)
-    date = NaiveDateTime.to_date(local_after) |> Date.add(attempts)
+  defp scheduled_day?(%{"kind" => "weekly", "weekday" => weekday}, date),
+    do: Date.day_of_week(date) == @weekdays[weekday]
 
-    choose_local(
-      date,
-      time,
-      local_after,
-      timezone,
-      attempts,
-      &local_candidate(%{"kind" => "daily", "time" => Time.to_iso8601(time)}, &1, timezone, &2)
-    )
-  end
+  defp scheduled_day?(%{"kind" => "monthly", "day" => day}, date), do: date.day == day
+  defp scheduled_day?(_recurrence, _date), do: false
 
-  # Monday to Friday by the schedule's own calendar: the date is local, so a
-  # zone ahead of UTC runs its Monday while UTC is still on Sunday.
-  defp local_candidate(
-         %{"kind" => "weekdays", "time" => time} = recurrence,
-         local_after,
-         timezone,
-         attempts
-       ) do
-    {:ok, clock} = time(time)
-    date = NaiveDateTime.to_date(local_after) |> Date.add(attempts)
-
-    if Date.day_of_week(date) in 6..7 do
-      local_candidate(recurrence, local_after, timezone, attempts + 1)
-    else
-      choose_local(
-        date,
-        clock,
-        local_after,
-        timezone,
-        attempts,
-        &local_candidate(recurrence, &1, timezone, &2)
-      )
+  # PostgreSQL resolves a missing or repeated clock time to a single instant.
+  # The local clock can pass the requested time before that instant arrives.
+  defp future_run(date, clock, timezone, after_datetime) do
+    with {:ok, run} <- local_to_utc(NaiveDateTime.new!(date, clock), timezone) do
+      if DateTime.after?(run, after_datetime), do: {:ok, run}
     end
-  end
-
-  defp local_candidate(
-         %{"kind" => "weekly", "time" => time, "weekday" => weekday} = recurrence,
-         local_after,
-         timezone,
-         attempts
-       ) do
-    {:ok, time} = time(time)
-    current = Date.day_of_week(NaiveDateTime.to_date(local_after))
-    wanted = Map.fetch!(@weekdays, weekday)
-    base_days = rem(wanted - current + 7, 7)
-    date = NaiveDateTime.to_date(local_after) |> Date.add(base_days + attempts * 7)
-
-    choose_local(
-      date,
-      time,
-      local_after,
-      timezone,
-      attempts,
-      &local_candidate(recurrence, &1, timezone, &2)
-    )
-  end
-
-  defp local_candidate(
-         %{"day" => day, "kind" => "monthly", "time" => time} = recurrence,
-         local_after,
-         timezone,
-         attempts
-       ) do
-    {:ok, time} = time(time)
-    date = NaiveDateTime.to_date(local_after)
-    {year, month} = add_months(date.year, date.month, attempts)
-
-    if day <= Calendar.ISO.days_in_month(year, month) do
-      {:ok, candidate_date} = Date.new(year, month, day)
-
-      choose_local(
-        candidate_date,
-        time,
-        local_after,
-        timezone,
-        attempts,
-        &local_candidate(recurrence, &1, timezone, &2)
-      )
-    else
-      local_candidate(recurrence, local_after, timezone, attempts + 1)
-    end
-  end
-
-  defp choose_local(date, time, local_after, timezone, attempts, retry) do
-    {:ok, naive} = NaiveDateTime.new(date, time)
-
-    if NaiveDateTime.compare(naive, local_after) == :gt do
-      local_to_utc(naive, timezone)
-    else
-      retry.(local_after, attempts + 1)
-    end
-  end
-
-  defp add_months(year, month, count) do
-    zero_based = year * 12 + month - 1 + count
-    {div(zero_based, 12), rem(zero_based, 12) + 1}
   end
 
   defp timezone(value) when is_binary(value) and byte_size(value) in 1..128 do

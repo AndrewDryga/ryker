@@ -39,8 +39,8 @@
 #             miss between its retries.
 #
 # It does not read the database or integration credentials: an unreachable
-# control plane is itself the alarm. It speaks through a macOS notification
-# and a log file. Product notifications belong to Ryker's credential-custody
+# control plane is itself the alarm. It writes to stderr and a log file.
+# Product notifications belong to Ryker's credential-custody
 # and delivery paths, not this host-side process check.
 set -uo pipefail
 
@@ -322,19 +322,16 @@ remote_lag_check() {
   local origin="$1" version="$2" key lagged_path commit main oldest behind now last
   key=$(printf '%s' "$origin" | sha1_hex | cut -c1-12)
   lagged_path="$state_dir/remote-$key.lagged"
-  # deploy.sh's versions end in -g<sha>, a source install's in .g<sha>.
-  commit=$(printf '%s' "$version" | sed -n 's/.*[.-]g\([0-9a-f]\{7,40\}\)$/\1/p')
-  main=$(git -C "$main_repository" rev-parse -q --verify 'main^{commit}' 2>/dev/null)
-  [[ -n $commit && -n $main ]] || return
-  if ! commit=$(git -C "$main_repository" rev-parse -q --verify "$commit^{commit}" 2>/dev/null) ||
-    [[ $commit == "$main" ]] || ! git -C "$main_repository" merge-base --is-ancestor "$commit" "$main"; then
+  main=$(git -C "$main_repository" rev-parse -q --verify 'main^{commit}' 2>/dev/null) || return 0
+  commit=$(release_commit "$main_repository" "$version") || return 0
+  if [[ $commit == "$main" ]] || ! git -C "$main_repository" merge-base --is-ancestor "$commit" "$main"; then
     rm -f "$lagged_path"
     return
   fi
   oldest=$(git -C "$main_repository" log --format=%ct --reverse "$commit..$main" | head -n 1)
   behind=$(git -C "$main_repository" rev-list --count "$commit..$main")
   now=$(date +%s)
-  [[ $((now - oldest)) -ge $((lag_hours * 3600)) ]] || return
+  [[ $((now - oldest)) -ge $((lag_hours * 3600)) ]] || return 0
   last=$(cat "$lagged_path" 2>/dev/null || echo 0)
   if [[ $((now - last)) -ge 86400 ]]; then
     echo "$now" >"$lagged_path"
