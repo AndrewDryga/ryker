@@ -164,7 +164,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
             "payload" =>
               %{
                 "action" => "created",
-                "comment" => %{"body" => body},
+                "comment" => %{"body" => body, "in_reply_to_id" => parent},
                 "pull_request" => %{
                   "state" => "open",
                   "number" => number,
@@ -176,7 +176,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
         binding,
         lookup
       )
-      when is_binary(body) do
+      when is_binary(body) and is_integer(parent) and parent > 0 do
     if "review" in binding.action_grants and GitObject.id?(head) do
       input = %{
         input

@@ -178,9 +178,12 @@ retain their root review-comment thread. GitHub issue and review comments expose
 supported reaction names: `+1`, `-1`, `laugh`, `confused`, `heart`, `hooray`, `rocket`, and `eyes`.
 Deleted comments and top-level review submissions do not advertise a reaction operation.
 
-An authorized human can comment on an open pull request authored by the bound Ryker App without
-mentioning it, even after Ryker stops tracking the original task. The signed webhook identifies the
-pull request's author. These comments use ordinary admission and grant no publication authority.
+On an open pull request authored by the bound Ryker App, an authorized person can leave a
+top-level comment or start an inline review thread without mentioning Ryker. After polling
+expires, either can wake the retained task without restarting polling. If the task is gone,
+the signed PR author identifies the App and the comment goes through ordinary admission.
+Replies in an existing inline thread still use the thread's own routing rules. A comment
+alone grants no publication authority.
 
 Supported issue and pull-request lifecycle actions normalize as generic `event` inputs with stable
 issue or pull identities across revisions. A lifecycle event for a pull request already published by

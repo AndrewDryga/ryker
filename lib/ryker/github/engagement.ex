@@ -56,44 +56,31 @@ defmodule Ryker.GitHub.Engagement do
 
   def explicit_request?(_input, _binding, _bot_login), do: false
 
-  # GitHub signs the PR author and state in the issue object. A comment on
-  # the App's own open PR addresses it even after publication tracking ends.
-  defp addressed_reply(
-         %{
-           actor: %{kind: :user},
-           content: %{
-             "event_name" => "issue_comment",
-             "payload" => %{
-               "action" => action,
-               "issue" => %{
-                 "pull_request" => %{},
-                 "state" => "open",
-                 "user" => %{"id" => id, "type" => "Bot"}
-               }
-             }
-           }
-         },
-         %Binding{ryker_actor_id: id},
-         _review_reply
-       )
-       when action in ["created", "edited"],
-       do: {:yes, :reply}
-
   defp addressed_reply(
          %{
            content: %{
              "event_name" => "pull_request_review_comment",
-             "payload" => %{"action" => action, "comment" => %{"in_reply_to_id" => _id}} = payload
+             "payload" => %{"action" => action, "comment" => %{"in_reply_to_id" => id}} = payload
            }
          },
          binding,
          review_reply
        )
-       when action in ["created", "edited"] do
+       when action in ["created", "edited"] and is_integer(id) and id > 0 do
     case review_reply.(binding, payload) do
       {:ok, true} -> {:yes, :reply}
       {:ok, false} -> :metadata
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # A new thread addresses the author of the PR. Replies inside a thread
+  # still need the parent check above, even on a PR this App opened.
+  defp addressed_reply(%{event_kind: kind} = input, %Binding{ryker_actor_id: id}, _review_reply)
+       when kind in [:message, :edit] do
+    case GitHubInput.commented_pull(input) do
+      %{"user" => %{"id" => ^id, "type" => "Bot"}} -> {:yes, :reply}
+      _other -> :metadata
     end
   end
 

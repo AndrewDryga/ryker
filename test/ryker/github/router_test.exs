@@ -276,6 +276,130 @@ defmodule Ryker.GitHub.RouterTest do
     assert Repo.aggregate(Inbox.Entry, :count) == 0
   end
 
+  # A request to remove tests from a month-old PR was silently ignored when
+  # the reviewer started a new inline thread without a mention (2026-12-15).
+  test "a new inline thread wakes the original task once after polling expires" do
+    %{episode: episode, publication: publication} =
+      PublicationFixture.published!("expired-inline-feedback",
+        github_repository: "octo/example",
+        pull_request_number: 42
+      )
+
+    parked = ~U[9999-01-01 00:00:00.000000Z]
+
+    Repo.update_all(from(f in Followup, where: f.publication_id == ^publication.id),
+      set: [pr_state: :expired, next_poll_at: parked]
+    )
+
+    payload = own_inline_comment()
+    options = [event_name: "pull_request_review_comment"]
+    closed = put_in(payload["pull_request"]["state"], "closed")
+    ignored = request(Jason.encode!(closed), [delivery_ref: "closed-inline"] ++ options)
+    assert ignored.status == 200
+    assert Jason.decode!(ignored.resp_body)["reason"] == "no_request_or_rule"
+
+    body = Jason.encode!(payload)
+    response = request(body, [delivery_ref: "expired-inline"] ++ options)
+    assert response.status == 202, inspect(Jason.decode!(response.resp_body))
+    ref = Jason.decode!(response.resp_body)["publication_event_ref"]
+    assert is_binary(ref)
+    event = Repo.get_by!(LifecycleEvent, ref: ref)
+    assert event.episode_id == episode.id
+    assert event.source_item_ref == "github:pull_request_review_comment:7002"
+    assert event.wakeup_state == :pending
+    assert event.observation["content"]["payload"] == payload
+
+    duplicate = request(body, [delivery_ref: "expired-inline-again"] ++ options)
+
+    assert %{"publication_event_ref" => ^ref, "status" => "duplicate"} =
+             Jason.decode!(duplicate.resp_body)
+
+    assert {:ok, claim} = Followups.claim_delivery("expired-inline", 60)
+    assert claim.event.id == event.id
+    assert {:ok, %{wakeup_state: :admitted}} = Followups.admit_wakeup(ref, claim.lease_ref)
+
+    assert %{pr_state: :expired, next_poll_at: ^parked} =
+             Repo.get_by!(Followup, publication_id: publication.id)
+
+    assert {:ok, work} = Custody.claim_next("expired-inline-work", 60, :work)
+    assert work.episode.id == episode.id
+    assert work.session.id == publication.session_id
+  end
+
+  test "an inline request on Ryker's open PR reaches admission even without a retained task" do
+    response =
+      request(Jason.encode!(own_inline_comment()),
+        event_name: "pull_request_review_comment",
+        delivery_ref: "untracked-inline"
+      )
+
+    assert response.status == 202, inspect(Jason.decode!(response.resp_body))
+    entry = Repo.one!(Inbox.Entry)
+    assert entry.destination_thread_ref == "github:github-main:pull:42:review-thread:7002"
+    assert entry.engagement_receipt == %{"reason" => "reply"}
+  end
+
+  test "a root comment with a null parent stays in its thread even when it reports a fix" do
+    head = String.duplicate("b", 40)
+
+    payload =
+      own_inline_comment()
+      |> put_in(["comment", "in_reply_to_id"], nil)
+      |> put_in(
+        ["comment", "body"],
+        "Fixed in bbbbbbbbb. The regression test failed before the fix."
+      )
+      |> put_in(["pull_request", "head"], %{"sha" => head})
+
+    response =
+      request(Jason.encode!(payload),
+        event_name: "pull_request_review_comment",
+        delivery_ref: "root-fix-report",
+        outstanding_review: fn _, _, _ -> flunk("Only replies can resume a review") end
+      )
+
+    assert response.status == 202
+
+    assert Repo.one!(Inbox.Entry).destination_thread_ref ==
+             "github:github-main:pull:42:review-thread:7002"
+  end
+
+  test "untracked inline comments require Write, an open PR by this App and an addressed thread" do
+    payload = own_inline_comment()
+
+    for {ignored, index} <-
+          [
+            put_in(payload["pull_request"]["state"], "closed"),
+            put_in(payload["pull_request"]["user"]["id"], 98),
+            put_in(payload["pull_request"]["user"]["type"], "User"),
+            put_in(payload["sender"]["type"], "Bot"),
+            put_in(payload["action"], "deleted"),
+            put_in(payload["comment"]["in_reply_to_id"], 7_001)
+          ]
+          |> Enum.with_index() do
+      response =
+        request(Jason.encode!(ignored),
+          event_name: "pull_request_review_comment",
+          delivery_ref: "ambient-inline-#{index}",
+          review_reply: fn _, _ -> {:ok, false} end
+        )
+
+      assert response.status == 200
+      assert Jason.decode!(response.resp_body)["reason"] == "no_request_or_rule"
+    end
+
+    denied =
+      request(Jason.encode!(payload),
+        event_name: "pull_request_review_comment",
+        delivery_ref: "unauthorized-inline",
+        repository_access: fn _, _ -> {:error, :actor_not_authorized} end
+      )
+
+    assert denied.status == 200
+    assert Jason.decode!(denied.resp_body)["reason"] == "repository_write_access_required"
+    assert Repo.aggregate(Inbox.Entry, :count) == 0
+  end
+
   # A user replied "Make a new PR to fix that" to Ryker's completed inline
   # review. No mention meant the request was silently ignored (2026-11-06).
   test "a verified reply to Ryker's review is a request after its review has finished" do
@@ -2456,6 +2580,16 @@ defmodule Ryker.GitHub.RouterTest do
       },
       "sender" => %{"id" => 7, "login" => "octocat", "type" => "User"}
     }
+  end
+
+  defp own_inline_comment do
+    review_comment_payload()
+    |> put_in(
+      ["comment", "body"],
+      "Remove those tests, they are dead weight, this PR should be single line change"
+    )
+    |> put_in(["pull_request", "state"], "open")
+    |> put_in(["pull_request", "user"], %{"id" => 99, "type" => "Bot"})
   end
 
   defp review_comment_payload do

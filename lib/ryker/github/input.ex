@@ -133,6 +133,35 @@ defmodule Ryker.GitHub.Input do
 
   def body(_content), do: nil
 
+  @doc "The open PR addressed by a human comment or new inline thread, from the signed event."
+  @spec commented_pull(Ingress.Input.t()) :: map() | nil
+  def commented_pull(%Ingress.Input{actor: %{kind: :user}, event_kind: kind, content: content})
+      when kind in [:message, :edit, :delete] do
+    case content do
+      %{
+        "event_name" => "issue_comment",
+        "payload" => %{
+          "issue" => %{"pull_request" => %{}, "state" => "open"} = pull
+        }
+      } ->
+        pull
+
+      %{
+        "event_name" => "pull_request_review_comment",
+        "payload" => %{
+          "pull_request" => %{"state" => "open"} = pull,
+          "comment" => comment
+        }
+      } ->
+        if is_nil(comment["in_reply_to_id"]), do: pull
+
+      _other ->
+        nil
+    end
+  end
+
+  def commented_pull(_input), do: nil
+
   @doc "Whether this event explicitly requests a review from the configured bot."
   @spec review_requested?(String.t(), map(), Binding.t()) :: boolean()
   def review_requested?(
