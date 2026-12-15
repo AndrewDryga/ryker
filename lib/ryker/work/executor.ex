@@ -371,13 +371,18 @@ defmodule Ryker.Work.Executor do
 
   defp valid_connected?(_connected), do: false
 
+  defp heartbeat_interval_ms(seconds) when is_integer(seconds) and seconds > 0,
+    do: div(seconds * 1_000, 3)
+
+  defp heartbeat_interval_ms(_invalid), do: 0
+
   defp validate_settings(settings) do
-    safe_window = div(settings.lease_seconds * 1_000, 3)
+    safe_window = heartbeat_interval_ms(settings.lease_seconds)
 
     validations = [
       {adapter?(settings.api), :api},
       {valid_connected?(settings.connected), :connected},
-      {is_integer(settings.lease_seconds) and settings.lease_seconds > 0, :lease_seconds},
+      {safe_window > 0, :lease_seconds},
       {is_integer(settings.max_block_ms) and settings.max_block_ms > 0 and
          settings.max_block_ms < safe_window, :max_block_ms},
       {is_integer(settings.max_polls) and settings.max_polls > 0, :max_polls},
@@ -396,8 +401,7 @@ defmodule Ryker.Work.Executor do
 
     case Enum.find(validations, fn {valid?, _field} -> not valid? end) do
       nil ->
-        {:ok,
-         Map.put(settings, :heartbeat_interval_ms, max(div(settings.lease_seconds * 1_000, 3), 1))}
+        {:ok, Map.put(settings, :heartbeat_interval_ms, safe_window)}
 
       {_false, field} ->
         {:error, {:invalid_work_executor, field}}

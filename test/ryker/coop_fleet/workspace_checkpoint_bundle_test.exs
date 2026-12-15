@@ -134,7 +134,7 @@ defmodule Ryker.CoopFleet.WorkspaceCheckpointBundleTest do
 
       remaining ->
         count = min(size, byte_size(remaining))
-        <<chunk::binary-size(count), rest::binary>> = remaining
+        <<chunk::binary-size(^count), rest::binary>> = remaining
         {chunk, rest}
     end)
   end

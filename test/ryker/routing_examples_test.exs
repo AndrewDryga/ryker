@@ -942,10 +942,8 @@ defmodule Ryker.RoutingExamplesTest do
 
       ExUnit.CaptureLog.capture_log(fn ->
         Enum.reduce(1..4, state, fn _pass, state ->
-          case RoutingExamples.Worker.poll(state) do
-            {_delay, next} -> next
-            _delay -> state
-          end
+          {_delay, next} = RoutingExamples.Worker.poll(state)
+          next
         end)
       end)
 

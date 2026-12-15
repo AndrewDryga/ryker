@@ -180,9 +180,6 @@ defmodule Ryker.Retention.Custody do
         :plan_pending,
         &store_plan_locked(&1, plan, &2, retained_recheck_seconds)
       )
-    else
-      {:error, reason} -> {:error, reason}
-      false -> {:error, {:invalid_retention_custody, :plan}}
     end
   end
 

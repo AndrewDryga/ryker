@@ -766,7 +766,8 @@ defmodule Ryker.TestSupport.FakeWorkCoopAPI do
     }
   end
 
-  defp fence_operation(agent, key, method, field) do
+  defp fence_operation(agent, key, method, field)
+       when field in [:fence_create_keys, :fence_frozen_keys] do
     Agent.get_and_update(agent, fn state ->
       operation =
         Map.get(state.known_operations, key) ||

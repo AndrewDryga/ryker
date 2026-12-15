@@ -18,7 +18,7 @@ defmodule Ryker.CoopFleet.ModelRequestBody do
     with {:ok, %{frameType: :ZSTD_frame, dictID: 0} = header} <- :zstd.get_frame_header(body),
          true <- header.windowSize <= limit,
          true <- header.frameContentSize == :undefined or header.frameContentSize <= limit,
-         <<_header::binary-size(header.headerSize), blocks::binary>> <- body,
+         <<_header::binary-size((^header).headerSize), blocks::binary>> <- body,
          true <- complete_frame?(blocks, if(header.checksumFlag, do: 4, else: 0)) do
       {:ok, context} = :zstd.context(:decompress, %{windowLogMax: 25})
 
@@ -43,7 +43,7 @@ defmodule Ryker.CoopFleet.ModelRequestBody do
     stored = if type == 1, do: 1, else: size
 
     with true <- type != 3 and size <= 131_072,
-         <<_block::binary-size(stored), tail::binary>> <- rest do
+         <<_block::binary-size(^stored), tail::binary>> <- rest do
       if band(tag, 1) == 1, do: byte_size(tail) == checksum, else: complete_frame?(tail, checksum)
     else
       _invalid -> false

@@ -375,9 +375,6 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     :ok
   end
 
-  defp inherit_automatic_sources(_ids, _session),
-    do: stale!(:inherit_automatic_sources_arguments)
-
   defp fetch_and_lock_dependency_heads!(sources) when is_list(sources) do
     references = Enum.filter(sources, &Map.has_key?(&1, "knowledge_id"))
     ids = references |> Enum.map(& &1["knowledge_id"]) |> Enum.uniq() |> Enum.sort()

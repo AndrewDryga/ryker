@@ -13,7 +13,7 @@ defmodule Ryker.MixProject do
     [
       app: :ryker,
       version: release_version(),
-      elixir: ">= 1.19.0 and < 1.21.0",
+      elixir: "~> 1.20.5",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       releases: releases(),
@@ -49,9 +49,9 @@ defmodule Ryker.MixProject do
 
   defp deps do
     [
-      {:bandit, "~> 1.15"},
-      {:phoenix, "~> 1.8.18"},
-      {:phoenix_live_view, "~> 1.2.16"},
+      {:bandit, "~> 1.16"},
+      {:phoenix, "~> 1.8.19"},
+      {:phoenix_live_view, "~> 1.2.18"},
       {:phoenix_html, "~> 4.4"},
       {:ecto_sql, "~> 3.14"},
       {:finch, "~> 0.25"},
@@ -62,7 +62,7 @@ defmodule Ryker.MixProject do
       {:lazy_html, "~> 0.1.15", only: :test},
       # A repository's .agent/project.yaml names the check its reviews run
       # (Ryker.CoopFleet.JobSetup); the Slack app manifest test reads YAML too.
-      {:yaml_elixir, "~> 2.13"},
+      {:yaml_elixir, "~> 2.13.1"},
       # The weekly report's send time is read in a person's time zone; Elixir
       # ships a database that knows only UTC. Its IANA data is compiled in, and
       # its updater stays off, so it never reaches the network.

@@ -93,8 +93,6 @@ defmodule Ryker.Slack.ReactionEvent do
        else: {:error, {:invalid_slack_reaction_event, :identity}}
   end
 
-  defp identity(_identity), do: {:error, {:invalid_slack_reaction_event, :identity}}
-
   # Slack names a skin-toned reaction "+1::skin-tone-2"; it is the same
   # feedback as its plain emoji.
   defp emoji(value) when is_binary(value) do

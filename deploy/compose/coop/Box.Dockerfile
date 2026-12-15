@@ -1,7 +1,7 @@
 ARG COOP_BASE_IMAGE=coop-box
 # The image the release builds with (Dockerfile ELIXIR_IMAGE), so a job or review
 # of Ryker's own repository builds and tests it with the release's toolchain.
-ARG ELIXIR_IMAGE=hexpm/elixir:1.19.7-erlang-28.5.0.10-debian-bookworm-20261123-slim@sha256:e38de83b4a135e49c512773282c941e4dc39e8001a1c82ff2210defc1ee57471
+ARG ELIXIR_IMAGE=hexpm/elixir:1.20.5-erlang-29.2-debian-bookworm-20261123-slim@sha256:87f6cbd472afca79152339b366435581745b558164a8346ea36bb1b01ed4f075
 
 FROM ${ELIXIR_IMAGE} AS elixir
 

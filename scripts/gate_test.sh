@@ -59,10 +59,12 @@ case $target in
       number=$((number + 1))
       printf '%3s) test fails under load (T)\n     %s:7\n' "$number" "$file"
     done
-    echo "4 tests, $number failures"
     if ((number == 0)); then
+      echo "Result: 4 passed"
       echo "== red partitions: none"
     else
+      echo "Result: $((4 - number))/4 passed"
+      echo "Failed: $number tests"
       echo "== red partitions: 0"
       exit 2
     fi
@@ -149,7 +151,18 @@ ran_again() {
 # right-aligns it, so every failure numbered 10 or higher was dropped. This run, harvested from
 # that gate, had 39 failures in 29 files. It reran the 14 files behind the first 15 and passed;
 # the day's other run passed the same way with test/ryker/release_test.exs failing for real.
-recorded=$root/testdata/gate/run-with-failures-past-the-ninth.log
+# Replay the original failures unchanged, rendering only the totals in ExUnit 1.20 format.
+recorded=$work/recorded.log
+awk '
+  /^[0-9]+ tests, / {
+    excluded = $5
+    sub(/^[(]/, "", excluded)
+    printf "Result: %s passed%s\n", ($3 ? ($1 - $3) "/" $1 : $1), (excluded ? ", " excluded " excluded" : "")
+    if ($3) print "Failed: " $3 ($3 == 1 ? " test" : " tests")
+    next
+  }
+  { print }
+' "$root/testdata/gate/run-with-failures-past-the-ninth.log" >"$recorded"
 behind_failure_11=test/ryker/slack/thread_status_projection_test.exs
 echo "the recorded run" >>"$repo/untracked.txt"
 : >"$work/calls"
@@ -170,7 +183,7 @@ for number in $(seq 1 105); do
   file=test/first_test.exs
   ((number <= 99)) || file=test/past_ninety_nine_test.exs
   printf '%3s) test fails under load (T)\n     %s:7\n' "$number" "$file"
-done | { echo "== async files" && cat && printf '200 tests, 105 failures\n== red partitions: 0\n'; } | run
+done | { echo "== async files" && cat && printf 'Result: 95/200 passed\nFailed: 105 tests\n== red partitions: 0\n'; } | run
 check "a run with no space before the number passes once each file passed alone" 0 "$?"
 check "and the file past the ninety-ninth failure ran again" \
   "test/first_test.exs test/past_ninety_nine_test.exs" "$(ran_again)"
@@ -179,13 +192,15 @@ run <<'LOG'
 == async files
   1) test fails under load (T)
      test/async_test.exs:1
-2 tests, 1 failure
+Result: 1/2 passed
+Failed: 1 test
 == serial files, partition 1 of 2
-2 tests, 0 failures (1 excluded)
+Result: 2 passed, 1 excluded
 == serial files, partition 2 of 2
   1) test fails under load (T)
      test/serial_test.exs:1
-1 test, 1 failure (1 excluded)
+Result: 0/1 passed, 1 excluded
+Failed: 1 test
 == red partitions: 0 2
 LOG
 check "failures in two partitions pass once both files passed alone" 0 "$?"
@@ -207,7 +222,8 @@ run <<'LOG'
      test/async_test.exs:1
   2) test its location is no test file (T)
      test/support/shared_case.ex:12
-3 tests, 2 failures
+Result: 1/3 passed
+Failed: 2 tests
 == red partitions: 0
 LOG
 refused "a failure the gate cannot read fails the gate" "ExUnit printed 2 failures, this gate read 1" "$?"
@@ -218,18 +234,30 @@ run <<'LOG'
      test/async_test.exs:1
   1) AModuleTest: failure on setup_all callback, all tests have been invalidated
      ** (DBConnection.ConnectionError) connection not available
-5 tests, 1 failure, 2 invalid
+Result: 1/2 passed, 2 invalid, 1 skipped, 1 excluded
+Failed: 1 test
 == red partitions: 0
 LOG
 refused "tests a setup_all failure kept from running fail the gate" "2 tests never ran after a failed setup_all" "$?"
+
+# With no runnable tests there is no "Failed:" line. The setup failure still blocks a rerun.
+run <<'LOG'
+== async files
+  0) AModuleTest: failure on setup_all callback, all tests have been invalidated
+     ** (RuntimeError) setup failure
+Result: 0 tests, 2 invalid
+== red partitions: 0
+LOG
+refused "a setup failure that invalidated the entire partition fails the gate" "2 tests never ran after a failed setup_all" "$?"
 
 run <<'LOG'
 == async files
   1) test fails under load (T)
      test/async_test.exs:1
-2 tests, 1 failure
+Result: 1/2 passed
+Failed: 1 test
 == serial files, partition 1 of 1
-3 tests, 0 failures
+Result: 3 passed
 ERROR! Test suite aborted after successful execution due to warnings
 == red partitions: 0 1
 LOG
@@ -239,7 +267,8 @@ run <<'LOG'
 == async files
   1) test fails under load (T)
      test/async_test.exs:1
-2 tests, 1 failure
+Result: 1/2 passed
+Failed: 1 test
 == serial files, partition 1 of 1
 Segmentation fault
 == red partitions: 0 1
@@ -250,7 +279,8 @@ run <<'LOG'
 == async files
   1) test fails under load (T)
      test/async_test.exs:1
-2 tests, 1 failure
+Result: 1/2 passed
+Failed: 1 test
 LOG
 refused "a run that ended early fails the gate" "ended before every partition reported" "$?"
 

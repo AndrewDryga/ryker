@@ -16,6 +16,13 @@ defmodule Ryker.ControlPlane.ModelRequestsTest do
   alias Ryker.Settings
   alias Ryker.Work.{CandidateResponse, Custody, Session, Submission, Turn}
 
+  # An episode without a briefing had no links, so the route check never ran.
+  test "a work briefing links directly to its request on the timeline" do
+    {episode, turn, _prompt} = frozen_turn!()
+    request = timeline_request(episode, turn)
+    assert request.href == "/timeline/#{episode.id}#request-#{turn.id}"
+  end
+
   test "procedure inspection opens the exact historical revision available on demand" do
     historical = "Instructions retained from a previous version."
     {episode, turn, prompt} = frozen_turn!(%{"verify-rollout" => historical})

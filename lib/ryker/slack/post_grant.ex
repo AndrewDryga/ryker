@@ -60,7 +60,7 @@ defmodule Ryker.Slack.PostGrant do
 
   defp path_timestamp(value) do
     split = byte_size(value) - 6
-    <<seconds::binary-size(split), fraction::binary-size(6)>> = value
+    <<seconds::binary-size(^split), fraction::binary-size(6)>> = value
     valid_timestamp(seconds <> "." <> fraction)
   end
 

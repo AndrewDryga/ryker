@@ -205,10 +205,6 @@ defmodule Ryker.Slack.InteractionRepaint do
          true <- owner == episode.id do
       source_status(turn, document, episode, session)
     else
-      # Only a source that is gone, or a receipt that is not this reply's,
-      # withdraws it; any other error is Ryker's and is checked again.
-      {:error, {:work_knowledge_context_stale, _, _}} -> :withdrawn
-      {:error, reason} -> {:error, reason}
       _refused -> :withdrawn
     end
   end

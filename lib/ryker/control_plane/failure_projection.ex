@@ -1148,11 +1148,7 @@ defmodule Ryker.ControlPlane.FailureProjection do
     }
 
   defp slack_connection do
-    state =
-      case ProductReadiness.current() do
-        %{slack: %{state: state}} -> state
-        _other -> :unknown
-      end
+    state = ProductReadiness.current().slack.state
 
     # When Slack's bot sign-in was last saved or checked: a refusal older than
     # that may already be fixed.

@@ -522,7 +522,6 @@ defmodule Ryker.Publication.Review do
       :ok
     else
       false -> {:error, {:invalid_publication_review, :publishable}}
-      {:error, reason} -> {:error, reason}
     end
   end
 

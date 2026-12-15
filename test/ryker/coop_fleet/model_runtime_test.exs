@@ -542,7 +542,7 @@ defmodule Ryker.CoopFleet.ModelRuntimeTest do
     {:ok, <<1::1, _reserved::3, opcode::4, 1::1, size::7>>} = :gen_tcp.recv(socket, 2, 10_000)
     assert size < 126
 
-    {:ok, <<mask::binary-size(4), data::binary-size(size)>>} =
+    {:ok, <<mask::binary-size(4), data::binary-size(^size)>>} =
       :gen_tcp.recv(socket, 4 + size, 10_000)
 
     payload =

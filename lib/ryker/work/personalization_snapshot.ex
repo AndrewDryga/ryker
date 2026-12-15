@@ -237,8 +237,6 @@ defmodule Ryker.Work.PersonalizationSnapshot do
   defp actor(%Episodes.Episode{} = destination),
     do: destination |> Episodes.Event.Query.select_asking_actor() |> Repo.one()
 
-  defp actor(_destination), do: nil
-
   @doc "Retain the validated union under the receiver's existing Session lock."
   def retain!(%Session{} = session, entries, inherited) when is_map(entries) do
     producers =

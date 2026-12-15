@@ -3721,7 +3721,6 @@ defmodule Ryker.ControlPlane.RequestContextHTML do
   defp message_context(%{"current" => false}, _kind), do: "Earlier context"
   defp message_context(_input, _kind), do: "Current message"
 
-  defp message_detail(_label, nil), do: []
   defp message_detail(_label, ""), do: []
 
   defp message_detail(label, value),

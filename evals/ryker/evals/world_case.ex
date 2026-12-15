@@ -972,7 +972,6 @@ defmodule Ryker.Evals.WorldCase do
     else
       :error -> {:error, :output_artifacts}
       {:error, _field} -> {:error, :output_artifacts}
-      false -> {:error, :output_artifacts}
     end
   end
 

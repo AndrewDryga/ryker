@@ -82,7 +82,8 @@ defmodule Ryker.Slack.Event do
   defp source_envelope(event) do
     case Map.delete(event, "action_token") do
       %{"files" => files} = event when is_list(files) ->
-        Map.put(event, "files", public_files(files))
+        files = Enum.map(files, &public_file/1)
+        Map.put(event, "files", files)
 
       event ->
         event
@@ -183,9 +184,6 @@ defmodule Ryker.Slack.Event do
   end
 
   defp files_for_edit_comparison(other), do: other
-
-  defp public_files(files) when is_list(files), do: Enum.map(files, &public_file/1)
-  defp public_files(other), do: other
 
   defp message_edit(message, event) do
     edited_at = edited_at(message)

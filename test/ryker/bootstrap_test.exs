@@ -202,7 +202,9 @@ defmodule Ryker.BootstrapTest do
       refute error.message =~ "private-secret"
     end
 
-    assert_raise ArgumentError, ~r/DATABASE_URL/, fn -> Bootstrap.load!(&Map.fetch(%{}, &1)) end
+    assert_raise ArgumentError, ~r/DATABASE_URL/, fn ->
+      Bootstrap.load!(fn _name -> :error end)
+    end
   end
 
   # Optional services were read only where they are used, and a value that

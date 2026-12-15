@@ -435,7 +435,7 @@ defmodule Ryker.ControlPlane.UsagePage do
   defp heading(:channel), do: "Channel"
   defp heading(:repository), do: "Repository"
   defp heading(:kind), do: "Work type"
-  defp heading(:user), do: "User"
+
   # A work type names what the execution bought, not an internal taxonomy.
   # "Admission", "Standard work" and "Deep work" were the router's own words for
   # its compute tiers and told an operator reading a cost page nothing.

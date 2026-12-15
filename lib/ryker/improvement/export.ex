@@ -485,5 +485,4 @@ defmodule Ryker.Improvement.Export do
   end
 
   defp iso(%DateTime{} = at), do: at |> DateTime.shift_zone!("Etc/UTC") |> DateTime.to_iso8601()
-  defp iso(nil), do: nil
 end

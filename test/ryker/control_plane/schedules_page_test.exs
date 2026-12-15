@@ -305,7 +305,12 @@ defmodule Ryker.ControlPlane.SchedulesPageTest do
       parent = self()
 
       options = %{
-        projection: %{schedules: &(send(parent, {:schedules, &1}) && [])}
+        projection: %{
+          schedules: fn params ->
+            send(parent, {:schedules, params})
+            []
+          end
+        }
       }
 
       Pages.page(["schedules"], %{"view" => "everything"}, options)

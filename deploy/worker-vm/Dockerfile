@@ -1,6 +1,6 @@
 # Build with the linux/amd64 worker image built from the same Ryker checkout as the controller.
 FROM coop-image AS worker
-FROM docker:29.10.1-dind-alpine3.25@sha256:56daaece57c7b7d7ba7b6c1f945e0179eaaaa803b45b5691a4a1f988d48263ee AS daemon
+FROM docker:29.10.2-dind-alpine3.25@sha256:ff6bd2b68a433ad63bb88db1db2087d0e6d1a5a913b3ca42dfe3cb3bd6475881 AS daemon
 FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

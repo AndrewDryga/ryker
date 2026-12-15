@@ -310,7 +310,7 @@ defmodule Ryker.ControlPlane.HTML do
           "\"><span class=\"lab-reaction-glyph\" aria-hidden=\"true\">",
           escape(glyph),
           "</span><span class=\"lab-reaction-count\" aria-hidden=\"true\">",
-          integer(count),
+          Integer.to_string(count),
           "</span></button></form>"
         ]
       end)
@@ -410,7 +410,7 @@ defmodule Ryker.ControlPlane.HTML do
     details =
       case {attachment.media_type, attachment.bytes} do
         {media_type, bytes} when is_binary(media_type) and is_integer(bytes) ->
-          [escape(media_type), " · ", integer(bytes), " bytes"]
+          [escape(media_type), " · ", Integer.to_string(bytes), " bytes"]
 
         _unavailable ->
           escape(attachment.status)
@@ -624,7 +624,7 @@ defmodule Ryker.ControlPlane.HTML do
         if(is_integer(control.choice_index),
           do: [
             "<input type=\"hidden\" name=\"choice_index\" value=\"",
-            integer(control.choice_index),
+            Integer.to_string(control.choice_index),
             "\">"
           ],
           else: ""
@@ -643,9 +643,6 @@ defmodule Ryker.ControlPlane.HTML do
       ]
     end
   end
-
-  defp integer(value) when is_integer(value), do: Integer.to_string(value)
-  defp integer(value), do: to_string(value)
 
   defp escape(value) do
     value

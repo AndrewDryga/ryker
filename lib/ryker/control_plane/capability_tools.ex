@@ -130,8 +130,7 @@ defmodule Ryker.ControlPlane.CapabilityTools do
   defp dispatch("search_slack", arguments, context) do
     with :ok <- fields(arguments, @search_fields, ["query"]),
          {:ok, query} <- text(arguments["query"], 2_048),
-         {:ok, conversations} <-
-           conversation_refs(Map.get(arguments, "conversation_refs", []), context),
+         :ok <- authorize_search(Map.get(arguments, "conversation_refs", []), context),
          {:ok, content_types} <-
            enum_list(
              Map.get(arguments, "content_types", ["messages"]),
@@ -144,8 +143,7 @@ defmodule Ryker.ControlPlane.CapabilityTools do
          {:ok, _cursor} <- optional_text(Map.get(arguments, "cursor"), 4_096),
          {:ok, limit} <- integer(Map.get(arguments, "limit", 20), 1, 20) do
       messages =
-        if "messages" in content_types and
-             (conversations != [] or Map.get(arguments, "conversation_refs", []) == []) do
+        if "messages" in content_types do
           originals =
             messages(context)
             |> Enum.filter(&within_time?(&1["occurred_at"], after_time, before_time))
@@ -158,8 +156,7 @@ defmodule Ryker.ControlPlane.CapabilityTools do
         end
 
       files =
-        if "files" in content_types and
-             (conversations != [] or Map.get(arguments, "conversation_refs", []) == []) do
+        if "files" in content_types do
           context
           |> file_metadata()
           |> Enum.filter(&file_matches?(&1, query, author_ref, after_time, before_time))
@@ -774,12 +771,9 @@ defmodule Ryker.ControlPlane.CapabilityTools do
     end)
   end
 
-  defp conversation_refs([], context), do: {:ok, [context.conversation_ref]}
-
-  defp conversation_refs([conversation_ref], %{conversation_ref: conversation_ref}),
-    do: {:ok, [conversation_ref]}
-
-  defp conversation_refs(_refs, _context), do: {:error, :unauthorized}
+  defp authorize_search([], %{conversation_ref: _ref}), do: :ok
+  defp authorize_search([conversation_ref], %{conversation_ref: conversation_ref}), do: :ok
+  defp authorize_search(_refs, _context), do: {:error, :unauthorized}
 
   defp message_matches?(message, query, author_ref, after_time, before_time) do
     query_matches?(query, [message["content"]]) and

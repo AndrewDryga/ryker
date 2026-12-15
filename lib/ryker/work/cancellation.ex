@@ -121,8 +121,6 @@ defmodule Ryker.Work.Cancellation do
     end
   end
 
-  defp prepare(_intent), do: {:error, {:invalid_work_cancellation, :document}}
-
   @spec fingerprint(intent() | receipt()) :: String.t()
   def fingerprint(document), do: CanonicalJSON.digest(document)
 

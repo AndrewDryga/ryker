@@ -441,9 +441,6 @@ defmodule Ryker.Memories do
        else: Repo.rollback(:memory_unauthorized)
   end
 
-  defp forget_home_visible(_entry, _fingerprint, _actor_ref, _conversation_ref),
-    do: Repo.rollback(:memory_unauthorized)
-
   # The memories context API for callers outside the state layer. Each
   # function is owned by the module it delegates to; see the moduledoc.
 

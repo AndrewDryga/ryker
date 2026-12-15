@@ -611,8 +611,6 @@ defmodule Ryker.GitHub.CapabilityTools do
     item["number"] == target.number and item["kind"] == kind
   end
 
-  defp current_subject?(_item, nil), do: false
-
   defp context_request(target, configured, arguments) do
     Map.merge(target, %{
       limit: arguments.limit,

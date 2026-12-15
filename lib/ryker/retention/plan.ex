@@ -65,9 +65,6 @@ defmodule Ryker.Retention.Plan do
          true <- value["resource_type"] == "discard_plan" or error(:operation_resource),
          true <- value["resource_id"] == session_id or error(:operation_identity) do
       {:ok, value}
-    else
-      {:error, reason} -> {:error, reason}
-      false -> {:error, {:invalid_discard_plan, :operation}}
     end
   end
 
@@ -128,9 +125,6 @@ defmodule Ryker.Retention.Plan do
          "status_digest" => value["status_digest"],
          "unmerged" => value["unmerged"]
        }}
-    else
-      {:error, reason} -> {:error, reason}
-      false -> {:error, {:invalid_discard_plan, :workspace}}
     end
   end
 

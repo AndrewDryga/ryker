@@ -1380,13 +1380,6 @@ defmodule Ryker.Admission.Executor do
     {:error, {:admission_generation_spent, reason}}
   end
 
-  defp close_then(session, entry, settings, result) do
-    case close_session(session, entry, settings) do
-      :ok -> result
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
   defp block_after_close(session, entry, settings, reason) do
     case close_session(session, entry, settings) do
       :ok ->

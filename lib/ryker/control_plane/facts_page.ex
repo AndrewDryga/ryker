@@ -393,8 +393,6 @@ defmodule Ryker.ControlPlane.FactsPage do
   defp uses(count, last) when is_integer(count), do: last_use("Used #{count} times", last)
   defp uses(_count, _last), do: nil
 
-  defp last_use(words, nil), do: words
-
   defp last_use(words, last) do
     case MemoryFormat.time(last, ", last ") do
       {:safe, time} -> {:safe, [Plug.HTML.html_escape(words), time]}

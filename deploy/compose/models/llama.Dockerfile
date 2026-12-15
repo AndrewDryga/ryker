@@ -1,5 +1,5 @@
 # llama.cpp serves BGE-M3 embeddings for semantic search. Its image is pinned by digest.
-FROM ghcr.io/ggml-org/llama.cpp:server@sha256:a43fd2e2f8bb0caf7cf5ba80cbd017e4ba350ee72cfa91dcde8777b6950b444b
+FROM ghcr.io/ggml-org/llama.cpp:server@sha256:d7bc6cb6d0c55b20fa7e61fc2dc1398190b89e8911b9cac146fe2aee7a9efcbe
 
 # The model is pinned by revision and digest: a moved branch or a replaced file fails the build.
 # The server does not run as root, and a downloaded file is only its owner's to read unless the

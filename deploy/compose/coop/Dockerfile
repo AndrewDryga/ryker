@@ -3,8 +3,8 @@ FROM scratch AS coop-upstream
 
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 
-ARG COOP_VERSION=v17.0.0-3-gfd60f445
-ARG COOP_REVISION=fd60f4455dd8427d31bbb765d2b97c559669ef4b
+ARG COOP_VERSION=v17.1.0
+ARG COOP_REVISION=16c0d1d34cadbda4372dc5d15be740d4dd84631b
 
 # Only the pinned commit, and each download tried again: on 2026-10-17 the tenant host's network
 # broke off a clone of Coop's whole history twice, after 397 s and 36 s, and its worker stayed on
@@ -31,7 +31,7 @@ RUN --mount=type=bind,from=coop-upstream,target=/upstream \
       -o /out/coop .
 
 # The image the worker's Docker daemon runs (compose.yml `ryker-coop-docker`), by the same digest.
-FROM docker:29.10.1-dind-alpine3.25@sha256:56daaece57c7b7d7ba7b6c1f945e0179eaaaa803b45b5691a4a1f988d48263ee AS docker
+FROM docker:29.10.2-dind-alpine3.25@sha256:ff6bd2b68a433ad63bb88db1db2087d0e6d1a5a913b3ca42dfe3cb3bd6475881 AS docker
 
 FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 

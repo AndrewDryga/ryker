@@ -1446,8 +1446,7 @@ defmodule Ryker.ControlPlane.SettingsPage do
         <p :if={@line.reason && (!@ready || @line.status == :broken)}>{@line.reason}</p>
         <p :if={@ready}>
           Connected as <strong>@{@view.snapshot.github.app_slug}</strong>. To rotate its key, make a new one under
-          <strong>Credentials → Key pairs</strong>
-          and upload it below.
+          <strong>Credentials → Key pairs</strong> and upload it below.
         </p>
         <%!-- What GitHub sent is the connection's state, so it reads with
         "Connected as", not squeezed between the form's button and Disconnect
@@ -1526,13 +1525,11 @@ defmodule Ryker.ControlPlane.SettingsPage do
           </li>
           <li>
             Copy the <strong>App ID</strong>
-            from <strong>About</strong>
-            at the top of the App's page into the form below.
+            from <strong>About</strong> at the top of the App's page into the form below.
           </li>
           <li>
             Open <strong>Credentials → Key pairs</strong>
-            and choose <strong>New key</strong>. Upload the <code>.pem</code>
-            file GitHub downloads.
+            and choose <strong>New key</strong>. Upload the <code>.pem</code> file GitHub downloads.
           </li>
         </ol>
         <.github_form
@@ -1608,8 +1605,7 @@ defmodule Ryker.ControlPlane.SettingsPage do
           </li>
           <li>
             Copy the <strong>Client ID</strong>
-            from <strong>About</strong>
-            at the top of the App's page into the field below.
+            from <strong>About</strong> at the top of the App's page into the field below.
           </li>
           <li>
             Open <strong>Credentials → Client secrets</strong>

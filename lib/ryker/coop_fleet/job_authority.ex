@@ -146,8 +146,6 @@ defmodule Ryker.CoopFleet.JobAuthority do
       else: {:ok, session}
   end
 
-  defp refresh_sources(session, _root, _prepare, _reader), do: {:ok, session}
-
   defp refresh_job(session, job, root, prepare, reader) do
     with :ok <- uncreated(session),
          {:ok, snapshot} <- Settings.fetch(),

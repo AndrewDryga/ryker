@@ -352,6 +352,4 @@ defmodule Ryker.CoopFleet.ModelPermits do
   rescue
     _invalid -> nil
   end
-
-  defp http_date(_value), do: nil
 end

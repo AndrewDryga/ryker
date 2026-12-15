@@ -451,8 +451,6 @@ defmodule Ryker.Admission do
       else: {:error, {:admission_rejected, :work_scope_not_allowed}}
   end
 
-  defp reauthorize_candidates(_context), do: {:error, {:admission_rejected, :context}}
-
   # An edit still belongs to its original episode. A route changed to another
   # environment cannot move that source or offer its old findings, and a model
   # cannot satisfy both rules. Block once before spending a routing turn.

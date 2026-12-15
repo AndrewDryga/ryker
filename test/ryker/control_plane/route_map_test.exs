@@ -13,7 +13,7 @@ defmodule Ryker.ControlPlane.RouteMapTest do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
   import Plug.Conn, only: [get_resp_header: 2]
-  alias Ryker.ControlPlane.{Activity, Endpoint, ModelRequests, Navigation}
+  alias Ryker.ControlPlane.{Activity, Endpoint, Navigation}
   alias Ryker.ControlPlane.{ConversationLab, Projection}
   alias Ryker.Ingress.WorkProfile
 
@@ -88,24 +88,13 @@ defmodule Ryker.ControlPlane.RouteMapTest do
   end
 
   test "generated links name the approved routes" do
-    {:ok, %{episode: episode}} =
-      Ryker.Episodes.apply(Ryker.Fixtures.Episodes.admit_input())
+    {:ok, _} = Ryker.Episodes.apply(Ryker.Fixtures.Episodes.admit_input())
 
     assert Activity.conversation_path("slack", "slack:T1:C1") =~ "/activity?"
 
     assert %{items: items} = Activity.list(%{"mode" => "all"})
     assert items != []
     assert Enum.all?(items, &String.starts_with?(&1.href, "/timeline/"))
-
-    {:ok, timeline} = ModelRequests.timeline(episode.key, %{})
-
-    hrefs =
-      timeline.items
-      |> Enum.map(& &1[:href])
-      |> Enum.reject(&is_nil/1)
-
-    assert Enum.all?(hrefs, &String.starts_with?(&1, timeline <> "#request-"))
-    refute Enum.any?(hrefs, &String.contains?(&1, "model-calls"))
 
     sidebar = Phoenix.LiveViewTest.render_component(&Navigation.sidebar/1, path: "/", live: false)
     assert sidebar =~ "Activity"

@@ -96,7 +96,6 @@ defmodule Ryker.Evals.WorldCoverage do
        }}
     else
       {:error, field} -> {:error, {:invalid_world_coverage, field}}
-      false -> {:error, {:invalid_world_coverage, :document}}
     end
   end
 

@@ -76,14 +76,14 @@ defmodule Ryker.CoopFleet.WorkspaceCheckpointBundle do
     if byte_size(bytes) < needed do
       {:ok, %{state | phase: {:header, previous <> bytes}}}
     else
-      <<part::binary-size(needed), rest::binary>> = bytes
+      <<part::binary-size(^needed), rest::binary>> = bytes
       feed_header(state, previous <> part, rest)
     end
   end
 
   defp feed(%{phase: {:body, member, left, hash, scan, parts}} = state, bytes) do
     count = min(left, byte_size(bytes))
-    <<part::binary-size(count), rest::binary>> = bytes
+    <<part::binary-size(^count), rest::binary>> = bytes
     hash = :crypto.hash_update(hash, part)
     parts = if member == :manifest and part != "", do: [:binary.copy(part) | parts], else: parts
 
@@ -98,7 +98,7 @@ defmodule Ryker.CoopFleet.WorkspaceCheckpointBundle do
 
   defp feed(%{phase: {:padding, left}} = state, bytes) do
     count = min(left, byte_size(bytes))
-    <<padding::binary-size(count), rest::binary>> = bytes
+    <<padding::binary-size(^count), rest::binary>> = bytes
 
     if padding == :binary.copy(<<0>>, count) do
       if count == left,

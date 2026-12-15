@@ -3,7 +3,7 @@ defmodule Ryker.Fixtures.WorkspaceCheckpoint do
   import Ryker.TestHelpers, only: [digest: 1]
   alias Ryker.CoopFleet.WorkspaceCheckpoint
 
-  def build(attributes \\ %{}) do
+  def build(attributes) do
     patch = Map.get(attributes, :patch, :binary.copy(<<0>>, 1_024))
     task = Map.get(attributes, :task, "Status: in_progress\n")
 

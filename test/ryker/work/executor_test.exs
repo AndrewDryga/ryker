@@ -5752,6 +5752,8 @@ defmodule Ryker.Work.ExecutorTest do
     cases = [
       {Keyword.put(valid, :api, "module"), :api},
       {Keyword.put(valid, :lease_seconds, 0), :lease_seconds},
+      # Computing the heartbeat before validation raised on a fractional lease.
+      {Keyword.put(valid, :lease_seconds, 1.5), :lease_seconds},
       {Keyword.put(valid, :max_block_ms, 20_000), :max_block_ms},
       {Keyword.put(valid, :max_polls, 0), :max_polls},
       {Keyword.put(valid, :monotonic_ms, :clock), :monotonic_ms},

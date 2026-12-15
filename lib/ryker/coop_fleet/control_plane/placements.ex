@@ -507,8 +507,6 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
       DateTime.compare(worker.last_seen_at, cutoff) != :lt
   end
 
-  defp worker_current?(nil, _workspace_ref, _now), do: false
-
   # A placement this poll took out of :active — its authority changed, or an
   # operator drained it — is never selected again by the renewal below, so an
   # expired one stayed current forever and readiness stayed red with

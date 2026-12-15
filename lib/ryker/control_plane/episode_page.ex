@@ -1958,8 +1958,6 @@ defmodule Ryker.ControlPlane.EpisodePage do
     """
   end
 
-  defp precise_clock(nil), do: "Not recorded"
-
   defp precise_clock(at) do
     {microseconds, _precision} = at.microsecond
 
@@ -2602,7 +2600,6 @@ defmodule Ryker.ControlPlane.EpisodePage do
   defp chapter_title(%{band: :routing}), do: "Routing"
   defp chapter_title(%{band: :work}), do: "The work"
   defp chapter_title(%{band: :answer}), do: "The answer"
-  defp chapter_title(chapter), do: chapter.title
 
   defp phase_title(:ready), do: "Intake"
   defp phase_title(:routing), do: "Routing"

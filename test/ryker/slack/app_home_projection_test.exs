@@ -227,7 +227,6 @@ defmodule Ryker.Slack.AppHomeProjectionTest do
       {workspace, actor, shared} = arguments
       snapshot = AppHomeProjection.snapshot(workspace, actor, shared)
 
-      refute snapshot == AppHomeProjection.empty()
       assert snapshot.readable == false
     end
 

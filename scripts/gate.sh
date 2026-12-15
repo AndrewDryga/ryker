@@ -179,7 +179,7 @@ run_make() {
 # shellcheck disable=SC2317,SC2329 # run through in_group
 show_progress() {
   tail -n 0 -F "$log" 2>/dev/null |
-    awk '/^== (async|serial)|^Finished in|^[0-9]+ tests?, / { print "  " $0; fflush() }'
+    awk '/^== (async|serial)|^Finished in|^Result: |^Failed: / { print "  " $0; fflush() }'
 }
 
 phase=$(date +%s)
@@ -262,11 +262,13 @@ partition_report() {
       }
     }
     /^ *[0-9]+\) (test|doctest|property) / { header = 1; next }
-    /^[0-9]+ (test|doctest|propert)[a-z]*, / {
+    # ExUnit 1.20 reports passed/total across all test types when any failed.
+    # Invalid tests never ran, so they are outside that total.
+    /^Result: ([0-9]+(\/[0-9]+)? passed|0 tests)( |,|$)/ {
       totals = 1
-      fields = split($0, field, /, | \(/)
-      for (i = 1; i <= fields; i++) {
-        if (field[i] ~ /^[0-9]+ failures?$/) printed = field[i] + 0
+      printed = split($2, count, "/") == 2 ? count[2] - count[1] : 0
+      fields = split($0, field, /, /)
+      for (i = 2; i <= fields; i++) {
         if (field[i] ~ /^[0-9]+ invalid$/) invalid = field[i] + 0
       }
     }

@@ -27,17 +27,17 @@ if [ "${2:-}" = --host ] && [ "$(uname -s)" = Linux ] &&
    ! "$work/vl-convert" --version >/dev/null 2>&1; then
   case "$asset" in
     linux-64)
-      package=2814165ecd61dee3d64ca4dedfbe47fc9da5e3d1
-      checksum=b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf
+      package=3bcd5b6e7a6002bfd91c797b3e0403dbe9e13696
+      checksum=e9bb3497fa0def62266ef6300d07ce830ef52d52922352723417d3719ef87f0e
       library=x86_64-linux-gnu
       loader=ld-linux-x86-64.so.2 ;;
     linux-aarch64)
-      package=0211eeeed5b5ca90c8c47ed06e22e557a82795d2
-      checksum=0966fc3da1a26cc57647c68b5736f791b6e7eb498173a7993f63b6c89b4ed4f5
+      package=23653997e825f1e3c8b3174aa0f0c7f30d17dc96
+      checksum=ebcfd639bfc151e63d4826ea573aebc2a1cda2e0558b544fe712ea0fbd58ac30
       library=aarch64-linux-gnu
       loader=ld-linux-aarch64.so.1 ;;
   esac
-  compat=vl-convert-1.9.0-glibc-2.41-deb13u5
+  compat=vl-convert-1.9.0-glibc-2.41-deb13u6
   curl -fsSL --retry 3 -o "$work/libc6.deb" "https://snapshot.debian.org/file/$package"
   (cd "$work" && echo "$checksum  libc6.deb" | sha256sum -c -)
   mkdir "$work/$compat"
