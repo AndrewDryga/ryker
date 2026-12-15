@@ -15,7 +15,7 @@ defmodule Ryker.Operator.WorkspaceInputs do
              reference["byte_size"] <= @maximum_bytes,
          %{repository: repo, commit: base} when is_binary(repo) and is_binary(base) <- placement,
          root = root(options),
-         true <- CoopFleet.Bodies.room?(root, reference["byte_size"]) do
+         :ok <- CoopFleet.Bodies.check_storage(root, reference["byte_size"], options) do
       upload = %__MODULE__{id: Ecto.UUID.generate(), reference: reference}
 
       identity = %{
@@ -46,6 +46,7 @@ defmodule Ryker.Operator.WorkspaceInputs do
           do: File.rm_rf(Path.join(root, upload.id))
       end
     else
+      {:error, :insufficient_storage} -> {:error, :insufficient_storage}
       _invalid -> {:error, :invalid_fleet_workspace}
     end
   end

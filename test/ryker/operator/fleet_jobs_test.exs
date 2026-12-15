@@ -315,6 +315,32 @@ defmodule Ryker.Operator.FleetJobsTest do
     assert Ryker.CoopFleet.ServiceRelays.verify(token, preview) == :error
   end
 
+  # A full controller used to tell operators to replace a valid workspace.
+  # Refuse before consuming the archive or creating a job.
+  @tag :tmp_dir
+  test "a full controller reports insufficient storage for a valid workspace", %{tmp_dir: dir} do
+    id = Ecto.UUID.generate()
+    placement = %{environment: "local", repository: "project", commit: String.duplicate("a", 40)}
+    data = archive(id, placement, "local binary content")
+
+    options = [
+      body_root: dir,
+      checkpoint_key: Ryker.Secret.new(:binary.copy(<<7>>, 32)),
+      storage_available: fn _ -> {:ok, 0} end
+    ]
+
+    assert Ryker.Operator.WorkspaceInputs.submit(
+             id,
+             placement,
+             reference(data),
+             Stream.map([data], fn _ -> flunk("read from a refused upload") end),
+             options,
+             fn _, _ -> flunk("admitted a job without storage") end
+           ) == {:error, :insufficient_storage}
+
+    refute File.exists?(Ryker.Operator.WorkspaceInputs.root(options))
+  end
+
   @tag :tmp_dir
   test "local input is bound to the operator receipt, active worker and exact body", %{
     tmp_dir: dir
@@ -323,7 +349,13 @@ defmodule Ryker.Operator.FleetJobsTest do
     id = Ecto.UUID.generate()
     placement = %{environment: "local", repository: "project", commit: String.duplicate("a", 40)}
     placement = Map.put(placement, :purpose, "verification")
-    options = [body_root: dir, checkpoint_key: Ryker.Secret.new(:binary.copy(<<7>>, 32))]
+
+    options = [
+      body_root: dir,
+      checkpoint_key: Ryker.Secret.new(:binary.copy(<<7>>, 32)),
+      storage_available: fn _ -> {:ok, 6 * 1_024 * 1_024 * 1_024} end
+    ]
+
     root = Ryker.Operator.WorkspaceInputs.root(options)
     submit = fn job, placed -> FleetJobs.submit(job, placed, "Use local edits", &policy/2) end
 

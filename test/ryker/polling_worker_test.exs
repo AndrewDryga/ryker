@@ -390,11 +390,12 @@ defmodule Ryker.PollingWorkerTest do
   defp isolated_pool! do
     parent = self()
 
+    # Only the dispatcher's probe needs its short deadline. A pool-wide
+    # 50 ms timeout disconnected the successful readiness check under load.
     options = [
       name: nil,
       pool: DBConnection.ConnectionPool,
       pool_size: 1,
-      timeout: 50,
       queue_target: 10,
       queue_interval: 10,
       after_connect: fn _connection -> send(parent, :isolated_pool_connected) end

@@ -153,7 +153,8 @@ defmodule Ryker.CoopFleet.Router do
          {:ok, root} <- Keyword.fetch(options, :body_root),
          {:ok, key} <- Keyword.fetch(options, :checkpoint_key),
          {:ok, reference} <- body_reference(conn),
-         :ok <- allowed_size(command, root, reference),
+         :ok <- allowed_size(command, reference),
+         :ok <- Bodies.check_storage(root, reference["byte_size"], options),
          {:ok, conn} <- Bodies.receive_response(root, id, reference, certificate, conn, key) do
       json_response(conn, 200, reference)
     else
@@ -428,14 +429,11 @@ defmodule Ryker.CoopFleet.Router do
       {:ok, conn}
   end
 
-  # Refused before a byte is read: larger than anything Ryker reads back for
-  # this command, or more than the volume can hold and keep its reserve.
-  defp allowed_size(command, root, %{"byte_size" => size}) do
-    cond do
-      size > Bodies.response_allowance(command) -> {:error, :response_body_too_large}
-      not Bodies.room?(root, size) -> {:error, :insufficient_storage}
-      true -> :ok
-    end
+  # Refuse a body larger than Ryker reads back before checking the volume.
+  defp allowed_size(command, %{"byte_size" => size}) do
+    if size > Bodies.response_allowance(command),
+      do: {:error, :response_body_too_large},
+      else: :ok
   end
 
   defp body_reference(conn) do

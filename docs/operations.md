@@ -679,6 +679,11 @@ job, repository, commit and controller credential scanner before admitting work.
 The assigned worker downloads the encrypted-at-rest input over its authenticated
 connection. Project setup changes require approval at the managed source commit.
 
+If `fleet-submit-local` returns `insufficient_storage`, check the controller volume that
+holds `/var/lib/ryker`. Both local uploads and worker responses must leave 5 GiB free.
+Make room on that volume and retry the same job. A storage refusal happens before
+Ryker reads the archive or admits the job.
+
 Use `fleet-list [PAGE]` for submissions, `fleet-workers [PAGE]` for reported slots, CPU,
 memory and disk, and `fleet-events JOB_UUID [PAGE]` for the job's retained worker events.
 Pages include the filtered total and page count. Each event names its worker, session and

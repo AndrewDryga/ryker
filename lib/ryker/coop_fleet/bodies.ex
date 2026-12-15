@@ -66,14 +66,19 @@ defmodule Ryker.CoopFleet.Bodies do
   def response_allowance(%Command{}), do: @document_bytes
 
   @doc """
-  Whether the volume under `root` keeps its reserve after `bytes` more. A
-  volume that cannot be measured is not refused for that.
+  Refuse an upload that would use the controller's storage reserve.
+  A volume that cannot be measured is not refused for that.
   """
-  @spec room?(String.t(), non_neg_integer(), non_neg_integer()) :: boolean()
-  def room?(root, bytes, reserve \\ Defaults.fetch!(:retention).storage_reserve_bytes) do
-    case available_bytes(root) do
-      {:ok, available} -> available - bytes >= reserve
-      :unknown -> true
+  @spec check_storage(String.t(), non_neg_integer(), keyword()) ::
+          :ok | {:error, :insufficient_storage}
+  def check_storage(root, bytes, options) do
+    measure = Keyword.get(options, :storage_available, &available_bytes/1)
+    reserve = Defaults.fetch!(:retention).storage_reserve_bytes
+
+    case measure.(root) do
+      {:ok, available} when available - bytes < reserve -> {:error, :insufficient_storage}
+      {:ok, _available} -> :ok
+      :unknown -> :ok
     end
   end
 

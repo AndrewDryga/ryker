@@ -80,7 +80,7 @@ defmodule Ryker.CoopFleet.RouterTest do
       |> put_req_header("content-length", to_string(byte_size(bytes)))
       |> put_req_header("x-coop-body-sha256", hash)
       |> put_peer_data(%{address: {127, 0, 0, 1}, port: 1234, ssl_cert: certificate})
-      |> Router.call(body_root: root, checkpoint_key: key)
+      |> Router.call(body_root: root, checkpoint_key: key, storage_available: &ample_space/1)
     end
 
     assert upload.(Ecto.UUID.generate(), reference["sha256"]).status == 404
@@ -1158,7 +1158,7 @@ defmodule Ryker.CoopFleet.RouterTest do
           |> put_req_header("content-length", to_string(byte_size(bundle)))
           |> put_req_header("x-coop-body-sha256", checkpoint["bundle"]["sha256"])
           |> put_peer_data(%{address: {127, 0, 0, 1}, port: 1234, ssl_cert: certificate})
-          |> Router.call(body_root: root, checkpoint_key: key)
+          |> Router.call(body_root: root, checkpoint_key: key, storage_available: &ample_space/1)
 
         assert upload.status == 200
 
@@ -1326,19 +1326,38 @@ defmodule Ryker.CoopFleet.RouterTest do
     bundle =
       command!(certificate, "get_checkpoint_bundle", %{"operation_id" => "checkpoint-limits"})
 
-    {root, stored} = upload_over_document_limit(bundle, certificate)
+    reserve = Ryker.Defaults.fetch!(:retention).storage_reserve_bytes
+    space = fn _ -> {:ok, reserve + 8 * 1_024 * 1_024 + 1} end
+    {root, stored} = upload_over_document_limit(bundle, certificate, space)
 
     assert stored.status == 200
     assert {:ok, _body, _reference} = Bodies.fetch(root, bundle.id, :response)
   end
 
-  test "a body is stored only while the volume keeps its reserve" do
-    root = System.tmp_dir!()
-    assert Bodies.room?(root, 1, 0)
-    refute Bodies.room?(root, 1, Integer.pow(2, 62))
+  test "the controller measures free space on the parent before the first upload" do
+    root = Path.join(System.tmp_dir!(), Ecto.UUID.generate())
+    assert Bodies.check_storage(root, Integer.pow(2, 62), []) == {:error, :insufficient_storage}
   end
 
-  defp upload_over_document_limit(command, certificate) do
+  # Two uploads returned 507 when the test machine crossed the production
+  # reserve. Exercise that boundary deliberately, down to the final byte.
+  test "a checkpoint that would dip into the controller reserve is refused before storage" do
+    certificate = authorize_and_poll!()
+
+    bundle =
+      command!(certificate, "get_checkpoint_bundle", %{"operation_id" => "checkpoint-space"})
+
+    reserve = Ryker.Defaults.fetch!(:retention).storage_reserve_bytes
+    space = fn _ -> {:ok, reserve + 8 * 1_024 * 1_024} end
+    {root, refused} = upload_over_document_limit(bundle, certificate, space)
+    assert refused.status == 507
+    assert Jason.decode!(refused.resp_body)["error"]["code"] == "insufficient_storage"
+    assert {:error, _} = Bodies.fetch(root, bundle.id, :response)
+  end
+
+  defp ample_space(_root), do: {:ok, 6 * 1_024 * 1_024 * 1_024}
+
+  defp upload_over_document_limit(command, certificate, available \\ &ample_space/1) do
     root = Path.join(System.tmp_dir!(), "coop-body-limits-#{Ecto.UUID.generate()}")
     on_exit(fn -> File.rm_rf!(root) end)
     bytes = :binary.copy(<<1>>, 8 * 1_024 * 1_024 + 1)
@@ -1352,7 +1371,11 @@ defmodule Ryker.CoopFleet.RouterTest do
         digest(bytes)
       )
       |> put_peer_data(%{address: {127, 0, 0, 1}, port: 1234, ssl_cert: certificate})
-      |> Router.call(body_root: root, checkpoint_key: Ryker.Secret.new(:binary.copy(<<7>>, 32)))
+      |> Router.call(
+        body_root: root,
+        checkpoint_key: Ryker.Secret.new(:binary.copy(<<7>>, 32)),
+        storage_available: available
+      )
 
     {root, response}
   end
