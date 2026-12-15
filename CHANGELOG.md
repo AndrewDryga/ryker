@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.9
+
+- You can start an inline review thread on an open PR Ryker created without mentioning Ryker, even after it stops polling the PR.
+- Saved corrections to an existing PR can reach review when a local check blocks. Ryker still checks the branch and commit before pushing.
+- Delivery waits for rate limits to clear. Temporary provider delays and worker capacity limits no longer look like permanent failures.
+- Updated Elixir to 1.20.5 and Erlang/OTP to 29.2.
+
 ## 0.13.8
 
 - Slack monitoring updates keep the original reply and flag it as outdated when a follow-up replaces an earlier measurement. Ryker still hides replies whose sources have been withdrawn.
