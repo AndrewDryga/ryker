@@ -1,8 +1,13 @@
 defmodule Ryker.GitHub.TaskAccessTest do
   use Ryker.DataCase, async: false
-  alias Ryker.GitHub.{Binding, TaskAccess}
+  alias Ryker.Fixtures.{Corrections, TaskOffer}
+  alias Ryker.GitHub.{Binding, Client, Input, TaskAccess}
   alias Ryker.Ingress
+  alias Ryker.Records
   alias Ryker.Settings
+  alias Ryker.StateTools
+  alias Ryker.TestSupport.RecordedGitHub
+  alias Ryker.Work
 
   setup do
     {:ok, settings} = Settings.initialize("control-plane:local")
@@ -107,5 +112,172 @@ defmodule Ryker.GitHub.TaskAccessTest do
 
     assert TaskAccess.authorize(entry, "widget", options) ==
              {:error, :task_instruction_not_authorized}
+  end
+
+  describe "a new task from a comment on Ryker's PR" do
+    setup %{entry: entry, options: options} do
+      # The signed top-level request in RouterTest has no head or branch.
+      author = %{"id" => 4321, "type" => "Bot"}
+      issue = %{"number" => 42, "state" => "open", "user" => author, "pull_request" => %{}}
+
+      payload =
+        Map.merge(entry.content["payload"], %{
+          "action" => "created",
+          "issue" => issue,
+          "comment" => %{
+            "id" => 9102,
+            "body" => "Rebase it",
+            "created_at" => "2026-08-28T12:00:00Z"
+          }
+        })
+
+      event = %{
+        event_name: "issue_comment",
+        payload: payload,
+        event_ref: "published-pull-comment-9102",
+        delivery_ref: "published-pull-comment-9102"
+      }
+
+      {:ok, input} = Input.normalize(event, options.bindings["widget"].binding)
+      source = Corrections.correction!(input: input, text: payload["comment"]["body"])
+      {:ok, client} = Client.new(http: self(), requester: RecordedGitHub)
+
+      options =
+        update_in(
+          options.bindings["widget"],
+          &Map.merge(&1, %{read_client: client, base_branch: "refs/heads/main"})
+        )
+
+      options = %{options | repository_access: fn _, _ -> :ok end}
+
+      pull = %{
+        "number" => 42,
+        "user" => author,
+        "state" => "open",
+        "merged" => false,
+        "head" => %{
+          "ref" => "ryker/fix",
+          "repo" => %{"id" => 99},
+          "sha" => String.duplicate("a", 40)
+        },
+        "base" => %{"ref" => "main", "repo" => %{"id" => 99}}
+      }
+
+      %{source: source, options: options, pull: pull}
+    end
+
+    # A task started after its previous publication was discarded opened a second PR.
+    test "the task starts on the original PR head even when the model selects another source",
+         %{source: source, options: options, pull: pull} do
+      RecordedGitHub.reply([
+        {:get, "/repos/acme/widget/pulls/42", {:ok, %{status: 200, body: pull}}}
+      ])
+
+      authorize = fn
+        {:policy, entry}, repository -> TaskAccess.policy(entry, repository, options)
+        entry, repository -> TaskAccess.authorize(entry, repository, options)
+      end
+
+      arguments =
+        TaskOffer.payload(%{
+          "repository" => "widget",
+          "repository_source" => %{"kind" => "pull_request", "number" => 43},
+          "instruction_ref" => source.arguments["source_event_ref"],
+          "start" => true
+        })
+
+      assert {:ok, started} =
+               StateTools.FixedTools.call("request_task", arguments,
+                 binding: source.binding,
+                 task_authorizer: authorize
+               )
+
+      record = Repo.get_by!(Records.Record, ref: started["record_ref"])
+      session = Repo.get_by!(Work.Session, episode_id: record.confirmed_episode_id)
+      head = pull["head"]["sha"]
+
+      assert %{
+               "kind" => "existing_pull_request",
+               "number" => 42,
+               "head_commit" => ^head,
+               "head_ref" => "refs/heads/ryker/fix",
+               "base_ref" => "refs/heads/main",
+               "findings" => [],
+               "authorization" => %{"kind" => "github_user", "id" => 7}
+             } = session.publication_target
+
+      assert session.publication_target["source_input_id"] == source.entry.id
+      assert session.repository_source == %{"kind" => "commit", "sha" => head}
+      assert RecordedGitHub.unanswered() == []
+    end
+
+    test "a closed, forked, mismatched or unavailable PR cannot fall back to a new draft",
+         %{source: source, options: options, pull: pull} do
+      for changed <- [
+            put_in(pull["state"], "closed"),
+            put_in(pull["merged"], true),
+            put_in(pull["head"]["sha"], nil),
+            put_in(pull["head"]["repo"]["id"], 100),
+            put_in(pull["base"]["repo"]["id"], 100),
+            put_in(pull["base"]["ref"], "release"),
+            put_in(pull["user"]["id"], 123),
+            put_in(pull["user"]["type"], "User"),
+            put_in(pull["head"]["ref"], "main"),
+            put_in(pull["number"], 43)
+          ] do
+        RecordedGitHub.reply([
+          {:get, "/repos/acme/widget/pulls/42", {:ok, %{status: 200, body: changed}}}
+        ])
+
+        assert TaskAccess.authorize(source.entry, "widget", options) ==
+                 {:error, :task_instruction_not_authorized}
+
+        assert RecordedGitHub.unanswered() == []
+      end
+
+      RecordedGitHub.reply([{:get, "/repos/acme/widget/pulls/42", {:error, :timeout}}])
+
+      assert TaskAccess.authorize(source.entry, "widget", options) ==
+               {:error, {:github_repository_access_unavailable, :timeout}}
+    end
+
+    test "inline feedback is tied to its signed head and only this App's PR",
+         %{source: source, options: options, policy: policy, pull: pull} do
+      payload =
+        source.entry.content["payload"]
+        |> Map.delete("issue")
+        |> Map.put("pull_request", pull)
+
+      entry = %{
+        source.entry
+        | content: %{"event_name" => "pull_request_review_comment", "payload" => payload}
+      }
+
+      human =
+        put_in(entry.content["payload"]["pull_request"]["user"], %{"id" => 8, "type" => "User"})
+
+      other = put_in(entry.content["payload"]["pull_request"]["user"]["id"], 123)
+      assert TaskAccess.authorize(human, "widget", options) == {:ok, policy}
+      assert TaskAccess.authorize(other, "widget", options) == {:ok, policy}
+
+      reply = {:get, "/repos/acme/widget/pulls/42", {:ok, %{status: 200, body: pull}}}
+      RecordedGitHub.reply([reply, reply])
+
+      missing = put_in(entry.content["payload"]["pull_request"]["head"], nil)
+
+      assert TaskAccess.authorize(missing, "widget", options) ==
+               {:error, :task_instruction_not_authorized}
+
+      stale =
+        put_in(entry.content["payload"]["pull_request"]["head"]["sha"], String.duplicate("b", 40))
+
+      assert TaskAccess.authorize(stale, "widget", options) ==
+               {:error, :task_instruction_not_authorized}
+
+      assert {:ok, %{publication_pull: %{"number" => 42}}} =
+               TaskAccess.authorize(entry, "widget", options)
+
+      assert RecordedGitHub.unanswered() == []
+    end
   end
 end

@@ -1,8 +1,10 @@
 defmodule Ryker.GitHub.TaskAccess do
   @moduledoc "Authorizes a human GitHub instruction against current repository task access."
   alias Ryker.CoopFleet
-  alias Ryker.GitHub.{Binding, CIRepairAuthority}
+  alias Ryker.GitHub.{Binding, CIRepairAuthority, Client}
+  alias Ryker.GitObject
   alias Ryker.Ingress
+  alias Ryker.Maps
   alias Ryker.Settings
 
   @doc "The saved authority an applied GitHub task grant depends on."
@@ -54,11 +56,66 @@ defmodule Ryker.GitHub.TaskAccess do
 
   def authorize(entry, repository, options) do
     with {:ok, _policy} <- policy(entry, repository, options),
-         %{binding: binding} <- Map.fetch!(options.bindings, entry.source_ref),
-         :ok <- options.repository_access.(binding, entry.content["payload"]) do
-      policy(entry, repository, options)
+         %{binding: binding} = configured <- Map.fetch!(options.bindings, entry.source_ref),
+         :ok <- options.repository_access.(binding, entry.content["payload"]),
+         {:ok, pull} <- comment_target(entry, configured),
+         {:ok, policy} <- policy(entry, repository, options) do
+      {:ok, Maps.put_present(policy, :publication_pull, pull)}
     end
   end
+
+  # An untracked PR can start a new task. A top-level comment identifies the
+  # PR but carries no branch or head. Read them after checking Write, before
+  # taking the task locks. A failed lookup must never become a new draft.
+  defp comment_target(%{event_kind: kind, content: content}, configured)
+       when kind in [:message, :edit] do
+    case content do
+      %{
+        "event_name" => "issue_comment",
+        "payload" => %{"issue" => %{"pull_request" => %{}} = issue}
+      } ->
+        own_pull(issue, configured, :current)
+
+      %{"event_name" => "pull_request_review_comment", "payload" => %{"pull_request" => pull}} ->
+        own_pull(pull, configured, get_in(pull, ["head", "sha"]))
+
+      _other ->
+        {:ok, nil}
+    end
+  end
+
+  defp comment_target(_entry, _configured), do: {:ok, nil}
+
+  defp own_pull(
+         %{"user" => %{"type" => "Bot", "id" => actor}} = signed,
+         %{binding: %{ryker_actor_id: actor} = binding} = configured,
+         expected
+       ) do
+    with true <- signed["state"] == "open",
+         true <- expected == :current or GitObject.id?(expected),
+         %{read_client: %Client{} = client, base_branch: base} when is_binary(base) <- configured,
+         {:ok, pull} <-
+           Client.CIRepair.identity(
+             client,
+             binding.repository_full_name,
+             binding.repository_id,
+             signed["number"]
+           ),
+         true <- pull["state"] == "open" and not pull["merged"],
+         true <- pull["author_type"] == "Bot" and pull["author_id"] == actor,
+         true <- pull["head_repository_id"] == binding.repository_id,
+         true <- pull["base_branch"] == String.replace_prefix(base, "refs/heads/", ""),
+         true <- pull["branch"] != pull["base_branch"],
+         true <- expected == :current or expected == pull["head"] do
+      {:ok, pull}
+    else
+      {:error, {:github_protocol_error, _}} -> {:error, :task_instruction_not_authorized}
+      {:error, reason} -> {:error, {:github_repository_access_unavailable, reason}}
+      _unverified -> {:error, :task_instruction_not_authorized}
+    end
+  end
+
+  defp own_pull(_other, _configured, _expected), do: {:ok, nil}
 
   @doc "Resolve the unchanged local grant, also under the task-start settings fence."
   def policy(

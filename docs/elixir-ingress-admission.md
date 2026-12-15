@@ -185,6 +185,13 @@ the signed PR author identifies the App and the comment goes through ordinary ad
 Replies in an existing inline thread still use the thread's own routing rules. A comment
 alone grants no publication authority.
 
+When a human comment on the App's own open PR starts a new engineering task, Ryker checks
+the sender's current Write access and reads the PR from GitHub before taking the task locks.
+The PR must still belong to this App, use the same repository for both branches and target
+the configured base. Inline feedback must still match the reviewed head. Ryker pins the
+checkout and publication target to that PR and commit. If it cannot verify the target, the
+task cannot silently publish a new draft. Review and push authorization still apply.
+
 Supported issue and pull-request lifecycle actions normalize as generic `event` inputs with stable
 issue or pull identities across revisions. A lifecycle event for a pull request already published by
 Ryker remains publication-owned; an unmatched pull request and every issue lifecycle event use

@@ -968,6 +968,8 @@ defmodule Ryker.Runtime.Assembly do
              %{
                binding: item.trusted_binding,
                repository: item.repository_alias,
+               base_branch: item.repository.base_branch,
+               read_client: item.publication_client,
                policy: Map.get(task_policies, item.repository_alias)
              }}
           end)

@@ -41,8 +41,9 @@ defmodule Ryker.Records.TaskOffers do
     with {:ok, {candidate, candidate_actor, _instruction}} <-
            TaskInstruction.fetch(binding, payload, offer_ref),
          requester <- requester(candidate, candidate_actor, payload["assignment_ref"]),
-         {:ok, placement} <- authorize.(requester, payload["repository"]),
-         {:ok, placement} <- policy(placement) do
+         {:ok, grant} <- authorize.(requester, payload["repository"]),
+         {pull, proposed} <- Map.pop(grant, :publication_pull),
+         {:ok, placement} <- policy(proposed) do
       Repo.transaction(fn ->
         start_in_transaction(
           binding,
@@ -50,7 +51,7 @@ defmodule Ryker.Records.TaskOffers do
           offer_ref,
           candidate,
           candidate_actor,
-          placement,
+          {placement, pull},
           authorize
         )
       end)
@@ -66,7 +67,7 @@ defmodule Ryker.Records.TaskOffers do
          offer_ref,
          candidate,
          candidate_actor,
-         placement,
+         {placement, publication_pull},
          authorize
        ) do
     destination = %{
@@ -90,7 +91,7 @@ defmodule Ryker.Records.TaskOffers do
          true <- TaskInstruction.same_source?(entry, candidate) and actor == candidate_actor,
          :ok <- reauthorize_placement(actor, entry, payload["repository"], placement, authorize),
          {:ok, publication_target} <-
-           Work.PublicationTarget.from_input(entry, payload["repository"]),
+           Work.PublicationTarget.from_input(entry, payload["repository"], publication_pull),
          payload <-
            Work.PublicationTarget.pin_source(
              Map.put(payload, "instruction_ref", instruction),
