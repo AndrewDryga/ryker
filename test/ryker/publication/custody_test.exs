@@ -10,10 +10,11 @@ defmodule Ryker.Publication.CustodyTest do
   alias Ryker.Fixtures.TaskOffer
   alias Ryker.Fixtures.WorkerJob
   alias Ryker.Fixtures.WorkSessions
+  alias Ryker.GitHub
   alias Ryker.Observability
   alias Ryker.Operator.Publication, as: PublicationOperator
   alias Ryker.Publication.Custody, as: PublicationCustody
-  alias Ryker.Publication.{Followup, Publication, Review}
+  alias Ryker.Publication.{Followup, Followups, Publication, Review}
   alias Ryker.Publication.Request, as: PublicationRequest
   alias Ryker.Records
   alias Ryker.Repo
@@ -1506,6 +1507,98 @@ defmodule Ryker.Publication.CustodyTest do
     assert {:ok, push} = PublicationRequest.worker_body(request, repositories)
     assert push["expected_head"] == published.commit_sha
     assert push["candidate_head"] == review["candidate_head"]
+  end
+
+  # A late inline request could wake the task, then strand the saved fix
+  # at the first local check because automatic polling had already ended.
+  for scenario <- [:current, :unrelated, :moved] do
+    test "a parked correction needs selected feedback on the published head (#{scenario})" do
+      assert_parked_correction(unquote(scenario))
+    end
+  end
+
+  defp assert_parked_correction(scenario) do
+    suffix = "expired-inline-#{scenario}"
+    %{claim: claim} = task_episode!(suffix)
+    %{claim: first} = corrected_candidate!(claim, suffix, "one", checkpoint: "2")
+    published = publish_task_publication!(first, suffix, "one")
+    parked = ~U[9999-01-01 00:00:00.000000Z]
+
+    Repo.update_all(from(f in Followup, where: f.publication_id == ^published.id),
+      set: [pr_state: :expired, next_poll_at: parked]
+    )
+
+    head = if scenario == :moved, do: String.duplicate("d", 40), else: published.commit_sha
+    admit_inline_feedback!(published, head)
+
+    if scenario == :unrelated do
+      corrected_candidate!(first, suffix, "reply", resume: true, publication: false)
+    end
+
+    %{turn: turn} =
+      blocked_candidate!(first, suffix, checkpoint: "9", resume: scenario != :unrelated)
+
+    result = PublicationCustody.claim_next("publication:#{suffix}", 60)
+
+    if scenario == :current do
+      assert {:ok, %{publication: next}} = result
+      assert next.id == published.id
+      assert next.review_request_ref == "task-readiness:#{turn.id}"
+      assert next.status == :review_pending
+      assert next.commit_sha == published.commit_sha
+      assert next.pull_request_number == published.pull_request_number
+      assert is_nil(next.approval_ref)
+    else
+      assert result == {:ok, nil}
+      refute Repo.get_by(Records.Record, turn_id: turn.id, kind: "publication_offer")
+    end
+
+    assert %{pr_state: :expired, next_poll_at: ^parked} =
+             Repo.get_by!(Followup, publication_id: published.id)
+  end
+
+  defp admit_inline_feedback!(published, head) do
+    {:ok, binding} =
+      GitHub.Binding.new(
+        name: "github-main",
+        installation_id: 41,
+        repository_full_name: published.github_repository,
+        repository_id: 99,
+        ryker_actor_id: 99
+      )
+
+    payload = %{
+      "action" => "created",
+      "comment" => %{
+        "body" =>
+          "Remove those tests, they are dead weight, this PR should be single line change",
+        "id" => 7_002,
+        "created_at" => DateTime.to_iso8601(Repo.now!())
+      },
+      "installation" => %{"id" => 41},
+      "pull_request" => %{
+        "number" => published.pull_request_number,
+        "state" => "open",
+        "head" => %{"sha" => head}
+      },
+      "repository" => %{"full_name" => published.github_repository, "id" => 99},
+      "sender" => %{"id" => 8, "type" => "User", "login" => "reviewer"}
+    }
+
+    event = %{
+      delivery_ref: "inline-#{published.id}",
+      event_name: "pull_request_review_comment",
+      event_ref: "github-body:" <> Ryker.CanonicalJSON.digest(payload),
+      payload: payload
+    }
+
+    assert {:ok, input} = GitHub.Input.normalize(event, binding)
+    assert {:ok, %{event: feedback}} = Followups.observe_github_feedback(input)
+    assert {:ok, claim} = Followups.claim_delivery("inline-feedback", 60)
+    assert claim.event.id == feedback.id
+
+    assert {:ok, %{wakeup_state: :admitted}} =
+             Followups.admit_wakeup(feedback.ref, claim.lease_ref)
   end
 
   test "a blocked check requires a changed commit, a current open PR and a live session" do

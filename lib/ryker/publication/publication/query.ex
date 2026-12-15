@@ -3,7 +3,7 @@ defmodule Ryker.Publication.Publication.Query do
   use Ryker, :query
   alias Ryker.CoopFleet
   alias Ryker.Episodes
-  alias Ryker.Publication.{Followup, Publication}
+  alias Ryker.Publication.{Followup, LifecycleEvent, Publication}
   alias Ryker.Records
   alias Ryker.Slack
   alias Ryker.Work
@@ -117,6 +117,12 @@ defmodule Ryker.Publication.Publication.Query do
 
   defp other_draft_request do
     from(p in Publication,
+      as: :prior_draft,
+      left_join: f in Followup,
+      as: :open_pr,
+      on:
+        f.publication_id == p.id and f.episode_id == p.episode_id and
+          (f.pr_state == :open or (p.status == :published and f.pr_state == :expired)),
       where: p.episode_id == parent_as(:blocked_task).id,
       where:
         p.status != :discarded or
@@ -146,16 +152,54 @@ defmodule Ryker.Publication.Publication.Query do
   # A newer correction can reuse this task's open PR. A moved head, ended
   # PR or another review in progress must keep its existing custody.
   defp excluding_open_pr_updates(queryable) do
-    from(p in queryable,
-      left_join: f in Followup,
-      as: :open_pr,
-      on: f.publication_id == p.id and f.episode_id == p.episode_id and f.pr_state == :open,
+    from([p, open_pr: f] in queryable,
       where:
         not (not is_nil(f.id) and p.status == :published and is_nil(p.expected_remote_head_sha) and
+               (f.pr_state == :open or exists(selected_inline_feedback())) and
                p.repository == parent_as(:blocked_session).repository_ref and
                is_nil(parent_as(:blocked_session).publication_target) and
                like(p.review_request_ref, "task-readiness:%") and
                p.published_at < parent_as(:blocked_turn).accepted_at)
+    )
+  end
+
+  # The deadline stops polling. Only the inline request this turn actually
+  # answered can establish that the PR was still open on our published head.
+  defp selected_inline_feedback do
+    comment = %{
+      "actor" => %{"kind" => "user"},
+      "content" => %{
+        "event_name" => "pull_request_review_comment",
+        "payload" => %{"pull_request" => %{"state" => "open"}}
+      }
+    }
+
+    from(f in LifecycleEvent,
+      join: e in Episodes.Event,
+      on:
+        e.episode_id == f.episode_id and e.kind == :input_admitted and
+          fragment("?::jsonb #>> '{payload,event_ref}' = ?", e.payload, f.ref),
+      where: fragment("? = ANY(?)", e.dedupe_key, parent_as(:blocked_turn).selected_input_refs),
+      where:
+        f.publication_id == parent_as(:prior_draft).id and
+          f.episode_id == parent_as(:prior_draft).episode_id and
+          f.kind == :review_feedback and f.wakeup_state == :admitted and
+          f.source_transport == "github",
+      where: fragment("?::jsonb @> ?", f.observation, type(^comment, :map)),
+      where: fragment("?::jsonb->>'event_kind' IN ('message','edit')", f.observation),
+      where:
+        fragment(
+          "?::jsonb #>> '{content,payload,pull_request,head,sha}' = ?",
+          f.observation,
+          parent_as(:prior_draft).commit_sha
+        ),
+      where:
+        fragment(
+          "?::jsonb #>> '{content,payload,pull_request,number}' = ?::text",
+          f.observation,
+          parent_as(:prior_draft).pull_request_number
+        ),
+      select: 1
     )
   end
 
