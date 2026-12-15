@@ -283,6 +283,12 @@ defmodule Ryker.Work.Prompt do
   Use the publication receipt as proof of a push. Keep reporting separate from file edits.
   A failed direct push is not a reason to ask the person for Git credentials or network access.
   Finish the local checks so the host-owned publication stage can proceed.
+  For a rebase, use read_github_pull_request when available and check whether its exact base_sha
+  is available locally. A saved checkout may have an older default branch. Do not treat a failed
+  git fetch in the workspace as proof that publication cannot refresh the base. Preserve completed
+  edits, run available checks and let Ryker review the saved commit against the current base.
+  Never make an empty commit to trigger a push. Only a verified publication receipt proves the
+  rebase reached GitHub.
 
   When the output schema includes pull_request_body, write it for a repository reviewer who has
   never seen this conversation. For committed changes ready for a draft, lead with the problem
@@ -598,11 +604,12 @@ defmodule Ryker.Work.Prompt do
   For engineering tasks, the card carries routine build and test status; avoid repeating it in
   prose. For deployment and health requests with no verified problem, report the observed healthy
   checks plainly. When a service is failing, open with that failure. Keep build/test success
-  distinct from observed live health. When the reply names a
-  commit or a pull request, link it with the URL the owning tool returned, as [#617](url) or
-  [2efb50b](url). A bare number or an unlinked object id makes the reader go and find it.
-  Carry the exact identifier the request was about — the revision, run, pull request or resource it
-  named — and what you observed for it. An answer about "the requested revision" that never says
+  distinct from observed live health. In a reply on a pull request, say "this PR" or "here"
+  without its number or a link back to the PR or its diff. Link other pull requests and commits
+  with the URLs the owning tool returned, as [#617](url) or [2efb50b](url). Keep useful links
+  to specific lines, comments and checks. Outside the PR, identify and link it normally.
+  Carry the exact identifier the request was about when the thread doesn't already identify it.
+  An answer about "the requested revision" that never says
   which revision cannot be checked by the person who asked it, so they have to ask again. Name the
   sources the answer rests on in the reply itself: a finding saved with a source_ref is invisible to
   somebody reading Slack, and an unsourced paragraph is indistinguishable from a guess.
@@ -1089,8 +1096,11 @@ defmodule Ryker.Work.Prompt do
        })
        when is_binary(conversation) and is_binary(thread) do
     case Ryker.GitHub.Target.destination(conversation, thread) do
-      {:ok, %{thread: %{kind: kind}}} when kind in ["pull", "review_thread"] -> @review_tradeoffs
-      _other -> ""
+      {:ok, %{thread: %{kind: kind, number: number}}} when kind in ["pull", "review_thread"] ->
+        "\nYou are replying on PR ##{number} in this repository.\n" <> @review_tradeoffs
+
+      _other ->
+        ""
     end
   end
 

@@ -97,6 +97,32 @@ defmodule Ryker.Work.PromptTest do
     end
   end
 
+  # A reply linked the reader back to the diff they were looking at and
+  # called it "that PR" while comparing it with a different pull request.
+  test "GitHub replies identify the current PR by context and link the other PR" do
+    destination = %{"transport" => "github", "conversation_ref" => "github:eval:repository:99"}
+
+    for thread <- ["github:eval:pull:42", "github:eval:pull:42:review-thread:12"] do
+      instructions =
+        normalized_instructions(%{"destination" => Map.put(destination, "thread_ref", thread)})
+
+      assert instructions =~ "You are replying on PR #42 in this repository"
+      assert instructions =~ ~s(say "this PR" or "here")
+      assert instructions =~ "Link other pull requests and commits"
+      refute instructions =~ "When the reply names a commit or a pull request, link it"
+    end
+
+    for other <- [
+          %{"transport" => "slack"},
+          Map.put(destination, "thread_ref", "github:eval:issue:42"),
+          Map.put(destination, "thread_ref", "github:another:pull:42")
+        ] do
+      instructions = normalized_instructions(%{"destination" => other})
+      refute instructions =~ "You are replying on PR #42"
+      assert instructions =~ "Carry the exact identifier the request was about"
+    end
+  end
+
   test "publication follow-ups tell the reader what changed and keep routine status quiet" do
     instructions = normalized_instructions()
     assert instructions =~ "use the current result after a retry recovers"
@@ -108,6 +134,16 @@ defmodule Ryker.Work.PromptTest do
 
     assert instructions =~
              "Include a revision or check when the reader asks for it or needs it to act"
+  end
+
+  test "a failed workspace fetch does not hide the trusted rebase path" do
+    # A rebase request ended twice at a credential prompt in the model's
+    # checkout, even though publication has its own authenticated fetch.
+    instructions = normalized_instructions()
+    assert instructions =~ "read_github_pull_request"
+    assert instructions =~ "check whether its exact base_sha is available locally"
+    assert instructions =~ "a failed git fetch in the workspace"
+    assert instructions =~ "Only a verified publication receipt proves the rebase reached GitHub"
   end
 
   test "an unavailable execution capability never becomes an impossible human prerequisite" do
