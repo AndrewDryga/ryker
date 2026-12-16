@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Install Ryker — Ryker docs</title>
+<title>Install Ryker with Docker Compose for Slack and GitHub</title>
 <meta name="description" content="Install Ryker with Docker Compose, connect Slack and GitHub, choose repository access, and verify your setup with a real question about your code.">
 <!-- The static build supplies absolute canonical and social URLs. -->
 <meta property="og:type" content="website">
-<meta property="og:title" content="Install Ryker — Ryker docs">
+<meta property="og:title" content="Install Ryker with Docker Compose for Slack and GitHub">
 <meta property="og:description" content="Install Ryker with Docker Compose, connect Slack and GitHub, choose repository access, and verify your setup with a real question about your code.">
 <meta property="og:image" content="../assets/og.png">
 <meta property="og:image:width" content="1600">
 <meta property="og:image:height" content="840">
 <meta property="og:image:alt" content="Ryker">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Install Ryker — Ryker docs">
+<meta name="twitter:title" content="Install Ryker with Docker Compose for Slack and GitHub">
 <meta name="twitter:description" content="Install Ryker with Docker Compose, connect Slack and GitHub, choose repository access, and verify your setup with a real question about your code.">
 
 <meta name="color-scheme" content="dark">
@@ -123,8 +123,8 @@ cd ryker
 <div><dt>Work waits for a worker or model</dt><dd>Check <strong>Settings › Advanced</strong> and <strong>Work › Working copies</strong>. If a model needs a sign-in, open <strong>Settings › Models</strong>, choose its account, and select <strong>Import from Coop</strong> or add an API key. See <a href="operations.html#health">health and recovery</a> for service checks.</dd></div>
 </dl>
 <h2 id="next">After the first answer</h2>
-<p>New channels reply only to mentions unless you changed the default. Background learning is on. Proactive participation, draft pull requests, and weekly reports are separate settings.</p>
-<p>Next, choose the <a href="environments.html">repositories and tools</a> Ryker should use together. Then try <a href="../guides/first-code-change.html">a code change</a> with a repository marked read/write.</p>
+<p>By default, Ryker waits for a mention before replying. It can still <a href="memory.html#learning">learn from messages</a> while it’s quiet. Choose <a href="slack.html#speaking">when it should join a conversation</a> in a busy channel. Draft pull requests and weekly reports have separate settings.</p>
+<p>For recurring work, <a href="actions.html#schedules">schedule a check</a>. For a first pull request, choose a <a href="environments.html">read/write repository</a> and <a href="../guides/first-code-change.html">ask Ryker for a small change</a>.</p>
 <nav class="doc-next" aria-label="Page navigation"><a href="../docs/index.html" rel="prev"><span class="k">Previous</span><span class="t">What is Ryker?</span></a><a class="next" href="../docs/environments.html" rel="next"><span class="k">Next</span><span class="t">Repositories and tools</span></a></nav>
 </main>
 
