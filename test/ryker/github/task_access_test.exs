@@ -241,6 +241,50 @@ defmodule Ryker.GitHub.TaskAccessTest do
                {:error, {:github_repository_access_unavailable, :timeout}}
     end
 
+    # Losing the target on a new task sent the cleanup to a second PR.
+    # A request in a submitted review can start a task just like an inline reply.
+    test "a submitted review keeps the original PR and refuses a moved head",
+         %{source: source, options: options, pull: pull} do
+      payload =
+        source.entry.content["payload"]
+        |> Map.drop(["issue", "comment"])
+        |> Map.merge(%{
+          "action" => "submitted",
+          "pull_request" => pull,
+          "review" => %{
+            "body" => "Rebase it",
+            "id" => 7001,
+            "state" => "commented",
+            "submitted_at" => "2026-08-28T12:00:00Z",
+            "user" => source.entry.content["payload"]["sender"]
+          }
+        })
+
+      entry = %{
+        source.entry
+        | content: %{"event_name" => "pull_request_review", "payload" => payload}
+      }
+
+      moved = put_in(pull["head"]["sha"], String.duplicate("b", 40))
+
+      RecordedGitHub.reply([
+        {:get, "/repos/acme/widget/pulls/42", {:ok, %{status: 200, body: pull}}},
+        {:get, "/repos/acme/widget/pulls/42", {:ok, %{status: 200, body: moved}}}
+      ])
+
+      assert {:ok, %{publication_pull: verified}} = TaskAccess.authorize(entry, "widget", options)
+      head = pull["head"]["sha"]
+
+      assert {:ok,
+              %{"number" => 42, "head_commit" => ^head, "head_ref" => "refs/heads/ryker/fix"}} =
+               Work.PublicationTarget.from_input(entry, "widget", verified)
+
+      assert TaskAccess.authorize(entry, "widget", options) ==
+               {:error, :task_instruction_not_authorized}
+
+      assert RecordedGitHub.unanswered() == []
+    end
+
     test "inline feedback is tied to its signed head and only this App's PR",
          %{source: source, options: options, policy: policy, pull: pull} do
       payload =

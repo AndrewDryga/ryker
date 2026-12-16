@@ -326,6 +326,53 @@ defmodule Ryker.GitHub.RouterTest do
     assert work.session.id == publication.session_id
   end
 
+  # The same request disappeared when sent as the review body instead of a line comment.
+  test "a written review on Ryker's open PR reaches admission without a retained task" do
+    payload =
+      review_payload()
+      |> put_in(["pull_request"], own_inline_comment()["pull_request"])
+      |> put_in(["review", "state"], "changes_requested")
+      |> put_in(["review", "body"], "Rebase it")
+
+    for {ignored, index} <-
+          [
+            put_in(payload["review"]["body"], nil),
+            put_in(payload["review"]["state"], "approved"),
+            put_in(payload["pull_request"]["state"], "closed"),
+            put_in(payload["pull_request"]["user"]["id"], 98)
+          ]
+          |> Enum.with_index() do
+      response =
+        request(Jason.encode!(ignored),
+          event_name: "pull_request_review",
+          delivery_ref: "quiet-review-#{index}"
+        )
+
+      assert response.status == 200
+    end
+
+    denied =
+      request(Jason.encode!(payload),
+        event_name: "pull_request_review",
+        delivery_ref: "unauthorized-review",
+        repository_access: fn _, _ -> {:error, :actor_not_authorized} end
+      )
+
+    assert Jason.decode!(denied.resp_body)["reason"] == "repository_write_access_required"
+    assert Repo.aggregate(Inbox.Entry, :count) == 0
+
+    response =
+      request(Jason.encode!(payload),
+        event_name: "pull_request_review",
+        delivery_ref: "untracked-review"
+      )
+
+    assert response.status == 202, inspect(Jason.decode!(response.resp_body))
+    entry = Repo.one!(Inbox.Entry)
+    assert entry.destination_thread_ref == "github:github-main:pull:42"
+    assert entry.engagement_receipt == %{"reason" => "reply"}
+  end
+
   test "an inline request on Ryker's open PR reaches admission even without a retained task" do
     response =
       request(Jason.encode!(own_inline_comment()),

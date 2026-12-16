@@ -76,6 +76,28 @@ defmodule Ryker.GitHub.Engagement do
     end
   end
 
+  # A review can carry the entire request. Ignore approvals and empty
+  # wrappers around inline comments, which arrive as separate events.
+  defp addressed_reply(
+         %{
+           actor: %{kind: :user},
+           event_kind: kind,
+           content: %{
+             "event_name" => "pull_request_review",
+             "payload" => %{
+               "pull_request" => %{"state" => "open", "user" => %{"type" => "Bot", "id" => id}},
+               "review" => %{"state" => state, "body" => body}
+             }
+           }
+         },
+         %Binding{ryker_actor_id: id},
+         _review_reply
+       )
+       when kind in [:message, :edit] and state in ["commented", "changes_requested"] and
+              is_binary(body) do
+    if String.trim(body) == "", do: :metadata, else: {:yes, :reply}
+  end
+
   # A new thread addresses the author of the PR. Replies inside a thread
   # still need the parent check above, even on a PR this App opened.
   defp addressed_reply(%{event_kind: kind} = input, %Binding{ryker_actor_id: id}, _review_reply)

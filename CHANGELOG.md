@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.17
+
+- A request on a pull request can no longer resume a task tied to a different PR in the same repository.
+- Ryker picks up written feedback in GitHub reviews on its own open PRs without requiring a mention. New tasks verify the original PR and commit before editing.
+
 ## 0.13.16
 
 - Updated Coop workers skip commits already on the default branch when reviewing a rebased task. This prevents false conflicts in unrelated files from blocking a pull request update. Existing workers need a separate upgrade.

@@ -7,6 +7,7 @@ defmodule Ryker.Admission.CandidateSearch.Query do
   use Ryker, :query
   alias Ryker.Episodes
   alias Ryker.Ingress
+  alias Ryker.Publication
   alias Ryker.Work
 
   @active_states [:working, :waiting_for_input, :waiting_for_event]
@@ -30,14 +31,46 @@ defmodule Ryker.Admission.CandidateSearch.Query do
     |> in_work_scope(request.work_scope)
   end
 
+  defp latest_work_session do
+    from(session in Work.Session.Query.for_work(),
+      where: session.episode_id == parent_as(:episode_kernel_episodes).id,
+      order_by: [desc: session.generation],
+      limit: 1
+    )
+  end
+
+  @doc "Candidates pinned to a different PR, before or after the first push."
+  def other_pull_requests(episode_ids, number) do
+    publication =
+      from(p in Publication.Publication.Query.all(),
+        where: p.episode_id == parent_as(:episode_kernel_episodes).id,
+        order_by: [desc: p.inserted_at, desc: p.id],
+        limit: 1,
+        select: %{number: p.pull_request_number}
+      )
+
+    from(e in Episodes.Episode.Query.by_ids(episode_ids),
+      left_lateral_join: p in subquery(publication),
+      as: :episode_publications,
+      on: true,
+      left_lateral_join: s in subquery(latest_work_session()),
+      as: :episode_work_sessions,
+      on: true,
+      where:
+        p.number != ^number or
+          (fragment("?::jsonb->>'kind' = 'existing_pull_request'", s.publication_target) and
+             fragment(
+               "?::jsonb->>'number' <> ?",
+               s.publication_target,
+               ^Integer.to_string(number)
+             )),
+      select: e.id
+    )
+  end
+
   @doc "Episodes whose latest Work session belongs to the incoming environment and Emisar connection."
   def in_work_scope(queryable, work_scope) do
-    latest =
-      from(session in Work.Session.Query.for_work(),
-        where: session.episode_id == parent_as(:episode_kernel_episodes).id,
-        order_by: [desc: session.generation],
-        limit: 1
-      )
+    latest = latest_work_session()
 
     matching =
       from(session in subquery(latest), as: :episode_work_sessions)

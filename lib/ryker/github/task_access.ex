@@ -76,7 +76,8 @@ defmodule Ryker.GitHub.TaskAccess do
       } ->
         own_pull(issue, configured, :current)
 
-      %{"event_name" => "pull_request_review_comment", "payload" => %{"pull_request" => pull}} ->
+      %{"event_name" => name, "payload" => %{"pull_request" => pull}}
+      when name in ["pull_request_review_comment", "pull_request_review"] ->
         own_pull(pull, configured, get_in(pull, ["head", "sha"]))
 
       _other ->

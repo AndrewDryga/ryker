@@ -23,7 +23,7 @@ defmodule Ryker.Work.PublicationTarget do
         repository,
         %{} = pull
       )
-      when name in ["issue_comment", "pull_request_review_comment"] do
+      when name in ["issue_comment", "pull_request_review_comment", "pull_request_review"] do
     signed = if name == "issue_comment", do: payload["issue"], else: payload["pull_request"]
 
     with %{"number" => number, "user" => %{"type" => "Bot", "id" => author}} <- signed,

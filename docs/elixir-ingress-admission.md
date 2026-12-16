@@ -179,8 +179,9 @@ supported reaction names: `+1`, `-1`, `laugh`, `confused`, `heart`, `hooray`, `r
 Deleted comments and top-level review submissions do not advertise a reaction operation.
 
 On an open pull request authored by the bound Ryker App, an authorized person can leave a
-top-level comment or start an inline review thread without mentioning Ryker. After polling
-expires, either can wake the retained task without restarting polling. If the task is gone,
+top-level comment, start an inline review thread, or submit written feedback as a comment
+or a request for changes without mentioning Ryker. After polling expires, a top-level
+or inline comment can wake the retained task without restarting polling. If the task is gone,
 the signed PR author identifies the App and the comment goes through ordinary admission.
 When a reviewer follows up in their own thread on this App's open PR after tracking
 ends, Ryker verifies the root comment with GitHub. The parent must belong to this PR
@@ -193,12 +194,15 @@ Automatic check and lifecycle notices say “this PR” when the GitHub destinat
 the publishing session's verified binding, repository and PR number. Other destinations
 keep the number. A passing check reports the counts without promising merge approval.
 
-When a human comment on the App's own open PR starts a new engineering task, Ryker checks
+When a human comment or review on the App's own open PR starts a new engineering task, Ryker checks
 the sender's current Write access and reads the PR from GitHub before taking the task locks.
 The PR must still belong to this App, use the same repository for both branches and target
-the configured base. Inline feedback must still match the reviewed head. Ryker pins the
-checkout and publication target to that PR and commit. If it cannot verify the target, the
+the configured base. Inline comments and submitted reviews must still match the signed PR head.
+Ryker pins the checkout and publication target to that PR and commit. If it cannot verify the target, the
 task cannot silently publish a new draft. Review and push authorization still apply.
+
+When a new request arrives on a PR, a task tied to another PR can provide context.
+Ryker cannot continue that task to answer the request, even if both tasks share a thread.
 
 Supported issue and pull-request lifecycle actions normalize as generic `event` inputs with stable
 issue or pull identities across revisions. A lifecycle event for a pull request already published by

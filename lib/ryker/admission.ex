@@ -20,6 +20,7 @@ defmodule Ryker.Admission do
   alias Ryker.Delivery
   alias Ryker.Episodes
   alias Ryker.Feedback
+  alias Ryker.GitHub
   alias Ryker.Ingress
   alias Ryker.Knowledge
   alias Ryker.Learning
@@ -446,9 +447,14 @@ defmodule Ryker.Admission do
       |> CandidateSearch.Query.in_work_scope(work_scope(context.input_entry))
       |> Repo.aggregate(:count)
 
-    if eligible_count == length(ids),
-      do: :ok,
-      else: {:error, {:admission_rejected, :work_scope_not_allowed}}
+    if eligible_count == length(ids) do
+      case other_pull_requests(context.input, context.candidates) do
+        [] -> :ok
+        [id | _] -> stale_context(:candidate_publication, %{episode_id: id})
+      end
+    else
+      {:error, {:admission_rejected, :work_scope_not_allowed}}
+    end
   end
 
   # An edit still belongs to its original episode. A route changed to another
@@ -1636,7 +1642,44 @@ defmodule Ryker.Admission do
         })
       end)
 
+    conflicts = other_pull_requests(input, candidates)
+
+    candidates =
+      Enum.map(candidates, fn candidate ->
+        if candidate.episode.id in conflicts,
+          do: %{candidate | allowed_relations: [:history_only]},
+          else: candidate
+      end)
+
     {:ok, candidates, receipt}
+  end
+
+  # A task can have opened a different draft while still answering in this PR's
+  # thread. A new instruction cannot change that task's publication target.
+  # Revisions of a source item still belong to the episode that owns it.
+  defp other_pull_requests(
+         %Ingress.Input{
+           source: %{kind: "github", ref: binding},
+           destination: %{transport: "github"} = destination
+         },
+         candidates
+       ) do
+    with {:ok, %{binding: ^binding, thread: %{kind: kind, number: number}}}
+         when kind in ["pull", "review_thread"] <-
+           GitHub.Target.destination(destination.conversation_ref, destination.thread_ref),
+         [_ | _] = ids <- continuable_episode_ids(candidates) do
+      Repo.all(CandidateSearch.Query.other_pull_requests(ids, number))
+    else
+      _other -> []
+    end
+  end
+
+  defp other_pull_requests(_input, _candidates), do: []
+
+  defp continuable_episode_ids(candidates) do
+    for candidate <- candidates,
+        not candidate.source_owner and :same_work in candidate.allowed_relations,
+        do: candidate.episode.id
   end
 
   # A Slack entry carries the channel's default repository before the model
