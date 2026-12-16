@@ -81,6 +81,23 @@ defmodule Ryker.StateTools.EvidenceTools do
   def wait_for(arguments, binding) do
     trigger = Map.put(arguments["trigger"], "on_timeout", arguments["on_timeout"])
 
+    # Publication results are delivered directly to Work. Parking the turn
+    # here prevents its own checkpoint from being offered for review.
+    if publication_result?(trigger) do
+      {:error, :publication_result_wait}
+    else
+      create_wait(arguments, binding, trigger)
+    end
+  end
+
+  defp publication_result?(
+         %{"type" => "source_event", "match" => %{"kind" => "publication_result"}} = trigger
+       ),
+       do: trigger["source_kind"] in [nil, "system"]
+
+  defp publication_result?(_trigger), do: false
+
+  defp create_wait(arguments, binding, trigger) do
     payload = %{
       "deadline_at" => arguments["deadline"],
       "event_matcher" => trigger,

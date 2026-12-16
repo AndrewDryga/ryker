@@ -159,14 +159,43 @@ defmodule Ryker.GitHub.PublisherTest do
     assert body =~ Publisher.marker(request.ref)
   end
 
+  # Failed rebase replies kept sending the reviewer back to the page they were
+  # reading, even with an explicit instruction to say "this PR".
+  test "review replies name this PR locally and preserve links to other evidence" do
+    {:ok, api} = FakeAPI.start()
+    url = "https://github.com/octo/example/pull/42"
+
+    message =
+      "A rebase conflict blocked the GitHub update, and [#42](#{url}) still shows `abc1234`."
+
+    request = message_request("github:github-main:pull:42", message)
+    binding = publisher_binding(api)
+    assert {:ok, receipt} = Publisher.publish_message(request, binding)
+    assert [{_target, body}] = FakeAPI.state(api).creates
+    assert body =~ "and this PR still shows `abc1234`."
+    refute body =~ url
+
+    evidence = "[#42](#{url}#discussion_r1) [#42](https://github.com/octo/other/pull/42)"
+    document = %{"message" => "I checked the full diff on [#42](#{url}/files). " <> evidence}
+    assert Publisher.update_message(request, receipt["message_ref"], document, binding) == :ok
+    assert [{_target, update}] = FakeAPI.state(api).updates
+    assert update =~ "I checked the full diff on this PR."
+    assert update =~ "#{url}#discussion_r1"
+    assert update =~ "https://github.com/octo/other/pull/42"
+  end
+
   test "an inline review-thread reply stays in its exact pull request thread" do
     {:ok, api} = FakeAPI.start()
-    request = message_request("github:github-main:pull:42:review-thread:8001")
+    link = "[#42](https://github.com/octo/example/pull/42)"
+    message = "I checked #{link}.\n\n> Original #{link}\n\n`#{link}`"
+    request = message_request("github:github-main:pull:42:review-thread:8001", message)
 
     assert {:ok, receipt} = Publisher.publish_message(request, publisher_binding(api))
     assert receipt["message_ref"] == "github:pull_request_review_comment:8002"
 
-    assert [{{:review, "octo/example", 42, 8_001}, _body}] = FakeAPI.state(api).creates
+    assert [{{:review, "octo/example", 42, 8_001}, body}] = FakeAPI.state(api).creates
+    inert_link = Ryker.GitHub.InertText.inert(link)
+    assert body =~ "I checked this PR.\n\n> Original #{inert_link}\n\n`#{inert_link}`"
   end
 
   test "a GitHub reply preserves the authoritative Emisar approval record" do

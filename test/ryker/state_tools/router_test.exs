@@ -2704,6 +2704,45 @@ defmodule Ryker.StateTools.RouterTest do
     assert Records.question_open?(operator.episode.id, "operation:some-later-attempt")
   end
 
+  # A second clean local rebase sat forever waiting for the very review that
+  # only completing the turn could start. No deadline or poll could wake it.
+  test "a publication result cannot be requested as an external event" do
+    options = bound_options(claim!("publication-result-wait"))
+
+    watch = %{
+      "deadline" => nil,
+      "on_timeout" => nil,
+      "trigger" => %{
+        "match" => %{
+          "kind" => "publication_result",
+          "publication_ref" => "publication:#{Ecto.UUID.generate()}"
+        },
+        "poll_after" => nil,
+        "source_kind" => "system",
+        "type" => "source_event"
+      },
+      "verification" => "Check the next publication result after rebasing the saved patch."
+    }
+
+    assert {:error, "publication_result_wait: " <> guidance} =
+             Tools.call("wait_for", watch, options)
+
+    assert guidance =~ "complete"
+    assert guidance =~ "get_work_state"
+
+    unconstrained = update_in(watch, ["trigger"], &Map.delete(&1, "source_kind"))
+
+    assert {:error, "publication_result_wait: " <> _} =
+             Tools.call("wait_for", unconstrained, options)
+
+    lifecycle = put_in(watch, ["trigger", "match", "kind"], "publication_lifecycle")
+    other = bound_options(claim!("publication-lifecycle-wait"))
+    assert {:ok, %{"record_ref" => _ref}} = Tools.call("wait_for", lifecycle, other)
+
+    external = put_in(watch, ["trigger", "source_kind"], "slack")
+    assert {:ok, %{"record_ref" => _ref}} = Tools.call("wait_for", external, options)
+  end
+
   # After 2026-10-08's fixes, a question beside a timer was the one pair of open waits left with
   # no valid answer: a question holds its task's wait until a person answers, and a timer fires
   # only while it holds the wait. No task has hit it yet. Whichever of the two comes second is

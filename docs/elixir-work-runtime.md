@@ -968,6 +968,11 @@ The offer and the answer refer to one PR head, candidate and review generation.
 A maintainer's approval authorizes that branch update. The saved review continues
 to report the local check result. A concurrent push invalidates the offer.
 
+For a saved change, the worker finishes the turn as `complete` to start review.
+Ryker delivers `publication_result` directly to Work. The `wait_for` tool rejects
+an attempt to watch for that internal result because waiting would prevent review
+from starting. Watches for subsequent PR lifecycle events still work.
+
 `Publication.Review.remedy/1` sorts a refusal, and `Publication.FixLoop` acts on it without a person
 (Andrew, 2026-09-28: "it should be automatic feedback loop, agent needs to get errors from CI, fix
 them without me doing a man in the middle"):

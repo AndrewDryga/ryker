@@ -113,6 +113,10 @@ defmodule Ryker.StateTools.ErrorCode do
     "question_beside_timer: this task waits on a timer, which wakes it only while it holds the task's wait, and a question would hold it instead. Ask in your reply without request_input: a person's answer wakes the task and ends the timer. Or ask once the timer has fired."
   end
 
+  def code(:publication_result_wait) do
+    "publication_result_wait: Ryker starts review after local work is complete. Read get_work_state for the latest result. If you have a new commit ready for review, finish the turn as complete. Ryker will return the publication result automatically. If the change is still blocked, report the blocker."
+  end
+
   def code(:timer_beside_question) do
     "timer_beside_question: this task waits on an unanswered question, which holds the task's wait until a person answers, so a timer or a deadline set now would never fire. Set it after the answer, or watch for the event without a deadline."
   end
@@ -272,6 +276,9 @@ defmodule Ryker.StateTools.ErrorCode do
 
   defp explanation("question_beside_timer"),
     do: "Ryker refused the question because the task waits on a timer that would no longer fire."
+
+  defp explanation("publication_result_wait"),
+    do: "Waiting for publication would prevent Ryker from starting review."
 
   defp explanation("timer_beside_question"),
     do: "Ryker refused the timer because the task waits on a question, and it would never fire."

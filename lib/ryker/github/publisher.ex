@@ -52,7 +52,8 @@ defmodule Ryker.GitHub.Publisher do
          {:ok, api, client, repository} <- client(binding, target),
          {:ok, kind, comment_id} <- message_identity(message_ref),
          :ok <- message_kind_matches_thread(kind, target.thread),
-         {:ok, rendered} <- Renderer.render(document, offer_base(binding, target)),
+         {:ok, rendered} <-
+           render(document, offer_base(binding, target), repository, target.thread),
          body <- InertText.inert(rendered) <> "\n\n" <> marker(request.ref) do
       update_comment(api, client, repository, kind, comment_id, body, target.thread)
     end
@@ -129,10 +130,29 @@ defmodule Ryker.GitHub.Publisher do
   end
 
   defp create_message(api, client, repository, request, thread, marker, offer_base) do
-    with {:ok, rendered} <- Renderer.render(request.document, offer_base) do
+    with {:ok, rendered} <- render(request.document, offer_base, repository, thread) do
       create_rendered_message(api, client, repository, thread, marker, rendered)
     end
   end
+
+  # Only the message is prose. Leave records, code, quotations and links
+  # to a particular line, commit or conversation intact.
+  defp render(%{"message" => text} = document, base, repository, %{kind: kind, number: number})
+       when kind in ["pull", "review_thread"] and is_binary(text) do
+    url = Regex.escape(GitHub.repository_url(repository) <> "/pull/#{number}")
+
+    link =
+      ~r"^[ \t]*>.*|(`++)(?s:.*?)\1|(?:\bPR )?\[(?:PR )?#\x{200B}?#{number}\]\(#{url}(?:/files|/changes)?/?\)"imu
+
+    message =
+      Regex.replace(link, text, fn match ->
+        if String.starts_with?(String.trim_leading(match), [">", "`"]), do: match, else: "this PR"
+      end)
+
+    Renderer.render(%{document | "message" => message}, base)
+  end
+
+  defp render(document, base, _repository, _thread), do: Renderer.render(document, base)
 
   defp create_rendered_message(api, client, repository, thread, marker, rendered) do
     body = InertText.inert(rendered) <> "\n\n" <> marker

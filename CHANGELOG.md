@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.15
+
+- A new change requested by a reviewer gets its own repair attempts on the same pull request. Automatic retries still stop after three repairs.
+- Ryker prevents an indefinite wait for its own publication result and tells the worker how to submit the saved change for review.
+- Replies on a pull request use “this PR” in place of a numbered link to that same page. Links to specific comments and other pull requests stay intact.
+
 ## 0.13.14
 
 - Ryker brings the current default branch commit into writable implementation tasks before work starts, including when a saved task resumes. GitHub credentials stay outside the working copy.
