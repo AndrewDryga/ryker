@@ -34,7 +34,7 @@ defmodule Ryker.CoopFleet.JobAuthority do
          job = document(session, snapshot.work, purpose, source, companions),
          {:ok, job} <- with_preset(job, snapshot.work),
          {:ok, job} <- with_setup(job, snapshot, reader),
-         job = budget_stack(job),
+         job = prepare_runtime(job),
          {:ok, digest} <- JobSpec.digest(job) do
       pin(session, snapshot.installation.revision, job, digest)
     end
@@ -43,7 +43,7 @@ defmodule Ryker.CoopFleet.JobAuthority do
   def ensure_pinned(%Work.Session{} = session, root, prepare, reader) do
     with {:ok, session} <- validate(session),
          {:ok, session} <- refresh_sources(session, root, prepare, reader) do
-      budget_unplaced_stack(session)
+      prepare_unplaced_runtime(session)
     end
   end
 
@@ -62,10 +62,12 @@ defmodule Ryker.CoopFleet.JobAuthority do
 
   defp budget_stack(job), do: job
 
-  defp budget_unplaced_stack(%{worker_job_document: job} = session) do
-    case budget_stack(job) do
+  defp prepare_runtime(job), do: job |> budget_stack() |> JobSetup.with_review_tools()
+
+  defp prepare_unplaced_runtime(%{worker_job_document: job} = session) do
+    case prepare_runtime(job) do
       ^job -> {:ok, session}
-      smaller -> repin(session, smaller)
+      prepared -> repin(session, prepared)
     end
   end
 
@@ -84,9 +86,9 @@ defmodule Ryker.CoopFleet.JobAuthority do
 
   defp setup_reader, do: Config.get_env(:job_setup_reader, GitHub.RepositoryFiles)
 
-  # Freeze a working copy's tools, test stack, environment and gate from the
-  # same base commit as its source. A temporary GitHub failure is a wait,
-  # never a job stripped of the dependencies its tests need.
+  # Keep the box selectors tied to the original working copy. The gate
+  # comes from the authenticated default branch, which can be well ahead
+  # of an old PR's merge base. Neither comes from untrusted proposed changes.
   defp with_setup(job, snapshot, reader, runtime? \\ true)
 
   defp with_setup(
@@ -108,8 +110,9 @@ defmodule Ryker.CoopFleet.JobAuthority do
              source["binding"]["base_commit"],
              reader,
              runtime?
-           ) do
-      {:ok, job |> Map.delete("runtime") |> Map.merge(setup)}
+           ),
+         {:ok, check} <- current_check(setup, binding, repository, source["binding"], reader) do
+      {:ok, job |> Map.delete("runtime") |> Map.merge(setup) |> Map.put("check", check)}
     else
       {:error, {:coop_worker_project_setup_refused, path, reason}} ->
         {:error, {:coop_worker_project_setup_refused, path, reason}}
@@ -120,6 +123,16 @@ defmodule Ryker.CoopFleet.JobAuthority do
   end
 
   defp with_setup(job, _snapshot, _reader, _runtime?), do: {:ok, job}
+
+  defp current_check(setup, binding, repository, source, reader) do
+    if source["default_commit"] == source["base_commit"] do
+      {:ok, setup["check"]}
+    else
+      with {:ok, current} <-
+             JobSetup.resolve(binding, repository, source["default_commit"], reader, false),
+           do: {:ok, current["check"]}
+    end
+  end
 
   # A session's job is pinned once, and a replacement copies its predecessor's,
   # so each companion repository stayed at the commit its default branch had
@@ -234,7 +247,7 @@ defmodule Ryker.CoopFleet.JobAuthority do
       uncreated(session) != :ok ->
         session
 
-      budget_changed?(job, session.worker_job_document) and not unstarted?(session) ->
+      runtime_changed?(job, session.worker_job_document) and not unstarted?(session) ->
         session
 
       true ->
@@ -242,8 +255,8 @@ defmodule Ryker.CoopFleet.JobAuthority do
     end
   end
 
-  defp budget_changed?(job, frozen) do
-    job["resources"] != frozen["resources"] or
+  defp runtime_changed?(job, frozen) do
+    job["check"] != frozen["check"] or job["resources"] != frozen["resources"] or
       get_in(job, ["runtime", "service_memory_bytes"]) !=
         get_in(frozen, ["runtime", "service_memory_bytes"])
   end

@@ -14,7 +14,9 @@ defmodule Ryker.Work.Executor.Sessions do
   alias Ryker.CoopFleet
   alias Ryker.ErrorDetail
   alias Ryker.Knowledge
-  alias Ryker.Work.{Custody, OperationKeys, Session}
+  alias Ryker.Publication
+  alias Ryker.Repo
+  alias Ryker.Work.{Custody, OperationKeys, Session, Turn}
   alias Ryker.Work.Executor.Remote
   require Logger
 
@@ -148,7 +150,9 @@ defmodule Ryker.Work.Executor.Sessions do
   defp use_or_rotate_session(claim, %{"state" => "open"} = remote, settings) do
     case Knowledge.KnowledgeSnapshot.authorize_session(claim.episode, claim.session) do
       :ok ->
-        {:ok, claim, remote}
+        if refresh_review_tools?(claim, remote, settings),
+          do: rotate_session(claim, settings),
+          else: {:ok, claim, remote}
 
       {:error, {:work_knowledge_context_stale, _, _} = reason} ->
         Logger.warning(fn ->
@@ -169,6 +173,36 @@ defmodule Ryker.Work.Executor.Sessions do
 
   defp use_or_rotate_session(_claim, _remote, _settings),
     do: {:error, {:coop_protocol_error, :session_state}}
+
+  # A bound job's command is immutable. Only a fresh turn can take a new
+  # generation, and only when it would restore this exact idle working copy.
+  defp refresh_review_tools?(
+         %{
+           session: %Session{workspace_task: task} = session,
+           turn: %Turn{submission: nil, coop_turn_id: nil, remote_operation_kind: nil}
+         },
+         %{"activity" => "parked", "queued_turn_count" => 0} = remote,
+         %{client: %{bridge_options: options}}
+       )
+       when is_map(task) do
+    task["purpose"] in [nil, "implementation"] and remote["active_turn_id"] in [nil, ""] and
+      CoopFleet.JobSetup.needs_review_tools?(session.worker_job_document) and
+      settled_publications?(session.id) and
+      CoopFleet.Checkpoints.current_for_restore?(session, remote, options)
+  end
+
+  defp refresh_review_tools?(_claim, _remote, _settings), do: false
+
+  defp settled_publications?(session_id) do
+    session_id
+    |> Publication.Publication.Query.by_session_id()
+    |> Publication.Publication.Query.pending()
+    |> Repo.all()
+    |> Enum.all?(fn publication ->
+      publication.status in [:reviewed, :blocked] and is_nil(publication.approval_ref) and
+        is_nil(publication.lease_ref)
+    end)
+  end
 
   # Every bound session must provide version-2 source freshness receipts.
   defp repository_capabilities(claim, settings) do

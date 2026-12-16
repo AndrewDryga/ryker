@@ -48,8 +48,11 @@ its own network and named volumes; data in named volumes survives ordinary turns
 final cleanup. Data in tmpfs or anonymous volumes is disposable.
 The box reaches PostgreSQL by the `PGHOST` above and needs no Docker access.
 
-The draft-PR review gets the same project toolchain and runs the frozen `gate:`, `make dev-check`
-here. A candidate's `review.compose` and `review.env` can select a separate disposable review stack.
+The draft-PR review starts from the same project image. Inside the disposable open-network
+review box, `asdf install` supplies missing versions from the candidate's `.tool-versions`.
+The check then runs the `gate:` pinned from the default branch when Ryker prepared the job,
+`make dev-check` here. A candidate's `review.compose` and `review.env` can select a separate
+disposable review stack.
 Project `box.env` values are defaults; a candidate's `review.env` overrides them, and explicit
 controller and check environment values take precedence over both.
 Jobs created before project-runtime support keep their original setup: the fleet's trusted base

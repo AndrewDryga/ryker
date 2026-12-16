@@ -283,10 +283,13 @@ defmodule Ryker.Work.Prompt do
   Use the publication receipt as proof of a push. Keep reporting separate from file edits.
   A failed direct push is not a reason to ask the person for Git credentials or network access.
   Finish the local checks so the host-owned publication stage can proceed.
-  For a rebase, use read_github_pull_request when available and check whether its exact base_sha
-  is available locally. A saved checkout may have an older default branch. Do not treat a failed
-  git fetch in the workspace as proof that publication cannot refresh the base. Preserve completed
-  edits, run available checks and let Ryker review the saved commit against the current base.
+  For a rebase, work.workspace.refreshed_base gives the default branch ref and exact sha Ryker
+  imported locally before this turn. Use that commit, even when the local branch still points to
+  an older revision. Do not fetch from GitHub or ask for credentials. Use read_github_pull_request
+  when available to compare the PR's base branch and base_sha. If they differ, verify the exact
+  target locally before using it. Keep completed edits and preserve the admitted PR head when
+  updating an existing PR. Run the checks against the updated files. Ryker runs the publication
+  check separately with the candidate's tool versions.
   Never make an empty commit to trigger a push. Only a verified publication receipt proves the
   rebase reached GitHub.
 

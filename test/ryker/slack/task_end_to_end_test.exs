@@ -379,7 +379,7 @@ defmodule Ryker.Slack.TaskEndToEndTest do
     {:ok, task_api} =
       FakeWorkCoopAPI.start_link([writable_task_reply()],
         workspace_task: native_task_binding(task_session),
-        changes: [workspace_changes()]
+        changes: [FakeWorkCoopAPI.initial_changes(), workspace_changes()]
       )
 
     FakeWorkCoopAPI.update(task_api, fn state ->

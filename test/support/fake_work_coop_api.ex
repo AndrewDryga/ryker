@@ -114,6 +114,18 @@ defmodule Ryker.TestSupport.FakeWorkCoopAPI do
     }
   end
 
+  # A changes read before the model starts sees the admitted tree and
+  # current parent. A later read during validation sees the model's edits.
+  def initial_changes(source \\ default_source_binding()) do
+    %{
+      "base_commit" => source["base_commit"],
+      "admitted_source_tree" => source["admitted_tree"],
+      "fork_head" => source["selected_commit"],
+      "fork_tree" => source["admitted_tree"],
+      "parent_head" => source["default_commit"]
+    }
+  end
+
   defp freshness_receipts(options) do
     primary = %{
       "fetched_at" => "2026-09-04T08:00:00Z",

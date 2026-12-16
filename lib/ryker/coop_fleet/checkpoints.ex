@@ -1,5 +1,6 @@
 defmodule Ryker.CoopFleet.Checkpoints do
   @moduledoc false
+  alias Ryker.Coop
   alias Ryker.CoopFleet.{Bodies, Bridge, Command, ControlPlane, Placement, Worker}
   alias Ryker.CoopFleet.{WorkspaceCheckpoint, WorkspaceCheckpointBundle}
   alias Ryker.CoopFleet.WorkspaceCheckpointTransfer
@@ -169,6 +170,35 @@ defmodule Ryker.CoopFleet.Checkpoints do
 
       saved
     end)
+  end
+
+  # Use the same selection as restore. CheckpointWorkspace requires a parked
+  # session at the requested revision and does not advance that revision.
+  # A successful save from an earlier turn can already be out of date.
+  def current_for_restore?(session, remote, options) do
+    next = %{session | generation: session.generation + 1}
+    restore = WorkspaceCheckpointTransfer.Query.latest_for_replacement(next)
+
+    with {:ok, revision} <- Coop.Documents.revision(remote, :resource_revision),
+         {:ok, {transfer, source}} <- Repo.fetch(restore),
+         true <- source.id == session.id and transfer.descriptor["version"] == 2,
+         true <- transfer.descriptor["base_revision"] == remote["base_commit"],
+         {:ok, command} <- Repo.fetch(Command.Query.by_id(transfer.command_id)),
+         true <- command.payload["expected_revision"] == revision,
+         true <- command.payload["coop_session_id"] == session.coop_session_id,
+         %Secret{} = key <- options[:checkpoint_key],
+         true <- Crypto.sha256_hex(Secret.reveal(key)) == transfer.encryption_key_sha256,
+         {:ok, _, _} <-
+           Bodies.fetch(
+             options[:body_root],
+             transfer.body_command_id,
+             :response,
+             reference(transfer)
+           ) do
+      true
+    else
+      _not_current -> false
+    end
   end
 
   @doc "Read and verify the latest retained workspace for this exact session source."

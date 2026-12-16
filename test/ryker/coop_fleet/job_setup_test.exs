@@ -73,6 +73,33 @@ defmodule Ryker.CoopFleet.JobSetupTest do
   defp resolve(name),
     do: JobSetup.resolve(%{name: "binding"}, %{github_repository: "acme/" <> name}, "abc", Reader)
 
+  # JobSpec and the remote checker both reject more than 64 arguments.
+  # Preparing a check must never make a valid job impossible to place.
+  test "tool setup preserves the gate and respects the job's limits" do
+    job = %{
+      "repository_read_only" => false,
+      "runtime" => %{},
+      "egress" => %{"mode" => "open"},
+      "check" => %{"argv" => List.duplicate("arg", 60), "environment" => %{}}
+    }
+
+    prepared = JobSetup.with_review_tools(job)
+    assert length(prepared["check"]["argv"]) == 64
+    assert JobSetup.with_review_tools(prepared) == prepared
+
+    for untouched <- [
+          put_in(job, ["check", "argv"], List.duplicate("arg", 61)),
+          put_in(job, ["check", "argv"], List.duplicate("arg", 64)),
+          put_in(job, ["check", "argv"], []),
+          put_in(job, ["egress", "mode"], "filtered"),
+          put_in(job, ["repository_read_only"], true),
+          Map.delete(job, "runtime")
+        ] do
+      assert JobSetup.with_review_tools(untouched) == untouched
+      refute JobSetup.needs_review_tools?(untouched)
+    end
+  end
+
   # Coop job-setup:2 runs only the check the job names: the trusted parent's `gate:` stopped
   # applying to remote reviews, so Ryker resolves it at the job's base commit and freezes it.
   test "a repository's gate becomes the job's check, split the way Coop splits it" do

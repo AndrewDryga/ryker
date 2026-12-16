@@ -16,6 +16,16 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
     def read(_binding, _repository, ".agent/project.yaml", _ref), do: {:ok, "gate: make check\n"}
   end
 
+  defmodule ReviewReader do
+    def read(_binding, _repository, ".agent/project.yaml", ref) do
+      if ref == String.duplicate("d", 40),
+        do: {:ok, "gate: ./updated-check\n"},
+        else: {:ok, ~S(gate: ./check "two words" '$HOME' ';') <> "\n"}
+    end
+
+    def read(_, _, _, _), do: {:ok, :not_found}
+  end
+
   defmodule RuntimeReader do
     def read(_binding, _repository, path, ref) do
       send(self(), {:runtime_read, path, ref})
@@ -166,6 +176,116 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
     assert service == div(box, 5)
     assert box + service * 5 <= 5_632 * 1_048_576
     assert {:ok, ^pinned} = JobAuthority.validate(pinned)
+  end
+
+  # The old PR and the refreshed branch pinned different Terraform releases.
+  # A correct rebase failed the gate in a fresh box with only the old tool.
+  @tag :tmp_dir
+  test "publication runs the frozen command with the candidate's tool versions", %{
+    session: session,
+    tmp_dir: dir
+  } do
+    assert {:ok, pinned} =
+             JobAuthority.ensure_pinned(session, "/private/source", &prepare/3, ReviewReader)
+
+    [cmd | args] = pinned.worker_job_document["check"]["argv"]
+    File.write!(Path.join(dir, ".tool-versions"), "terraform 1.17.3\n")
+
+    executable!(dir, "asdf", """
+    [ "$1" = install ] || exit 22
+    [ -z "${FAIL_INSTALL:-}" ] || exit 23
+    awk '$1 == "terraform" {print $2}' .tool-versions > "$ASDF_DATA_DIR/installed"
+    """)
+
+    executable!(dir, "check", """
+    cat "$ASDF_DATA_DIR/installed"
+    printf '<%s>' "$@"
+    """)
+
+    File.write!(Path.join(dir, "installed"), "1.17.1\n")
+    env = [{"PATH", dir <> ":" <> System.fetch_env!("PATH")}, {"ASDF_DATA_DIR", dir}]
+    failed = [{"FAIL_INSTALL", "1"} | env]
+    assert System.cmd(cmd, args, cd: dir, env: env) == {"1.17.3\n<two words><$HOME><;>", 0}
+    assert System.cmd(cmd, args, cd: dir, env: failed) == {"", 23}
+    File.rm!(Path.join(dir, ".tool-versions"))
+
+    assert System.cmd(cmd, args, cd: dir, env: failed) == {"1.17.3\n<two words><$HOME><;>", 0}
+
+    File.ln_s!("installed", Path.join(dir, ".tool-versions"))
+    assert {message, 1} = System.cmd(cmd, args, cd: dir, env: env, stderr_to_stdout: true)
+    assert message =~ "regular file"
+  end
+
+  defp executable!(dir, name, script) do
+    path = Path.join(dir, name)
+    File.write!(path, "#!/bin/sh\nset -eu\n" <> script)
+    File.chmod!(path, 0o755)
+  end
+
+  test "an old PR takes the check from the authenticated default, keeping the comparison base", %{
+    session: session
+  } do
+    selected = String.duplicate("c", 40)
+    default = String.duplicate("d", 40)
+    requested = %{"kind" => "commit", "sha" => selected}
+
+    source =
+      update_in(source(), ["binding"], fn binding ->
+        %{
+          binding
+          | "kind" => "commit",
+            "requested" => requested,
+            "selected_ref" => nil,
+            "selected_commit" => selected,
+            "default_commit" => default
+        }
+      end)
+
+    session = session |> Ecto.Changeset.change(repository_source: requested) |> Repo.update!()
+    prepare = fn _, "app", ^requested -> {:ok, %{source: source}} end
+
+    assert {:ok, pinned} =
+             JobAuthority.ensure_pinned(session, "/private/source", prepare, ReviewReader)
+
+    assert gate_command(pinned) == ["./updated-check"]
+    assert pinned.worker_job_document["source"] == source
+  end
+
+  defp gate_command(session) do
+    %{"argv" => ["/bin/sh", "-ec", _setup, "ryker-review" | argv], "environment" => %{}} =
+      session.worker_job_document["check"]
+
+    argv
+  end
+
+  test "only an unplaced replacement can add tool setup to a frozen gate", %{session: session} do
+    {:ok, pinned} =
+      JobAuthority.ensure_pinned(session, "/private/source", &prepare/3, NoRuntimeReader)
+
+    job = put_in(pinned.worker_job_document, ["check", "argv"], ["./original-check"])
+    {:ok, digest} = JobSpec.digest(job)
+    original = pinned |> Session.Changeset.pin_worker_job(job, digest) |> Repo.update!()
+
+    assert {:ok, updated} =
+             JobAuthority.ensure_pinned(
+               original,
+               "/private/source",
+               &prepare/3,
+               FrozenSetupReader
+             )
+
+    assert gate_command(updated) == ["./original-check"]
+    assert updated.worker_job_digest != digest
+    assert put_in(updated.worker_job_document, ["check"], job["check"]) == job
+
+    assert {:ok, ^updated} =
+             JobAuthority.ensure_pinned(updated, "/private/source", &prepare/3, FrozenSetupReader)
+
+    placed = updated |> Session.Changeset.pin_worker_job(job, digest) |> Repo.update!()
+    retired_placement!(placed)
+
+    assert {:ok, ^placed} =
+             JobAuthority.ensure_pinned(placed, "/private/source", &prepare/3, FrozenSetupReader)
   end
 
   defp original_stack!(session) do
@@ -329,7 +449,7 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
     assert pinned.worker_job_document["targets"] == ["codex:gpt-6-sol@default"]
     refute pinned.worker_job_document["repository_read_only"]
     assert pinned.worker_job_document["source"]["repository_ref"] == "app"
-    assert pinned.worker_job_document["check"]["argv"] == ["make", "dev-check"]
+    assert gate_command(pinned) == ["make", "dev-check"]
     snapshot = Settings.fetch!()
     changed = put_in(snapshot.work.presets["review"], ["preset", "lead_prompt"], "Read it again.")
 
@@ -377,10 +497,7 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
                RepositoryFiles
              )
 
-    assert pinned.worker_job_document["check"] == %{
-             "argv" => ["./run", "gate", "review"],
-             "environment" => %{}
-           }
+    assert gate_command(pinned) == ["./run", "gate", "review"]
 
     assert RecordedGitHub.unanswered() == []
   end
@@ -425,10 +542,7 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
 
     assert pinned.worker_job_document["environment"] == %{}
 
-    assert pinned.worker_job_document["check"] == %{
-             "argv" => ["make", "dev-check"],
-             "environment" => %{}
-           }
+    assert gate_command(pinned) == ["make", "dev-check"]
 
     for path <- [
           ".agent/project.yaml",

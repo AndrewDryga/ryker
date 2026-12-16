@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.14
+
+- Ryker brings the current default branch commit into writable implementation tasks before work starts, including when a saved task resumes. GitHub credentials stay outside the working copy.
+- Publication checks install the reviewed revision's pinned tool versions in the disposable review box before running the repository's check.
+
 ## 0.13.13
 
 - Automatic GitHub updates say “this PR” in the matching pull request or review thread. Check results no longer imply that a PR can be merged.

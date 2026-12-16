@@ -3,11 +3,11 @@ defmodule Ryker.Work.Executor.Workspace do
   Proves the remote workspace matches the frozen session before a submission
   is built.
 
-  `session_workspace/2` reads the remote session and checks its primary and
+  `session_workspace/3` reads the remote session and checks its primary and
   companion workspaces, the repository context, the configured workspace
   requirements, the repository source binding, and the version-2 freshness
-  receipts against what the session persisted. The result is the workspace
-  document the submission builder receives.
+  receipts against what the session persisted. For implementation tasks
+  it also asks Coop to import the configured branch tip before the turn.
   """
   alias Ryker.GitObject
   alias Ryker.Maps
@@ -30,7 +30,69 @@ defmodule Ryker.Work.Executor.Workspace do
         |> maybe_put_repository_context(claim.session.repository_context)
         |> maybe_put_repository_source(source)
 
-      {:ok, workspace}
+      refresh_base(workspace, claim.session, settings)
+    end
+  end
+
+  # The model cannot authenticate to origin. Coop's changes read refreshes
+  # the configured branch with the worker's source grant, then fetches that
+  # exact parent into the writable fork without moving HEAD or any ref. Ask
+  # for the smallest patch window and keep only the verified parent. Even an
+  # original task with no explicit PR target can wake up needing a rebase.
+  defp refresh_base(
+         %{"primary" => %{"read_only" => false}, "source" => source} = workspace,
+         %{repository_ref: repository, workspace_task: %{} = task} = session,
+         settings
+       )
+       when is_binary(repository) do
+    target = session.publication_target
+
+    cond do
+      task["purpose"] == "verification" ->
+        {:ok, workspace}
+
+      target && not same_pull_source?(target, session, source) ->
+        {:error, {:coop_protocol_error, :refreshed_base}}
+
+      target && target["base_ref"] != source["default_ref"] ->
+        {:ok, workspace}
+
+      not function_exported?(settings.api, :get_changes_page, 4) ->
+        {:error, {:invalid_work_executor, :workspace_changes_api}}
+
+      true ->
+        with {:ok, parent} <- current_parent(session, source, settings) do
+          base = %{"ref" => source["default_ref"], "sha" => parent}
+          {:ok, Map.put(workspace, "refreshed_base", base)}
+        end
+    end
+  end
+
+  defp refresh_base(workspace, _session, _settings), do: {:ok, workspace}
+
+  defp same_pull_source?(target, session, source) do
+    target["repository_ref"] == session.repository_ref and
+      target["repository_id"] == session.worker_job_document["source"]["github_repository_id"] and
+      target["head_commit"] == source["selected_commit"]
+  end
+
+  defp current_parent(session, source, settings) do
+    result =
+      Remote.with_lease_heartbeat(settings, fn ->
+        Remote.api_call(settings, fn ->
+          settings.api.get_changes_page(settings.client, session.coop_session_id, 0, 1)
+        end)
+      end)
+
+    with {:ok, %{"parent_head" => parent} = changes} <- result,
+         true <- GitObject.id?(parent) and GitObject.branch_ref?(source["default_ref"]),
+         true <- byte_size(parent) == byte_size(source["default_commit"]),
+         true <- changes["base_commit"] == source["base_commit"],
+         true <- changes["admitted_source_tree"] == source["admitted_tree"] do
+      {:ok, parent}
+    else
+      {:error, reason} -> {:error, reason}
+      _invalid -> {:error, {:coop_protocol_error, :refreshed_base}}
     end
   end
 

@@ -128,8 +128,8 @@ defmodule Ryker.CoopFleet.JobTemplates do
   def resources(false), do: @resources
 
   # The template starts without repository setup. JobAuthority resolves a
-  # writable source's toolchain, test services, environment and check at its
-  # base commit before the job is frozen.
+  # writable source's box and services at its comparison base and the check
+  # at the authenticated default branch tip before the job is frozen.
   def execution(work, purpose, repository?) do
     %{
       "model_credentials" => "controller",

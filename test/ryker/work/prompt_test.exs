@@ -136,13 +136,15 @@ defmodule Ryker.Work.PromptTest do
              "Include a revision or check when the reader asks for it or needs it to act"
   end
 
-  test "a failed workspace fetch does not hide the trusted rebase path" do
+  test "a rebase starts with the authenticated object already imported for this turn" do
     # A rebase request ended twice at a credential prompt in the model's
     # checkout, even though publication has its own authenticated fetch.
     instructions = normalized_instructions()
     assert instructions =~ "read_github_pull_request"
-    assert instructions =~ "check whether its exact base_sha is available locally"
-    assert instructions =~ "a failed git fetch in the workspace"
+    assert instructions =~ "work.workspace.refreshed_base"
+    assert instructions =~ "base_sha"
+    assert instructions =~ "Do not fetch from GitHub"
+    assert instructions =~ "preserve the admitted PR head"
     assert instructions =~ "Only a verified publication receipt proves the rebase reached GitHub"
   end
 

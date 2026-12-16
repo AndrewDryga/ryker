@@ -2,8 +2,9 @@ defmodule Ryker.CoopFleet.JobSetup do
   @moduledoc """
   Project tools, test services and the review check, resolved before a job is frozen.
 
-  Only the Dockerfile and Compose selectors, literal box environment and gate
-  come from the project's base commit. Network policy, resource limits and
+  The Dockerfile and Compose selectors and literal box environment come from
+  the project's comparison base. The gate comes from the authenticated
+  default branch tip at admission. Network policy, resource limits and
   credentials stay under the controller's authority. Review-only service
   overrides still come from the disposable candidate when Coop checks it.
   Box environment is frozen as runtime defaults so a review can override it;
@@ -14,6 +15,48 @@ defmodule Ryker.CoopFleet.JobSetup do
 
   @project_file ".agent/project.yaml"
   @worker_compose "dev/ryker-compose.yml"
+
+  # Coop starts a fresh review box from the original source image. A rebase
+  # can change .tool-versions after that image was built. Install missing
+  # versions inside that disposable box before running the literal gate argv.
+  # Never evaluate repository text as a shell command or build a candidate
+  # Dockerfile on the host.
+  @review_tools [
+    "/bin/sh",
+    "-ec",
+    """
+    if [ -L .tool-versions ]; then
+      echo 'The review tool versions must be a regular file.' >&2
+      exit 1
+    fi
+    if [ -f .tool-versions ]; then
+      asdf install
+    fi
+    exec "$@"
+    """,
+    "ryker-review"
+  ]
+
+  @doc false
+  def needs_review_tools?(%{
+        "repository_read_only" => false,
+        "runtime" => %{},
+        "egress" => %{"mode" => "open"},
+        "check" => %{"argv" => [_ | _] = argv}
+      }) do
+    # Keep long commands intact. Coop allows 64 arguments including the
+    # launcher. Exceeding the limit would refuse the entire working copy.
+    length(argv) + length(@review_tools) <= 64 and not List.starts_with?(argv, @review_tools)
+  end
+
+  def needs_review_tools?(_job), do: false
+
+  @doc false
+  def with_review_tools(job) do
+    if needs_review_tools?(job),
+      do: update_in(job, ["check", "argv"], &(@review_tools ++ &1)),
+      else: job
+  end
 
   @spec no_check() :: map()
   def no_check, do: %{"argv" => [], "environment" => %{}}

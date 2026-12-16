@@ -1085,6 +1085,7 @@ defmodule Ryker.Work.ExecutorTest do
     {:ok, fake} =
       FakeAPI.start_link([reply("Fleet result retained.")],
         changes: [
+          FakeAPI.initial_changes(),
           workspace_changes(
             committed: [%{"path" => "lib/fleet.ex", "status" => "modified"}],
             fork_head: "fleet-commit",
@@ -1162,6 +1163,7 @@ defmodule Ryker.Work.ExecutorTest do
           "draft_sha256" => String.duplicate("d", 64)
         },
         changes: [
+          FakeAPI.initial_changes(),
           workspace_changes(
             committed: [%{"path" => "lib/parser.ex", "status" => "modified"}],
             fork_head: "task-commit",
@@ -1200,6 +1202,10 @@ defmodule Ryker.Work.ExecutorTest do
     assert key =~ "ryker:work:checkpoint:#{claim.turn.id}:a1:"
 
     [submission] = Map.values(FakeAPI.state(fake).frozen_submissions)
+
+    assert submission["context"]["workspace"]["refreshed_base"]["sha"] ==
+             FakeAPI.initial_changes()["parent_head"]
+
     assert "pull_request_body" in submission["output_schema"]["required"]
     instructions = submission["prompt"] |> Jason.decode!() |> Map.fetch!("instructions")
     assert instructions =~ "title, pull_request_body."
@@ -1230,6 +1236,7 @@ defmodule Ryker.Work.ExecutorTest do
         },
         checkpoint_preflights: ["credential_refused", "clean"],
         changes: [
+          FakeAPI.initial_changes(),
           workspace_changes(committed: [%{"path" => "lib/parser.ex", "status" => "modified"}])
         ]
       )
@@ -1335,6 +1342,7 @@ defmodule Ryker.Work.ExecutorTest do
           "draft_sha256" => String.duplicate("d", 64)
         },
         changes: [
+          FakeAPI.initial_changes(),
           workspace_changes(
             committed: [%{"path" => "lib/parser.ex", "status" => "modified"}],
             fork_head: "silent-commit",
@@ -2894,6 +2902,7 @@ defmodule Ryker.Work.ExecutorTest do
           "draft_sha256" => String.duplicate("d", 64)
         },
         changes: [
+          FakeAPI.initial_changes(),
           workspace_changes(untracked: [queue, task_file, extra | paths]),
           workspace_changes(untracked: [queue, task_file | paths])
         ]
@@ -3863,6 +3872,172 @@ defmodule Ryker.Work.ExecutorTest do
              {:error, {:work_poll_window_elapsed, :operation}}
   end
 
+  # A retained task kept running publication with the image's old tool versions.
+  # Its old session is still authoritative until the exact workspace can move.
+  @tag :tmp_dir
+  test "an idle saved implementation gets the new review tools before a fresh turn", %{
+    tmp_dir: root
+  } do
+    {claim, fake, settings} = retained_review!(root)
+    original = claim.session
+    save_review_checkpoint!(original, settings.client.bridge_options)
+
+    assert {:ok, moved, _remote} = Executor.Sessions.ensure_session(claim, settings)
+    assert moved.session.generation == original.generation + 1
+    assert moved.turn.session_id == moved.session.id
+    assert moved.session.workspace_task == original.workspace_task
+    assert moved.session.worker_job_document["source"] == original.worker_job_document["source"]
+
+    assert ["/bin/sh", "-ec", _, "ryker-review", "make", "test"] =
+             moved.session.worker_job_document["check"]["argv"]
+
+    assert Repo.reload!(original).worker_job_digest == original.worker_job_digest
+    assert FakeAPI.state(fake).create_count == 1
+    assert FakeAPI.state(fake).submit_count == 0
+  end
+
+  @tag :tmp_dir
+  test "an old review job keeps the working copy when a safe handoff is unproven", %{
+    tmp_dir: root
+  } do
+    {claim, fake, settings} = retained_review!(root)
+    assert {:ok, ^claim, _remote} = Executor.Sessions.ensure_session(claim, settings)
+    save_review_checkpoint!(claim.session, settings.client.bridge_options)
+
+    for changes <- [%{remote_operation_kind: :submit_turn}, %{submission: %{}}] do
+      pending = %{claim | turn: struct!(claim.turn, changes)}
+      assert {:ok, ^pending, _remote} = Executor.Sessions.ensure_session(pending, settings)
+    end
+
+    missing = put_in(settings.client.bridge_options[:body_root], Path.join(root, "absent"))
+    assert {:ok, ^claim, _remote} = Executor.Sessions.ensure_session(claim, missing)
+    FakeAPI.update(fake, &put_in(&1.session["queued_turn_count"], 1))
+    assert {:ok, ^claim, _remote} = Executor.Sessions.ensure_session(claim, settings)
+    FakeAPI.update(fake, &put_in(&1.session["queued_turn_count"], 0))
+    FakeAPI.update(fake, &put_in(&1.session["revision"], 3))
+    assert {:ok, ^claim, _remote} = Executor.Sessions.ensure_session(claim, settings)
+    assert FakeAPI.state(fake).create_count == 0
+  end
+
+  defp retained_review!(root) do
+    {claim, fake, source, _changes} = refresh_task!(:retained_task)
+    base = String.duplicate("1", 40)
+
+    source = %{
+      source
+      | "base_commit" => base,
+        "selected_commit" => base,
+        "default_commit" => base
+    }
+
+    job =
+      claim.session.worker_job_document
+      |> put_in(["source", "binding"], source)
+      |> put_in(["egress", "mode"], "open")
+      |> put_in(["check", "argv"], ["make", "test"])
+      |> Map.put("runtime", %{
+        "version" => 1,
+        "dockerfile" => "",
+        "compose" => "",
+        "environment" => %{}
+      })
+
+    {:ok, digest} = Ryker.CoopFleet.JobSpec.digest(job)
+    session = claim.session |> Session.Changeset.pin_worker_job(job, digest) |> Repo.update!()
+    claim = %{claim | session: session}
+
+    FakeAPI.update(fake, fn state ->
+      remote =
+        Map.merge(state.session, %{
+          "job_digest" => digest,
+          "base_commit" => base,
+          "source" => source,
+          "activity" => "parked",
+          "queued_turn_count" => 0,
+          "revision" => 2
+        })
+
+      %{state | session: remote}
+    end)
+
+    prepare = fn fallback ->
+      next =
+        Repo.get_by!(Session, episode_id: session.episode_id, generation: session.generation + 1)
+
+      assert {:ok, _prepared} = Ryker.CoopFleet.JobAuthority.ensure_pinned(next, root)
+      FakeAPI.update(fake, &put_in(&1.session["id"], "replacement:#{next.id}"))
+      fallback.()
+    end
+
+    options = [body_root: root, checkpoint_key: Ryker.Secret.new(:binary.copy(<<8>>, 32))]
+
+    settings =
+      protocol_options(fake, %{prepare_create_session: prepare})
+      |> Map.new()
+      |> Map.merge(%{claim: claim, heartbeat_key: make_ref(), heartbeat_interval_ms: 10_000})
+      |> update_in([:client], &Map.put(&1, :bridge_options, options))
+
+    {claim, fake, settings}
+  end
+
+  defp save_review_checkpoint!(session, options) do
+    placement = place_session!(session.external_ref)
+
+    payload = %{
+      "coop_session_id" => session.coop_session_id,
+      "expected_revision" => 2,
+      "repository_ref" => session.repository_ref,
+      "session_ref" => session.id
+    }
+
+    assert {:ok, command} =
+             Ryker.CoopFleet.ControlPlane.enqueue_command(
+               placement.id,
+               "checkpoint_workspace",
+               payload,
+               "checkpoint:#{session.id}"
+             )
+
+    {descriptor, bundle} = Ryker.Fixtures.WorkspaceCheckpoint.build(%{session_ref: session.id})
+
+    command
+    |> Ecto.Changeset.change(
+      completed_at: DateTime.utc_now(),
+      operation_key: command.idempotency_key,
+      result: %{"status" => 200, "body" => %{"checkpoint" => descriptor}},
+      result_fingerprint: digest("checkpoint"),
+      status: :succeeded
+    )
+    |> Repo.update!()
+
+    key = options[:checkpoint_key]
+    reference = Map.take(descriptor["bundle"], ~w(sha256 byte_size))
+
+    assert Ryker.CoopFleet.Bodies.put(
+             options[:body_root],
+             command.id,
+             :response,
+             reference,
+             [bundle],
+             key
+           ) == :ok
+
+    Repo.insert!(%Ryker.CoopFleet.WorkspaceCheckpointTransfer{
+      id: Ecto.UUID.generate(),
+      command_id: command.id,
+      body_command_id: command.id,
+      worker_id: placement.worker_id,
+      session_ref: session.id,
+      placement_generation: placement.generation,
+      repository_ref: session.repository_ref,
+      checkpoint_ref: descriptor["checkpoint_ref"],
+      descriptor: descriptor,
+      encryption_key_sha256: digest(Ryker.Secret.reveal(key)),
+      bundle_sha256: reference["sha256"],
+      bundle_byte_size: reference["byte_size"]
+    })
+  end
+
   test "a new logical turn rotates an exhausted Coop session before freezing its briefing" do
     claim = claim_with_bound_empty_session!("exhausted-session-rotation")
     {:ok, fake} = fake_for(claim, [reply("The replacement session completed the work.")])
@@ -4686,6 +4861,82 @@ defmodule Ryker.Work.ExecutorTest do
                |> Map.put_new("stale_base_revision", nil)
                |> Map.put_new("workspace_base_revision", nil)
              end)
+  end
+
+  # A rebase stopped at an unauthenticated fetch in the box. The worker's
+  # changes read imports the current default into Git without moving HEAD.
+  # Its parent must reach the first prompt, before any model attempt.
+  for scope <- [:new_pr, :retained_task] do
+    test "a #{scope} implementation starts with the refreshed parent and keeps the admitted source" do
+      {claim, fake, source, changes} = refresh_task!(unquote(scope))
+
+      assert Executor.run(claim, options(fake)) == {:error, {:coop_unavailable, :submit}}
+      state = FakeAPI.state(fake)
+      assert [submitted] = Map.values(state.frozen_submissions)
+      workspace = submitted["context"]["workspace"]
+
+      assert workspace["refreshed_base"] == %{
+               "ref" => source["default_ref"],
+               "sha" => changes["parent_head"]
+             }
+
+      assert workspace["source"] == source
+      assert workspace["primary"]["base_commit"] == source["base_commit"]
+      assert submitted["prompt"] =~ changes["parent_head"]
+      refute submitted["prompt"] =~ changes["patch"]
+      assert state.changes_page_requests == [{state.session["id"], 0, 1}]
+
+      # A transport retry must replay the same frozen briefing even as the
+      # remote branch moves.
+      retry = %{claim | turn: Repo.reload!(claim.turn), session: Repo.reload!(claim.session)}
+      assert Executor.run(retry, options(fake)) == {:error, {:coop_unavailable, :submit}}
+      assert FakeAPI.state(fake).changes_page_requests == state.changes_page_requests
+      assert FakeAPI.state(fake).frozen_submissions == state.frozen_submissions
+    end
+  end
+
+  test "an unverified parent or a failed source refresh stops work before submission" do
+    {claim, fake, _source, changes} = refresh_task!(:retained_task)
+
+    for invalid <- [
+          Map.delete(changes, "parent_head"),
+          Map.put(changes, "parent_head", "origin/main"),
+          Map.put(changes, "parent_head", String.duplicate("4", 64)),
+          Map.put(changes, "base_commit", changes["parent_head"]),
+          Map.put(changes, "admitted_source_tree", changes["parent_head"])
+        ] do
+      FakeAPI.update(fake, &%{&1 | changes: [invalid]})
+
+      assert Executor.run(claim, options(fake)) ==
+               {:error, {:coop_protocol_error, :refreshed_base}}
+    end
+
+    failure = {:error, {:coop_error, 503, "repository_unavailable", "refresh failed"}}
+    FakeAPI.update(fake, &%{&1 | changes: [failure]})
+    assert Executor.run(claim, options(fake)) == failure
+    assert is_nil(Repo.reload!(claim.turn).submission)
+    assert FakeAPI.state(fake).frozen_submissions == %{}
+  end
+
+  test "the refreshed default cannot come from a different repository than the PR" do
+    {claim, fake, _source, _changes} = refresh_task!(:new_pr)
+    target = Map.put(claim.session.publication_target, "repository_id", 18)
+    session = claim.session |> Ecto.Changeset.change(publication_target: target) |> Repo.update!()
+
+    assert Executor.run(%{claim | session: session}, options(fake)) ==
+             {:error, {:coop_protocol_error, :refreshed_base}}
+
+    assert FakeAPI.state(fake).changes_page_requests == []
+    assert FakeAPI.state(fake).frozen_submissions == %{}
+  end
+
+  for scope <- [:verification, :other_base] do
+    test "#{scope} does not suggest the default branch as a rebase target" do
+      {claim, fake, _source, _changes} = refresh_task!(unquote(scope))
+      assert Executor.run(claim, options(fake)) == {:error, {:coop_unavailable, :submit}}
+      assert FakeAPI.state(fake).changes_page_requests == []
+      refute Repo.reload!(claim.turn).submission["context"]["workspace"]["refreshed_base"]
+    end
   end
 
   test "a default selection needs no separate source receipt" do
@@ -6486,6 +6737,67 @@ defmodule Ryker.Work.ExecutorTest do
           binding
       end
     end)
+  end
+
+  defp refresh_task!(scope) do
+    selected = String.duplicate("3", 40)
+    parent = String.duplicate("4", 40)
+
+    {claim, target, receipts} =
+      if scope in [:new_pr, :other_base] do
+        request = %{"kind" => "commit", "sha" => selected}
+        claim = claim_with_source_session!("refresh-pr", "ryker", request)
+        base_ref = if scope == :other_base, do: "refs/heads/release", else: "refs/heads/main"
+
+        target =
+          Ryker.Fixtures.GitHubActions.publication_target(%{
+            "head_commit" => selected,
+            "base_ref" => base_ref
+          })
+
+        {claim, target, [source_receipt("source", selected, selected, nil)]}
+      else
+        request = %{"kind" => "default"}
+        claim = claim_with_bound_source_session!("refresh-task", "ryker", request)
+        {claim, nil, []}
+      end
+
+    task = %{
+      "offer_ref" => "record:task_offer:refresh",
+      "purpose" => if(scope == :verification, do: "verification", else: "implementation"),
+      "title" => "Refresh the base"
+    }
+
+    session =
+      claim.session
+      |> Ecto.Changeset.change(workspace_task: task, publication_target: target)
+      |> Repo.update!()
+      |> WorkerJob.pin!()
+
+    claim = %{claim | session: session}
+    source = session.worker_job_document["source"]["binding"]
+    base = source["base_commit"]
+
+    changes =
+      FakeAPI.initial_changes(source)
+      |> Map.merge(%{"parent_head" => parent, "patch" => "omitted patch bytes"})
+
+    {:ok, fake} =
+      fake_for(claim, [],
+        changes: [changes],
+        submit_errors: List.duplicate({:error, {:coop_unavailable, :submit}}, 2),
+        workspace_task: %{
+          "offer_ref" => task["offer_ref"],
+          "id" => "task:refresh",
+          "queue_id" => "queue:refresh",
+          "task_id" => "task:refresh",
+          "draft_sha256" => String.duplicate("d", 64)
+        }
+      )
+
+    freshness = [source_receipt("primary", base, "refs/heads/main", base) | receipts]
+    bind_source_session!(fake, source, base, [], freshness)
+    {claim, fake, source, changes}
   end
 
   defp source_receipt(name, resolved, requested, workspace_base) do

@@ -91,11 +91,19 @@ tools own durable records. The generic Delivery module owns external message cus
 - Exact source selection belongs to the frozen job. Repository work requires
   `repository-freshness:2`; workers do not advertise policies, repositories or a separate
   source-selector capability. Missing freshness support refuses creation before code is used.
+- Before freezing a new writable implementation turn, Ryker asks Coop for a one-byte
+  changes page. Coop authenticates with its repository grant and imports the current
+  default branch commit into the working copy without moving a ref. Ryker checks the
+  comparison base and admitted tree, then records only the branch and commit in
+  `work.workspace.refreshed_base`. The original source and freshness receipts remain
+  unchanged. A retry with a frozen submission keeps the same commit. Read-only and
+  verification work and PRs targeting another branch skip this import.
 - The frozen job is a version-2 JobSpec (Coop `job-setup:2`): beside its sources it carries the
   caps every job gets (4 CPUs, 8 GiB, 4096 processes; Docker refuses a CPU cap above the host's
   cores). `Ryker.CoopFleet.JobSetup` resolves a writable source's `.agent/project.yaml` at its
-  base commit. Its `box.env` becomes the runtime's literal environment defaults, and `gate:`
-  becomes the review `check`, split into argv the way Coop splits it. Every new writable-source
+  comparison base. Its `box.env` becomes the runtime's literal environment defaults.
+  Ryker reads `gate:` at the authenticated default branch tip when it pins the job and
+  splits its arguments the way Coop does. Every new writable-source
   job carries a version-1 `runtime`, including when both selectors are empty. It names the selected
   `box.dockerfile` and `box.compose` paths plus an `environment` map (even when empty);
   the default paths are `.agent/Dockerfile` and `.agent/compose.yml` when present.
@@ -103,8 +111,13 @@ tools own durable records. The generic Delivery module owns external message cus
   A declared missing file or invalid setup refuses preparation; a temporary source read failure
   waits (`coop_worker_source_unavailable`). The worker builds the toolchain from sanitized
   frozen source inputs, starts job-private services and gives the box their network. Work and
-  review use that toolchain; a candidate's `review.compose` and `review.env` can override its
-  disposable review stack. Environment precedence is project runtime defaults, then candidate
+  review start from that image. In an open-network review box, the controller's check
+  runs `asdf install` for the candidate's regular `.tool-versions` file before executing
+  the frozen gate with its literal arguments. Installation failure stops the check.
+  Gates with over 60 arguments keep the original command because the launcher needs
+  four of Coop's 64 argument slots. The candidate cannot choose another gate or host
+  build. Its `review.compose` and `review.env` can override its disposable review stack.
+  Environment precedence is project runtime defaults, then candidate
   review overrides, then explicit controller and check values. The root job environment stays
   under controller authority, separate from the project's defaults. Project runtime defaults
   must fit 64 KiB of canonical worker JSON, including HTML and Unicode escaping, so they fit
@@ -116,6 +129,10 @@ tools own durable records. The generic Delivery module owns external message cus
   get no check, so their review is not publishable. Retained jobs without `runtime` are not
   retrofitted with it. Normal source-freshness handling keeps their original runtime and
   environment authority; resuming them cannot grant project services or another toolchain.
+  An older writable job with a runtime and a gate can pick up tool installation in a
+  new session before a fresh turn. The worker must be idle with a saved checkpoint
+  for that exact revision and no pending review or push. An in-flight turn keeps its
+  original command and job digest.
 - A checkpoint of work rebased onto a newer default-branch commit names that commit as
   `upstream_revision` in its bundle manifest, and only a worker advertising
   `checkpoint-upstream:1` restores it. A replacement session is placed before its bundle is read,
