@@ -42,7 +42,7 @@ defmodule Ryker.Continuity.Recall do
     case Scope.destination_context(episode, repository_ref) do
       {:ok, context} ->
         context = Learning.LearningSources.with_input_boundary(context, episode)
-        result = recall_context(context, Relevance.request(input_texts), counted?(episode))
+        result = recall_context(context, Relevance.request(input_texts), episode)
         knowledge = Knowledge.context(episode, repository_ref, search)
         result = if knowledge == [], do: result, else: Map.put(result, "knowledge", knowledge)
 
@@ -71,8 +71,8 @@ defmodule Ryker.Continuity.Recall do
   # the tenant install the related summaries alone took 8.6 of the default 15
   # seconds (2026-11-03); past them the briefing raises rather than goes
   # without memory.
-  defp recall_context(context, request, counted?) do
-    read = fn -> recall_locked(context, request, counted?) end
+  defp recall_context(context, request, episode) do
+    read = fn -> recall_locked(context, request, episode) end
 
     case Repo.transaction(fn -> InspectionRedactor.with_configured_secrets(read) end,
            timeout: Knowledge.KnowledgeSnapshot.authorization_timeout()
@@ -139,19 +139,21 @@ defmodule Ryker.Continuity.Recall do
 
   defp account_search_result(:done, _kind, _context, _counted?), do: :done
 
-  defp recall_locked(context, request, counted?) do
+  defp recall_locked(context, request, episode) do
     current =
-      context.identity_key
-      |> ConversationSummary.Query.by_identity_key()
-      |> ConversationSummary.Query.by_environment(context.environment_ref)
-      |> Repo.peek()
-      |> learning_visible(context)
+      if not shared_handoff_in_progress?(episode, context) do
+        context.identity_key
+        |> ConversationSummary.Query.by_identity_key()
+        |> ConversationSummary.Query.by_environment(context.environment_ref)
+        |> Repo.peek()
+        |> learning_visible(context)
+      end
 
     related = related_summaries(context, request)
     rollups = related_rollups(context, request)
     now = Repo.now!()
 
-    if counted? do
+    if counted?(episode) do
       mark_summaries_recalled(Enum.reject([current | related], &is_nil/1), now)
       mark_rollups_recalled(rollups, now)
     end
@@ -162,6 +164,23 @@ defmodule Ryker.Continuity.Recall do
       "rollups" => Enum.map(rollups, &rollup_document/1)
     }
   end
+
+  # The parent can replace this slot as it finishes handing off the task.
+  # Freezing its old contents would invalidate the child's completed turn.
+  defp shared_handoff_in_progress?(%{key: "task-offer:" <> _, linked_episode_id: id}, context)
+       when is_binary(id) do
+    query = id |> Episodes.Episode.Query.by_id() |> Episodes.Episode.Query.working_on_turns()
+
+    with {:ok, parent} <- Repo.fetch(query),
+         {:ok, source} <- Scope.destination_context(parent, context.repository_ref) do
+      source.identity_key == context.identity_key and
+        source.environment_ref == context.environment_ref
+    else
+      {:error, _reason} -> false
+    end
+  end
+
+  defp shared_handoff_in_progress?(_episode, _context), do: false
 
   defp searchable_summaries_query(context, scope) do
     context

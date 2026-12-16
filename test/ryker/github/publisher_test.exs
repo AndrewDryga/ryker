@@ -184,6 +184,17 @@ defmodule Ryker.GitHub.PublisherTest do
     assert update =~ "https://github.com/octo/other/pull/42"
   end
 
+  # A verified rebase reply opened with a lowercase “this PR” after removing the self-link.
+  test "a self-link at the start of a review reads as the start of a sentence" do
+    {:ok, api} = FakeAPI.start()
+    message = "[#42](https://github.com/octo/example/pull/42) is rebased onto `main`."
+    request = message_request("github:github-main:pull:42", message)
+
+    assert {:ok, _} = Publisher.publish_message(request, publisher_binding(api))
+    assert [{_target, body}] = FakeAPI.state(api).creates
+    assert String.starts_with?(body, "This PR is rebased onto `main`.")
+  end
+
   test "an inline review-thread reply stays in its exact pull request thread" do
     {:ok, api} = FakeAPI.start()
     link = "[#42](https://github.com/octo/example/pull/42)"

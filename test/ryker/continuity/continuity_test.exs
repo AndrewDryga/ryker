@@ -1510,6 +1510,48 @@ defmodule Ryker.Continuity.ContinuityTest do
     assert Repo.aggregate(Ryker.Delivery.RoutingResponse, :count) == 0
   end
 
+  # A task had to repeat a whole Work turn when its parent finished the handoff
+  # and replaced the thread summary between submission and acceptance.
+  test "a task handoff omits the shared summary only while the parent is working" do
+    joined!("T123", "C111")
+    thread = "1710000000.000001"
+    prior = open_work!("prior", "slack:T123:C111", thread, "ryker")
+    original = state("Investigate delivery")
+    assert {:ok, _} = Continuity.stage(prior.state_token, original)
+    accept!(prior)
+
+    parent = open_work!("parent", "slack:T123:C111", thread, "ryker")
+    child = open_work!("child", "slack:T123:C111", thread, "ryker")
+    linked = %{child.episode | linked_episode_id: parent.episode.id}
+    task = %{linked | key: "task-offer:record:task_offer:source"}
+    assert Continuity.model_context(linked, "ryker")["current"]["state"] == original
+
+    other = open_work!("other", "slack:T123:C111", "1710000000.000002", "ryker")
+    different_thread = %{task | linked_episode_id: other.episode.id}
+    assert Continuity.model_context(different_thread, "ryker")["current"]["state"] == original
+
+    summary = Repo.one!(ConversationSummary)
+    assert {:ok, submission} = Inspectors.submission(%{child.claim | episode: task})
+    assert submission["context"]["operator_context"]["continuity"]["current"] == nil
+    assert Repo.get!(ConversationSummary, summary.id).recall_count == summary.recall_count
+
+    revised = state("Verify production delivery")
+    assert {:ok, _} = Continuity.stage(parent.state_token, revised)
+    accept!(parent)
+
+    assert KnowledgeSnapshot.authorize_submission(task, child.claim.session, submission) == :ok
+
+    assert {:error,
+            {:work_knowledge_context_stale, {LearningSources, :disclosure_receipt_lists}, _}} =
+             KnowledgeSnapshot.authorize_submission(
+               child.episode,
+               child.claim.session,
+               child.submission
+             )
+
+    assert Continuity.model_context(task, "ryker")["current"]["state"] == revised
+  end
+
   test "validated result acceptance atomically publishes the latest staged situation" do
     joined!("T123", "C111")
     work = open_work!("atomic", "slack:T123:C111", "1710000000.000001", "ryker")

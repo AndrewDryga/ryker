@@ -308,11 +308,13 @@ people are talking to each other or that another person already answered. Raw me
 unrelated threads are not mixed into the target thread. A conversation summary is the handover a
 Work turn saves for the thread it answers in; it retains purpose, situation, goal, active topics,
 topology, decisions, open loops, unresolved questions, evidence references and participants.
-Routing a message in that thread receives the summary saved before the message arrived. Each turn
-also receives a
-bounded set of recent summaries from the same channel and from public channels across the
-workspace, preferring the same repository. Private-channel summaries stay local unless a future
-membership-aware path can prove the requester may read them. A work session is replaced when its
+Routing a message in that thread receives the summary saved before the message arrived. When
+a turn starts a task in the same thread, the task skips the current summary while that turn
+is still working. This lets the turn save its summary without invalidating the task's inputs.
+Each turn also receives a bounded set of recent summaries from the same channel and from
+public channels across the workspace, preferring the same repository.
+Private-channel summaries stay local unless a future membership-aware path can prove the
+requester may read them. A work session is replaced when its
 worker reports it exhausted, closed or discarded (Ryker's default job allows 100 turns),
 when its knowledge context goes stale, when the model setting for its kind of work changes, or when
 its worker is lost; Ryker has no age or turn-count rotation of its own. Conversation summaries

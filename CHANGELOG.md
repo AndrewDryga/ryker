@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.18
+
+- A task that starts in the same thread as an active conversation skips the summary that the conversation is about to replace. This prevents an unnecessary restart.
+- GitHub replies that start with a link to the current pull request now open with “This PR”.
+
 ## 0.13.17
 
 - A request on a pull request can no longer resume a task tied to a different PR in the same repository.

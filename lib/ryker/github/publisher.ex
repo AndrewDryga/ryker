@@ -145,9 +145,11 @@ defmodule Ryker.GitHub.Publisher do
       ~r"^[ \t]*>.*|(`++)(?s:.*?)\1|(?:\bPR )?\[(?:PR )?#\x{200B}?#{number}\]\(#{url}(?:/files|/changes)?/?\)"imu
 
     message =
-      Regex.replace(link, text, fn match ->
+      link
+      |> Regex.replace(text, fn match ->
         if String.starts_with?(String.trim_leading(match), [">", "`"]), do: match, else: "this PR"
       end)
+      |> String.replace_prefix("this PR ", "This PR ")
 
     Renderer.render(%{document | "message" => message}, base)
   end
