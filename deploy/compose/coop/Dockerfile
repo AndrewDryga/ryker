@@ -3,8 +3,8 @@ FROM scratch AS coop-upstream
 
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 
-ARG COOP_VERSION=v18.0.0-2-g58ec52bf
-ARG COOP_REVISION=58ec52bff45d29b0075e56665e8035c9f395d280
+ARG COOP_VERSION=v18.2.0-3-g11fad300
+ARG COOP_REVISION=11fad3003fd42dcde231a0d09612a7c4892aa1d4
 
 # Only the pinned commit, and each download tried again: on 2026-10-17 the tenant host's network
 # broke off a clone of Coop's whole history twice, after 397 s and 36 s, and its worker stayed on

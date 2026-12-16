@@ -33,6 +33,7 @@ defmodule Ryker.Retention.Worker do
          maintenance: maintenance,
          maintenance_options: maintenance_options,
          body_root: Keyword.get(options, :body_root),
+         source_root: Keyword.get(options, :source_root),
          poll_interval_ms: poll_interval_ms,
          up_since: DateTime.utc_now()
        }}
@@ -45,7 +46,7 @@ defmodule Ryker.Retention.Worker do
   def poll(state) do
     _result = process_once(state.dispatcher, state.dispatcher_options)
     _ = Observability.Progress.beat(:retention)
-    _maintenance = maintain_once(state.maintenance, state.maintenance_options, state.body_root)
+    _maintenance = maintain_once(state)
     _placements = retire_abandoned_placements(state.up_since)
     _commands = settle_orphaned_commands()
     state.poll_interval_ms
@@ -71,9 +72,12 @@ defmodule Ryker.Retention.Worker do
 
   # A command body is an orphan once its command row is gone, whatever else
   # the pass pruned, so a pass that failed whole or in part still clears them.
-  defp maintain_once(maintenance, options, body_root) do
-    prune_data(maintenance, options)
-    prune_bodies(body_root)
+  defp maintain_once(state) do
+    prune_data(state.maintenance, state.maintenance_options)
+    prune_bodies(state.body_root)
+    CoopFleet.ManagedSources.prune_mirrors(state.source_root)
+  rescue
+    error -> Logger.error("retention mirror pruning crashed: #{Exception.message(error)}")
   end
 
   defp prune_data(maintenance, options) do

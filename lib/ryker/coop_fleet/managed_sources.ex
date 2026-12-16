@@ -196,6 +196,54 @@ defmodule Ryker.CoopFleet.ManagedSources do
   end
 
   @doc """
+  Retire one expired source mirror per pass. An explicit fetch of a PR ref
+  pins its objects even after branch deletion. Use bare HEAD's age so a
+  busy default branch cannot refresh that pin forever. Workers fetch their
+  own sources and never depend on this cache after resolution.
+  """
+  def prune_mirrors(storage_root) when is_binary(storage_root) do
+    cutoff = System.os_time(:second) - 30 * 86_400
+
+    with :absolute <- Path.type(storage_root),
+         root = Path.join(storage_root, "coop-source-mirrors"),
+         {:ok, %{type: :directory}} <- File.lstat(root),
+         {:ok, names} <- File.ls(root) do
+      Enum.find(names, &prune_mirror?(storage_root, root, &1, cutoff))
+    end
+
+    :ok
+  end
+
+  def prune_mirrors(nil), do: :ok
+
+  defp prune_mirror?(storage_root, root, name, cutoff) do
+    ref = Path.rootname(name, ".git")
+    path = Path.join(root, name)
+
+    name == ref <> ".git" and Protocol.reference?(ref) and expired_mirror?(path, cutoff) and
+      with_mirror_lock(storage_root, ref, fn -> expire_mirror(path, cutoff) end, 0) ==
+        :removed
+  end
+
+  defp expire_mirror(path, cutoff) do
+    if expired_mirror?(path, cutoff) do
+      File.rm_rf!(path)
+      :removed
+    end
+  end
+
+  defp expired_mirror?(path, cutoff) do
+    with {:ok, %{type: :directory}} <- File.lstat(path),
+         {:ok, %{type: :regular}} <- File.lstat(Path.join(path, "config")),
+         {:ok, %{type: :regular, mtime: created}} <-
+           File.lstat(Path.join(path, "HEAD"), time: :posix) do
+      created < cutoff
+    else
+      _ -> false
+    end
+  end
+
+  @doc """
   Runs `operation` holding the lock on `repository_ref`'s mirror under
   `storage_root`, on every connected node, and returns what it returns; or
   `{:error, :source_mirror_busy}` when another holder keeps the lock past
