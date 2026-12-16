@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.20
+
+- Updated Coop workers build job environments with Debian's security fixes for the account utilities included in the base image.
+
 ## 0.13.19
 
 - Closing an unmerged pull request lets finished task history expire even when the original conversation confirmed the task or Ryker recorded several publication attempts.
