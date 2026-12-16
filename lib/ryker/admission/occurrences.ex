@@ -19,6 +19,17 @@ defmodule Ryker.Admission.Occurrences do
         }
 
   @spec for_input(Ingress.Input.t()) :: [occurrence()]
+  # ReviewFollowup already groups authorized requests by repository, PR and
+  # commit. The source item is the PR or comment, not the revision being reviewed.
+  def for_input(%Ingress.Input{
+        source: %{kind: "github", ref: binding},
+        event_kind: :event,
+        native_input_id: "github-review:" <> _ = review
+      })
+      when is_binary(binding) do
+    [%{namespace: "github:#{binding}", occurrence_ref: review, lifecycle_state: :active}]
+  end
+
   def for_input(%Ingress.Input{
         source: %{kind: "github", ref: binding},
         source_item_ref: "github:" <> _ = item

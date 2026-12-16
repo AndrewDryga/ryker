@@ -761,6 +761,53 @@ defmodule Ryker.GitHub.RouterTest do
     assert claim.publication.id == publication.id
   end
 
+  # Ten inputs stopped on one PR because an earlier review held the whole PR.
+  @tag isolation: "REPEATABLE READ"
+  test "a review of a new commit can start while the previous review still owns its commit" do
+    api = Ryker.TestSupport.FakeCoopAPI
+    {:ok, fake} = api.start_link([])
+
+    episodes =
+      for digit <- ["b", "c"] do
+        head = String.duplicate(digit, 40)
+
+        payload =
+          review_request_payload()
+          |> Map.delete("requested_reviewer")
+          |> Map.put("action", "synchronize")
+          |> put_in(["pull_request", "state"], "open")
+          |> put_in(["pull_request", "head"], %{"sha" => head})
+
+        response =
+          request(Jason.encode!(payload),
+            delivery_ref: "new-revision-#{digit}",
+            event_name: "pull_request",
+            outstanding_review: fn _, 42, ^head -> {:ok, 77} end
+          )
+
+        assert {:ok, entry} = Inbox.fetch(Jason.decode!(response.resp_body)["input_ref"])
+        now = DateTime.add(entry.inserted_at, 10, :second)
+        assert {:ok, claim} = Inbox.claim_next("review-router", now, 300)
+
+        assert {:ok, execution} =
+                 Ryker.Admission.Executor.run(Inbox.ref(entry),
+                   api: api,
+                   client: fake,
+                   lease_ref: claim.lease_ref,
+                   now: fn -> now end,
+                   renew_lease: fn -> :ok end,
+                   policy: "admission-read-only",
+                   policy_digest: String.duplicate("a", 64)
+                 )
+
+        assert execution.decision.repository_source == %{"kind" => "commit", "sha" => head}
+        execution.result.episode.id
+      end
+
+    assert length(Enum.uniq(episodes)) == 2
+    assert api.state(fake).submit_count == 0
+  end
+
   # Both inline findings were fixed and acknowledged, but the old PR review still blocked merge.
   @tag isolation: "REPEATABLE READ"
   test "a new head with an outstanding Ryker change request starts a PR-level verdict" do

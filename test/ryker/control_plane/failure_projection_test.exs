@@ -987,6 +987,24 @@ defmodule Ryker.ControlPlane.FailureProjectionTest do
     assert Enum.map(failures, & &1.ref) == [Inbox.ref(open)]
   end
 
+  # Ten ownership conflicts were called conversation changes and even two attempts read as eight.
+  test "a routing conflict explains the existing task and reports the actual attempt count" do
+    entry = blocked_admission!(1)
+    reason = {:admission_rejected, :occurrence_claimed, owner_episode_id: Repo.generate_id()}
+    {code, detail} = Ryker.ErrorDetail.describe(reason, :admission_execution_failed)
+
+    Repo.update_all(from(saved in Inbox.Entry, where: saved.id == ^entry.id),
+      set: [attempt_count: 2, last_error_code: code, last_error_detail: detail]
+    )
+
+    assert {:ok, row} = FailureProjection.fetch("admission", Inbox.ref(entry))
+    story = FailureExplanation.explain(row)
+    assert Enum.join(story.cause) =~ "another task"
+    refute story.outlook == :ready
+    assert Enum.join(story.tried) =~ "2 times"
+    refute Enum.join(story.tried) =~ "eight"
+  end
+
   defp blocked_admission!(index) do
     assert {:ok, input} =
              SlackInput.new(%{

@@ -5,6 +5,25 @@ defmodule Ryker.Work.FailureCauseTest do
   alias Ryker.ErrorDetail
   alias Ryker.Work.FailureCause
 
+  # Five stopped tasks all said the saved error did not say what happened.
+  test "work stops name the recorded cause without quoting provider payloads" do
+    for {reason, words} <- [
+          {{:work_turn_terminal, "failed", "acp_protocol_error",
+            "provider rejected the request: This content was flagged for possible cybersecurity risk. private"},
+           "provider declined"},
+          {{:work_turn_terminal, "failed", "acp_process_error",
+            "ACP child closed before its response (exit status 2; stderr 1 lines, 36 bytes, shape 9965618345e4)"},
+           "process exited"},
+          {:work_state_tools_binding_conflict, "worker assignment"},
+          {{:work_retry_exhausted, :attempts}, "attempt limit"}
+        ] do
+      {code, detail} = ErrorDetail.describe(reason, :work_execution_failed)
+      assert %{cause: cause} = FailureCause.explain("#{code}: #{detail}")
+      assert cause =~ words
+      refute cause =~ "private"
+    end
+  end
+
   # A sent provider failure was followed by eight pre-send failures loading its
   # lost transcript. Only the latter proves that a new conversation is needed.
   test "only exact pre-send transcript loss authorizes provider conversation recovery" do

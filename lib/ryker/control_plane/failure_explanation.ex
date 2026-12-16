@@ -971,7 +971,7 @@ defmodule Ryker.ControlPlane.FailureExplanation do
   end
 
   defp work_tried(%{stop_code: "work_retry_exhausted" <> _}, _brief) do
-    "Ryker retried eight times over about two minutes, the most it tries on its own, and then stopped. A reply in the thread also starts the task again."
+    "Ryker reached its automatic attempt limit. A reply in the thread also starts the task again."
   end
 
   # A reply runs the same old setup, so neither line may promise it restarts
@@ -993,6 +993,10 @@ defmodule Ryker.ControlPlane.FailureExplanation do
 
   defp work_tried(%{stop_code: "destination_paused" <> _}, _brief),
     do: "Ryker resumes it on its own when the incident room is active again."
+
+  defp work_tried(%{attempt_count: count}, _brief) when count > 1 do
+    "Ryker stopped trying automatically. A reply in the thread also starts the task again."
+  end
 
   defp work_tried(_row, _brief) do
     "Ryker retries a worker that is unreachable or slow up to eight times. It stopped at once here because a retry could not change the cause. A reply in the thread also starts the task again."
@@ -1312,7 +1316,7 @@ defmodule Ryker.ControlPlane.FailureExplanation do
     }
 
   defp admission_tried(%{summary: "coop_turn_stopped"}) do
-    "Ryker read it again with a fresh run eight times over about two minutes, holding newer messages in the channel behind this one. The worker stopped every run, so Ryker stopped so they could go ahead."
+    "Ryker started a fresh run for each retry. The worker kept stopping, so Ryker let newer messages go ahead."
   end
 
   defp admission_tried(%{summary: code})
@@ -1324,7 +1328,7 @@ defmodule Ryker.ControlPlane.FailureExplanation do
               "context_stale",
               "admission_rejected"
             ] do
-    "Ryker retried eight times over about two minutes, holding newer messages in the channel behind this one, then stopped so they could go ahead."
+    "Ryker stopped trying automatically so newer messages could go ahead."
   end
 
   defp admission_tried(_row) do
@@ -1373,6 +1377,15 @@ defmodule Ryker.ControlPlane.FailureExplanation do
       row,
       "No worker could take it.",
       "Reading a message runs on a worker, and none could take it when Ryker tried."
+    )
+  end
+
+  defp admission_cause(%{diagnosis: %{code: "occurrence_claimed"}}) do
+    cause(
+      "Ryker found another task for the same item.",
+      "Ryker stopped to avoid starting the same work twice.",
+      :unknown,
+      "Check whether the other task already handled this request before trying again."
     )
   end
 

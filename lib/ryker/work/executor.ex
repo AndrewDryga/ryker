@@ -19,8 +19,9 @@ defmodule Ryker.Work.Executor do
   alias Ryker.GitObject
   alias Ryker.Knowledge
   alias Ryker.StateTools
-  alias Ryker.Work.{Custody, PlatformTools, StateBinding, SubmissionBuilder, ValidationContext}
+  alias Ryker.Work.{Custody, OperationKeys, PlatformTools, StateBinding}
   alias Ryker.Work.Executor.{Cancellation, Remote, Sessions, Turns, Workspace}
+  alias Ryker.Work.{SubmissionBuilder, ValidationContext}
   require Logger
 
   @doc """
@@ -230,8 +231,8 @@ defmodule Ryker.Work.Executor do
            binding.endpoint,
            binding.token_sha256
          ) do
-      {:error, :work_state_tools_binding_conflict} = conflict ->
-        if unsent_submit?(claim.turn, settings) do
+      {:error, :work_state_tools_binding_conflict} ->
+        with :ok <- confirm_unsent(claim.turn, settings) do
           Custody.rebind_unsent_state_tools(
             claim.episode.id,
             claim.turn.turn_ref,
@@ -239,8 +240,6 @@ defmodule Ryker.Work.Executor do
             binding.endpoint,
             binding.token_sha256
           )
-        else
-          conflict
         end
 
       bound ->
@@ -248,23 +247,27 @@ defmodule Ryker.Work.Executor do
     end
   end
 
-  defp unsent_submit?(%{coop_turn_id: nil, remote_operation_kind: nil}, _settings), do: true
+  defp confirm_unsent(%{coop_turn_id: nil, remote_operation_kind: nil}, _settings), do: :ok
 
-  defp unsent_submit?(
-         %{coop_turn_id: nil, remote_operation_kind: :submit_turn, remote_operation_key: key},
+  defp confirm_unsent(
+         %{coop_turn_id: nil, remote_operation_kind: :submit_turn, remote_operation_key: key} =
+           turn,
          settings
        )
        when is_binary(key) do
-    case Remote.operation_by_key(settings, key) do
-      {:ok, operation} when is_map(operation) ->
-        operation["state"] == "failed" and operation["error_code"] == "operation_not_enqueued"
-
-      _unknown ->
-        false
+    # A lease can end between saving the fence and enqueueing its command.
+    # Use the same exact key and absence proof as Turns.ensure_turn/2.
+    with ^key <- OperationKeys.turn(turn),
+         :not_found <- Remote.operation_by_key(settings, key) do
+      :ok
+    else
+      {:ok, %{"state" => "failed", "error_code" => "operation_not_enqueued"}} -> :ok
+      {:error, reason} -> {:error, reason}
+      _unknown -> {:error, :work_state_tools_binding_conflict}
     end
   end
 
-  defp unsent_submit?(_turn, _settings), do: false
+  defp confirm_unsent(_turn, _settings), do: {:error, :work_state_tools_binding_conflict}
 
   defp ensure_submission(%{turn: %{submission: nil}} = claim, remote_session, settings) do
     with {:ok, workspace} <- Workspace.session_workspace(claim, remote_session, settings),
