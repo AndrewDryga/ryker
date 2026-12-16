@@ -26,6 +26,34 @@ defmodule Ryker.Work.DispatcherTest do
     end
   end
 
+  # A watch used all eight claims during database timeouts without starting its next turn.
+  test "database interruptions release a live lease without spending a work attempt" do
+    command = create_episode!("database-wait")
+
+    for error <- [
+          %DBConnection.ConnectionError{message: "disconnected"},
+          %Postgrex.Error{postgres: %{code: :query_canceled}}
+        ] do
+      run =
+        options({:ok, :unreachable})
+        |> Keyword.update!(
+          :executor_options,
+          &Keyword.put(&1, :before_return, fn _ -> raise error end)
+        )
+
+      assert Dispatcher.run_once(run) == {:ok, {:deferred, :work_database_unavailable}}
+      turn = Repo.get_by!(Turn, episode_id: command.episode_id)
+      assert turn.status == :pending
+      assert turn.work_attempt_count == 0
+      assert is_nil(turn.lease_ref)
+      assert turn.next_attempt_at
+
+      Repo.update_all(from(saved in Turn, where: saved.id == ^turn.id),
+        set: [next_attempt_at: nil]
+      )
+    end
+  end
+
   test "a transient Coop failure is deferred with its lease released" do
     command = create_episode!("transient")
     reason = {:coop_unavailable, :simulated}

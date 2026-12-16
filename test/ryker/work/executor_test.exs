@@ -1879,6 +1879,48 @@ defmodule Ryker.Work.ExecutorTest do
     assert persisted.state_tools_token_sha256 == Crypto.sha256_hex(binding["token"])
   end
 
+  # A placement change stopped a watch before it had a worker turn. A prepared
+  # submit can outlive the controller even when its command was never recorded.
+  test "a fenced submit missing from the operation journal takes the new binding once" do
+    work = claim_with_bound_session!("prepared-rebind")
+    endpoint = "https://ryker.example/v1/state-tools/mcp"
+    stale = String.duplicate("e", 64)
+
+    assert {:ok, _} =
+             Custody.bind_state_tools(
+               work.episode.id,
+               work.turn.turn_ref,
+               work.lease_ref,
+               endpoint,
+               stale
+             )
+
+    assert prepare_remote_operation(work, :submit_turn, turn_key(work), 1, fn -> :ok end) == :ok
+    work = %{work | turn: Repo.reload!(work.turn)}
+    {:ok, fake} = fake_for(work, [reply("Answered after the placement changed.")])
+
+    binding = [
+      state_tools_endpoint: endpoint,
+      state_tools_secret: Ryker.Secret.new("controller-state-tools-secret")
+    ]
+
+    for {response, expected} <- [
+          {{:ok, succeeded_operation("SubmitTurn", "turn", "already-submitted")},
+           :work_state_tools_binding_conflict},
+          {{:error, {:coop_unavailable, :timeout}}, {:coop_unavailable, :timeout}}
+        ] do
+      run = Keyword.merge(protocol_options(fake, %{operation_by_key: response}), binding)
+      assert {:error, ^expected} = Executor.run(work, run)
+      assert FakeAPI.state(fake).submit_count == 0
+      assert Repo.reload!(work.turn).state_tools_token_sha256 == stale
+    end
+
+    run = Keyword.merge(options(fake), binding)
+    assert {:ok, %{status: :accepted}} = Executor.run(work, run)
+    assert FakeAPI.state(fake).submit_count == 1
+    refute Repo.reload!(work.turn).state_tools_token_sha256 == stale
+  end
+
   test "a completed writable session closed before checkpointing cannot be blindly replayed" do
     # The September 9 incident is already closed. Retrying would create a new
     # session without the stranded patch, so both UI and host must refuse it.
@@ -5453,6 +5495,33 @@ defmodule Ryker.Work.ExecutorTest do
               {:work_provider_unavailable, ~U[2026-10-13 06:08:35Z], "acp_protocol_error", detail}}
 
     assert FakeAPI.state(fake).submit_count == 0
+  end
+
+  # Two watches lost their answers when the adapter exited without a network hint.
+  test "an adapter crash can retry only when the worker confirms no prompt was sent" do
+    work = bound_turn!("adapter-exit")
+    {:ok, fake} = fake_for(work, [])
+
+    detail =
+      "ACP child closed before its response (exit status 2; stderr 1 lines, 36 bytes, shape 9965618345e4)"
+
+    for state <- ["none", "intent", "sent", nil] do
+      FakeAPI.seed_turn(fake, work.session.coop_session_id, work.turn.coop_turn_id, "failed", %{
+        "error_code" => "acp_process_error",
+        "error_detail" => detail,
+        "send_state" => state,
+        "finished_at" => "2026-12-15T20:05:07Z"
+      })
+
+      if state == "none" do
+        assert {:error,
+                {:work_provider_unavailable, ~U[2026-12-15 20:05:07Z], "acp_process_error",
+                 ^detail}} = Executor.run(work, options(fake))
+      else
+        assert {:error, {:work_turn_terminal, "failed", "acp_process_error", ^detail}} =
+                 Executor.run(work, options(fake))
+      end
+    end
   end
 
   # On 2026-11-22 a worker lost its ACP child before sending the prompt and

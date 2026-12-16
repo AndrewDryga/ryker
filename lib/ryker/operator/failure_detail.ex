@@ -35,12 +35,18 @@ defmodule Ryker.Operator.FailureDetail do
         %{http_status: String.to_integer(status), code: code}
 
       _unrecognized ->
-        cleanup_operation_facts(detail) || Ryker.PublicationRetry.facts(detail) ||
+        admission_facts(detail) || cleanup_operation_facts(detail) ||
+          Ryker.PublicationRetry.facts(detail) ||
           closed_pull_request_facts(detail)
     end
   end
 
   def facts(_detail), do: nil
+
+  defp admission_facts("{:admission_rejected, :occurrence_claimed, " <> _),
+    do: %{code: "occurrence_claimed"}
+
+  defp admission_facts(_detail), do: nil
 
   defp cleanup_operation_facts(detail) do
     case Regex.run(@cleanup_operation, detail) do

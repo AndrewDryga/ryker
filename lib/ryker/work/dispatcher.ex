@@ -133,7 +133,9 @@ defmodule Ryker.Work.Dispatcher do
     executor.run(claim, options)
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error] ->
-      reraise error, __STACKTRACE__
+      if claim.turn.status == :pending and database_interrupted?(error),
+        do: {:error, :work_database_unavailable},
+        else: reraise(error, __STACKTRACE__)
 
     error ->
       Logger.error(
@@ -142,6 +144,18 @@ defmodule Ryker.Work.Dispatcher do
       )
 
       {:error, {:work_host_exception, error.__struct__, ErrorDetail.crash_site(__STACKTRACE__)}}
+  end
+
+  defp database_interrupted?(%DBConnection.ConnectionError{}), do: true
+  defp database_interrupted?(%Postgrex.Error{postgres: %{code: :query_canceled}}), do: true
+  defp database_interrupted?(_error), do: false
+
+  # Release only a lease we still own. If the database remains down,
+  # PollingWorker backs off and the original lease still fences recovery.
+  defp execution_failure(claim, :work_database_unavailable = reason, settings) do
+    if DateTime.diff(Repo.now!(), claim.turn.inserted_at, :second) < 86_400,
+      do: wait_for_capacity(claim, reason, settings.retry_max_seconds),
+      else: retry_or_block(claim, reason, settings)
   end
 
   # A source outage can span hours. Reopening the source before the first

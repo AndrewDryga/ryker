@@ -69,6 +69,32 @@ defmodule Ryker.Work.FailureCause do
   # each says the same thing wherever it nests. `depends` says what a retry
   # depends on, where the generic "the condition named above" would mislead.
   @explained [
+    {"provider rejected the request: This content was flagged for possible cybersecurity risk",
+     %{
+       cause: "The model provider declined the request after a cybersecurity safety check.",
+       next_step: "Review the request and the provider decision before retrying.",
+       depends: "The provider may decline the same request again."
+     }},
+    {"ACP child closed before its response",
+     %{
+       cause: "The worker's model process exited before returning an answer.",
+       next_step: "Check the last recorded actions before starting a new run."
+     }},
+    {"work_state_tools_binding_conflict",
+     %{
+       cause: "The task's saved access no longer matched its worker assignment.",
+       next_step: "Check whether the previous worker started the task before running it again."
+     }},
+    {"{:work_retry_exhausted, :attempts}",
+     %{
+       cause: "Ryker reached its attempt limit without recording a result.",
+       next_step: "Check the task history for completed actions before running it again."
+     }},
+    {"work_database_unavailable",
+     %{
+       cause: "Ryker lost access to its database while processing the task.",
+       next_step: "Check database health before trying again."
+     }},
     {"work_validation_state_changed",
      %{
        cause:

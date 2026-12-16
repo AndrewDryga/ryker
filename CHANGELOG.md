@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.22
+
+- An older GitHub review no longer blocks reviews of newer commits on the same pull request.
+- Ryker preserves work attempts during brief database interruptions and can recover from a worker process exit before the prompt was sent. It checks the original submission before replacing a worker binding.
+- Failures now explains conflicting tasks, worker exits, provider safety refusals and exhausted attempts without exposing raw diagnostics.
+
 ## 0.13.21
 
 - Ryker silently stops tracking a closed, unmerged pull request. A requester in a separate conversation still gets the outcome.
