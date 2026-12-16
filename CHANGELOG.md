@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.21
+
+- Ryker silently stops tracking a closed, unmerged pull request. A requester in a separate conversation still gets the outcome.
+
 ## 0.13.20
 
 - Updated Coop workers build job environments with Debian's security fixes for the account utilities included in the base image.

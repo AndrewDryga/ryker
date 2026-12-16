@@ -1852,6 +1852,57 @@ defmodule Ryker.Publication.FollowupsTest do
     assert Followups.observe_input(unauthorized) == {:ok, 0}
   end
 
+  # Closing a PR generated another reply in the review thread that requested
+  # the edit, even though GitHub already showed the outcome there.
+  for thread <- ["github:github-main:pull:91", "github:github-main:pull:91:review-thread:9000"],
+      changed <- [false, true] do
+    test "closure stops polling without posting to #{thread} (head changed: #{changed})" do
+      publication = github_publication!(unquote(thread), 17)
+      assert {:ok, claim} = Followups.claim_poll("github-close", 60)
+      status = ended_status(publication, "closed")
+
+      status =
+        if unquote(changed), do: %{status | "head_sha" => String.duplicate("d", 40)}, else: status
+
+      assert {:ok, %{pr_state: :closed, next_poll_at: @never, lease_ref: nil}} =
+               Followups.store_poll(publication.ref, claim.lease_ref, status)
+
+      assert Followups.claim_delivery("github-close", 60) == {:ok, nil}
+      assert Followups.claim_poll("github-close", 60) == {:ok, nil}
+      assert Repo.get_by!(Followup, publication_id: publication.id).pr_state == :closed
+    end
+  end
+
+  # A late reopen webhook can prompt another poll after the PR closed again.
+  test "a still closed PR does not resume check notifications or repairs" do
+    publication = github_publication!("github:github-main:pull:91", 17)
+    pr_state!(publication, :closed)
+    assert {:ok, claim} = Followups.claim_poll("github-close", 60)
+    status = %{lifecycle_status(publication, "failing", false) | "state" => "closed"}
+
+    assert {:ok, %{pr_state: :closed}} =
+             Followups.store_poll(publication.ref, claim.lease_ref, status)
+
+    assert Followups.claim_delivery("github-close", 60) == {:ok, nil}
+  end
+
+  test "a separate issue receives the closure outcome without tracking details" do
+    publication = github_publication!("github:github-main:issue:91", 17)
+    assert {:ok, claim} = Followups.claim_poll("github-close", 60)
+
+    assert {:ok, _} =
+             Followups.store_poll(
+               publication.ref,
+               claim.lease_ref,
+               ended_status(publication, "closed")
+             )
+
+    assert {:ok, %{event: event}} = Followups.claim_delivery("github-close", 60)
+    assert {:ok, request} = Followups.delivery_request(event)
+    assert request.thread_ref == "github:github-main:issue:91"
+    assert request.document["message"] == "PR #91 was closed without merging."
+  end
+
   # All twelve checks passed after a correction. The automatic notice in
   # the very review thread that asked for it still named the PR by number.
   for {thread, state} <- [
@@ -2359,7 +2410,7 @@ defmodule Ryker.Publication.FollowupsTest do
     end
   end
 
-  defp github_checks_notice!(thread, repository_id, state) do
+  defp github_publication!(thread, repository_id) do
     %{publication: publication} = PublicationFixture.published!("github-checks-notice")
 
     target =
@@ -2380,6 +2431,11 @@ defmodule Ryker.Publication.FollowupsTest do
       ]
     )
 
+    publication
+  end
+
+  defp github_checks_notice!(thread, repository_id, state) do
+    publication = github_publication!(thread, repository_id)
     assert {:ok, claim} = Followups.claim_poll("github-checks-notice", 60)
     status = lifecycle_status(publication, state, false)
     failed = if state == "failing", do: 1, else: 0
