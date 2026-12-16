@@ -63,6 +63,21 @@ defmodule Ryker.Publication.LifecycleEvent.Query do
   def by_ref(queryable \\ all(), ref),
     do: where(queryable, [episode_publication_lifecycle_events: e], e.ref == ^ref)
 
+  @doc "New GitHub feedback on this publication that the completing turn actually answered."
+  def selected_feedback_since(queryable, input_refs, since) do
+    from(f in queryable,
+      join: e in Episodes.Event,
+      on:
+        e.episode_id == f.episode_id and e.kind == :input_admitted and
+          fragment("?::jsonb #>> '{payload,event_ref}' = ?", e.payload, f.ref),
+      where:
+        f.kind == :review_feedback and f.source_transport == "github" and
+          f.wakeup_state == :admitted and e.dedupe_key in ^input_refs and
+          e.inserted_at > ^since,
+      select: f.observation
+    )
+  end
+
   @doc "Review feedback recorded on `publication_id` for a message said at `occurred_at`, oldest first."
   def review_feedback(publication_id, occurred_at) do
     from(e in all(),

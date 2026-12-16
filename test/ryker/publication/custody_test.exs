@@ -1509,6 +1509,63 @@ defmodule Ryker.Publication.CustodyTest do
     assert push["candidate_head"] == review["candidate_head"]
   end
 
+  # A fresh rebase request on a two-week-old PR was refused on its first
+  # check. Three repairs spent on an older candidate left it no retry.
+  test "a new rebase request gets its own bounded repairs on the same PR" do
+    suffix = "fresh-review-repairs"
+    %{claim: claim} = task_episode!(suffix)
+    %{claim: first} = corrected_candidate!(claim, suffix, "one", checkpoint: "2")
+
+    published =
+      publish_task_publication!(first, suffix, "one")
+      |> Publication.Changeset.update(%{fix_rounds: 3, recheck_rounds: 3})
+      |> Repo.update!()
+
+    admit_rebase_request!(published)
+    %{claim: work} = corrected_candidate!(first, suffix, "rebase", checkpoint: "a", resume: true)
+    next = Repo.reload!(published)
+    assert next.review_generation == published.review_generation + 1
+    assert next.branch_ref == published.branch_ref
+    assert next.pull_request_number == published.pull_request_number
+    assert {next.fix_rounds, next.recheck_rounds} == {0, 0}
+
+    blocked =
+      review_task_publication!(next, work, suffix, "rebase",
+        gate: "failed",
+        reasons: ["gate_failed"]
+      )
+
+    assert blocked.fix_review_generation == next.review_generation
+    assert blocked.fix_rounds == 1
+    corrected_candidate!(work, suffix, "repair", checkpoint: "b", resume: true)
+    repair = Repo.reload!(blocked)
+    assert repair.review_generation == blocked.review_generation + 1
+    assert repair.fix_rounds == 1
+  end
+
+  test "a request that leaves the PR unchanged cannot renew repairs for a later turn" do
+    suffix = "unchanged-review-repairs"
+    %{claim: claim} = task_episode!(suffix)
+    %{claim: first} = corrected_candidate!(claim, suffix, "one", checkpoint: "2")
+
+    published =
+      publish_task_publication!(first, suffix, "one")
+      |> Publication.Changeset.update(%{fix_rounds: 3, recheck_rounds: 3})
+      |> Repo.update!()
+
+    admit_rebase_request!(published)
+
+    %{claim: answer} =
+      corrected_candidate!(first, suffix, "answer", checkpoint: "2", resume: true)
+
+    assert Repo.reload!(published).review_generation == published.review_generation
+
+    corrected_candidate!(answer, suffix, "other", checkpoint: "b")
+    next = Repo.reload!(published)
+    assert next.review_generation == published.review_generation + 1
+    assert {next.fix_rounds, next.recheck_rounds} == {3, 3}
+  end
+
   # A late inline request could wake the task, then strand the saved fix
   # at the first local check because automatic polling had already ended.
   for scenario <- [:current, :unrelated, :moved] do
@@ -1558,6 +1615,30 @@ defmodule Ryker.Publication.CustodyTest do
   end
 
   defp admit_inline_feedback!(published, head) do
+    admit_feedback!(
+      published,
+      "pull_request_review_comment",
+      "Remove those tests, they are dead weight, this PR should be single line change",
+      %{
+        "pull_request" => %{
+          "number" => published.pull_request_number,
+          "state" => "open",
+          "head" => %{"sha" => head}
+        }
+      }
+    )
+  end
+
+  defp admit_rebase_request!(published) do
+    admit_feedback!(
+      published,
+      "issue_comment",
+      "Ryker, rebase this PR onto main and verify the result",
+      %{"issue" => %{"number" => published.pull_request_number, "pull_request" => %{}}}
+    )
+  end
+
+  defp admit_feedback!(published, event_name, body, subject) do
     {:ok, binding} =
       GitHub.Binding.new(
         name: "github-main",
@@ -1567,27 +1648,22 @@ defmodule Ryker.Publication.CustodyTest do
         ryker_actor_id: 99
       )
 
-    payload = %{
-      "action" => "created",
-      "comment" => %{
-        "body" =>
-          "Remove those tests, they are dead weight, this PR should be single line change",
-        "id" => 7_002,
-        "created_at" => DateTime.to_iso8601(Repo.now!())
-      },
-      "installation" => %{"id" => 41},
-      "pull_request" => %{
-        "number" => published.pull_request_number,
-        "state" => "open",
-        "head" => %{"sha" => head}
-      },
-      "repository" => %{"full_name" => published.github_repository, "id" => 99},
-      "sender" => %{"id" => 8, "type" => "User", "login" => "reviewer"}
-    }
+    payload =
+      Map.merge(subject, %{
+        "action" => "created",
+        "comment" => %{
+          "body" => body,
+          "id" => 7_002,
+          "created_at" => DateTime.to_iso8601(Repo.now!())
+        },
+        "installation" => %{"id" => 41},
+        "repository" => %{"full_name" => published.github_repository, "id" => 99},
+        "sender" => %{"id" => 8, "type" => "User", "login" => "reviewer"}
+      })
 
     event = %{
       delivery_ref: "inline-#{published.id}",
-      event_name: "pull_request_review_comment",
+      event_name: event_name,
       event_ref: "github-body:" <> Ryker.CanonicalJSON.digest(payload),
       payload: payload
     }

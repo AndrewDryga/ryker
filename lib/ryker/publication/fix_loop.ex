@@ -21,16 +21,18 @@ defmodule Ryker.Publication.FixLoop do
   repair; only a new independent review can release publication. Anything
   else waits for a person.
 
-  Both loops are bounded per publication, three fix rounds and three re-checks,
-  and then Work receives the outcome to explain in its own reply. A round starts only for a
+  A publication gets three fix rounds and three re-checks. A new human review
+  request that produces a new candidate gets its own rounds on the same PR.
+  After exhaustion Work receives the outcome to explain. A round starts only for a
   confirmed task's publication whose work is at rest: a refusal that lands
   while a person's own follow-up runs leaves it alone, because that turn's
   commit is reviewed afresh when it finishes.
   """
   alias Ryker.CanonicalJSON
   alias Ryker.Episodes
+  alias Ryker.GitHub
   alias Ryker.Ingress
-  alias Ryker.Publication.{Completion, GateOutput, Publication, Review}
+  alias Ryker.Publication.{Completion, GateOutput, LifecycleEvent, Publication, Review}
   alias Ryker.Repo
   alias Ryker.Wording
   alias Ryker.Work
@@ -45,6 +47,35 @@ defmodule Ryker.Publication.FixLoop do
   # beside any gate output; get_work_state retains the complete findings.
   @inline_findings_bytes 8_192
   @source "publication-review"
+
+  @doc "Renew spent rounds only for a new candidate answering a fresh human request."
+  @spec new_request_attributes(Publication.t(), Work.Turn.t()) :: map()
+  def new_request_attributes(
+        %Publication{pull_request_number: number} = publication,
+        %Work.Turn{selected_input_refs: [_ | _] = refs}
+      )
+      when is_integer(number) and (publication.fix_rounds > 0 or publication.recheck_rounds > 0) do
+    fresh? =
+      publication.id
+      |> LifecycleEvent.Query.by_publication_id()
+      |> LifecycleEvent.Query.selected_feedback_since(refs, publication.review_requested_at)
+      |> Repo.all()
+      |> Enum.any?(&human_request?/1)
+
+    if fresh?, do: %{fix_rounds: 0, recheck_rounds: 0, fix_review_generation: nil}, else: %{}
+  end
+
+  def new_request_attributes(_publication, _turn), do: %{}
+
+  defp human_request?(%{
+         "actor" => %{"kind" => "user"},
+         "event_kind" => kind,
+         "content" => content
+       })
+       when kind in ["message", "edit"],
+       do: not GitHub.Input.review_notice?(content)
+
+  defp human_request?(_observation), do: false
 
   @doc "Whether a stored review is asked again unchanged instead of delivered."
   @spec recheck?(Publication.t(), map()) :: boolean()

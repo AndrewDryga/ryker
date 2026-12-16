@@ -207,6 +207,7 @@ defmodule Ryker.Publication.Custody do
         changes =
           publication
           |> fresh_review_attributes(now)
+          |> Map.merge(FixLoop.new_request_attributes(publication, turn))
           |> Map.merge(%{
             body: attributes.body,
             title: attributes.title,

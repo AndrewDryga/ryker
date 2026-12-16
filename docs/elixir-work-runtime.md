@@ -997,8 +997,10 @@ review of the corrected commit can release publication. Findings remain blocking
 agent says it has fixed them. The task's stopped status names the affected files and reasons;
 the complete report remains available through `get_work_state`.
 
-Three fix rounds and three re-checks per publication (`fix_rounds`, `recheck_rounds`); after that
-Work receives the refusal to explain, and the task card says `I tried to fix it 3 times; …`.
+Each publication gets three fix rounds and three re-checks (`fix_rounds`, `recheck_rounds`).
+A new candidate answering a fresh human request on the same GitHub PR starts with its own
+rounds. Automated repairs, status notices and replays keep the existing counters. After the
+last attempt, Work receives the refusal to explain.
 `fix_review_generation` names the review a round answers, so a round is running only while that
 review is the publication's current one: a re-arm, **Review latest state** or **Discard candidate**
 ends it without anyone clearing it. A round starts only for a confirmed task's publication whose
