@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.16
+
+- Updated Coop workers skip commits already on the default branch when reviewing a rebased task. This prevents false conflicts in unrelated files from blocking a pull request update. Existing workers need a separate upgrade.
+
 ## 0.13.15
 
 - A new change requested by a reviewer gets its own repair attempts on the same pull request. Automatic retries still stop after three repairs.
