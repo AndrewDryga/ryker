@@ -3,11 +3,12 @@ defmodule Ryker.Publication.Followups.Polls do
   What a poll records: the pull request's state and checks as GitHub reported
   them for this exact publication, and the lifecycle event each change means.
 
-  A merge, a close, checks turning red or green, a head that moved outside
+  A merge, checks turning red or green, a head that moved outside
   this publication, and the hard deadline each become one event, and a
   person's check request is answered with the current state. Failing checks
   wake correction on the reviewed head; a merge wakes the source task's
   remaining verification without treating the merge as deployment evidence.
+  Closure is recorded on the follow-up and announced only outside the PR itself.
 
   An open pull request is checked again every ten minutes until it merges,
   closes or reaches its deadline. A changed head stops verification, while
@@ -87,6 +88,26 @@ defmodule Ryker.Publication.Followups.Polls do
     end
   end
 
+  # GitHub already shows closure on the PR and in its review threads. Save
+  # the outcome without queuing a reply there, even when the head changed.
+  # A repeated observation must never fall through to a checks wakeup.
+  defp observe_status(
+         followup,
+         publication,
+         %{"state" => "closed", "merged" => false} = status,
+         checks,
+         _same_head?,
+         now
+       ) do
+    notice =
+      unless followup.pr_state == :closed or Store.on_published_pull?(publication) do
+        {:closed, :stopped, "PR ##{publication.pull_request_number} was closed without merging."}
+      end
+
+    attributes = Map.merge(checks, %{pr_state: :closed, merge_sha: nil, merged_at: nil})
+    transition_poll(followup, publication, status, attributes, notice, @far_future, now)
+  end
+
   defp observe_status(followup, publication, status, checks, true, now),
     do: poll_transition(followup, publication, status, checks, now)
 
@@ -123,11 +144,6 @@ defmodule Ryker.Publication.Followups.Polls do
        merge_sha: status["merge_sha"],
        merged_at: parse_optional_datetime!(status["merged_at"])
      }, {:merged, :succeeded, "GitHub merged the pull request after its head changed."}}
-  end
-
-  defp changed_head_transition(%{"state" => "closed"}) do
-    {%{pr_state: :closed},
-     {:closed, :stopped, "GitHub closed the pull request after its head changed."}}
   end
 
   defp changed_head_transition(%{"state" => "open"}) do
@@ -213,12 +229,7 @@ defmodule Ryker.Publication.Followups.Polls do
   end
 
   defp poll_transition(followup, publication, status, checks, now) do
-    pr_state =
-      cond do
-        status["merged"] -> :merged
-        status["state"] == "closed" -> :closed
-        true -> :open
-      end
+    pr_state = if status["merged"], do: :merged, else: :open
 
     attributes =
       Map.merge(checks, %{
@@ -253,11 +264,6 @@ defmodule Ryker.Publication.Followups.Polls do
   defp transition(followup, publication, _status, :merged) when followup.pr_state != :merged do
     {:merged, :succeeded,
      "#{subject(publication)} was merged. I'll continue the task's remaining verification and wait for deployment or access if it is not ready yet."}
-  end
-
-  defp transition(followup, publication, _status, :closed) when followup.pr_state != :closed do
-    {:closed, :stopped,
-     "#{subject(publication)} was closed without merging. Automatic delivery tracking stopped."}
   end
 
   defp transition(%{checks_state: old}, publication, %{"checks_state" => "failing"}, _pr)
