@@ -461,6 +461,21 @@ The PR's original commits do not count as new work in that copy. New unpublished
 files remain protected, including when a cleanup plan expires and must be requested again. Previously
 retained copies with the same proof are reconsidered automatically; task history stays intact.
 
+A clean, stopped working copy at the exact commit Ryker published can be reclaimed after
+the cleanup grace period, even if the pull request is still open or its branch was deleted.
+A waiting task that needs a checkpoint must have a verified, readable one before its copy
+can go. The checkpoint includes task state that a Git fetch alone cannot restore.
+Once the task ends and the session is discarded, checkpoint commands expire under operational
+retention. Subsequent passes clear their unreferenced encrypted files. An open published PR
+still holds task history. Closing it without merging releases that hold under the usual
+history schedule, independent of whether the branch still exists.
+
+The controller retires one idle Git mirror over 30 days old per retention pass and fetches
+it again on demand. Updated Coop workers keep their initial default-branch download and
+expire unused staged sources, including the newest default copy after 30 days of inactivity.
+Live sessions and existing forks keep their sources. A discarded task can still need its
+frozen source for up to 30 days. These policies govern Ryker and Coop storage only.
+
 If saving a completed result is blocked, retain its workspace and retry completion after repairing
 the cause. An explicit completion retry captures a fresh snapshot under a new operation key;
 automatic transport retries retain their existing key. The saved answer and completed model turn

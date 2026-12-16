@@ -173,6 +173,27 @@ defmodule Ryker.CoopFleet.ManagedSourcesTest do
     git!(["-C", mirror, "cat-file", "-e", selected_commit <> "^{commit}"])
     refute File.exists?(Path.join(storage, "coop-job-bundles"))
 
+    # A fetch that owns the mirror must finish before its cached objects go.
+    File.touch!(Path.join(mirror, "HEAD"), System.os_time(:second) - 31 * 86_400)
+
+    ManagedSources.with_mirror_lock(storage, "repo:one", fn ->
+      assert Task.await(Task.async(fn -> ManagedSources.prune_mirrors(storage) end)) == :ok
+      assert File.dir?(mirror)
+    end)
+
+    assert ManagedSources.prune_mirrors(storage) == :ok
+    refute File.exists?(mirror)
+
+    assert {:ok, _} =
+             ManagedSources.prepare_from_remote(
+               storage,
+               identity("repo:one", remote, 1, "test/repository"),
+               "main",
+               nil
+             )
+
+    git!(["-C", mirror, "cat-file", "-e", default_commit <> "^{commit}"])
+
     assert ManagedSources.prepare_from_remote(
              storage,
              identity("../wrong", remote, 1),

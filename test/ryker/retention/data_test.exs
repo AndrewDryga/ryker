@@ -1216,6 +1216,93 @@ defmodule Ryker.Retention.DataTest do
     assert Repo.get!(Ryker.Episodes.Episode, reviewing.episode.id).history_pruned_at == nil
   end
 
+  # A closed PR kept both the task and its parent forever. Each waited for
+  # the other to lose its history before allowing the first cleanup.
+  test "a closed task expires before its parent without deleting the confirmation target" do
+    parent = settled_work!("parent") |> discard_session!() |> backdate_history!(120)
+    child = published_history!("child", :published)
+    insert_open_record!(parent)
+
+    Repo.update_all(from(r in Record, where: r.episode_id == ^parent.episode.id),
+      set: [
+        kind: "task_offer",
+        status: :confirmed,
+        confirmed_at: @old,
+        confirmed_by_actor_ref: "user:requester",
+        confirmation_ref: "confirmation:task",
+        confirmed_episode_id: child.episode.id
+      ]
+    )
+
+    Repo.update_all(from(e in Episodes.Episode, where: e.id == ^child.episode.id),
+      set: [linked_episode_id: parent.episode.id]
+    )
+
+    retention = settings(episode_history_seconds: 60, audit_data_seconds: 600)
+    assert {:ok, %{episode_histories: 0}} = Data.prune(retention)
+
+    Repo.update_all(from(f in Followup, where: f.episode_id == ^child.episode.id),
+      set: [pr_state: :closed]
+    )
+
+    assert {:ok, %{episode_histories: 1}} = Data.prune(retention)
+    assert Repo.get!(Episodes.Episode, child.episode.id).history_pruned_at
+
+    assert Repo.get_by!(Record, episode_id: parent.episode.id).confirmed_episode_id ==
+             child.episode.id
+
+    assert {:ok, %{episode_histories: 1}} = Data.prune(retention)
+    assert Repo.get!(Episodes.Episode, parent.episode.id).history_pruned_at
+  end
+
+  # An automatic readiness offer can stay open after the final publication.
+  test "consumed publication offers release history but a pending offer still holds it" do
+    work = published_history!("consumed", :published)
+    publication = Repo.get_by!(Publication, session_id: work.session.id)
+
+    Repo.update_all(from(r in Record, where: r.id == ^publication.record_id),
+      set: [status: :open, operation_id: "publication:initial"]
+    )
+
+    insert_open_record!(work)
+
+    Repo.update_all(
+      from(r in Record, where: r.episode_id == ^work.episode.id and r.operation_id == "question"),
+      set: [kind: "publication_offer", operation_id: "host:publication:ready"]
+    )
+
+    Repo.update_all(from(f in Followup, where: f.episode_id == ^work.episode.id),
+      set: [pr_state: :closed]
+    )
+
+    pending = settled_work!("pending") |> discard_session!() |> backdate_history!(120)
+    insert_open_record!(pending)
+
+    Repo.update_all(from(r in Record, where: r.episode_id == ^pending.episode.id),
+      set: [kind: "publication_offer"]
+    )
+
+    assert {:ok, %{episode_histories: 1}} =
+             Data.prune(settings(episode_history_seconds: 60, audit_data_seconds: 600))
+
+    assert Repo.get!(Episodes.Episode, work.episode.id).history_pruned_at
+    refute Repo.get!(Episodes.Episode, pending.episode.id).history_pruned_at
+  end
+
+  # Goals are a ledger. The host appends goal_state records to complete
+  # them, leaving the original row open even after the task finishes.
+  test "a terminal task's goal ledger expires with its history" do
+    work = settled_work!("goals") |> discard_session!() |> backdate_history!(120)
+    insert_open_record!(work)
+
+    Repo.update_all(from(r in Record, where: r.episode_id == ^work.episode.id),
+      set: [kind: "goal"]
+    )
+
+    assert {:ok, %{episode_histories: 1}} =
+             Data.prune(settings(episode_history_seconds: 60, audit_data_seconds: 600))
+  end
+
   # Two discarded changes kept their requests forever: their follow-ups still
   # said open, but discarded publications are neither polled nor nudged by
   # GitHub. Discarding ends that retention hold without claiming the PR closed.
@@ -1951,7 +2038,7 @@ defmodule Ryker.Retention.DataTest do
       INSERT INTO episode_state_records
         (id, episode_id, turn_id, ref, operation_id, kind, status, payload,
          payload_fingerprint, sequence, inserted_at, updated_at)
-      VALUES ($1, $2, $3, $4, 'question', 'input_request', 'open', '{}', $5, 1, $6, $6)
+      VALUES ($1, $2, $3, $4, 'question', 'input_request', 'open', '{}', $5, DEFAULT, $6, $6)
       """,
       [
         uuid!(Ecto.UUID.generate()),

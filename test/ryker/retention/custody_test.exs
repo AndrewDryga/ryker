@@ -367,22 +367,23 @@ defmodule Ryker.Retention.CustodyTest do
 
     assert Repo.get!(Episodes.Episode, session.episode_id).state == :waiting_for_event
 
-    command.id
-    |> Command.Query.by_id()
-    |> Repo.update_all(set: [updated_at: ~U[2020-01-01 00:00:00.000000Z]])
+    Repo.update_all(from(c in Command, where: c.id in ^[command.id, body_command.id]),
+      set: [updated_at: ~U[2020-01-01 00:00:00.000000Z]]
+    )
 
-    assert {:ok, _} =
-             Ryker.Retention.Data.prune(%{
-               audit_data_seconds: 60,
-               closed_work_seconds: 60,
-               conversation_memory_seconds: 60,
-               episode_history_seconds: 60,
-               operational_data_seconds: 60,
-               routing_examples_enabled: false,
-               routing_examples_seconds: 60,
-               work_examples_enabled: false,
-               work_examples_seconds: 60
-             })
+    retention = %{
+      audit_data_seconds: 60,
+      closed_work_seconds: 60,
+      conversation_memory_seconds: 60,
+      episode_history_seconds: 60,
+      operational_data_seconds: 60,
+      routing_examples_enabled: false,
+      routing_examples_seconds: 60,
+      work_examples_enabled: false,
+      work_examples_seconds: 60
+    }
+
+    assert {:ok, _} = Ryker.Retention.Data.prune(retention)
 
     assert {:ok, successor} =
              WorkSessions.pin_episode(session.episode_id, session.policy, session.policy_digest)
@@ -396,6 +397,30 @@ defmodule Ryker.Retention.CustodyTest do
 
     assert source.id == session.id
     assert restorable.id == transfer.id
+
+    # After cancellation, even the final encrypted copy must age out. The
+    # transfer and its body command disappear on successive passes.
+    episode = Ryker.Inspectors.episode(episode_key!(session.episode_id))
+
+    assert {:ok, _} =
+             Episodes.apply(
+               EpisodeFixtures.cancel_episode(%{
+                 cancel_ref: "cancel:waiting:#{session.id}",
+                 episode_key: episode.key,
+                 expected_owner: %{kind: episode.owner_kind, ref: episode.owner_ref},
+                 occurred_at: DateTime.add(@now, 2, :second)
+               })
+             )
+
+    assert {:ok, _} = Ryker.Retention.Data.prune(retention)
+    assert {:ok, _} = Ryker.Retention.Data.prune(retention)
+    refute Repo.get(Ryker.CoopFleet.WorkspaceCheckpointTransfer, transfer.id)
+    refute Repo.get(Command, body_command.id)
+    bodies = Path.join(root, "worker-bodies")
+    path = Path.join(bodies, body_command.id)
+    File.touch!(path, System.os_time(:second) - 86_401)
+    assert Ryker.CoopFleet.Bodies.prune_orphans(bodies) == :ok
+    refute File.exists?(path)
   end
 
   test "resuming between a waiting close request and its reply cannot close the successor" do

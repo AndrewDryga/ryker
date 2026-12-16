@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.19
+
+- Closing an unmerged pull request lets finished task history expire even when the original conversation confirmed the task or Ryker recorded several publication attempts.
+- Ryker rotates cached Git mirrors. Updated Coop workers expire unused sources and stop carrying discarded PR objects into new jobs. Unpublished edits remain protected.
+
 ## 0.13.18
 
 - A task that starts in the same thread as an active conversation skips the summary that the conversation is about to replace. This prevents an unnecessary restart.

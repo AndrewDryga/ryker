@@ -155,6 +155,16 @@ defmodule Ryker.Retention.RuntimeTest do
     orphan = Path.join(root, Ecto.UUID.generate())
     File.mkdir_p!(orphan)
     File.touch!(orphan, System.os_time(:second) - 86_401)
+    # A fetched PR ref otherwise lives forever even if its branch is gone.
+    # Fetching main refreshes the directory, but does not rewrite bare HEAD.
+    mirror = Path.join([root, "coop-source-mirrors", "repo:one.git"])
+    File.mkdir_p!(mirror)
+    File.touch!(Path.join(mirror, "HEAD"), System.os_time(:second) - 31 * 86_400)
+    File.touch!(Path.join(mirror, "config"))
+    fresh = Path.join([root, "coop-source-mirrors", "repo:two.git"])
+    File.mkdir_p!(fresh)
+    File.touch!(Path.join(fresh, "HEAD"))
+    File.touch!(Path.join(fresh, "config"))
     failed = {:error, {:retention_phases_failed, [:expiring]}}
 
     assert {:ok, pid} =
@@ -164,6 +174,7 @@ defmodule Ryker.Retention.RuntimeTest do
                maintenance: __MODULE__.Maintenance,
                maintenance_options: %{response: failed, test_pid: self()},
                body_root: root,
+               source_root: root,
                poll_interval_ms: 60_000
              )
 
@@ -173,6 +184,8 @@ defmodule Ryker.Retention.RuntimeTest do
     assert_receive {:retention_maintenance, ^failed}
     assert %{poll_interval_ms: 60_000} = :sys.get_state(pid)
     refute File.exists?(orphan)
+    refute File.exists?(mirror)
+    assert File.exists?(fresh)
     GenServer.stop(pid)
   end
 

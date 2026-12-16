@@ -1006,6 +1006,26 @@ defmodule Ryker.Retention.Data do
     horizon: :episode_history_seconds
   }
 
+  # Goal state is appended, never written back to the goal. Likewise, each
+  # automatic review can append a readiness offer to the same publication.
+  # Unconsumed offers still require a decision.
+  @historical_record """
+  record.status <> 'open'
+  OR record.kind IN ('evidence', 'coverage', 'finding', 'progress', 'goal', 'goal_state',
+                     'alert_assessment', 'guidance_result')
+  OR (record.kind = 'publication_offer' AND EXISTS (
+    SELECT 1 FROM episode_publications p
+    WHERE p.episode_id = record.episode_id AND p.status IN ('published', 'discarded')
+      AND (p.record_id = record.id OR (
+        record.operation_id = 'host:publication:ready' AND p.updated_at >= record.inserted_at
+        AND EXISTS (
+          SELECT 1 FROM episode_work_turns t JOIN episode_work_sessions s ON s.id = t.session_id
+          WHERE t.id = record.turn_id AND s.repository_ref = p.repository
+        )
+      ))
+  ))
+  """
+
   # Written out because it chooses whole episodes, not rows: every NOT EXISTS
   # names something that still pins an episode's history.
   # A discarded change is no longer followed on GitHub, so its last observed
@@ -1029,14 +1049,17 @@ defmodule Ryker.Retention.Data do
       SELECT 1 FROM episode_state_records record
       WHERE record.episode_id = episode.id
         AND (
-          (record.status = 'open' AND record.kind NOT IN
-            ('evidence', 'coverage', 'finding', 'progress', 'goal_state', 'alert_assessment', 'guidance_result'))
+          NOT (#{@historical_record})
           OR record.updated_at >= (SELECT clock_timestamp() - ($2 * interval '1 second'))
         )
     )
     AND NOT EXISTS (
       SELECT 1 FROM episode_state_records record
       WHERE record.confirmed_episode_id = episode.id AND record.episode_id <> episode.id
+        -- The parent waits for this child's history below. Its confirmation
+        -- references the episode row, which the audit pass independently pins.
+        AND NOT (record.kind = 'task_offer' AND record.status = 'confirmed'
+                 AND record.episode_id IS NOT DISTINCT FROM episode.linked_episode_id)
     )
     AND NOT EXISTS (
       SELECT 1 FROM operational_memory_entries memory
@@ -1139,8 +1162,9 @@ defmodule Ryker.Retention.Data do
     {"platform_actions", "episode_id IN #{@episode_ids} AND status IN ('delivered', 'retired')"},
     {"episode_work_activity", "episode_id IN #{@episode_ids}"},
     {"coop_session_evidence", "episode_id IN #{@episode_ids}"},
-    {"episode_state_records",
-     "episode_id IN #{@episode_ids} AND (status <> 'open' OR kind IN ('evidence', 'coverage', 'finding', 'progress', 'goal_state', 'alert_assessment', 'guidance_result'))"},
+    # All records passed the history check under the episode lock. The
+    # publication proving an offer was consumed has already been deleted.
+    {"episode_state_records", "episode_id IN #{@episode_ids}"},
     {"episode_routing_digests", "episode_id IN #{@episode_ids}"},
     {"episode_input_origins", "episode_id IN #{@episode_ids}"},
     {"episode_kernel_events", "episode_id IN #{@episode_ids}"}

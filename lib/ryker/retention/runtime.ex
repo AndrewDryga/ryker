@@ -74,6 +74,7 @@ defmodule Ryker.Retention.Runtime do
        [
          dispatcher_options: dispatcher_options,
          body_root: body_root(settings.client),
+         source_root: source_root(settings.client),
          maintenance_options: %{
            audit_data_seconds: settings.audit_data_seconds,
            closed_work_seconds: settings.closed_work_seconds,
@@ -108,6 +109,9 @@ defmodule Ryker.Retention.Runtime do
 
   defp body_root(%Ryker.CoopFleet.Client{bridge_options: options}), do: options[:body_root]
   defp body_root(_client), do: nil
+
+  defp source_root(%Ryker.CoopFleet.Client{source_root: root}), do: root
+  defp source_root(_client), do: nil
 
   defp normalize!(configuration) do
     Options.normalize!(configuration, @required ++ @optional, @required,
