@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Coop worker boxes and the Pages build use Node.js 26.15.1, which fixes CVE-2026-143945.
+
 ## 0.13.23
 
 - Ryker retries temporary database lock failures when saving or delivering an answer. The Failures page identifies database trouble separately from a Slack refusal.
