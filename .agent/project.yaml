@@ -12,6 +12,10 @@
 # wins for a one-off, so a committed value can only TIGHTEN the default (egress's default is the
 # loosest — "open" — so a repo can pin none but never widen your explicit none).
 box:
+  egress_rules:
+    - to: {service: "episode-db"}
+      protocol: tcp
+      ports: [5432]
   # The test PostgreSQL the host's scripts/elixir-test.sh starts with Docker. A box has no
   # Docker, so Coop starts the same server as the box's sidecar and the script uses PGHOST.
   compose: compose.test.yml
