@@ -970,6 +970,39 @@ defmodule Ryker.Delivery.DispatcherTest do
     assert blocked.last_error_code == "work_delivery_destination_mismatch"
   end
 
+  # A 15-second conversation lock timeout left an alert reply waiting for a person after one attempt.
+  test "a cancelled conversation lock retries the same saved reply" do
+    accepted = delivery_pending!("conversation-lock-timeout")
+    ref = accepted.turn.delivery_ref
+    error = %Postgrex.Error{postgres: %{code: :query_canceled, pg_code: "57014"}}
+    reason = {:store_failed, :conversation_lock, error}
+    {:ok, publisher} = Agent.start_link(fn -> %{calls: [], responses: [{:error, reason}]} end)
+
+    assert {:ok, {:deferred, :message, ^ref, ^reason}} =
+             Dispatcher.run_once(dispatcher_options(:message, publisher))
+
+    pending = Repo.get!(Turn, accepted.turn.id)
+    assert pending.status == :delivery_pending
+    assert pending.delivery_document == accepted.turn.delivery_document
+    assert pending.next_attempt_at
+    assert is_nil(pending.lease_ref)
+    Repo.update_all(from(t in Turn, where: t.id == ^pending.id), set: [next_attempt_at: @now])
+
+    assert {:ok, {:delivered, :message, ^ref}} =
+             Dispatcher.run_once(dispatcher_options(:message, publisher))
+  end
+
+  test "a permanent database refusal still stops delivery" do
+    accepted = delivery_pending!("lock-refused")
+    ref = accepted.turn.delivery_ref
+    error = %Postgrex.Error{postgres: %{code: :insufficient_privilege}}
+    reason = {:store_failed, :conversation_lock, error}
+    {:ok, publisher} = Agent.start_link(fn -> %{calls: [], responses: [{:error, reason}]} end)
+
+    assert {:ok, {:blocked, :message, ^ref, ^reason}} =
+             Dispatcher.run_once(dispatcher_options(:message, publisher))
+  end
+
   test "a permanent message error is durably blocked until an operator rearms the intent" do
     accepted = delivery_pending!("permanent-message-error")
 

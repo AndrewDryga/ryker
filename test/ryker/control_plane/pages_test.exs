@@ -151,6 +151,23 @@ defmodule Ryker.ControlPlane.PagesTest do
     end
   end
 
+  # A database lock timeout sent the operator looking for a Slack refusal.
+  test "a failed delivery lock points to Ryker's database" do
+    options = options()
+    lookup = options[:projection][:failure]
+
+    options =
+      put_in(options, [:projection, :failure], fn kind, ref ->
+        {:ok, row} = lookup.(kind, ref)
+        {:ok, %{row | summary: "store_failed"}}
+      end)
+
+    delivery = page("/failures/delivery/one", %{}, options)
+    assert delivery.body =~ "database"
+    refute delivery.body =~ "Slack refused the post"
+    refute delivery.body =~ "store_failed"
+  end
+
   test "failures names the work that needs attention" do
     failure_page = page("/failures")
 
