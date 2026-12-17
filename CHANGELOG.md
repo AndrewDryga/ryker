@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.23
+
+- Ryker retries temporary database lock failures when saving or delivering an answer. The Failures page identifies database trouble separately from a Slack refusal.
+
 ## 0.13.22
 
 - An older GitHub review no longer blocks reviews of newer commits on the same pull request.

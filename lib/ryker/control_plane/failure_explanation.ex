@@ -1603,6 +1603,9 @@ defmodule Ryker.ControlPlane.FailureExplanation do
   # What each delivery code says about why a reply stopped: the cause, whether a
   # retry can pass, and what a retry does.
   @delivery_causes %{
+    "store_failed" =>
+      {"Ryker could not finish a database operation while posting the reply.", :unknown,
+       "Try again when the database is responding. Ryker checks for an earlier copy before posting."},
     "delivery_rate_limited" =>
       {"Slack kept asking Ryker to slow down.", :unknown,
        "It usually works once Slack stops limiting Ryker, within minutes."},

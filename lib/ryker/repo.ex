@@ -316,4 +316,9 @@ defmodule Ryker.Repo do
   @spec budget_exhausted?(Exception.t()) :: boolean()
   def budget_exhausted?(%Postgrex.Error{postgres: %{code: code}}), do: code in @exhausted
   def budget_exhausted?(_error), do: false
+
+  @doc "Whether a database interruption can clear when the caller retries its transaction."
+  @spec interrupted?(term()) :: boolean()
+  def interrupted?(%DBConnection.ConnectionError{}), do: true
+  def interrupted?(error), do: budget_exhausted?(error)
 end

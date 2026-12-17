@@ -8,6 +8,7 @@ defmodule Ryker.Delivery.Retry do
   own list disagreed: one treated a 408 as final, another a network blip
   repainting a card (2026-10-04 review).
   """
+  alias Ryker.Repo
 
   @doc """
   Whether a failure may pass on a later attempt. Anything else is a refusal a
@@ -16,6 +17,7 @@ defmodule Ryker.Delivery.Retry do
   @spec retryable?(term()) :: boolean()
   def retryable?(:slack_write_recheck), do: true
   def retryable?(:slack_write_awaiting_receipt), do: true
+  def retryable?({:store_failed, _operation, error}), do: Repo.interrupted?(error)
   def retryable?({:delivery_credentials_unavailable, _reason}), do: true
   def retryable?({:delivery_publisher_crashed, _kind, _reason}), do: true
   def retryable?({:delivery_publisher_exit, _reason}), do: true

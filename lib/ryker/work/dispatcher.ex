@@ -133,7 +133,7 @@ defmodule Ryker.Work.Dispatcher do
     executor.run(claim, options)
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error] ->
-      if claim.turn.status == :pending and database_interrupted?(error),
+      if claim.turn.status == :pending and Repo.interrupted?(error),
         do: {:error, :work_database_unavailable},
         else: reraise(error, __STACKTRACE__)
 
@@ -145,10 +145,6 @@ defmodule Ryker.Work.Dispatcher do
 
       {:error, {:work_host_exception, error.__struct__, ErrorDetail.crash_site(__STACKTRACE__)}}
   end
-
-  defp database_interrupted?(%DBConnection.ConnectionError{}), do: true
-  defp database_interrupted?(%Postgrex.Error{postgres: %{code: :query_canceled}}), do: true
-  defp database_interrupted?(_error), do: false
 
   # Release only a lease we still own. If the database remains down,
   # PollingWorker backs off and the original lease still fences recovery.
@@ -557,6 +553,9 @@ defmodule Ryker.Work.Dispatcher do
     do: rate_limit_wait?(reason)
 
   defp rate_limit_wait?(_reason), do: false
+
+  defp retry_class({:store_failed, _operation, error}),
+    do: if(Repo.interrupted?(error), do: :transient, else: :blocked)
 
   defp retry_class({:work_generation_spent, _phase, _reason}), do: :transient
   defp retry_class({:work_cancellation_unresolved, _reason}), do: :transient

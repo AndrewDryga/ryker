@@ -54,6 +54,22 @@ defmodule Ryker.Work.DispatcherTest do
     end
   end
 
+  # The same lock that stopped an alert reply after one try also guards saving a finished turn.
+  test "a conversation lock timeout preserves a completed answer for retry" do
+    command = create_episode!("completion-lock")
+    proof = finished!(command)
+
+    reason =
+      {:store_failed, :conversation_lock, %Postgrex.Error{postgres: %{code: :query_canceled}}}
+
+    assert {:ok, {:deferred, _reason}} = Dispatcher.run_once(saving_fails(proof, reason))
+    turn = Repo.get_by!(Turn, episode_id: command.episode_id)
+    assert turn.status == :pending
+    assert turn.completion_receipt == proof
+    assert is_nil(turn.lease_ref)
+    assert turn.next_attempt_at
+  end
+
   test "a transient Coop failure is deferred with its lease released" do
     command = create_episode!("transient")
     reason = {:coop_unavailable, :simulated}
