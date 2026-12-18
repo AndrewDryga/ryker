@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.13.24
 
+- A task waits up to two hours for its worker to return after a reboot, checking less often as the outage continues. Waiting preserves task attempts, even after the worker's placement expires.
 - Coop worker boxes and the Pages build use Node.js 26.15.1, which fixes CVE-2026-143945.
 
 ## 0.13.23

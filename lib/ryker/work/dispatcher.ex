@@ -19,6 +19,8 @@ defmodule Ryker.Work.Dispatcher do
   require Logger
 
   @worker_away_retry_seconds 15
+  @worker_outage_max_seconds 2 * 60 * 60
+  @worker_outage_retry_max_seconds 5 * 60
   # How long a task the provider couldn't serve waits after each failure before it runs again.
   @provider_waits [60, 120, 240, 480, 600, 600, 600, 600]
 
@@ -88,6 +90,9 @@ defmodule Ryker.Work.Dispatcher do
               "coop_worker_draining"
             )
 
+          delay = worker_outage_backoff(reported_reason(reason)) ->
+            wait_for_capacity(claim, reported_reason(reason), delay)
+
           worker_away?(reason) ->
             wait_for_worker(claim, reason)
 
@@ -104,6 +109,28 @@ defmodule Ryker.Work.Dispatcher do
     do: CoopFleet.ControlPlane.awaiting_drained_worker?(session_id, generation)
 
   defp worker_draining?(_reason), do: false
+
+  # Placement retirement fences old commands. It does not establish that
+  # the worker's disk is lost. Wait through a host reboot without spending
+  # attempts, while still letting the executor reconcile on each try.
+  defp worker_outage_backoff({:coop_session_replacement_required, session_id, generation}) do
+    case CoopFleet.ControlPlane.worker_outage_age(session_id, generation) do
+      age when is_integer(age) and age < @worker_outage_max_seconds ->
+        delay =
+          Backoff.delay(
+            div(age, 60) + 1,
+            @worker_away_retry_seconds,
+            @worker_outage_retry_max_seconds
+          )
+
+        min(delay, @worker_outage_max_seconds - age)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp worker_outage_backoff(_reason), do: nil
 
   # A worker that misses its polls leaves its session's placement lapsed and kept for it, and
   # its next poll renews that placement. The turn waits without spending attempts: each try
