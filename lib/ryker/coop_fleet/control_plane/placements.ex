@@ -606,16 +606,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
   @doc "Whether the exact latest placement's worker is still held for maintenance."
   @spec awaiting_drained_worker?(Ecto.UUID.t(), pos_integer()) :: boolean()
   def awaiting_drained_worker?(session_id, generation) do
-    holder =
-      session_id
-      |> Placement.Query.by_session_id()
-      |> Placement.Query.ordered_by_generation_desc()
-      |> Placement.Query.limit_to(1)
-      |> Placement.Query.with_joined_worker()
-      |> Placement.Query.select_with_workers()
-      |> Repo.peek()
-
-    case holder do
+    case latest_holder(session_id) do
       {%Placement{generation: ^generation, state: state, requirements: requirements},
        %Worker{state: :draining, revoked_at: nil, drain_requested_at: %DateTime{}} = worker}
       when state in [:active, :replaced] ->
@@ -624,6 +615,33 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
       _other ->
         false
     end
+  end
+
+  @doc "Seconds since the exact placement's authorized worker stopped reporting, if overdue."
+  @spec worker_outage_age(Ecto.UUID.t(), pos_integer()) :: non_neg_integer() | nil
+  def worker_outage_age(session_id, generation) do
+    now = Repo.now!()
+
+    with {%Placement{generation: ^generation, state: state, requirements: requirements},
+          %Worker{state: worker_state, revoked_at: nil, last_seen_at: %DateTime{} = seen} = worker}
+         when state in [:active, :replaced] and worker_state in [:eligible, :busy, :offline] <-
+           latest_holder(session_id),
+         age = DateTime.diff(now, seen, :second) - Worker.heartbeat_seconds(),
+         true <- age >= 0 and placement_authority_current?(requirements, worker) do
+      age
+    else
+      _ -> nil
+    end
+  end
+
+  defp latest_holder(session_id) do
+    session_id
+    |> Placement.Query.by_session_id()
+    |> Placement.Query.ordered_by_generation_desc()
+    |> Placement.Query.limit_to(1)
+    |> Placement.Query.with_joined_worker()
+    |> Placement.Query.select_with_workers()
+    |> Repo.peek()
   end
 
   @doc false

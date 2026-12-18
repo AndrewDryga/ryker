@@ -2,7 +2,7 @@ defmodule Ryker.Work.DispatcherTest do
   use Ryker.DataCase, async: true
   import Ryker.TestHelpers, only: [digest: 1]
   import Ecto.Query
-  alias Ryker.CoopFleet.{Command, ControlPlane, Placement}
+  alias Ryker.CoopFleet.{Command, ControlPlane, Placement, Worker}
   alias Ryker.CoopFleet.WorkerLifecycle
   alias Ryker.Episodes
   alias Ryker.Fixtures.CoopWorkers
@@ -580,6 +580,81 @@ defmodule Ryker.Work.DispatcherTest do
 
     assert {:ok, {:deferred, ^reason}} = Dispatcher.run_once(options({:error, reason}))
     assert Ryker.Repo.get_by!(Turn, episode_id: command.episode_id).work_attempt_count == 1
+  end
+
+  # Four VA1 requests exhausted attempts while the host rebooted. Its worker
+  # took more than 50 minutes to return, after the old placement was retired.
+  test "a worker outage backs off past placement retirement and leaves attempts for recovery" do
+    command = create_episode!("worker-host-reboot")
+    session = Repo.get_by!(Ryker.Work.Session, episode_id: command.episode_id)
+    WorkerJob.pin!(session)
+    authorize_and_poll!("worker-host-reboot")
+
+    requirements = %{
+      capability_names: ["controller-tools"],
+      repository_ref: nil,
+      workspace_ref: "workspace-main"
+    }
+
+    assert {:ok, placement} = ControlPlane.place_session(session.id, requirements, 60)
+
+    Repo.update_all(from(s in Ryker.Work.Session, where: s.id == ^session.id),
+      set: [coop_session_id: "coop-host-reboot"]
+    )
+
+    reason = {:coop_session_replacement_required, session.id, placement.generation}
+    opts = Keyword.put(options({:error, reason}), :max_attempts, 1)
+
+    for {age, state, delay} <- [
+          {65, :active, 15},
+          {125, :active, 30},
+          {11 * 60, :replaced, 300},
+          {54 * 60, :replaced, 300}
+        ] do
+      now = Repo.now!()
+
+      Repo.update_all(from(w in Worker, where: w.id == ^placement.worker_id),
+        set: [last_seen_at: DateTime.add(now, -age, :second)]
+      )
+
+      Repo.update_all(from(p in Placement, where: p.id == ^placement.id),
+        set: [state: state, lease_expires_at: DateTime.add(now, -age, :second)]
+      )
+
+      assert is_nil(ControlPlane.worker_outage_age(session.id, placement.generation + 1))
+      assert {:ok, {:deferred, ^reason}} = Dispatcher.run_once(opts)
+      turn = Repo.get_by!(Turn, episode_id: command.episode_id)
+      assert turn.work_attempt_count == 0
+      assert turn.status == :pending
+      assert turn.session_id == session.id
+      assert is_nil(turn.lease_ref)
+      assert DateTime.diff(turn.next_attempt_at, now) in delay..(delay + 5)
+
+      Repo.update_all(from(t in Turn, where: t.id == ^turn.id),
+        set: [next_attempt_at: nil]
+      )
+    end
+
+    now = Repo.now!()
+
+    Repo.update_all(from(w in Worker, where: w.id == ^placement.worker_id),
+      set: [last_seen_at: now, clock_at: now]
+    )
+
+    recovered =
+      options({:ok, %{status: :accepted}})
+      |> Keyword.put(:max_attempts, 1)
+      |> Keyword.update!(
+        :executor_options,
+        &Keyword.put(&1, :before_return, fn claim ->
+          assert claim.session.coop_session_id == "coop-host-reboot"
+          assert {:ok, replacement} = ControlPlane.place_session(session.id, requirements, 60)
+          assert replacement.worker_id == placement.worker_id
+          assert replacement.generation == placement.generation + 1
+        end)
+      )
+
+    assert {:ok, {:executed, %{status: :accepted}}} = Dispatcher.run_once(recovered)
   end
 
   test "a known worker drain preserves attempts after the placement expires" do
