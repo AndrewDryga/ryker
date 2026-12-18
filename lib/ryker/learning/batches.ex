@@ -117,9 +117,16 @@ defmodule Ryker.Learning.Batches do
     Repo.transaction(fn ->
       batch = owned!(claim)
 
-      {reason, quota_retry} = release_reason(batch, reason)
-      terminal = is_nil(quota_retry) and terminal_release?(batch, reason)
-      code = release_code(batch, reason)
+      {start_count, delay_seconds, conflicts_exhausted?} =
+        context_retry(batch, reason, delay_seconds)
+
+      budget = %{batch | start_count: start_count}
+      {reason, quota_retry} = release_reason(budget, reason)
+
+      terminal =
+        is_nil(quota_retry) and (conflicts_exhausted? or terminal_release?(budget, reason))
+
+      code = release_code(budget, reason)
 
       if terminal do
         Repo.update_all(unfinished_members(batch.id),
@@ -133,11 +140,8 @@ defmodule Ryker.Learning.Batches do
         lease_expires_at: nil,
         status: if(terminal, do: :deferred, else: :queued),
         error_code: code,
-        start_limit:
-          if(quota_retry,
-            do: max(batch.start_limit, batch.start_count + 1),
-            else: batch.start_limit
-          ),
+        start_count: start_count,
+        start_limit: retry_start_limit(budget, quota_retry),
         # The failing conversation rests; unrelated conversations remain eligible.
         next_attempt_at:
           quota_retry || DateTime.add(Repo.now!(), if(terminal, do: 3600, else: delay_seconds)),
@@ -145,6 +149,46 @@ defmodule Ryker.Learning.Batches do
       )
     end)
   end
+
+  defp retry_start_limit(batch, nil), do: batch.start_limit
+  defp retry_start_limit(batch, _quota_retry), do: max(batch.start_limit, batch.start_count + 1)
+
+  # Keep the exact rejected briefing for audit. A confirmed stop before the
+  # submit fence reserved a start but could not spend it. Bound repeated
+  # conflicts separately so fast-changing topics cannot cause a tight loop.
+  defp context_retry(batch, :learning_context_stale, _delay_seconds) do
+    conflicts =
+      batch.id
+      |> LearningRun.Query.by_batch_id()
+      |> LearningRun.Query.by_batch_budget_version(batch.budget_version)
+      |> LearningRun.Query.by_error_code("learning_context_stale")
+      |> Repo.aggregate(:count)
+
+    start_count =
+      case fetch_latest(batch.id) do
+        {:ok,
+         %LearningRun{
+           batch_budget_version: version,
+           status: :stale,
+           error_code: "learning_context_stale",
+           started_at: %DateTime{},
+           submit_revision: nil,
+           coop_turn_id: nil,
+           remote_stopped_at: %DateTime{},
+           start_refunded_at: nil
+         } = run}
+        when version == batch.budget_version and batch.start_count > 0 ->
+          run |> Ecto.Changeset.change(start_refunded_at: Repo.now!()) |> Repo.update!()
+          batch.start_count - 1
+
+        _ ->
+          batch.start_count
+      end
+
+    {start_count, Backoff.delay(conflicts, 60, 300), conflicts >= 3}
+  end
+
+  defp context_retry(batch, _reason, delay_seconds), do: {batch.start_count, delay_seconds, false}
 
   defp release_reason(batch, :learning_provider_failed) do
     case quota_retry_at(batch) do

@@ -98,9 +98,12 @@ defmodule Ryker.Learning.LearningRun.Query do
     where(
       queryable,
       [conversation_learning_runs: r],
-      r.status == :rejected or not is_nil(r.started_at)
+      (r.status == :rejected or not is_nil(r.started_at)) and is_nil(r.start_refunded_at)
     )
   end
+
+  def by_batch_budget_version(queryable, version),
+    do: where(queryable, [conversation_learning_runs: r], r.batch_budget_version == ^version)
 
   def ordered_by_generation_desc(queryable),
     do: order_by(queryable, [conversation_learning_runs: r], desc: r.generation)

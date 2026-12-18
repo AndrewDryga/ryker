@@ -487,6 +487,19 @@ defmodule Ryker.ControlPlane.FailureProjectionTest do
     detail = exact |> FailuresPage.detail() |> IO.iodata_to_binary()
     assert detail =~ "Grant one more start"
     assert detail =~ path
+
+    # Exhausted batches on VA1 hid the last timeout behind an unknown reason.
+    # Old attempts recorded a timeout, with no evidence for a particular phase.
+    for {code, explanation} <- [
+          {"learning_execution_timeout",
+           "This attempt did not record which step ran out of time"},
+          {"learning_model_timeout", "The model started but did not return an answer in time"},
+          {"learning_context_stale", "A topic changed while Ryker was learning"}
+        ] do
+      run |> Ecto.Changeset.change(error_code: code) |> Repo.update!()
+      assert {:ok, exact} = FailureProjection.fetch("learning", batch.id)
+      assert exact |> FailuresPage.detail() |> IO.iodata_to_binary() =~ explanation
+    end
   end
 
   # A button update that stopped listed "Source U0BHTNFCW6S ·

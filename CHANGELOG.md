@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.25
+
+- Background learning checks for a saved answer before timing out. Worker pickup, model execution, and answer validation have separate deadlines.
+- Learning retries changed topics with backoff. A briefing that becomes stale before submission gives back its reserved model start.
+- Failures shows the last learning error after retries stop, including the specific timeout phase when it was recorded.
+
 ## 0.13.24
 
 - A task waits up to two hours for its worker to return after a reboot, checking less often as the outage continues. Waiting preserves task attempts, even after the worker's placement expires.

@@ -76,15 +76,24 @@ defmodule Ryker.Learning.Dispatcher do
   # Reapplying that disposition uses the recorded stop time and start count.
   defp resume_run(
          %{recovered?: true} = claim,
-         %LearningRun{status: :rejected, remote_stopped_at: %DateTime{}} = run,
+         %LearningRun{status: status, remote_stopped_at: %DateTime{}} = run,
          settings
-       ) do
+       )
+       when status in [:stale, :rejected] do
     case LearningRun.failure_code(run) do
       "learning_provider_limited" ->
         Batches.release(claim, :learning_provider_failed, settings.step_delay_seconds)
 
       "knowledge_target_unavailable" ->
         Batches.release(claim, :knowledge_target_unavailable, settings.step_delay_seconds)
+
+      "learning_context_stale" ->
+        Batches.release(claim, :learning_context_stale, settings.step_delay_seconds)
+
+      code
+      when code in ~w(learning_execution_timeout learning_preparation_timeout learning_pickup_timeout
+                      learning_model_timeout learning_validation_timeout) ->
+        Batches.release(claim, error_reason(code), transient_wait(claim))
 
       _other ->
         prepare(claim, settings)
@@ -130,6 +139,9 @@ defmodule Ryker.Learning.Dispatcher do
 
       {:error, :learning_context_busy} ->
         busy_sources(claim, settings)
+
+      {:error, :learning_context_stale} ->
+        Batches.release(claim, :learning_context_stale, settings.step_delay_seconds)
 
       {:error, :learning_capacity_exceeded} ->
         too_large(claim, settings)
@@ -206,7 +218,22 @@ defmodule Ryker.Learning.Dispatcher do
   defp stopped(claim, {:ok, %{status: :applied} = run}, _settings), do: finish(claim, run)
 
   defp stopped(claim, {:ok, run}, settings),
-    do: Batches.release(claim, stop_reason(run), settings.step_delay_seconds)
+    do: release_stopped(claim, stop_reason(run), settings)
+
+  defp release_stopped(claim, reason, _settings)
+       when reason in [
+              :learning_execution_timeout,
+              :learning_preparation_timeout,
+              :learning_pickup_timeout,
+              :learning_model_timeout,
+              :learning_validation_timeout
+            ],
+       do: Batches.release(claim, reason, transient_wait(claim))
+
+  defp release_stopped(claim, reason, settings),
+    do: Batches.release(claim, reason, settings.step_delay_seconds)
+
+  defp stop_reason(%{error_code: "learning_context_stale"}), do: :learning_context_stale
 
   # An attempt closed because its worker session can never be addressed sent
   # the model nothing, whatever its first stop was attempted for.
@@ -258,11 +285,7 @@ defmodule Ryker.Learning.Dispatcher do
     # One final fence/cancel is reconciliation, not another model execution.
     case Executor.stop(claim, run, :learning_remote_unresolved, settings) do
       {:ok, :stopped} ->
-        Batches.release(
-          claim,
-          final_stop_reason(Batches.fetch_latest(claim.batch.id)),
-          settings.step_delay_seconds
-        )
+        release_stopped(claim, final_stop_reason(Batches.fetch_latest(claim.batch.id)), settings)
 
       {:error, :learning_lease_lost} ->
         {:error, :learning_lease_lost}
@@ -278,7 +301,7 @@ defmodule Ryker.Learning.Dispatcher do
   # nothing more can arrive, and a conversation that waited longer waited
   # forever. Closing costs at most one duplicate model call.
   defp expire_or_wait(claim, run, settings) do
-    closed_after = @longest_turn_seconds + settings.execution_timeout_seconds
+    closed_after = @longest_turn_seconds + Executor.pickup_timeout_seconds()
 
     case Executor.expire(claim, run, closed_after) do
       {:ok, :stopped} ->
@@ -292,8 +315,7 @@ defmodule Ryker.Learning.Dispatcher do
     end
   end
 
-  defp final_stop_reason({:ok, %{stop_receipt: %{"session" => "unaddressable"}}}),
-    do: :learning_session_unconfirmed
+  defp final_stop_reason({:ok, run}), do: stop_reason(run)
 
   defp final_stop_reason(_latest), do: :learning_execution_failed
 
@@ -349,6 +371,10 @@ defmodule Ryker.Learning.Dispatcher do
         "output_contract_failed" => :output_contract_failed,
         "invalid_learning_result" => :invalid_learning_result,
         "learning_execution_timeout" => :learning_execution_timeout,
+        "learning_preparation_timeout" => :learning_preparation_timeout,
+        "learning_pickup_timeout" => :learning_pickup_timeout,
+        "learning_model_timeout" => :learning_model_timeout,
+        "learning_validation_timeout" => :learning_validation_timeout,
         "learning_provider_failed" => :learning_provider_failed,
         "learning_session_unconfirmed" => :learning_session_unconfirmed,
         "learning_session_not_isolated" => :learning_session_not_isolated

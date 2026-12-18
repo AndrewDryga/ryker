@@ -461,6 +461,12 @@ defmodule Ryker.ControlPlane.LearningActivity do
   end
 
   def attempt_label(%{status: :applied}), do: "Learning completed"
+
+  def attempt_label(%{status: :rejected, error_code: code})
+      when code in ~w(learning_execution_timeout learning_preparation_timeout learning_pickup_timeout
+                      learning_model_timeout learning_validation_timeout),
+      do: "Learning timed out"
+
   def attempt_label(%{status: status}), do: label(status)
 
   defp batch(row, secrets, context) do
@@ -566,6 +572,24 @@ defmodule Ryker.ControlPlane.LearningActivity do
 
   def error("learning_provider_failed"),
     do: "The worker reported that the model provider did not complete the attempt."
+
+  def error("learning_execution_timeout"),
+    do: "Learning timed out. This attempt did not record which step ran out of time."
+
+  def error("learning_preparation_timeout"),
+    do: "Ryker timed out waiting for the worker to prepare the learning session."
+
+  def error("learning_pickup_timeout"),
+    do: "Ryker timed out waiting for the worker to start the submitted learning turn."
+
+  def error("learning_model_timeout"),
+    do: "The model started but did not return an answer in time."
+
+  def error("learning_validation_timeout"),
+    do: "Ryker received an answer but could not validate it in time."
+
+  def error("learning_context_stale"),
+    do: "A topic changed while Ryker was learning. Ryker needs a fresh briefing to update it."
 
   def error("learning_judgment_deferred"),
     do: "The model found nothing safe and useful to change. Its reason is saved in the attempt."

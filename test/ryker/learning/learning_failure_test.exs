@@ -446,6 +446,8 @@ defmodule Ryker.Learning.LearningFailureTest do
           :candidate_attempt,
           :applied_topic_count,
           :validation_receipt,
+          :validation_started_at,
+          :start_refunded_at,
           :stop_receipt,
           :remote_stopped_at,
           :reconcile_attempt_count,

@@ -4,12 +4,17 @@ defmodule Ryker.Learning.Executor do
   alias Ryker.CoopFleet
   alias Ryker.{Learning, Repo}
   alias Ryker.Learning.{Batches, FleetSession, LearningRun}
+  alias Ryker.UTCDateTime
   alias Ryker.Work
 
   @terminal ~w(completed failed cancelled interrupted budget_exhausted)
   @pending ~w(reserved running)
   # Coop's turn states before a candidate, as Work and admission wait on them.
-  @turn_waiting ~w(queued starting running)
+  @turn_waiting ~w(queued starting)
+  @pickup_timeout_seconds 30 * 60
+
+  @doc false
+  def pickup_timeout_seconds, do: @pickup_timeout_seconds
 
   def step(claim, run, settings) do
     result =
@@ -52,39 +57,39 @@ defmodule Ryker.Learning.Executor do
 
   defp execute_authorized(claim, %{submit_revision: revision} = run, settings)
        when is_integer(revision),
-       do: execute_with_deadline(claim, run, settings)
+       do: execute(claim, run, settings)
 
   defp execute_authorized(claim, run, settings) do
     with {:ok, run} <- Learning.begin_create_window(run.id, claim),
-         do: execute_with_deadline(claim, run, settings)
-  end
-
-  defp execute_with_deadline(claim, run, settings) do
-    if execution_expired?(run, settings.execution_timeout_seconds),
-      do: stop(claim, run, :learning_execution_timeout, settings),
-      else: execute(claim, run, settings)
-  end
-
-  defp execution_expired?(run, seconds) do
-    case execution_started_at(run) do
-      nil -> false
-      started_at -> Repo.passed?(started_at, seconds)
+         false <- expired?(run.create_window_started_at, settings.execution_timeout_seconds) do
+      execute(claim, run, settings)
+    else
+      true -> stop(claim, run, :learning_preparation_timeout, settings)
+      error -> error
     end
   end
 
-  defp execution_started_at(%{submit_revision: revision} = run) when is_integer(revision),
-    do: Learning.execution_started_at(run)
-
-  # Resource waiting pauses only physical creation. Pending operations still
-  # have a bounded window; model execution has its own once-frozen clock.
-  defp execution_started_at(run), do: run.create_window_started_at || run.started_at
+  defp expired?(start, seconds), do: not is_nil(start) and Repo.passed?(start, seconds)
 
   defp execute(claim, run, settings) do
     case remote_session(claim, run, settings, :create) do
       {:ok, %{} = session} ->
         with :ok <- disclosable(claim, run, session, settings),
-             {:ok, %{} = turn} <- remote_turn(claim, run, session, settings, :submit),
-             do: process_turn(claim, run, session, turn, settings)
+             {:ok, %{} = turn} <- remote_turn(claim, run, session, settings, :submit) do
+          process_turn(claim, run, session, turn, settings)
+        else
+          {:ok, :waiting} ->
+            wait_for_pickup(claim, run, settings)
+
+          {:error, :learning_pickup_timeout} ->
+            stop(claim, run, :learning_pickup_timeout, settings)
+
+          {:error, :learning_context_stale} ->
+            stop(claim, run, :learning_context_stale, settings)
+
+          other ->
+            other
+        end
 
       {:error, reason} ->
         if unaddressable?(run, reason),
@@ -95,6 +100,19 @@ defmodule Ryker.Learning.Executor do
         other
     end
   end
+
+  defp wait_for_pickup(claim, run, settings) do
+    # The first submit may have frozen its clock during this step. Always read
+    # that clock and keep checking the existing operation before cancelling it.
+    current = Repo.fetch!(LearningRun.Query.by_id(run.id))
+
+    if pickup_expired?(current),
+      do: stop(claim, current, :learning_pickup_timeout, settings),
+      else: {:ok, :waiting}
+  end
+
+  defp pickup_expired?(run),
+    do: expired?(Learning.execution_started_at(run), @pickup_timeout_seconds)
 
   # Binding needs only the session's exact identity, so a session this run owns
   # is bound even when its authority is unusable and cleanup can close it.
@@ -280,7 +298,8 @@ defmodule Ryker.Learning.Executor do
   defp dispatch_turn(claim, frozen, session, settings, mode) do
     action = if mode == :submit, do: :submit_frozen_turn, else: :fence_frozen_turn
 
-    with :ok <- authorize_disclosure(claim, frozen, mode),
+    with :ok <- authorize_pickup(frozen, mode),
+         :ok <- authorize_disclosure(claim, frozen, mode),
          {:ok, _} <- requested(claim, frozen, session, mode) do
       call(claim, settings, action, [
         session["id"],
@@ -292,6 +311,12 @@ defmodule Ryker.Learning.Executor do
       ])
     end
   end
+
+  defp authorize_pickup(run, :submit) do
+    if pickup_expired?(run), do: {:error, :learning_pickup_timeout}, else: :ok
+  end
+
+  defp authorize_pickup(_run, :fence), do: :ok
 
   # A lost submit response must not lose the target this attempt is spending on.
   defp requested(_claim, _frozen, _session, :fence), do: {:ok, :fenced}
@@ -326,24 +351,15 @@ defmodule Ryker.Learning.Executor do
     producer = Map.take(turn, ~w(id session_id)) |> Map.put("target", session["target"])
 
     with {:ok, saved} <- Learning.record_candidate(run.id, turn, producer, claim),
-         {:ok, _} <- Learning.check_candidate(saved.id, claim),
-         key =
-           "ryker:learning:validate:#{run.id}:a#{saved.candidate_attempt}:#{turn["candidate"]["sha256"]}",
-         {:ok, _} <-
-           call(claim, settings, :validate_frozen_candidate, [
-             session["id"],
-             turn["id"],
-             key,
-             saved.candidate_attempt,
-             turn["candidate"]["sha256"],
-             :accept
-           ]),
-         {:ok, completed} <- call(claim, settings, :get_turn, [session["id"], turn["id"]]),
+         {:ok, completed} <- validate_candidate(claim, saved, session, turn, settings),
          {:ok, _} <- observe(claim, run, session, completed) do
       if completed["state"] == "completed",
         do: complete(claim, saved, completed),
         else: {:ok, :waiting}
     else
+      {:error, :learning_validation_timeout} ->
+        stop(claim, run, :learning_validation_timeout, settings)
+
       {:error, reason} = error
       when reason in [
              :invalid_learning_result,
@@ -391,10 +407,77 @@ defmodule Ryker.Learning.Executor do
          do: {:error, transient(reason, turn)}
   end
 
-  defp process_turn(_claim, _run, _session, %{"state" => state}, _settings)
-       when state in @turn_waiting, do: {:ok, :waiting}
+  defp process_turn(claim, run, _session, %{"state" => "running"} = turn, settings) do
+    # Coop records the exact turn's start when it leases the queued turn.
+    # Future or missing timestamps cannot reset the bounded submit window.
+    if model_expired?(run, turn, settings.execution_timeout_seconds),
+      do: stop(claim, run, :learning_model_timeout, settings),
+      else: {:ok, :waiting}
+  end
+
+  defp process_turn(claim, run, _session, %{"state" => state}, settings)
+       when state in @turn_waiting,
+       do: wait_for_pickup(claim, run, settings)
 
   defp process_turn(_, _, _, _, _), do: {:error, :learning_remote_protocol_error}
+
+  defp validate_candidate(claim, run, session, turn, settings) do
+    digest = turn["candidate"]["sha256"]
+    key = "ryker:learning:validate:#{run.id}:a#{run.candidate_attempt}:#{digest}"
+
+    if expired?(run.validation_started_at, settings.execution_timeout_seconds) do
+      reconcile_validation(claim, session["id"], turn["id"], key, settings)
+    else
+      with {:ok, _} <- Learning.check_candidate(run.id, claim),
+           {:ok, _} <-
+             call(claim, settings, :validate_frozen_candidate, [
+               session["id"],
+               turn["id"],
+               key,
+               run.candidate_attempt,
+               digest,
+               :accept
+             ]),
+           do: call(claim, settings, :get_turn, [session["id"], turn["id"]])
+    end
+  end
+
+  defp reconcile_validation(claim, session_id, turn_id, key, settings) do
+    # A lost validation response may have committed the result already.
+    # Check the original decision and turn before starting cancellation.
+    case call(claim, settings, :operation_by_key, [key]) do
+      {:ok, %{"method" => "ValidateTurnCandidate"}} ->
+        case call(claim, settings, :get_turn, [session_id, turn_id]) do
+          {:ok, %{"state" => "completed"} = turn} -> {:ok, turn}
+          {:ok, _turn} -> {:error, :learning_validation_timeout}
+          error -> error
+        end
+
+      :not_found ->
+        {:error, :learning_validation_timeout}
+
+      {:ok, _other} ->
+        {:error, :learning_remote_protocol_error}
+
+      error ->
+        error
+    end
+  end
+
+  defp model_expired?(run, turn, seconds) do
+    submitted = Learning.execution_started_at(run)
+    now = Repo.now!()
+
+    with {:ok, started} <- UTCDateTime.parse(turn["started_at"]),
+         true <- not is_nil(submitted) and DateTime.compare(started, now) != :gt do
+      # Worker and database clocks can differ slightly. Never count time
+      # before the host froze the submit as model execution.
+      start = if DateTime.before?(started, submitted), do: submitted, else: started
+      DateTime.diff(now, start) >= seconds
+    else
+      _ -> expired?(submitted, @pickup_timeout_seconds + seconds)
+    end
+  end
 
   # A failure that passes says so, so the dispatcher waits before the batch's next start
   # instead of spending it seconds later on the same fault.
