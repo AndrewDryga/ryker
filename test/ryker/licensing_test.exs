@@ -9,6 +9,7 @@ defmodule Ryker.LicensingTest do
     assert license =~ "Business Source License 1.1"
     assert license =~ "Licensor:             Andrii Dryga"
     assert license =~ "Licensed Work:        Ryker"
+    assert license =~ "The Licensed Work is (c) 2026 Protectorate"
     assert license =~ "Additional Use Grant: None"
     assert license =~ "Change Date:          2030-09-14"
     assert license =~ "Change License:       Apache License, Version 2.0"

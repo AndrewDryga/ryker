@@ -18,6 +18,7 @@ test("every public page shares the same navigation and footer", async () => {
       }).replace(/\s+/g, " ").replace(/> </g, "><");
   }
   const home = await readFile(path.join(root, "site/index.html"), "utf8");
+  assert.match(chrome(home, "footer", "index.html"), /<a href="https:\/\/protectorate\.io\/">Protectorate<\/a>/);
   for (const relative of pages) {
     const html = await readFile(path.join(root, "site", relative), "utf8");
     for (const region of ["header", "footer"]) {
