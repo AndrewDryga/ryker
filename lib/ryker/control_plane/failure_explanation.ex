@@ -2731,6 +2731,15 @@ defmodule Ryker.ControlPlane.FailureExplanation do
     )
   end
 
+  defp learning_cause(%{summary: "learning_context_stale"} = row) do
+    cause(
+      "A topic changed while Ryker was learning.",
+      attempt_error_words(row[:attempt_error] || "learning_context_stale"),
+      :unknown,
+      "Another start uses the current topics."
+    )
+  end
+
   defp learning_cause(_row) do
     cause(
       "Learning could not finish.",

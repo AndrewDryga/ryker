@@ -382,14 +382,14 @@ defmodule Ryker.Learning.SessionCustodyTest do
 
     # Past Coop's longest turn, counted from the end of Ryker's own window to
     # send one, nothing more can arrive: the attempt closes and learning goes on.
-    age!(submitted, 24 * 3_600 + settings.execution_timeout_seconds + 60)
+    age!(submitted, 24 * 3_600 + 30 * 60 + 60)
     make_due!()
 
     assert {:ok, %Batch{id: ^id, status: :queued, error_code: "learning_attempt_expired"}} =
              Dispatcher.run_once(settings)
 
     assert Repo.get!(LearningRun, submitted.id).stop_receipt == %{
-             "closed_after_seconds" => 24 * 3_600 + settings.execution_timeout_seconds,
+             "closed_after_seconds" => 24 * 3_600 + 30 * 60,
              "kind" => "attempt_expired",
              "session_id" => session.coop_session_id,
              "turn_id" => turn_id

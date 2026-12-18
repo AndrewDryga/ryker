@@ -335,12 +335,17 @@ defmodule Ryker.Learning do
              saved.coop_turn_id in [nil, turn_id] and saved.candidate_attempt in [nil, attempt],
            do: Repo.rollback(:learning_remote_identity_conflict)
 
-    if saved.coop_turn_id == turn_id and saved.candidate_attempt == attempt,
-      do: saved,
-      else:
-        saved
-        |> Ecto.Changeset.change(coop_turn_id: turn_id, candidate_attempt: attempt)
-        |> Repo.update!()
+    if saved.coop_turn_id == turn_id and saved.candidate_attempt == attempt and
+         not is_nil(saved.validation_started_at),
+       do: saved,
+       else:
+         saved
+         |> Ecto.Changeset.change(
+           coop_turn_id: turn_id,
+           candidate_attempt: attempt,
+           validation_started_at: saved.validation_started_at || Repo.now!()
+         )
+         |> Repo.update!()
   end
 
   @doc "Validate the saved judgment without applying any proposed knowledge."

@@ -709,6 +709,118 @@ defmodule Ryker.Learning.DispatcherTest do
     assert FakeCoopAPI.state(fake).submit_count == 0
   end
 
+  # Three learning attempts on VA1 timed out. The host could stop a submitted
+  # turn without checking whether the worker had already saved its answer.
+  test "a saved answer after delayed pickup is applied under the original learning start" do
+    entries = inputs!()
+
+    {:ok, fake} =
+      FakeCoopAPI.start_link([result(entries)],
+        async_submit: true,
+        async_operations_running: true
+      )
+
+    settings = Map.put(@settings, :client, fake)
+    assert {:ok, %{status: :queued, start_count: 1}} = Dispatcher.run_once(settings)
+    [run] = Repo.all(LearningRun)
+    assert %DateTime{} = run.submit_started_at
+    old_submission = DateTime.add(Repo.now!(), -settings.execution_timeout_seconds - 1)
+    Repo.update_all(LearningRun, set: [submit_started_at: old_submission])
+
+    make_due!()
+    assert {:ok, %{status: :applied, start_count: 1}} = Dispatcher.run_once(settings)
+    assert [%{id: id, status: :applied}] = Repo.all(LearningRun)
+    assert id == run.id
+    assert FakeCoopAPI.state(fake).submit_count == 1
+    assert Repo.aggregate(KnowledgeRevision, :count) == 1
+  end
+
+  test "a queued turn has time to start and the model gets its own deadline" do
+    entries = inputs!()
+    {:ok, fake} = FakeCoopAPI.start_link([result(entries)], turn_wait_polls: 4)
+    Agent.update(fake, &Map.put(&1, :starting_polls, 2))
+
+    settings = Map.put(@settings, :client, fake)
+    assert {:ok, %{status: :queued, start_count: 1}} = Dispatcher.run_once(settings)
+    [run] = Repo.all(LearningRun)
+    submitted = DateTime.add(Repo.now!(), -settings.execution_timeout_seconds - 90)
+    Repo.update_all(LearningRun, set: [submit_started_at: submitted])
+
+    make_due!()
+    assert {:ok, %{status: :queued, start_count: 1}} = Dispatcher.run_once(settings)
+    assert Repo.get!(LearningRun, run.id).error_code == nil
+
+    started_at = DateTime.to_iso8601(Repo.now!())
+
+    Agent.update(
+      fake,
+      &update_in(&1.turn, fn turn -> Map.put(turn, "started_at", started_at) end)
+    )
+
+    make_due!()
+    assert {:ok, %{status: :queued, start_count: 1}} = Dispatcher.run_once(settings)
+    assert Repo.get!(LearningRun, run.id).error_code == nil
+
+    expired =
+      DateTime.to_iso8601(DateTime.add(Repo.now!(), -settings.execution_timeout_seconds - 1))
+
+    Agent.update(fake, &update_in(&1.turn, fn turn -> Map.put(turn, "started_at", expired) end))
+
+    make_due!()
+    assert {:ok, %{status: :queued, start_count: 1}} = Dispatcher.run_once(settings)
+    assert Repo.get!(LearningRun, run.id).error_code == "learning_model_timeout"
+    assert FakeCoopAPI.state(fake).submit_count == 1
+  end
+
+  # A topic revision changed under live learning passes on VA1. A stale
+  # briefing cannot spend the full batch budget before a model sees it.
+  test "a stale briefing before submit releases its reserved start and backs off" do
+    _entries = inputs!()
+    {:ok, fake} = FakeCoopAPI.start_link([])
+    settings = Map.put(@settings, :client, fake)
+
+    assert {:ok, claim} = Batches.claim("stale-before-submit", settings)
+    assert {:ok, run} = Batches.prepare(claim)
+    assert {:ok, run} = Batches.begin_execution(claim, run.id)
+    assert {:ok, _session} = FleetSession.ensure(run)
+    assert Executor.stop(claim, run, :learning_context_stale, settings) == {:ok, :stopped}
+
+    earliest_retry = DateTime.add(Repo.now!(), 60)
+
+    assert {:ok, %{status: :queued, start_count: 0, next_attempt_at: retry}} =
+             Batches.release(claim, :learning_context_stale, 0)
+
+    assert DateTime.compare(retry, earliest_retry) in [:eq, :gt]
+    assert Batches.claim("stale-before-submit", settings) == {:ok, :idle}
+
+    assert %{prompt: prompt, start_refunded_at: %DateTime{}, submit_revision: nil} =
+             Repo.get!(LearningRun, run.id)
+
+    assert prompt == run.prompt
+    assert FakeCoopAPI.state(fake).submit_count == 0
+  end
+
+  test "a saved candidate keeps the same validation deadline after a lost response" do
+    entries = inputs!()
+    {:ok, fake} = FakeCoopAPI.start_link([result(entries)])
+    Agent.update(fake, &Map.put(&1, :lose_boundary, :before_accept))
+    settings = Map.put(@settings, :client, fake)
+    drive_until_fault!(settings, fake, 5)
+
+    [run] = Repo.all(LearningRun)
+    assert %DateTime{} = run.validation_started_at
+    expired = DateTime.add(Repo.now!(), -settings.execution_timeout_seconds - 1)
+    Repo.update_all(LearningRun, set: [validation_started_at: expired])
+
+    assert %{status: :queued, start_count: 1} = drive_to_stopped!(settings, 5)
+
+    assert %{validation_started_at: ^expired, error_code: "learning_validation_timeout"} =
+             Repo.get!(LearningRun, run.id)
+
+    assert FakeCoopAPI.state(fake).validations == []
+    assert FakeCoopAPI.state(fake).submit_count == 1
+  end
+
   test "an unresolved healthy create retains a bounded preparation window" do
     entries = inputs!()
 
@@ -726,7 +838,7 @@ defmodule Ryker.Learning.DispatcherTest do
     Repo.update_all(LearningRun, set: [create_window_started_at: expired])
     make_due!()
     assert {:ok, _batch} = Dispatcher.run_once(settings)
-    assert Repo.get!(LearningRun, run.id).error_code == "learning_execution_timeout"
+    assert Repo.get!(LearningRun, run.id).error_code == "learning_preparation_timeout"
     assert FakeCoopAPI.state(fake).submit_count == 0
   end
 
