@@ -15,6 +15,7 @@ defmodule Ryker.ControlPlane.LearningActivity do
   alias Ryker.Repo
   alias Ryker.Settings
   alias Ryker.Slack
+  alias Ryker.Wording
 
   @page_size 20
   @states ~w(queued running applied no_change deferred superseded dropped)a
@@ -133,11 +134,13 @@ defmodule Ryker.ControlPlane.LearningActivity do
           |> MapSet.new()
 
     exhausted = for row <- rows, row.error_code == "learning_retry_exhausted", do: row.id
+    latest = latest_failures(exhausted)
 
     %{
       titles: ConversationProjection.titles(direct),
       rechecked: rechecked,
-      causes: specific_attempt_causes(exhausted),
+      causes: specific_attempt_causes(latest),
+      contracts: contract_errors(latest),
       names: if(Enum.any?(rows, & &1.repository_ref), do: RepositoryNames.all(), else: %{}),
       now: DateTime.utc_now()
     }
@@ -339,23 +342,73 @@ defmodule Ryker.ControlPlane.LearningActivity do
   """
   @spec cause_code(Learning.Batch.t()) :: String.t() | nil
   def cause_code(%Learning.Batch{error_code: "learning_retry_exhausted", id: id}),
-    do: Map.get(specific_attempt_causes([id]), id, "learning_retry_exhausted")
+    do: Map.get(specific_attempt_causes(latest_failures([id])), id, "learning_retry_exhausted")
 
   def cause_code(%Learning.Batch{error_code: code}), do: code
 
-  # Recover a specific cause for older batches whose last start was reported as exhausted.
-  defp specific_attempt_causes([]), do: %{}
+  @doc "The last error in each listed batch, with a summary length when the worker recorded one."
+  def last_attempt_errors(ids) do
+    latest = latest_failures(ids)
+    contracts = contract_errors(latest)
+    Map.new(latest, fn {id, run} -> {id, contracts[id] || run.error_code} end)
+  end
 
-  defp specific_attempt_causes(ids) do
-    ids
-    |> LearningActivity.Query.latest_errors()
-    |> Repo.all()
+  defp latest_failures([]), do: []
+  defp latest_failures(ids), do: Repo.all(LearningActivity.Query.latest_errors(ids))
+
+  # Recover a specific cause for older batches whose last start was reported as exhausted.
+  defp specific_attempt_causes(latest) do
+    latest
     |> Enum.map(fn {id, run} -> {id, Learning.LearningRun.failure_code(run)} end)
     |> Enum.filter(fn {_id, code} ->
       code in ["knowledge_target_unavailable", "learning_provider_limited"]
     end)
     |> Map.new()
   end
+
+  # The terminal receipt names the failed contract. The worker sent the
+  # validation detail back with its correction, which may quote private text.
+  # Read only those failed turns on this page and show only the two counts.
+  defp contract_errors(attempts) do
+    failed = for {key, %{error_code: "output_contract_failed", id: id}} <- attempts, do: {key, id}
+    details = failed |> Enum.map(&elem(&1, 1)) |> summary_errors()
+    Map.new(failed, fn {key, id} -> {key, details[id] || "output_contract_failed"} end)
+  end
+
+  defp summary_errors([]), do: %{}
+
+  defp summary_errors(ids) do
+    ids
+    |> LearningActivity.Query.contract_prompts()
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn {id, payload}, errors ->
+      case summary_error(payload) do
+        nil -> errors
+        reason -> Map.put_new(errors, id, reason)
+      end
+    end)
+  end
+
+  @correction "Your previous final response was rejected by output contract "
+  @summary_error ~r|- at '/updates/\d{1,2}/summary': maxLength: got (\d{1,3}(?:,\d{3}){0,2}), want (\d{1,3}(?:,\d{3}){0,2})(?![,\d])|
+
+  defp summary_error(%{"state" => "sent", "parts" => [%{"kind" => "text", "text" => text} | _]})
+       when is_binary(text) do
+    with <<@correction, _digest::binary-size(64), ".\nvalidation failed: ", detail::binary>> <-
+           text,
+         [actual, maximum] <- Regex.run(@summary_error, detail, capture: :all_but_first),
+         count = character_count(actual),
+         limit = character_count(maximum),
+         true <- count > limit and limit > 0 do
+      {:summary_too_long, count, limit}
+    else
+      _ -> nil
+    end
+  end
+
+  defp summary_error(_payload), do: nil
+
+  defp character_count(number), do: number |> String.replace(",", "") |> String.to_integer()
 
   defp stale_topics(batch) do
     topics =
@@ -416,6 +469,7 @@ defmodule Ryker.ControlPlane.LearningActivity do
     offset = (page.page - 1) * @page_size
     # Each attempt is read on its learning card on the Timeline.
     paths = LearningRequests.paths(page.items)
+    contracts = contract_errors(Enum.map(page.items, &{&1.id, &1}))
 
     attempts =
       page.items
@@ -425,7 +479,7 @@ defmodule Ryker.ControlPlane.LearningActivity do
         |> Map.drop([:result, :stop_receipt, :inputs, :remote_stopped_at])
         |> Map.merge(%{
           number: page.total - offset - index,
-          error: attempt_error(attempt),
+          error: error(contracts[attempt.id]) || attempt_error(attempt),
           label: attempt_label(attempt),
           path: paths[attempt.id]
         })
@@ -489,7 +543,7 @@ defmodule Ryker.ControlPlane.LearningActivity do
       at: row.inserted_at,
       completed_at: row.completed_at,
       next_check: next_check(row, context),
-      error: error(code),
+      error: error(context.contracts[row.id] || code),
       error_code: InspectionRedactor.artifact(code, secrets: secrets).text,
       path: path(row.id)
     }
@@ -658,6 +712,13 @@ defmodule Ryker.ControlPlane.LearningActivity do
 
   def error("invalid_learning_result") do
     "The model's answer wasn't in the form Ryker needs. The answer and what was wrong with it are saved in the attempt."
+  end
+
+  def error("output_contract_failed"),
+    do: "The model’s answer did not match the required format, so Ryker could not save it."
+
+  def error({:summary_too_long, count, limit}) do
+    "A topic summary had #{Wording.number(count)} characters. The limit was #{Wording.number(limit)}."
   end
 
   def error("learning_match_required") do

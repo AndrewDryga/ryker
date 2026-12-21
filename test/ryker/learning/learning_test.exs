@@ -21,6 +21,18 @@ defmodule Ryker.Learning.LearningTest do
 
   @policy %{policy: "recorded-read-only-policy", policy_digest: String.duplicate("a", 64)}
 
+  # Three learning turns spent all nine answers on summaries of 1,225 to
+  # 1,318 characters. The instructions only asked for a concise summary.
+  test "learning asks for a short summary well inside the enforced character limit" do
+    assert {:ok, run} = Learning.prepare(Enum.map(Fixtures.inputs!(), & &1.id), @policy)
+    [topic, _defer] = get_in(run.output_schema, ~w(properties updates items oneOf))
+    limit = get_in(topic, ~w(properties summary maxLength))
+    assert limit == 1_200
+    instructions = Jason.decode!(run.prompt)["instructions"]
+    assert instructions =~ "Aim for #{div(limit, 2)} characters or fewer per summary"
+    assert instructions =~ "Each summary must fit within #{limit} characters"
+  end
+
   test "learning freezes scoped instructions without restarting a saved batch after an edit" do
     [first, second] = Fixtures.inputs!()
     ["slack", workspace, channel] = String.split(first.destination_conversation_ref, ":")

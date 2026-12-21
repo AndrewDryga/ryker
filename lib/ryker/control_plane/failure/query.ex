@@ -114,16 +114,6 @@ defmodule Ryker.ControlPlane.Failure.Query do
   @doc "Batch `id` of `stalled_learning/0`."
   def stalled_batch(id), do: where(stalled_learning(), [batch: b], b.id == ^id)
 
-  @doc "What the last attempt of batch `batch_id` that failed stopped on."
-  def last_attempt_error(batch_id) do
-    from(run in Learning.LearningRun,
-      where: run.batch_id == ^batch_id and not is_nil(run.error_code),
-      order_by: [desc: run.inserted_at, desc: run.id],
-      limit: 1,
-      select: run.error_code
-    )
-  end
-
   @doc "The name and state of an incident room investigating `episode_id`."
   def room_of(episode_id) do
     from(room in Slack.IncidentRoom,

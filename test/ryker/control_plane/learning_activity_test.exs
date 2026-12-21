@@ -6,15 +6,15 @@ defmodule Ryker.ControlPlane.LearningActivityTest do
   alias Ryker.CanonicalJSON
   alias Ryker.Config
   alias Ryker.ControlPlane.{Actions, ConversationMemory, CSRF, EpisodePage, EpisodeProjection}
-  alias Ryker.ControlPlane.{FailureProjection, LearningActivity, LearningPage, ModelRequests}
-  alias Ryker.ControlPlane.{Projection, Router}
+  alias Ryker.ControlPlane.{FailureProjection, FailuresPage, LearningActivity, LearningPage}
+  alias Ryker.ControlPlane.{ModelRequests, Projection, Router}
   alias Ryker.Fixtures.Knowledge, as: KnowledgeFixtures
   alias Ryker.Fixtures.Learning, as: Fixtures
   alias Ryker.Fixtures.WorkSessions
   alias Ryker.Ingress.{Inbox, Input}
   alias Ryker.Ingress.Inbox.Entry
   alias Ryker.Knowledge.{ConversationKnowledge, KnowledgeRevision}
-  alias Ryker.Learning.{Batch, Batches, InputMembership}
+  alias Ryker.Learning.{Batch, Batches, FleetSession, InputMembership}
   alias Ryker.Learning.LearningRun
   alias Ryker.Operator.Action
   alias Ryker.Settings
@@ -367,6 +367,60 @@ defmodule Ryker.ControlPlane.LearningActivityTest do
              {:error, :learning_remote_outstanding}
 
     assert Repo.get!(Batch, claim.batch.id).status == :deferred
+  end
+
+  # Nine rejected drafts in one batch. The worker recorded why, but the
+  # Failures page described even this known schema error as unrecognized.
+  test "only the failed learning turn's own correction explains an overlong summary" do
+    inputs!()
+    assert {:ok, claim} = Batches.claim("inspection-test", @settings)
+    assert {:ok, run} = Batches.prepare(claim)
+    assert {:ok, _} = Batches.begin_execution(claim, run.id)
+    assert {:ok, _} = FleetSession.ensure(run)
+    assert {:ok, session} = FleetSession.bind(run, "coop-summary-limit")
+
+    run
+    |> Ecto.Changeset.change(
+      coop_turn_id: "turn-summary",
+      status: :rejected,
+      error_code: "output_contract_failed",
+      remote_stopped_at: Repo.now!(),
+      stop_receipt: %{"kind" => "terminal_turn", "state" => "failed"}
+    )
+    |> Repo.update!()
+
+    assert {:ok, _} = Batches.finish(claim, :deferred, "learning_retry_exhausted")
+    id = claim.batch.id
+    # The recorded correction's prefix, with its schema digest replaced.
+    schema = String.duplicate("a", 64)
+
+    text = """
+    Your previous final response was rejected by output contract #{schema}.
+    validation failed: final response does not match the output contract: jsonschema validation failed with 'urn:coop:output-contract:#{schema}#' - at '/updates/0': 'oneOf' failed, none matched - at '/updates/0/summary': maxLength: got 1,318, want 1,200 - at '/updates…
+    Apply the corrections above. Preserve the parts of the answer that still satisfy the task.
+    """
+
+    record_correction(session, "different-turn", 1, text)
+    record_correction(session, "turn-summary", 2, String.replace(text, "/summary", "/title"))
+    params = %{"batch" => id}
+    assert [attempt] = LearningActivity.project(params).selected.attempts
+    assert attempt.error =~ "The model’s answer did not match the required format"
+    refute attempt.error =~ "1,318"
+
+    record_correction(session, "turn-summary", 3, text)
+    assert {:ok, failure} = FailureProjection.fetch("learning", id)
+    detail = failure |> FailuresPage.detail() |> IO.iodata_to_binary()
+    expected = "A topic summary had 1,318 characters. The limit was 1,200."
+
+    for html <- [detail, render(%{}), render(params)] do
+      assert html =~ expected
+      refute html =~ "jsonschema"
+      refute html =~ schema
+    end
+
+    assert text(page(id), "#attempt-#{run.id}") =~ expected
+    Repo.update_all(LearningRun, set: [pruned_at: Repo.now!(), prompt: nil])
+    refute render(params) =~ "1,318"
   end
 
   test "a batch that used every start on a topic that lost its sources points to relearning it" do
@@ -1020,6 +1074,25 @@ defmodule Ryker.ControlPlane.LearningActivityTest do
 
   defp text(node, selector),
     do: node |> LazyHTML.query(selector) |> LazyHTML.text() |> String.split() |> Enum.join(" ")
+
+  defp record_correction(session, turn, sequence, text) do
+    payload = %{"state" => "sent", "parts" => [%{"kind" => "text", "text" => text}]}
+
+    %{
+      coop_turn_id: turn,
+      session_id: session.id,
+      kind: "prompt.sent",
+      occurred_at: Repo.now!(),
+      payload: payload,
+      payload_fingerprint: CanonicalJSON.digest(payload),
+      remote_event_id: "correction-#{sequence}",
+      remote_session_id: session.coop_session_id,
+      sequence: sequence,
+      version: 1
+    }
+    |> Ryker.Work.ActivityEvent.Changeset.insert()
+    |> Repo.insert!()
+  end
 
   defp inputs! do
     entries = Fixtures.inputs!()

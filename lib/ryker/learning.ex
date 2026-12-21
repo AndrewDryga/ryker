@@ -33,8 +33,14 @@ defmodule Ryker.Learning do
   # A sixteen-topic response can exceed 32 KiB even within every field limit.
   # Keep a bounded receipt large enough for Unicode and JSON escaping as well.
   @max_result 524_288
+  @summary_limit Knowledge.KnowledgeUpdate.maximum_summary()
+  @summary_guidance "Aim for #{div(@summary_limit, 2)} characters or fewer per summary. " <>
+                      "Each summary must fit within #{@summary_limit} characters, including spaces. " <>
+                      "If a summary runs long, rewrite it in a few sentences. Keep the decision, its reason and any open question."
   @contract_feedback "The previous result did not match the output contract. Return one JSON object matching the attached schema. " <>
-                       "Use exact offered IDs in source_input_ids, include each subject once, and omit contact details and credentials, and use an empty updates list if there is no supported lesson."
+                       "Use exact offered IDs in source_input_ids, include each subject once, and omit contact details and credentials. " <>
+                       "Use an empty updates list if there is no supported lesson. " <>
+                       @summary_guidance
   @retry_instructions %{
     "knowledge_anchor_not_sourced" =>
       "An anchor was not present in the selected message content or offered target's anchors. " <>
@@ -51,6 +57,8 @@ defmodule Ryker.Learning do
     "output_contract_failed" => @contract_feedback
   }
   @topic_value """
+  #{@summary_guidance}
+
   A topic must help someone make a future decision or investigation. For each one, say in the
   result reason what a teammate would do differently and what the cited evidence establishes
   beyond looking up a date, link, status, or event. If you cannot answer both, omit the topic.

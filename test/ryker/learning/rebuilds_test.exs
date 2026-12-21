@@ -38,6 +38,16 @@ defmodule Ryker.Learning.RebuildsTest do
     :ok
   end
 
+  test "relearning keeps the same headroom under the topic summary limit" do
+    {topic, _old, current} = unavailable_topic!()
+    assert {:ok, _} = rebuild(topic, current, "rebuild:summary-limit")
+    assert {:ok, claim} = Batches.claim("rebuild-test", @settings)
+    assert {:ok, run} = Batches.prepare(claim)
+    instructions = Jason.decode!(run.prompt)["instructions"]
+    assert instructions =~ "Aim for 600 characters or fewer per summary"
+    assert instructions =~ "Each summary must fit within 1200 characters"
+  end
+
   test "immediate rebuild fixtures stay eligible when the database clock trails the host" do
     # Nine unrelated gate failures came from receipt timestamps lying ahead of
     # PostgreSQL's queue clock, not from the rebuild contract being exercised.

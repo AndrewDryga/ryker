@@ -6,6 +6,10 @@ defmodule Ryker.Knowledge.KnowledgeUpdate do
   alias Ryker.Reference
 
   @fields ~w(topic_key title summary topics anchors target_ref expected_version)
+  @maximum_summary 1_200
+
+  @doc "The maximum characters in one topic summary, as enforced by the schema and the host."
+  def maximum_summary, do: @maximum_summary
 
   # Automatic team topics are an interpretation. Contact details belong to their
   # source, or to a separately confirmed fact with an intentional audience.
@@ -29,7 +33,7 @@ defmodule Ryker.Knowledge.KnowledgeUpdate do
          true <-
            is_binary(value["topic_key"]) and
              Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,159}\z/, value["topic_key"]),
-         true <- Reference.text?(value["summary"], 1200),
+         true <- Reference.text?(value["summary"], @maximum_summary),
          true <- topics?(value["topics"]),
          true <- anchors?(value["anchors"]),
          true <- target?(value["target_ref"], value["expected_version"]),
@@ -44,7 +48,7 @@ defmodule Ryker.Knowledge.KnowledgeUpdate do
 
   def json_schema do
     note = %{
-      "summary" => JSONSchema.text(1200),
+      "summary" => JSONSchema.text(@maximum_summary),
       "topics" => %{
         "type" => "array",
         "maxItems" => 8,

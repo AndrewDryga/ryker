@@ -78,7 +78,24 @@ defmodule Ryker.ControlPlane.LearningActivity.Query do
       where: r.batch_id in ^batch_ids and not is_nil(r.error_code),
       distinct: r.batch_id,
       order_by: [asc: r.batch_id, desc: r.inserted_at, desc: r.id],
-      select: {r.batch_id, struct(r, [:error_code, :stop_receipt])}
+      select: {r.batch_id, struct(r, [:id, :error_code, :stop_receipt])}
+    )
+  end
+
+  @doc "The retained prompt sends of each failed attempt, newest first within its own turn."
+  def contract_prompts(run_ids) do
+    from(r in Learning.LearningRun,
+      join: s in Work.Session,
+      on: s.learning_run_id == r.id,
+      join: a in Work.ActivityEvent,
+      on:
+        a.session_id == s.id and a.remote_session_id == s.coop_session_id and
+          a.coop_turn_id == r.coop_turn_id,
+      where:
+        r.id in ^run_ids and is_nil(r.pruned_at) and is_nil(a.operational_pruned_at) and
+          a.kind == "prompt.sent",
+      order_by: [asc: r.id, desc: a.sequence],
+      select: {r.id, a.payload}
     )
   end
 end

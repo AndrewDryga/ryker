@@ -748,12 +748,15 @@ defmodule Ryker.ControlPlane.FailureProjection do
   # words, and where to relearn what it stopped on: read for the rows the page
   # shows, after the cut (2026-10-04 review).
   defp attach_learning_causes(items) do
+    ids = for %{kind: "learning", learning: batch} <- items, do: batch.id
+    errors = LearningActivity.last_attempt_errors(ids)
+
     Enum.map(items, fn
       %{kind: "learning", learning: batch} = item ->
         item
         |> Map.delete(:learning)
         |> Map.merge(%{
-          attempt_error: last_attempt_error(batch.id),
+          attempt_error: errors[batch.id],
           relearn_path: relearn_path(LearningActivity.relearn_topics(batch))
         })
 
@@ -761,9 +764,6 @@ defmodule Ryker.ControlPlane.FailureProjection do
         item
     end)
   end
-
-  # What the batch's last attempt stopped on, so its page can say it in words.
-  defp last_attempt_error(batch_id), do: Repo.peek(Failure.Query.last_attempt_error(batch_id))
 
   # Where to relearn the topics a batch stopped on: the topic itself when
   # there is one, the Learned list when there are several.

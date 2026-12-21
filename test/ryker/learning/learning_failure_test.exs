@@ -38,6 +38,7 @@ defmodule Ryker.Learning.LearningFailureTest do
     assert feedback["instruction"] =~ "one JSON object matching the attached schema"
     assert feedback["instruction"] =~ "exact offered IDs in source_input_ids"
     assert feedback["instruction"] =~ "empty updates list"
+    assert feedback["instruction"] =~ "Aim for 600 characters or fewer per summary"
     assert byte_size(second.prompt) <= 65_536
     assert second.batch_key == first.batch_key
     assert Repo.get!(LearningRun, first.id) == failed
