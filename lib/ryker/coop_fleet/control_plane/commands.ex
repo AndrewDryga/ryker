@@ -542,18 +542,23 @@ defmodule Ryker.CoopFleet.ControlPlane.Commands do
   @doc false
   def acknowledge_commands(worker_id, command_ids, now) do
     Enum.each(command_ids, fn command_id ->
-      command = fetch_and_lock_command!(command_id, worker_id)
-
-      cond do
-        command.status in @terminal_command_states or command.status == :acknowledged ->
+      # The worker repeats receipt IDs until its results settle. A command
+      # absent from this worker's queue has nothing to mark. Its result must
+      # still pass the separate ownership and operation checks below.
+      case fetch_and_lock_command(command_id, worker_id) do
+        {:error, :not_found} ->
           :ok
 
-        command.status == :delivered ->
+        {:ok, %{status: status}}
+        when status in @terminal_command_states or status == :acknowledged ->
+          :ok
+
+        {:ok, %{status: :delivered} = command} ->
           command
           |> Command.Changeset.acknowledge(now)
           |> Repo.update!()
 
-        true ->
+        {:ok, _undelivered} ->
           Shared.rollback({:coop_worker_command_not_delivered, command_id})
       end
     end)
@@ -589,6 +594,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Commands do
 
   defp apply_command_result(worker_id, result, now, body_root) do
     command = fetch_and_lock_command!(result["command_id"], worker_id)
+
     fingerprint = CanonicalJSON.digest(result)
     placement = fetch_and_lock_command_placement!(command)
 
@@ -832,11 +838,18 @@ defmodule Ryker.CoopFleet.ControlPlane.Commands do
     do: {:error, {:coop_worker_state_binding_not_current, command.id}}
 
   defp fetch_and_lock_command!(command_id, worker_id) do
+    case fetch_and_lock_command(command_id, worker_id) do
+      {:ok, command} -> command
+      {:error, :not_found} -> Shared.rollback({:coop_worker_command_not_found, command_id})
+    end
+  end
+
+  defp fetch_and_lock_command(command_id, worker_id) do
     command_id
     |> Command.Query.by_id()
     |> Command.Query.by_worker_id(worker_id)
     |> Command.Query.lock_for_update()
-    |> Repo.peek() || Shared.rollback({:coop_worker_command_not_found, command_id})
+    |> Repo.fetch()
   end
 
   defp fetch_and_lock_command_placement!(command) do

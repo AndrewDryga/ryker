@@ -1332,6 +1332,47 @@ defmodule Ryker.CoopFleet.ControlPlaneTest do
     assert length(resumed["commands"]) == 100
   end
 
+  # A missing delivery receipt rolled back every heartbeat for more than a
+  # day. The controller lost all review capacity while the worker kept polling.
+  test "a missing command cannot block a heartbeat or acknowledge another worker's work" do
+    authorize_and_poll!("worker-a")
+    placement = place!("receipt-isolation")
+
+    assert {:ok, command} =
+             ControlPlane.enqueue_command(
+               placement.id,
+               "get_session",
+               %{"coop_session_id" => "coop-isolation"},
+               "ryker:test:receipt-isolation"
+             )
+
+    assert delivered!("worker-a", "first") == [command.id]
+    authorize_and_poll!("worker-b")
+    missing = Ecto.UUID.generate()
+
+    for worker <- ["worker-b", "worker-a"] do
+      result = %{
+        "command_id" => missing,
+        "error" => nil,
+        "operation_key" => command.idempotency_key,
+        "resource" => %{"status" => 200, "body" => %{}},
+        "state" => "succeeded"
+      }
+
+      message =
+        poll(worker, "workspace-main", "poll:#{worker}:receipts",
+          acknowledged_command_ids: [missing, command.id],
+          command_results: [result]
+        )
+
+      assert refused(fn -> ControlPlane.handle_poll_certificate(worker, message) end) =~
+               "coop_worker_command_not_found"
+
+      expected = if worker == "worker-a", do: :acknowledged, else: :delivered
+      assert Repo.get!(Command, command.id).status == expected
+    end
+  end
+
   test "commands redeliver until acknowledgement and exact results reconcile once" do
     authorize_and_poll!("worker-a")
     placement = place!("command-redelivery")
