@@ -12,7 +12,7 @@ defmodule Ryker.Work.ResultCustodyTest do
   alias Ryker.Slack
   alias Ryker.Waits.EventSubscription
   alias Ryker.Work.{Custody, DeliveryReceipt, Result, Submission, SubmissionBuilder, Turn}
-  alias Ryker.Work.ValidationIntent
+  alias Ryker.Work.{ValidationContext, ValidationIntent, Validator}
 
   @now ~U[2026-08-28 12:00:00.000000Z]
 
@@ -546,6 +546,71 @@ defmodule Ryker.Work.ResultCustodyTest do
     assert delivered.episode.owner_kind == :turn
     assert delivered.episode.owner_ref == "turn:after:#{work.turn.id}"
     assert delivered.episode.active_input_refs != []
+  end
+
+  # A timer had 360 ms left when the answer passed validation. It elapsed
+  # before the verdict was frozen, stopping the investigation after one try.
+  test "a wait expiring during validation gets one correction on the same candidate" do
+    fixture =
+      Path.join(__DIR__, "fixtures/autonomous_deployment_timer_reply.json")
+      |> File.read!()
+      |> Jason.decode!()
+
+    ref = fixture["wait"]["record_ref"]
+    candidate = put_in(fixture["candidate"], ["outcome", "record_refs"], [ref])
+    work = bound_turn!("timer-during-validation", Jason.encode!(candidate))
+    stage_candidate!(work)
+
+    deadline = DateTime.add(Repo.now!(), -1, :second)
+
+    wait = %{
+      "kind" => "event_wait",
+      "wait_mode" => "timer",
+      "continuation" => fixture["wait"]["continuation"]
+    }
+
+    wait = put_in(wait, ["continuation", "deadline_at"], DateTime.to_iso8601(deadline))
+    clock = start_supervised!({Agent, fn -> DateTime.add(deadline, -360, :millisecond) end})
+
+    validate = fn current ->
+      now = Agent.get_and_update(clock, &{&1, nil}) || Repo.now!()
+      context = ValidationContext.build(current.episode, current.turn)
+      context = Map.put(context, "records", %{ref => wait})
+
+      case Validator.validate(current.turn.candidate, context, now) do
+        {:accept, %{result: result}} ->
+          prepare_accept!(work, result)
+
+        {:reject, violations} ->
+          Custody.prepare_validation(
+            work.episode.id,
+            work.turn.turn_ref,
+            work.lease_ref,
+            work.candidate_sha256,
+            work.candidate_attempt,
+            {:reject, violations},
+            nil
+          )
+      end
+    end
+
+    assert {:ok, checked} =
+             Custody.prepare_candidate_validation(
+               work.episode.id,
+               work.turn.turn_ref,
+               work.lease_ref,
+               work.candidate_sha256,
+               work.candidate_attempt,
+               validate
+             )
+
+    assert %{"verdict" => "reject", "violations" => [correction]} = checked.validation_intent
+    assert correction =~ ~s(deadlines passed: "#{ref}".)
+    assert [%{"candidate_attempt" => 1, "verdict" => "reject"}] = checked.validation_history
+    assert checked.final_preflight_candidate_sha256 == nil
+    assert checked.candidate == work.candidate
+    assert checked.coop_turn_id == work.turn.coop_turn_id
+    assert accept_prepared!(work) == {:error, :work_validation_intent_not_accept}
   end
 
   test "an event wait is frozen in the delivery intent and expired delivery resumes immediately" do

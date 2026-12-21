@@ -61,7 +61,8 @@ defmodule Ryker.Work.Custody.Turns do
   @doc """
   Holds the owner locks while the callback performs local validation and
   freezes its verdict through `prepare_validation/7`. The callback returns
-  the persisted turn; it must perform no remote I/O. Frozen retries skip it.
+  the persisted turn and must perform no remote I/O. If a wait expires
+  during validation, the callback runs once more. Frozen retries skip it.
   """
   @spec prepare_candidate_validation(
           Ecto.UUID.t(),
@@ -79,7 +80,7 @@ defmodule Ryker.Work.Custody.Turns do
          :ok <- reference(lease_ref, :lease_ref),
          :ok <- sha256(sha256, :candidate_sha256),
          :ok <- positive_integer(attempt, :candidate_attempt) do
-      Repo.transaction(fn ->
+      prepare = fn ->
         prepare_candidate_validation_locked(
           episode_id,
           turn_ref,
@@ -88,7 +89,15 @@ defmodule Ryker.Work.Custody.Turns do
           attempt,
           validate
         )
-      end)
+      end
+
+      # The wait can expire between the semantic check and the final write.
+      # Recheck the same candidate under fresh locks after the rollback so
+      # the validator can issue its usual correction before Coop sees a verdict.
+      case Repo.transaction(prepare) do
+        {:error, :work_continuation_deadline_elapsed} -> Repo.transaction(prepare)
+        result -> result
+      end
     end
   end
 
@@ -1052,10 +1061,12 @@ defmodule Ryker.Work.Custody.Turns do
   end
 
   defp persist_validation_intent(turn, intent, fingerprint) do
-    case validation_intent_ready(intent) do
+    now = Repo.now!()
+
+    case validation_intent_ready(intent, now) do
       :ok ->
         turn
-        |> Turn.Changeset.prepare_validation(intent, fingerprint, Repo.now!())
+        |> Turn.Changeset.prepare_validation(intent, fingerprint, now)
         |> Repo.update()
         |> unwrap_or_rollback(:work_validation_intent)
 
@@ -1318,10 +1329,10 @@ defmodule Ryker.Work.Custody.Turns do
   defp next_turn_ref(_episode, :reply, _turn_id), do: nil
   defp next_turn_ref(_episode, _phase, turn_id), do: "turn:after:#{turn_id}"
 
-  defp validation_intent_ready(intent) do
+  defp validation_intent_ready(intent, now) do
     case ValidationIntent.result(intent) do
       {:ok, nil} -> :ok
-      {:ok, result} -> Result.validate_at(result, Repo.now!())
+      {:ok, result} -> Result.validate_at(result, now)
       {:error, _reason} -> {:error, :work_validation_intent_invalid}
     end
   end

@@ -95,8 +95,8 @@ defmodule Ryker.Work.Custody do
   @doc """
   Holds the candidate's owner locks while the executor checks local state and
   freezes the verdict through `prepare_validation/7`. The callback must return
-  that persisted turn and perform no remote I/O. An existing frozen verdict
-  is returned without running the callback again.
+  that persisted turn and perform no remote I/O. It can run twice if a wait
+  expires before the verdict is saved. A frozen verdict skips the callback.
   """
   @spec prepare_candidate_validation(
           Ecto.UUID.t(),
