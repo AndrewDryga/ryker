@@ -21,7 +21,7 @@ defmodule Ryker.ControlPlane.RequestFilters do
   alias Ryker.UTCDateTime
   alias Ryker.Work
 
-  @efforts ~w(none minimal low medium high xhigh max)
+  @efforts ~w(none minimal low medium high xhigh max ultra persistent)
 
   # A list of recorded values grows with use, so past a handful it opens as a
   # search over its most recent few instead of every value at once.
@@ -297,7 +297,7 @@ defmodule Ryker.ControlPlane.RequestFilters do
     searchable = type in @searchable and length(choices) > @shown_values
     query = if searchable, do: String.trim(assigns.search || ""), else: ""
     matches = matching(choices, query)
-    shown = shown(matches, assigns.current)
+    shown = if searchable, do: shown(matches, assigns.current), else: matches
 
     assigns =
       assign(assigns,

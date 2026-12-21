@@ -15,6 +15,7 @@ defmodule Ryker.Settings.DomainsTest do
            |> Enum.map(& &1.execution_target)
            |> Enum.sort() ==
              Enum.sort([
+               "codex:gpt-5.5",
                "codex:gpt-5.6-sol",
                "codex:gpt-5.6-terra",
                "codex:gpt-5.6-luna",
@@ -32,6 +33,37 @@ defmodule Ryker.Settings.DomainsTest do
                "claude:claude-sonnet-5-5",
                "claude:claude-haiku-5-5"
              ])
+  end
+
+  # The picker stopped at Extra high for every model, losing the newer
+  # client choices before they could reach the worker.
+  test "new reasoning efforts survive settings and preserve the model fallback order", %{
+    snapshot: snapshot
+  } do
+    models = [
+      "codex:gpt-6.3-astra/persistent@default",
+      "codex:gpt-6.2-sol/ultra+fast@default",
+      "claude:claude-sonnet-5-5/max@backup",
+      "codex:gpt-6-luna/max@default"
+    ]
+
+    assert {:ok, saved} =
+             Settings.save_work(
+               %{code_review_models: models, model_accounts: ["codex@default", "claude@backup"]},
+               snapshot.installation.revision,
+               @actor
+             )
+
+    assert Settings.fetch!().work.code_review_models == models
+    assert saved.work.standard_models == snapshot.work.standard_models
+
+    for bad <- ["codex:gpt-6.2-sol/persistent@default", "claude:claude-sonnet-5-5/ultra@backup"] do
+      assert Settings.save_work(
+               %{code_review_models: [bad]},
+               saved.installation.revision,
+               @actor
+             ) == {:error, {:invalid_settings, [code_review_models: :format]}}
+    end
   end
 
   test "each kind of work has its own models, and only a list the worker can run is saved",
@@ -59,7 +91,7 @@ defmodule Ryker.Settings.DomainsTest do
           {["/@"], :format},
           {["gpt-5.6-sol"], :format},
           {["gemini:gemini-3-pro/low@default"], :format},
-          {["codex:gpt-5.6-sol/max@default"], :format},
+          {["codex:gpt-6-luna/ultra@default"], :format},
           {["codex:gpt-5.6-sol@default"], :format},
           {["codex:gpt-5.6-sol/medium@default\n"], :format},
           {["codex:gpt-6.2-sol/medium+slow@default"], :format},

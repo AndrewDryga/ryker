@@ -37,6 +37,46 @@ defmodule Ryker.CoopFleet.PresetCatalogTest do
              PresetCatalog.resolve("review", %{"review" => writer}, accounts, false)
   end
 
+  # A review could be configured on Astra, but the editor and preset validator
+  # both rejected the highest efforts the pinned worker can actually request.
+  test "a preset keeps the selected effort, speed and account for its lead and each role", %{
+    recipe: recipe
+  } do
+    lead = "codex:gpt-6.3-astra/persistent+fast@default"
+    role = "claude:claude-opus-5-5/max@review"
+    accounts = ["codex@default", "claude@review"]
+    [critic] = recipe["preset"]["roles"]
+    attrs = %{name: "review", lead: [lead], roles: [%{critic | "targets" => [role]}]}
+    assert {:ok, saved} = PresetCatalog.build(attrs, accounts)
+    assert {:ok, ^saved} = PresetCatalog.resolve("review", %{"review" => saved}, accounts, true)
+    assert saved["targets"] == [lead]
+    assert hd(saved["preset"]["roles"])["targets"] == [role]
+
+    for invalid <- [
+          "codex:gpt-6.2-astra/persistent@default",
+          "codex:gpt-6-luna/ultra@default",
+          "claude:claude-haiku-5-5/ultra@review",
+          "codex:unknown/max@default"
+        ] do
+      assert {:error, _} = PresetCatalog.build(%{attrs | lead: [invalid]}, accounts)
+      refute PresetCatalog.recipe?("review", put_in(saved, ["targets"], [invalid]))
+    end
+
+    bad =
+      put_in(saved, ["preset", "roles", Access.at(0), "targets"], [
+        "claude:opus/persistent@review"
+      ])
+
+    refute PresetCatalog.recipe?("review", bad)
+
+    assert PresetCatalog.recipe?(
+             "review",
+             put_in(saved, ["targets"], ["codex:gpt-6.2-sol/ultra@default"])
+           )
+
+    assert PresetCatalog.recipe?("review", put_in(saved, ["targets"], ["codex@default"]))
+  end
+
   test "a recipe is the whole export under its own name", %{recipe: recipe} do
     assert PresetCatalog.recipe?("review", recipe)
     refute PresetCatalog.recipe?("other", recipe)

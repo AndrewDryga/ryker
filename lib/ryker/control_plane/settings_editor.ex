@@ -1499,18 +1499,19 @@ defmodule Ryker.ControlPlane.SettingsEditor do
   defp ladder_box(assigns) do
     %{entries: entries, view: view} = assigns
     models = SettingsSections.ladder_models(view, assigns.saved, entries)
-    efforts = SettingsSections.ladder_efforts()
 
     rows =
       entries
       |> Enum.with_index()
       |> Enum.map(fn {entry, index} ->
         accounts = SettingsSections.ladder_accounts(view, entry["model"])
+        efforts = SettingsSections.ladder_efforts(entry["model"])
 
         %{
           index: index,
           entry: entry,
           accounts: accounts,
+          efforts: efforts,
           model_prompt: not offered?(models, entry["model"]),
           effort_prompt: not List.keymember?(efforts, entry["effort"], 0),
           account_prompt: account_prompt(entry, accounts),
@@ -1521,7 +1522,6 @@ defmodule Ryker.ControlPlane.SettingsEditor do
     assigns =
       assign(assigns,
         models: models,
-        efforts: efforts,
         rows: rows,
         count: length(entries),
         most: Settings.most_work_models(),
@@ -1568,7 +1568,7 @@ defmodule Ryker.ControlPlane.SettingsEditor do
             >
               <option :if={row.effort_prompt} value="" selected>Choose an effort</option>
               <option
-                :for={{value, label} <- @efforts}
+                :for={{value, label} <- row.efforts}
                 value={value}
                 selected={row.entry["effort"] == value}
               >

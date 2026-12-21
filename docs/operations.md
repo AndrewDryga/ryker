@@ -1194,6 +1194,18 @@ once. If a review preset is selected, upgrades copy **Standard work** instead to
 reviews on their original settings. Choose Astra on workers with
 Codex 0.177.0 or later and an account that has access to the model.
 
+**Reasoning effort** follows the model in each row, including preset leads and roles.
+The current Claude models and GPT-5.6 and newer Codex models offer **Max**. Codex also
+offers **Ultra** on those models except Luna. **Persistent** is available only on
+GPT-6.3 Astra. GPT-5.5 and unrecognized custom models go up to **Extra high**.
+If a different model cannot use the previous effort, choose a new one before saving.
+Changing model settings affects new jobs only.
+
+Model choices come from **Settings → Model prices**. A saved price does not grant
+provider access. Keep the worker clients and controller proxy routes in sync when
+upgrading. The bundled worker has its own `scripts/compose.sh worker-upgrade` step.
+Check each remote worker separately.
+
 When a preset is available, **Code reviews** and **Code changes** offer it as an option.
 A review preset covers every round and can have only read-only roles. Choose **Use separate
 models** to return to the initial review and Standard work settings. **Contributor work

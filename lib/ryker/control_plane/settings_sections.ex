@@ -1148,9 +1148,9 @@ defmodule Ryker.ControlPlane.SettingsSections do
   end
 
   @doc "The reasoning efforts a model choice offers, in the words every page uses."
-  @spec ladder_efforts() :: [{String.t(), String.t()}]
-  def ladder_efforts,
-    do: Enum.map(Settings.Work.efforts(), &{&1, Work.ExecutionTarget.effort_name(&1)})
+  @spec ladder_efforts(String.t()) :: [{String.t(), String.t()}]
+  def ladder_efforts(model),
+    do: Enum.map(Settings.Work.efforts(model), &{&1, Work.ExecutionTarget.effort_name(&1)})
 
   @doc "The accounts listed under Model accounts for the provider of `model`."
   @spec ladder_accounts(map(), String.t()) :: [String.t()]
@@ -1212,7 +1212,7 @@ defmodule Ryker.ControlPlane.SettingsSections do
       Enum.split_while(ladder_accounts(view, last["model"]), &(&1 != last["account"]))
 
     case Enum.find(Enum.drop(rest, 1) ++ before, &(&1 not in used)) do
-      nil -> %{last | "model" => "", "account" => ""}
+      nil -> ladder_fields(%{last | "model" => "", "account" => ""})
       account -> %{last | "account" => account}
     end
   end
@@ -1511,7 +1511,16 @@ defmodule Ryker.ControlPlane.SettingsSections do
     }
   end
 
-  defp ladder_fields(%{} = entry), do: Map.new(@ladder_parts, &{&1, text(Map.get(entry, &1))})
+  # A change of model arrives with the previous model's effort. Keep the draft,
+  # even under a preset, in step with the prompt to choose a new one.
+  defp ladder_fields(%{} = entry) do
+    fields = Map.new(@ladder_parts, &{&1, text(Map.get(entry, &1))})
+
+    if fields["effort"] in Settings.Work.efforts(fields["model"]),
+      do: fields,
+      else: %{fields | "effort" => ""}
+  end
+
   defp ladder_fields(_mismatched), do: Map.new(@ladder_parts, &{&1, ""})
 
   # An entry missing a part becomes a model the settings refuse by its shape.

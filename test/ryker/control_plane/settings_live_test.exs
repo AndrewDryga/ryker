@@ -74,6 +74,45 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     end
   end
 
+  # A stale choice can silently drop the operator's reasoning effort when the browser
+  # picks the first remaining option after a model change.
+  test "switching away from Astra asks for a supported effort before saving" do
+    initialize!()
+    put_preset!("review", [role("critic", "consult", "codex:gpt-6.2-sol/high@default")])
+    {:ok, view, _} = open("/settings/models")
+    other = "#settings-other_models-form"
+    effort = "select[name='code_review_models[0][effort]']"
+
+    assert has_element?(view, "#{effort} option[value=persistent]", "Persistent")
+
+    view
+    |> form(other, %{"code_review_models" => %{"0" => %{"effort" => "persistent"}}})
+    |> render_change()
+
+    view
+    |> form(other, %{
+      "code_review_models" => %{"0" => %{"model" => "codex:gpt-6.2-sol"}},
+      "code_review_preset" => "review"
+    })
+    |> render_change()
+
+    assert has_element?(view, "#{other} input[name='code_review_models[0][effort]'][value='']")
+    view |> form(other, %{"code_review_preset" => ""}) |> render_change()
+    refute has_element?(view, "#{effort} option[value=persistent]")
+    assert has_element?(view, "#{effort} option[value=''][selected]", "Choose an effort")
+    assert has_element?(view, "#{effort} option[value=ultra]", "Ultra")
+
+    view |> form(other) |> render_submit()
+    assert Settings.fetch!().work.code_review_models == ["codex:gpt-6.3-astra/high@default"]
+    assert has_element?(view, "#{effort} option[value=''][selected]")
+
+    view
+    |> form(other, %{"code_review_models" => %{"0" => %{"effort" => "ultra"}}})
+    |> render_submit()
+
+    assert Settings.fetch!().work.code_review_models == ["codex:gpt-6.2-sol/ultra@default"]
+  end
+
   test "model usage refreshes beside each category without replacing a draft" do
     initialize!()
     now = DateTime.utc_now(:microsecond)
@@ -1688,7 +1727,12 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     })
     |> render_change()
 
-    # A Claude model offers the Claude accounts.
+    # Each role offers its model's efforts and accounts independently of the lead.
+    role_effort = "#{form} select[name='roles[0][models][0][effort]']"
+    assert has_element?(view, "#{role_effort} option[value=max]", "Max")
+    refute has_element?(view, "#{role_effort} option[value=ultra]")
+    assert has_element?(view, "#{form} select[name='lead[0][effort]'] option[value=ultra]")
+
     assert has_element?(
              view,
              "#{form} select[name='roles[0][models][0][account]'] option",
@@ -1697,9 +1741,10 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
 
     view
     |> form(form, %{
+      "lead" => %{"0" => %{"effort" => "ultra"}},
       "roles" => %{
         "0" => %{
-          "models" => %{"0" => %{"effort" => "high", "account" => "review"}},
+          "models" => %{"0" => %{"effort" => "max", "account" => "review"}},
           "when" => "plan review, security"
         }
       }
@@ -1711,7 +1756,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
 
     assert Settings.fetch!().work.presets == %{
              "review" => %{
-               "targets" => ["codex:gpt-6.2-sol/medium@default"],
+               "targets" => ["codex:gpt-6.2-sol/ultra@default"],
                "preset" => %{
                  "version" => 1,
                  "name" => "review",
@@ -1720,7 +1765,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
                    %{
                      "name" => "critic",
                      "mode" => "consult",
-                     "targets" => ["claude:claude-opus-5-5/high@review"],
+                     "targets" => ["claude:claude-opus-5-5/max@review"],
                      "when" => ["plan review", "security"],
                      "prompt" => ""
                    }
@@ -1769,7 +1814,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     view
     |> form(other, %{
       "contributor_models" => %{"0" => %{"effort" => "high"}},
-      "code_review_models" => %{"0" => %{"effort" => "xhigh"}},
+      "code_review_models" => %{"0" => %{"effort" => "persistent"}},
       "code_review_preset" => "review"
     })
     |> render_change()
@@ -1779,7 +1824,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
 
     assert has_element?(
              view,
-             "#{other} input[type=hidden][name='code_review_models[0][effort]'][value=xhigh]"
+             "#{other} input[type=hidden][name='code_review_models[0][effort]'][value=persistent]"
            )
 
     assert has_element?(
@@ -1788,7 +1833,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
            )
 
     view |> form(other, %{"code_review_preset" => ""}) |> render_change()
-    assert has_element?(view, "#{review} option[value=xhigh][selected]")
+    assert has_element?(view, "#{review} option[value=persistent][selected]")
 
     view
     |> form(other, %{"code_review_preset" => "review", "contributor_preset" => "review"})
@@ -1798,7 +1843,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     view |> form(other) |> render_submit()
     work = Settings.fetch!().work
     assert work.code_review_preset == "review"
-    assert work.code_review_models == ["codex:gpt-6.3-astra/xhigh@default"]
+    assert work.code_review_models == ["codex:gpt-6.3-astra/persistent@default"]
     assert work.contributor_preset == "review"
     assert work.contributor_models == ["codex:gpt-6.2-sol/high@default"]
     assert work.standard_models == ["codex:gpt-6.2-sol/medium@default"]
@@ -1810,7 +1855,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     assert restored.code_review_preset == nil
     assert restored.contributor_preset == "review"
     assert restored.contributor_models == work.contributor_models
-    assert has_element?(view, "#{review} option[value=xhigh][selected]")
+    assert has_element?(view, "#{review} option[value=persistent][selected]")
     refute has_element?(view, "#{other} select[name='contributor_models[0][model]']")
   end
 
@@ -2136,7 +2181,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     assert orders |> Enum.uniq() |> length() == 1
 
     assert hd(orders) ==
-             ~w(codex:gpt-5.6-luna codex:gpt-5.6-sol codex:gpt-5.6-terra codex:gpt-6-astra codex:gpt-6-luna codex:gpt-6-sol codex:gpt-6.1-sol codex:gpt-6.1-terra codex:gpt-6.2-astra codex:gpt-6.2-sol codex:gpt-6.3-astra claude:claude-fable-5-1 claude:claude-fable-5-2 claude:claude-haiku-5-5 claude:claude-opus-5-5 claude:claude-sonnet-5-5)
+             ~w(codex:gpt-5.5 codex:gpt-5.6-luna codex:gpt-5.6-sol codex:gpt-5.6-terra codex:gpt-6-astra codex:gpt-6-luna codex:gpt-6-sol codex:gpt-6.1-sol codex:gpt-6.1-terra codex:gpt-6.2-astra codex:gpt-6.2-sol codex:gpt-6.3-astra claude:claude-fable-5-1 claude:claude-fable-5-2 claude:claude-haiku-5-5 claude:claude-opus-5-5 claude:claude-sonnet-5-5)
 
     deep =
       LazyHTML.query(
@@ -2159,8 +2204,8 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
         "#settings-request_models-form select[name='deep_models[0][effort]'] option"
       )
 
-    assert LazyHTML.attribute(efforts, "value") == ~w(low medium high xhigh)
-    assert texts(efforts) == ["Low", "Medium", "High", "Extra high"]
+    assert LazyHTML.attribute(efforts, "value") == ~w(low medium high xhigh max)
+    assert texts(efforts) == ["Low", "Medium", "High", "Extra high", "Max"]
   end
 
   # Andrew, 2026-09-26: "Can I have fallbacks between models/providers like
@@ -2198,15 +2243,15 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     refute has_element?(view, fast <> "[checked]")
 
     view
-    |> form(requests, %{"routing_models" => %{"0" => %{"fast" => "true"}}})
+    |> form(requests, %{"routing_models" => %{"0" => %{"effort" => "ultra", "fast" => "true"}}})
     |> render_submit()
 
-    assert Settings.fetch!().work.routing_models == ["codex:gpt-6.2-sol/medium+fast@default"]
+    assert Settings.fetch!().work.routing_models == ["codex:gpt-6.2-sol/ultra+fast@default"]
 
     {:ok, view, _html} = open("/settings/models")
     assert has_element?(view, fast <> "[checked]")
     view |> form(requests, %{"routing_models" => %{"0" => %{"fast" => ""}}}) |> render_submit()
-    assert Settings.fetch!().work.routing_models == ["codex:gpt-6.2-sol/medium@default"]
+    assert Settings.fetch!().work.routing_models == ["codex:gpt-6.2-sol/ultra@default"]
   end
 
   test "fallbacks are added, reordered and removed, and saved in the order shown" do

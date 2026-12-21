@@ -7,7 +7,7 @@ defmodule Ryker.CoopFleet.JobPreset do
   @name ~r/\A[a-z0-9][a-z0-9._-]{0,63}\z/
   @role_name ~r/\A[a-z][a-z0-9-]{0,63}\z/
   @most_roles 16
-  @target ~r/\A(?:codex|claude)(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?(?:\/(?:low|medium|high|xhigh))?(?:\+fast)?@[a-z0-9][a-z0-9_-]{0,63}\z/
+  @target ~r/\A((?:codex|claude)(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?)(?:\/([a-z]+))?(?:\+fast)?@[a-z0-9][a-z0-9_-]{0,63}\z/
 
   def name?(name), do: Reference.matches?(name, @name)
 
@@ -71,13 +71,22 @@ defmodule Ryker.CoopFleet.JobPreset do
   end
 
   defp targets?(values) when is_list(values) and length(values) in 1..4 do
-    Enum.all?(
-      values,
-      &(is_binary(&1) and byte_size(&1) <= 256 and Reference.matches?(&1, @target))
-    )
+    Enum.all?(values, &target?/1)
   end
 
   defp targets?(_values), do: false
+
+  # A Coop export can omit the model or effort. An explicit choice must
+  # run on the same client as a model chosen in Settings.
+  defp target?(value) when is_binary(value) and byte_size(value) <= 256 do
+    case Regex.run(@target, value, capture: :all_but_first) do
+      [_model] -> true
+      [model, effort] -> effort in Settings.Work.efforts(model)
+      nil -> false
+    end
+  end
+
+  defp target?(_value), do: false
 
   @doc "Whether `values` are a role's `when` hints: at most sixteen short phrases, none blank."
   @spec hints?(term()) :: boolean()

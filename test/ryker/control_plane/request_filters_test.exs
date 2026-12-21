@@ -111,16 +111,36 @@ defmodule Ryker.ControlPlane.RequestFiltersTest do
 
   test "reasoning effort reads in the words Settings uses" do
     # QA, 2026-09-25: the filter offered "Xhigh" where Settings says "Extra high".
+    # Applying the eight-item search limit here hid Persistent with no way to find it.
     document = render_filters(%{menu: "fields"}) |> LazyHTML.from_fragment()
 
     assert LazyHTML.query(document, "#filter-values-usage_effort button[phx-click=set-filter]")
            |> Enum.map(&String.trim(LazyHTML.text(&1))) ==
-             ["No reasoning", "Minimal", "Low", "Medium", "High", "Extra high", "Max"]
+             [
+               "No reasoning",
+               "Minimal",
+               "Low",
+               "Medium",
+               "High",
+               "Extra high",
+               "Max",
+               "Ultra",
+               "Persistent"
+             ]
 
-    assert render_filters(%{params: %{"usage_effort" => "xhigh"}})
-           |> LazyHTML.from_fragment()
-           |> LazyHTML.query(".filter-chip-value")
-           |> LazyHTML.text() == "Extra high"
+    for {effort, label} <- [
+          {"xhigh", "Extra high"},
+          {"ultra", "Ultra"},
+          {"persistent", "Persistent"}
+        ] do
+      params = RequestFilters.set(%{}, "usage_effort", effort)
+      assert params == %{"usage_effort" => effort}
+
+      assert render_filters(%{params: params})
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(".filter-chip-value")
+             |> LazyHTML.text() == label
+    end
   end
 
   test "a conversation chip names the conversation, not only where it happened" do

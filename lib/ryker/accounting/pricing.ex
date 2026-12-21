@@ -31,6 +31,9 @@ defmodule Ryker.Accounting.Pricing do
   @openai "https://developers.openai.com/api/docs/pricing"
   @anthropic "https://platform.claude.com/docs/en/about-claude/pricing"
   @defaults %{
+    # Also offered by the pinned Codex client. Verified on 2026-12-21.
+    "codex:gpt-5.5" =>
+      {"5", "0.50", "30", ~D[2026-12-21], "https://developers.openai.com/api/docs/models/gpt-5.5"},
     "codex:gpt-5.6-sol" => {"4", "0.40", "20", ~D[2026-09-05], @openai},
     "codex:gpt-5.6-terra" => {"2", "0.20", "12", ~D[2026-09-05], @openai},
     "codex:gpt-5.6-luna" => {"0.20", "0.02", "1.20", ~D[2026-09-05], @openai},

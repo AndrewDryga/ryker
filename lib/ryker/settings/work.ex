@@ -32,13 +32,22 @@ defmodule Ryker.Settings.Work do
   use Ryker, :schema
 
   @primary_key {:id, :string, autogenerate: false}
-  # The providers the bundled worker runs, each of which takes these four
-  # reasoning efforts. Gemini takes only low and high, and only on some
-  # models, so it is not offered until it has an effort list of its own.
   @providers ~w(codex claude)
-  @efforts ~w(low medium high xhigh)
+  # The model/effort pairs in the pinned worker's ACP session/new catalogs.
+  # Keep the original four choices for a custom price until the client
+  # advertises more. A new model in a family need not have the same options.
+  @standard ~w(low medium high xhigh)
+  @maximum @standard ++ ["max"]
+  @ultra @maximum ++ ["ultra"]
+  @ultra_models ~w(codex:gpt-6.2-sol codex:gpt-6.2-astra codex:gpt-6.1-terra
+                   codex:gpt-6.1-sol codex:gpt-6-astra codex:gpt-6-sol
+                   codex:gpt-5.6-sol codex:gpt-5.6-terra)
+  @max_models ~w(codex:gpt-6-luna codex:gpt-5.6-luna
+                 claude:claude-fable-5-1 claude:claude-fable-5-2 claude:claude-opus-5-5
+                 claude:claude-sonnet-5-5 claude:claude-haiku-5-5
+                 claude:fable claude:opus claude:sonnet claude:haiku)
   @account ~r/\A(codex|claude)@[a-z0-9][a-z0-9_-]{0,63}\z/
-  @target ~r/\A(codex|claude):[a-z0-9][a-z0-9._-]{0,63}\/(low|medium|high|xhigh)(\+fast)?@[a-z0-9][a-z0-9_-]{0,63}\z/
+  @target ~r/\A((?:codex|claude):[a-z0-9][a-z0-9._-]{0,63})\/([a-z]+)(?:\+fast)?@[a-z0-9][a-z0-9_-]{0,63}\z/
   @most_models 4
   @most_accounts 16
   @most_presets 16
@@ -85,7 +94,13 @@ defmodule Ryker.Settings.Work do
 
   def model_fields, do: @model_fields
   def providers, do: @providers
-  def efforts, do: @efforts
+  @doc "The reasoning efforts offered for a provider:model choice."
+  @spec efforts(String.t() | nil) :: [String.t()]
+  def efforts("codex:gpt-6.3-astra"), do: @ultra ++ ["persistent"]
+  def efforts(model) when model in @ultra_models, do: @ultra
+  def efforts(model) when model in @max_models, do: @maximum
+  def efforts(_model), do: @standard
+
   def most_models, do: @most_models
   def most_accounts, do: @most_accounts
   def most_presets, do: @most_presets
@@ -102,7 +117,14 @@ defmodule Ryker.Settings.Work do
   effort for the provider's fast mode.
   """
   @spec target?(term()) :: boolean()
-  def target?(value), do: is_binary(value) and Regex.match?(@target, value)
+  def target?(value) when is_binary(value) do
+    case Regex.run(@target, value, capture: :all_but_first) do
+      [model, effort] -> effort in efforts(model)
+      nil -> false
+    end
+  end
+
+  def target?(_value), do: false
 
   @doc "Whether `value` is an account as Model accounts lists it: `provider@name`."
   @spec account?(term()) :: boolean()

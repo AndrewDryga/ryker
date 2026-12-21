@@ -389,8 +389,9 @@ defmodule Ryker.CoopFleet.JobAuthorityTest do
   end
 
   @tag targets: [
-         "codex:gpt-5.6-sol/medium@default",
-         "codex:gpt-5.6-terra/high@default",
+         "codex:gpt-6.3-astra/persistent+fast@default",
+         "codex:gpt-6.2-sol/ultra@default",
+         "claude:claude-fable-5-2/max@backup",
          "claude:claude-opus-4-6/high@backup"
        ]
   test "freezes the model and provider ladder and exact source before placement", %{

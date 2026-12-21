@@ -19,7 +19,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -37,7 +38,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -55,7 +57,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": true,
@@ -73,7 +76,8 @@
           "MaxResponseBytes": 256,
           "SetsPointer": "claude-plugins-official",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": true,
@@ -91,7 +95,8 @@
           "MaxResponseBytes": 67108864,
           "SetsPointer": "",
           "UsesPointer": "claude-plugins-official",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         }
       ],
       "claude-oauth": [
@@ -111,7 +116,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -129,7 +135,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -147,7 +154,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -165,7 +173,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -183,7 +192,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -201,7 +211,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -219,7 +230,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -237,7 +249,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": true,
@@ -255,7 +268,8 @@
           "MaxResponseBytes": 256,
           "SetsPointer": "claude-plugins-official",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": true,
@@ -273,7 +287,8 @@
           "MaxResponseBytes": 67108864,
           "SetsPointer": "",
           "UsesPointer": "claude-plugins-official",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         }
       ]
     },
@@ -295,7 +310,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -313,7 +329,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -331,7 +348,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -349,7 +367,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -367,7 +386,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -385,7 +405,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         }
       ],
       "chatgpt": [
@@ -405,7 +426,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -423,7 +445,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -441,7 +464,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -459,7 +483,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -477,7 +502,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -495,7 +521,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -503,7 +530,7 @@
           "Host": "chatgpt.com",
           "Method": "GET",
           "Path": "/backend-api/codex/models",
-          "Query": "client_version=0.171.0",
+          "Query": "client_version=0.177.3",
           "Segment": "",
           "Suffix": "",
           "Queries": null,
@@ -513,7 +540,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -539,7 +567,8 @@
             "LegacyIDKey": "account_id",
             "OrderingKey": "account_ordering",
             "DefaultIDKey": "default_account_id"
-          }
+          },
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -557,7 +586,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -575,7 +605,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -593,7 +624,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -611,7 +643,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -629,7 +662,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -647,7 +681,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -665,7 +700,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -683,7 +719,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -701,7 +738,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -719,7 +757,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -763,7 +802,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -817,7 +857,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -861,7 +902,8 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
         },
         {
           "CredentialFree": false,
@@ -879,7 +921,27 @@
           "MaxResponseBytes": 0,
           "SetsPointer": "",
           "UsesPointer": "",
-          "AccountResponse": null
+          "AccountResponse": null,
+          "WebSearch": false
+        },
+        {
+          "CredentialFree": false,
+          "RejectCredentials": false,
+          "Host": "chatgpt.com",
+          "Method": "GET",
+          "Path": "/backend-api/ps/plugins/suggested/codex",
+          "Query": "scope=GLOBAL&includeInstalled=false",
+          "Segment": "",
+          "Suffix": "",
+          "Queries": null,
+          "Header": "Authorization",
+          "HeaderPrefix": "Bearer ",
+          "AccountHeader": "Chatgpt-Account-Id",
+          "MaxResponseBytes": 0,
+          "SetsPointer": "",
+          "UsesPointer": "",
+          "AccountResponse": null,
+          "WebSearch": false
         }
       ]
     }
