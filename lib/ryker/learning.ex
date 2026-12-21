@@ -294,7 +294,7 @@ defmodule Ryker.Learning do
   """
   def authorize(id, claim \\ nil) do
     owned_read(id, claim, fn run ->
-      case authorize_run(run) do
+      case authorize_run(run, &Knowledge.still_current/3) do
         {:ok, _entries, _thread} -> run
         {:error, reason} -> Repo.rollback(reason)
       end
@@ -1268,7 +1268,12 @@ defmodule Ryker.Learning do
     }
   end
 
-  defp authorize_run(%{pruned_at: nil, prompt: prompt} = run) when is_binary(prompt) do
+  # Polls can share topic locks. Writers lock all offered topics in order
+  # up front to avoid deadlocks when upgrading shared locks.
+  defp authorize_run(run), do: authorize_run(run, &Knowledge.still_current_for_update/3)
+
+  defp authorize_run(%{pruned_at: nil, prompt: prompt} = run, check_topics)
+       when is_binary(prompt) do
     unless run.status in [:prepared, :responded],
       do: Repo.rollback(:learning_attempt_finished)
 
@@ -1300,7 +1305,7 @@ defmodule Ryker.Learning do
            ),
          :ok <-
            ErrorDetail.at(
-             Knowledge.still_current_for_update(first, first.repository_ref, run.knowledge),
+             check_topics.(first, first.repository_ref, run.knowledge),
              __MODULE__,
              :learning_topics
            ) do
@@ -1324,7 +1329,7 @@ defmodule Ryker.Learning do
     end
   end
 
-  defp authorize_run(run) do
+  defp authorize_run(run, _check_topics) do
     learning_stale(
       run,
       :learning_source_stale,

@@ -174,6 +174,59 @@ defmodule Ryker.Knowledge.KnowledgeConcurrencyTest do
     Repo.delete_all(from(e in Episode, where: e.id in ^ids))
   end
 
+  # Two learning polls timed out asking for an exclusive lock on a topic
+  # they only needed to read. A judgment changing it must still wait.
+  test "a learning poll can share a topic with another reader while updates serialize" do
+    Sandbox.unboxed_run(Repo, fn ->
+      [first, second] = entries = LearningFixtures.inputs!()
+      clean_up_on_exit(fn -> cleanup_learning(entries) end)
+      assert {:ok, initial} = Learning.prepare([first.id], @policy)
+      assert {:ok, _} = LearningFixtures.accept(initial.id, create_result(first, "website"), %{})
+      assert {:ok, run} = Learning.prepare([second.id], @policy)
+      assert [topic] = run.knowledge
+      ids = Enum.map(entries, & &1.id)
+      assert {:ok, other} = Learning.prepare(ids, @policy)
+      update = Map.merge(proposal(topic), %{"action" => "update", "source_input_ids" => ids})
+      result = Jason.encode!(%{"updates" => [update], "reason" => "Update the alert lifecycle."})
+      parent = self()
+
+      poll =
+        unboxed_task(fn ->
+          send(parent, {:poll, backend_pid()})
+          receive do: (:authorize -> Learning.authorize(run.id))
+        end)
+
+      writer =
+        unboxed_task(fn ->
+          send(parent, {:writer, backend_pid()})
+          receive do: (:update -> LearningFixtures.accept(other.id, result, %{}))
+        end)
+
+      try do
+        assert_receive {:poll, poll_backend}, 5_000
+        assert_receive {:writer, writer_backend}, 5_000
+
+        assert Repo.transaction(fn ->
+                 :ok = Knowledge.still_current(second, second.repository_ref, run.knowledge)
+                 reader_backend = backend_pid()
+                 send(poll.pid, :authorize)
+
+                 assert await_finished_or_blocked(poll, poll_backend, reader_backend) ==
+                          :finished
+
+                 assert Task.await(poll) == {:ok, run}
+                 send(writer.pid, :update)
+                 await_blocked_by(writer_backend, reader_backend)
+               end) == {:ok, :ok}
+
+        assert {:ok, %{status: :applied}} = Task.await(writer)
+        assert Learning.authorize(run.id) == {:error, :learning_context_stale}
+      after
+        stop_tasks([poll, writer])
+      end
+    end)
+  end
+
   test "cross-channel updates serialize instead of deadlocking shared recall lock upgrades" do
     # Both classifiers were offered both public topics, then each updated its own.
     Sandbox.unboxed_run(Repo, fn ->
