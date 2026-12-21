@@ -88,9 +88,37 @@ defmodule Ryker.Work.PromptTest do
     assert instructions =~ "Check the new diff, its direct effects and every outstanding blocker"
     assert instructions =~ "Do not start another general audit"
     assert instructions =~ "Keep the verdict to one or two short sentences"
-    assert instructions =~ "GitHub already shows the decision"
-    assert instructions =~ "Ryker adds the severity label"
     refute instructions =~ "Please hold the merge"
+  end
+
+  # Drafts lost the merge decision and a replayed failure when the reviewer
+  # relied on labels supplied only by the native review action.
+  test "a draft stands on its own and a native review can rely on GitHub's labels" do
+    context = %{
+      "destination" => %{
+        "transport" => "github",
+        "conversation_ref" => "github:eval:repository:99",
+        "thread_ref" => "github:eval:pull:42"
+      }
+    }
+
+    draft = normalized_instructions(context)
+
+    native =
+      normalized_instructions(
+        Map.put(context, "source_and_action_tools", ["submit_github_review"])
+      )
+
+    for instructions <- [draft, native] do
+      assert instructions =~ "start a written review or draft with the merge decision"
+      assert instructions =~ "A failing replay outweighs an apparent fix"
+      assert instructions =~ "include every distinct way to trigger it"
+    end
+
+    refute draft =~ "GitHub already shows the decision"
+    refute draft =~ "Ryker adds the severity label"
+    assert native =~ "GitHub already shows the decision"
+    assert native =~ "Ryker adds the severity label"
   end
 
   test "a documented tradeoff only blocks a merge for an independently supported reason" do

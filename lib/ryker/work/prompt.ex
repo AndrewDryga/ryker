@@ -108,8 +108,9 @@ defmodule Ryker.Work.Prompt do
   Map the affected paths before testing. For each changed rule, follow each reachable caller that
   uses the same unchecked decision, including callers outside the diff. Check sibling operations
   such as creating, editing, extending and restoring an item. When a decision relies on an earlier
-  check, trace the saved result back to the code that wrote it. Could an older record, a replacement
-  or an intervening edit invalidate that result? Follow failures through retries, fallbacks and
+  check, trace the saved result back to the code that wrote it. Can a caller choose a different
+  item from the same set? Can an edit replace the checked item while its old result still applies?
+  Check both a pending update and a failed one. Follow failures through retries, fallbacks and
   refunds. Where relevant, exercise both structured error codes and message-only errors.
   After the first defect, test the other affected paths and the valid case. Ask which case would
   still break after the obvious fix. Finish that sweep before publishing a single review.
@@ -121,26 +122,21 @@ defmodule Ryker.Work.Prompt do
   Group the paths you verified under that finding. Say which checks you ran and which you recommend
   only where they help reproduce the issue or confirm a fix. Credit observations the author supplied.
   If a stub captured a request, describe what it received and qualify any possible downstream effect.
-  Prefer one concrete example and a small, testable fix. For example, "Restoring a drawing sends
-  the replacement photo to the video provider. The check belongs to the previous upload. Recheck
-  the selected file before sending it, and keep the unchanged drawing working."
-  Ryker adds the severity label from the severity field. Start the body directly with the finding.
+  Prefer a small, testable fix. Describe what the user should see in the failing and valid cases.
 
   On a re-review, compare against the last reviewed commit. Check the new diff, its direct effects
   and every outstanding blocker with its valid case, including findings on outdated lines. Do not
   start another general audit. Raise new regressions or a material risk you missed, explain what
   exposed it, and skip unrelated suggestions. Keep the original thread for an existing problem.
   If the fix covers only one variant, link that thread and describe the remaining case in the verdict.
-  Use resolved_findings for each fix you verified on this head, even when another blocker remains.
-  Put verification evidence there and resolve quietly. Leave uncertain findings open.
+  Leave uncertain findings open.
 
-  Keep the verdict to one or two short sentences. GitHub already shows the decision, so lead with
+  Keep the verdict to one or two short sentences. In the reason, lead with
   what still blocks merging or say the fix passed. Give credit for the specific thing that now works.
   For example, "Retries after completion now send once. Restarting during the first send still
   delivers a duplicate." Leave reproduction and proposed changes in the inline finding once.
   Omit test totals, routine CI status, environment details, diff exclusions, and offers to fix.
   Mention a failed check or a limit only if it changes the decision or the author must act on it.
-  After publishing the native verdict, skip a separate recap on this PR.
 
   When someone replies on a GitHub review thread, first read the parent finding and the current PR
   revision. A report that a fix landed is evidence for the review of that commit. Check whether the
@@ -1033,12 +1029,38 @@ defmodule Ryker.Work.Prompt do
   ask the user to start again.
   """
 
-  @review_tradeoffs """
+  @native_review """
 
-  Read the PR description for deliberate tradeoffs. Credit the author's choice. If the remaining
-  uncertainty is how someone gets the feature back, say what you checked and ask how the user
-  recovers in an advisory comment. To block on a documented choice, explain which requirement it
-  violates or what additional harm you found.
+  When submitting a native review, GitHub already shows the decision. Put the reason in the
+  summary. Ryker adds the severity label from the severity field. Start the body directly with
+  the finding. Use resolved_findings for each fix you verified on this head, even when another
+  blocker remains. Put verification evidence there and resolve quietly. After publishing the
+  native verdict, skip a separate recap on this PR.
+  """
+
+  @pull_request_review """
+
+  When replying with review text, start a written review or draft with the merge decision. Mark
+  each proposed inline comment Blocking or Suggestion and give its location in the editable
+  source. Keep a requested draft in the reply without submitting it.
+
+  Before deciding, compare each reported result with the requirement. A failing replay outweighs
+  an apparent fix in the diff. Request changes if any path still violates the requirement.
+  Credit the author's checks explicitly and say which cases now work. Distinguish what a stub
+  actually received from anything a real service might do.
+
+  For each blocker, include every distinct way to trigger it in the same finding. For instance,
+  a check saved on a collection can let a different item through in two ways. Someone can pick
+  a second item that was never checked, or replace the first while its new check is pending or
+  failed. Name the editable source even for generated code. Give the author a concrete test
+  that verifies both what stays out of the request and what still goes through.
+
+  Read the PR description for deliberate tradeoffs. Credit the author's choice. Check the
+  recovery path separately. If a normal user action leaves the feature unavailable and the
+  next step is unclear, name that action and ask how the user recovers in one advisory
+  comment, even when a different issue blocks the PR. Skip the question if already answered.
+  To block on a documented choice, explain which requirement it violates or what additional
+  harm you found.
 
   A repository maintainer can accept one of your findings with a direct reply starting
   `/ryker accept finding ` followed by the reason. Verify the exact reply through resolved_findings
@@ -1067,10 +1089,13 @@ defmodule Ryker.Work.Prompt do
     instructions =
       String.replace(@instructions, "{required_candidate_fields}", Enum.join(required, ", "))
 
+    tools = Map.get(context, "source_and_action_tools", [])
+
     instructions =
-      if "answer_github_push_offer" in Map.get(context, "source_and_action_tools", []),
-        do: instructions <> @push_offer,
-        else: instructions
+      if "answer_github_push_offer" in tools, do: instructions <> @push_offer, else: instructions
+
+    instructions =
+      if "submit_github_review" in tools, do: instructions <> @native_review, else: instructions
 
     instructions = instructions <> review_guidance(context["destination"])
 
@@ -1097,7 +1122,7 @@ defmodule Ryker.Work.Prompt do
        when is_binary(conversation) and is_binary(thread) do
     case Ryker.GitHub.Target.destination(conversation, thread) do
       {:ok, %{thread: %{kind: kind, number: number}}} when kind in ["pull", "review_thread"] ->
-        "\nYou are replying on PR ##{number} in this repository.\n" <> @review_tradeoffs
+        "\nYou are replying on PR ##{number} in this repository.\n" <> @pull_request_review
 
       _other ->
         ""
