@@ -23,6 +23,14 @@ defmodule Ryker.Records.DerivedContextTest do
   @captured "testdata/learning/recorded-private-source-citation.json"
   @source "testdata/learning/retained-haproxy-lifecycle.json"
 
+  test "an unexpected history rollback cannot silently remove the briefing's records" do
+    documents = Stream.map([:read], fn _ -> Repo.rollback(:unexpected_rejection) end)
+
+    assert_raise RuntimeError, ~r/history check failed.*unexpected_rejection/, fn ->
+      DerivedContext.filter(documents, %Episodes.Episode{}, nil, nil)
+    end
+  end
+
   # A reviewer can see an older record absent from its parent's briefing.
   # Replaying its prose without inheriting that record's roots leaked withdrawn
   # evidence through an otherwise-authorized same-session continuation.

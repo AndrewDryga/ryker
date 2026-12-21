@@ -54,6 +54,29 @@ defmodule Ryker.Work.DispatcherTest do
     end
   end
 
+  # A history read ran past its database deadline and stopped an alert after one
+  # attempt, before the worker ever received a briefing.
+  test "a rolled back history check defers the briefing without spending an attempt" do
+    command = create_episode!("history-rollback")
+
+    check_history = fn claim ->
+      documents = Stream.map([:read], fn _ -> Repo.rollback(:rollback) end)
+      Ryker.Records.DerivedContext.filter(documents, claim.episode, nil, claim.session)
+    end
+
+    run =
+      options({:ok, :unexpected_submission})
+      |> Keyword.update!(:executor_options, &Keyword.put(&1, :before_return, check_history))
+
+    assert Dispatcher.run_once(run) == {:ok, {:deferred, :work_database_unavailable}}
+    turn = Repo.get_by!(Turn, episode_id: command.episode_id)
+    assert turn.status == :pending
+    assert turn.work_attempt_count == 0
+    assert is_nil(turn.lease_ref)
+    assert is_nil(turn.submission)
+    assert turn.next_attempt_at
+  end
+
   # The same lock that stopped an alert reply after one try also guards saving a finished turn.
   test "a conversation lock timeout preserves a completed answer for retry" do
     command = create_episode!("completion-lock")

@@ -3,6 +3,7 @@ defmodule Ryker.Learning.Dispatcher do
   alias Ryker.Backoff
   alias Ryker.Learning
   alias Ryker.Learning.{Batches, EmptyChat, Executor, FleetSession, LearningRun, ProviderReceipt}
+  alias Ryker.Repo
   require Logger
 
   @maximum_reconciliations 12
@@ -38,6 +39,20 @@ defmodule Ryker.Learning.Dispatcher do
     else
       {:ok, run} -> resume_run(claim, run, settings)
     end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      if Repo.interrupted?(error), do: shorten_lease(claim, settings)
+      reraise error, __STACKTRACE__
+  end
+
+  # Keep the running state so recovery honors any stop already recorded,
+  # but shorten our own lease to the normal poll delay. If the database is
+  # still unavailable, let the lease expire and report the original error.
+  defp shorten_lease(claim, settings) do
+    Batches.renew(claim, max(1, settings.step_delay_seconds))
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning("learning lease could not be shortened (#{inspect(error.__struct__)})")
   end
 
   defp resume_run(

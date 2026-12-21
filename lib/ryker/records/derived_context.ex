@@ -1,6 +1,6 @@
 defmodule Ryker.Records.DerivedContext do
   @moduledoc "Source custody for model-facing episode records and historical answers."
-  alias Ryker.{CanonicalJSON, Maps, Repo}
+  alias Ryker.{CanonicalJSON, ErrorDetail, Maps, Repo}
   alias Ryker.Episodes
   alias Ryker.Knowledge
   alias Ryker.Learning
@@ -67,18 +67,24 @@ defmodule Ryker.Records.DerivedContext do
   @doc "Filter optional history without changing its retained audit representation."
   def filter(documents, %Episodes.Episode{} = destination, repository, receiver)
       when is_struct(receiver, Work.Session) or is_nil(receiver) do
-    {:ok, selected} =
-      Repo.transaction(fn ->
-        {proofs, sessions} = context(documents, destination, repository, receiver)
+    # This checks the same retained sources as authorizing a saved session.
+    # A lost connection at commit can return a rollback instead of raising.
+    # Let the dispatcher retry before it freezes a partial briefing.
+    select = fn ->
+      {proofs, sessions} = context(documents, destination, repository, receiver)
 
-        proofs
-        |> Enum.filter(fn {_document, proof} ->
-          eligible?(proof, sessions, destination, repository)
-        end)
-        |> Enum.map(&elem(&1, 0))
+      proofs
+      |> Enum.filter(fn {_document, proof} ->
+        eligible?(proof, sessions, destination, repository)
       end)
+      |> Enum.map(&elem(&1, 0))
+    end
 
-    selected
+    case Repo.transaction(select, timeout: Knowledge.KnowledgeSnapshot.authorization_timeout()) do
+      {:ok, selected} -> selected
+      {:error, :rollback} -> raise DBConnection.ConnectionError, "history check rolled back"
+      {:error, reason} -> raise "history check failed: #{ErrorDetail.code(reason, :unknown)}"
+    end
   end
 
   def filter(_documents, _destination, _repository, _receiver), do: []

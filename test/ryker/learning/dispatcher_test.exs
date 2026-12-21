@@ -1147,6 +1147,56 @@ defmodule Ryker.Learning.DispatcherTest do
     assert FakeCoopAPI.state(fake).submit_count == 1
   end
 
+  # Each cancelled topic read stranded its lease for five minutes. Two such
+  # reads used the entire validation window of an already completed turn.
+  test "after interrupted validation the next poll can recover the same completed judgment" do
+    entries = inputs!()
+    {:ok, fake} = FakeCoopAPI.start_link([result(entries)])
+    settings = Map.put(@settings, :client, fake)
+
+    Agent.update(fake, fn state ->
+      Map.put(state, :after_accept, fn ->
+        raise Postgrex.Error,
+          postgres: %{
+            code: "57014",
+            severity: "ERROR",
+            message: "canceling statement due to user request"
+          }
+      end)
+    end)
+
+    assert_raise Postgrex.Error, fn -> drive_to_applied!(settings, 5) end
+    [batch] = Repo.all(Batch)
+    assert DateTime.diff(batch.lease_expires_at, Repo.now!()) <= 2
+    assert FakeCoopAPI.state(fake).turn["state"] == "completed"
+    assert Repo.aggregate(KnowledgeRevision, :count) == 0
+    Repo.update_all(Batch, set: [lease_expires_at: DateTime.add(Repo.now!(), -1)])
+
+    assert %{status: :applied, start_count: 1} = drive_to_applied!(settings, 5)
+    assert Repo.aggregate(LearningRun, :count) == 1
+    assert Repo.aggregate(KnowledgeRevision, :count) == 1
+    assert FakeCoopAPI.state(fake).submit_count == 1
+    assert length(FakeCoopAPI.state(fake).validations) == 1
+  end
+
+  test "an unavailable lease table leaves the original polling error visible" do
+    entries = inputs!()
+    {:ok, fake} = FakeCoopAPI.start_link([result(entries)])
+    settings = Map.put(@settings, :client, fake)
+
+    Agent.update(fake, fn state ->
+      Map.put(state, :after_accept, fn ->
+        # Hide the tables from just this transaction's follow-up lease write.
+        Repo.query!("SET LOCAL search_path TO pg_temp")
+        raise DBConnection.ConnectionError, "interrupted validation"
+      end)
+    end)
+
+    assert_raise DBConnection.ConnectionError, "interrupted validation", fn ->
+      drive_to_applied!(settings, 5)
+    end
+  end
+
   test "remote acceptance followed by source withdrawal still retains terminal stop proof" do
     [entry | _] = entries = inputs!()
     {:ok, fake} = FakeCoopAPI.start_link([result(entries)])
