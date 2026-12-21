@@ -120,8 +120,13 @@ defmodule Ryker.Work.Executor.Sessions do
        when is_binary(turn_id),
        do: {:error, reason}
 
-  defp lapsed_placement(claim, reason, settings),
-    do: replace_lost_session(claim, settings, reason)
+  # Between turns the worker may hold the only copy of a coding task. Keep
+  # that session eligible for the dispatcher's bounded outage recovery.
+  defp lapsed_placement(claim, reason, settings) do
+    if CoopFleet.Client.replacement_needs_checkpoint?(claim.session),
+      do: {:error, reason},
+      else: replace_lost_session(claim, settings, reason)
+  end
 
   # Custody mints the next session generation for this turn, which clears its
   # state tools binding, and the executor starts over from there. The binding

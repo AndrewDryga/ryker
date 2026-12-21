@@ -1788,6 +1788,14 @@ defmodule Ryker.CoopFleet.Client do
   @doc "Whether workspace setup may start with the original input under the current recovery decision."
   def initial_workspace?(%Work.Session{} = session), do: restore_checkpoint(session) == {:ok, nil}
 
+  @doc "Would a replacement have to stop because only this worker has the working copy?"
+  def replacement_needs_checkpoint?(%Work.Session{workspace_task: task} = session)
+      when is_map(task) do
+    match?({:error, _}, missing_checkpoint(session)) and is_nil(Checkpoints.last_saved(session))
+  end
+
+  def replacement_needs_checkpoint?(%Work.Session{}), do: false
+
   defp restore_checkpoint(%Work.Session{generation: 1}), do: {:ok, nil}
 
   defp restore_checkpoint(%Work.Session{} = session) do

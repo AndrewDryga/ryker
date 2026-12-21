@@ -4022,9 +4022,10 @@ defmodule Ryker.Work.ExecutorTest do
     {claim, fake, settings}
   end
 
-  defp save_review_checkpoint!(session, options) do
-    placement = place_session!(session.external_ref)
+  defp save_review_checkpoint!(session, options),
+    do: save_review_checkpoint!(session, options, place_session!(session.external_ref))
 
+  defp save_review_checkpoint!(session, options, placement) do
     payload = %{
       "coop_session_id" => session.coop_session_id,
       "expected_revision" => 2,
@@ -4182,6 +4183,44 @@ defmodule Ryker.Work.ExecutorTest do
     assert {:ok, %{status: :accepted}} = Executor.run(claim, protocol_options(fake, %{}))
     assert FakeAPI.state(fake).create_count == 1
     assert FakeAPI.state(fake).submit_count == 1
+  end
+
+  # On Dec 17 a reboot caught a coding task between turns. Rotation stranded
+  # an unpublished commit on the first worker and the replacement could not
+  # start without a checkpoint. The returning worker still had the session.
+  @tag :tmp_dir
+  test "a fresh turn waits for its only working copy when the placement lapses", %{
+    tmp_dir: root
+  } do
+    {claim, fake, settings} = retained_review!(root)
+    session = claim.session
+    placement = place_session!(session.external_ref)
+
+    assert {:ok, _submitted} =
+             Ryker.CoopFleet.ControlPlane.enqueue_command(
+               placement.id,
+               "submit_turn",
+               %{
+                 "coop_session_id" => session.coop_session_id,
+                 "expected_revision" => 2,
+                 "submission" => %{"prompt" => "Continue the exact task."}
+               },
+               "previous:#{session.id}"
+             )
+
+    lost = placement_lost(claim)
+    offline = put_in(settings.client.overrides[:get_session], lost)
+    assert Executor.Sessions.ensure_session(claim, offline) == lost
+    assert reloaded(claim).turn.session_id == session.id
+    assert [^session] = episode_sessions(claim)
+    assert FakeAPI.state(fake).create_count == 0
+    assert {:ok, ^claim, _remote} = Executor.Sessions.ensure_session(claim, settings)
+
+    save_review_checkpoint!(session, settings.client.bridge_options, placement)
+    assert {:ok, moved, _remote} = Executor.Sessions.ensure_session(claim, offline)
+    assert moved.session.generation == session.generation + 1
+    assert moved.session.workspace_task == session.workspace_task
+    assert FakeAPI.state(fake).create_count == 1
   end
 
   test "a lost fleet placement rotates the immutable Work session before reconstruction" do
