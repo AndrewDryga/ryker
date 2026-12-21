@@ -527,20 +527,30 @@ defmodule Ryker.ControlPlane.SettingsSections do
       schema: Settings.Work,
       title: "Other work",
       description:
-        "Code changes, schedules, incident rooms and learning each have their own models.",
+        "PR reviews, code changes, schedules, incident rooms and learning each have their own models.",
       fields: [
         %{
           name: :code_review_preset,
           kind: :select,
           label: "Code reviews",
-          unset: "Standard work models",
-          help: "Pull request reviews run on the Standard work models, or on a preset.",
+          unset: "Use separate models",
+          help: "A preset covers every review round.",
           options: :work_presets,
           errors: %{
             unavailable: "Choose an available review preset.",
             invalid: "Choose a read-only review preset.",
             account_unavailable: "Add the preset’s accounts in Model accounts."
           }
+        },
+        %{
+          name: :code_review_models,
+          kind: :ladder,
+          preset: "code_review_preset",
+          label: "Initial PR reviews",
+          help:
+            "Ryker uses these models for the first review of a pull request. Automatic rechecks " <>
+              "use Standard work.",
+          errors: @ladder_errors
         },
         %{
           name: :contributor_preset,
@@ -558,6 +568,7 @@ defmodule Ryker.ControlPlane.SettingsSections do
         %{
           name: :contributor_models,
           kind: :ladder,
+          preset: "contributor_preset",
           label: "Contributor work",
           help:
             "Tasks that change code, once a person confirms them. When pull requests are on, " <>

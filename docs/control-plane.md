@@ -733,8 +733,11 @@ recorded reports and are not presented as live-traffic quality scores.
   the same model on the next listed account the list does not use yet, never as
   a copy Save would refuse. Conversation, standard and deep work must use the
   same accounts in the same order so a rotation does not widen the job's authority,
-  so they share the Requests card and its Save with routing; contributor, scheduled,
-  incident and learning work are the Other work card. Each list is a bordered box of
+  so they share the Requests card and its Save with routing. The Other work card
+  covers initial PR reviews, contributor, scheduled, incident and learning work.
+  Automatic PR rechecks use Standard work unless a review preset covers all rounds.
+  Selecting a preset hides the corresponding model list and preserves its draft.
+  Each list is a bordered box of
   numbered rows under the column names Model, Reasoning effort and Account, each row
   with its move and remove buttons, and Add fallback as its last row.
   Each category shows its measured live runs in the last 7 and 30 days and

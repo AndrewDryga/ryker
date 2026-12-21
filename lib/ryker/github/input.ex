@@ -177,6 +177,51 @@ defmodule Ryker.GitHub.Input do
   def review_requested?(event_name, payload, _binding),
     do: Labels.review_request?(event_name, payload)
 
+  # Reports may also ask for action, even without a question mark.
+  @discussion ~r/
+    [?@] |
+    \b(?:ryker|please|disagree|however|but|(?:can|could|would|will|should|did|do)\s+you)\b |
+    (?:[.!:]\s+|\n)\s*
+    (?:is|are|does|do|did|would|should|could|can|why|when|where|who|how|what|which|
+    make|create|open|take|check|review|re-?review|confirm|verify|fix|explain|update|test|run|rerun|add)\b
+  /iux
+
+  @doc "A short acknowledgment or a report about the current commit in an inline reply."
+  def fix_report?(%{
+        "event_name" => "pull_request_review_comment",
+        "payload" => %{
+          "action" => "created",
+          "comment" => %{"body" => body, "in_reply_to_id" => parent},
+          "pull_request" => %{"state" => "open", "head" => %{"sha" => head}}
+        }
+      })
+      when is_binary(body) and is_integer(parent) and parent > 0 do
+    Ryker.GitObject.id?(head) and not Regex.match?(@discussion, body) and
+      reports_fix?(String.trim(body), head)
+  end
+
+  def fix_report?(_content), do: false
+
+  defp reports_fix?(body, head) do
+    pattern = ~r/\A(?:fixed|done|addressed|resolved) in `?([0-9a-f]{7,40})`?(?:[.\s]|\z)/i
+
+    case Regex.run(pattern, body, capture: :all_but_first) do
+      [commit] ->
+        String.starts_with?(head, String.downcase(commit))
+
+      nil ->
+        Regex.match?(~r/\A(?:fixed|done|addressed|resolved)[.!]?\z/i, body) or
+          confirms_review?(body, head)
+    end
+  end
+
+  defp confirms_review?(body, head) do
+    Regex.match?(~r/\Aas (?:you|your (?:last |previous )?review) (?:confirmed|verified)\b/i, body) and
+      Enum.any?(Regex.scan(~r/\b[0-9a-f]{7,40}\b/i, body), fn [commit] ->
+        String.starts_with?(head, String.downcase(commit))
+      end)
+  end
+
   @doc "Whether this human-authored GitHub change can be handled without a public reply."
   def passive_review_update?(%{"request" => _}), do: false
   def passive_review_update?(%{"prior_review_id" => _}), do: false
@@ -187,7 +232,7 @@ defmodule Ryker.GitHub.Input do
       }),
       do: true
 
-  def passive_review_update?(_content), do: false
+  def passive_review_update?(content), do: fix_report?(content)
 
   @doc "A description update that accompanies a resolution on the same reviewed revision."
   def description_update_head(
@@ -379,7 +424,7 @@ defmodule Ryker.GitHub.Input do
       clean = if can_approve, do: "approve", else: "comment"
 
       request =
-        "Review this pull request and publish a native PR verdict with submit_github_review. If Ryker reviewed an older commit, start with what changed since that review and verify any outstanding blockers. Use request_changes for blockers and #{clean} when the reviewed head is ready."
+        "Review this pull request. On the first pass, check all affected paths, including retries and fallbacks, before posting. If Ryker reviewed an older commit, focus on the changes and verify outstanding blockers. Publish one short verdict with submit_github_review, grouping related cases in one inline finding. Use request_changes for blockers and #{clean} when the reviewed head is ready."
 
       content = Map.put(content, "request", request)
       if can_approve, do: Map.put(content, "prior_review_id", nil), else: content

@@ -16,6 +16,7 @@ defmodule Ryker.ControlPlane.ModelUsageProjectionTest do
           {"ryker-chat", :conversation_models},
           {"ryker-env-team-app-deep", :deep_models},
           {"ryker-repo-app-standard", :standard_models},
+          {"ryker-repo-app-code-review", :code_review_models},
           {"ryker-repo-app-contributor", :contributor_models},
           {"ryker-schedule-read-only", :schedule_models},
           {"ryker-incident", :incident_models},
@@ -29,10 +30,12 @@ defmodule Ryker.ControlPlane.ModelUsageProjectionTest do
 
     execution!(nil, @now, kind: "admission")
     execution!("ryker-repo-retired-knowledge", @now, kind: "knowledge")
+    execution!("ryker-env-team-app-code-review", @now)
     execution!("ryker-learning", @now, kind: "improvement")
     usage = ModelUsageProjection.page(@now)
     assert usage.categories.routing_models.month == 1
     assert usage.categories.standard_models.month == 2
+    assert usage.categories.code_review_models.month == 2
     assert usage.categories.learning_models.month == 2
     assert usage.unattributed == 0
   end

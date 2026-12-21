@@ -7,8 +7,6 @@ defmodule Ryker.GitHub.ActionLinks do
   def review(body, base, number, head, _comments) do
     path = "#{base}/#{number}/#{head}"
 
-    body <>
-      "\n\n---\n\n[**Fix all findings**](#{path}/all) · [**Fix selected (👍)**](#{path}/selected)\n\n" <>
-      "Choose findings on the next page. Your own thumbs-ups are preselected."
+    body <> "\n\n[Fix all](#{path}/all) · [Choose fixes (👍)](#{path}/selected)"
   end
 end

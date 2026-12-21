@@ -7,7 +7,7 @@ defmodule Ryker.GitHub.RouterTest do
   alias Ryker.Config
   alias Ryker.ControlPlane.{EpisodePage, EpisodeProjection, ModelRequests}
   alias Ryker.Fixtures.Publication, as: PublicationFixture
-  alias Ryker.GitHub.{Auth, Binding, ReviewRecovery, ReviewReply, Router}
+  alias Ryker.GitHub.{Auth, Binding, Client, RequestFeedback, ReviewRecovery, ReviewReply, Router}
   alias Ryker.Ingress.Inbox
   alias Ryker.Inspectors
   alias Ryker.Knowledge.KnowledgeSnapshot
@@ -482,6 +482,132 @@ defmodule Ryker.GitHub.RouterTest do
              "github:github-main:pull:42:review-thread:7002"
   end
 
+  # Four reports on one commit produced three more messages after the PR verdict.
+  # A reply can be processed after the outstanding review has already settled.
+  test "plain fix reports stay quiet after the App reviewed this commit" do
+    for {id, body, status} <- [
+          {7_002, "Fixed in bbbbbbbbb. A library row counts only after the upload check.",
+           "request_changes"},
+          {7_003, "Done in bbbbbbbbb. An earlier keyframe now keeps its registration.",
+           "approve"},
+          {7_004, "Fixed.", "comment"},
+          {7_005,
+           "As your last review confirmed, the extension refunds on refusal (ccccccccc). The stop in bbbbbbbbb covers creation too.",
+           "request_changes"}
+        ] do
+      response =
+        report_fix(body,
+          id: id,
+          review_verdict: fn _, 42, head -> {:ok, %{"commit_id" => head, "status" => status}} end
+        )
+
+      assert response.status == 200
+      assert Jason.decode!(response.resp_body)["reason"] == "covered_by_review"
+    end
+
+    refute Repo.exists?(Inbox.Entry)
+  end
+
+  test "a fix report on a queued review leaves verification to the PR even without an older objection" do
+    label =
+      put_in(review_label_payload(), ["pull_request", "head"], %{
+        "sha" => String.duplicate("b", 40)
+      })
+
+    assert request(Jason.encode!(label),
+             event_name: "pull_request",
+             delivery_ref: "queued-review"
+           ).status == 202
+
+    response = report_fix("Done in bbbbbbbbb. An earlier keyframe now keeps its registration.")
+    assert response.status == 200
+    assert Jason.decode!(response.resp_body)["reason"] == "covered_by_review"
+    assert Repo.one!(Inbox.Entry).engagement_receipt == %{"reason" => "review_request"}
+  end
+
+  test "a fix report can start the missing recheck of an outstanding objection" do
+    response =
+      report_fix("Done in bbbbbbbbb. An earlier keyframe now keeps its registration.",
+        outstanding_review: fn _, 42, _ -> {:ok, 77} end
+      )
+
+    assert response.status == 202
+    entry = Repo.one!(Inbox.Entry)
+    assert entry.destination_thread_ref == "github:github-main:pull:42"
+    assert entry.content["prior_review_id"] == 77
+  end
+
+  test "a question, request or different commit stays in the finding thread" do
+    for {body, index} <-
+          Enum.with_index([
+            "Fixed in bbbbbbbbb. Can you check this?",
+            "Fixed in bbbbbbbbb. Please make a new PR to fix that",
+            "Done in bbbbbbbbb. Could you double check the change",
+            "Fixed in bbbbbbbbb. Make a new PR to fix that",
+            "Fixed in bbbbbbbbb. I disagree with the other finding.",
+            "Fixed in bbbbbbbbb. Is this enough",
+            "Done in bbbbbbbbb. Rerun CI",
+            "As your last review confirmed, the earlier fix in ccccccccc passed.",
+            "Fixed in ccccccccc."
+          ]) do
+      response =
+        report_fix(body,
+          id: 7_100 + index,
+          outstanding_review: fn _, _, _ -> flunk("Discussion must stay in its thread") end
+        )
+
+      assert response.status == 202
+      assert {:ok, entry} = Inbox.fetch(Jason.decode!(response.resp_body)["input_ref"])
+      assert entry.destination_thread_ref == "github:github-main:pull:42:review-thread:7001"
+      assert entry.engagement_receipt == %{"reason" => "reply"}
+    end
+  end
+
+  test "a fix report still reaches the finding when there is no matching review" do
+    response = report_fix("Done in bbbbbbbbb.")
+    assert response.status == 202
+    assert Repo.one!(Inbox.Entry).engagement_receipt == %{"reason" => "reply"}
+  end
+
+  test "a failed review check can retry the fix report without publishing a reply" do
+    body = "Done in bbbbbbbbb."
+    failed = report_fix(body, review_verdict: fn _, _, _ -> {:error, :timeout} end)
+    assert failed.status == 503
+    refute Repo.exists?(Inbox.Entry)
+
+    replay =
+      report_fix(body,
+        review_verdict: fn _, 42, head ->
+          {:ok, %{"commit_id" => head, "status" => "approve"}}
+        end
+      )
+
+    assert replay.status == 200
+    refute Repo.exists?(Inbox.Entry)
+  end
+
+  defp report_fix(body, options \\ []) do
+    {id, options} = Keyword.pop(options, :id, 7_002)
+
+    payload =
+      review_comment_payload()
+      |> put_in(["comment", "body"], body)
+      |> put_in(["comment", "id"], id)
+      |> put_in(["comment", "in_reply_to_id"], 7_001)
+      |> put_in(["pull_request", "head"], %{"sha" => String.duplicate("b", 40)})
+      |> put_in(["pull_request", "state"], "open")
+
+    request(
+      Jason.encode!(payload),
+      [
+        event_name: "pull_request_review_comment",
+        delivery_ref: "report-fix-#{id}",
+        review_reply: fn _, _ -> {:ok, true} end,
+        request_feedback: fn _, _, _ -> flunk("A fix report needs no acknowledgment") end
+      ] ++ options
+    )
+  end
+
   test "untracked inline comments require Write, an open PR by this App and an addressed thread" do
     payload = own_inline_comment()
 
@@ -872,6 +998,13 @@ defmodule Ryker.GitHub.RouterTest do
     assert {:ok, work} = Custody.claim_next("review-followup", 60, :work)
     assert {:reject, [_]} = Ryker.GitHub.ReviewFollowup.before_complete(work, :complete)
 
+    # A running review already owns this commit even if the webhook read sees no older objection.
+    report =
+      report_fix("Done in bbbbbbbbb.", review_verdict: fn _, _, _ -> flunk("Active review") end)
+
+    assert Jason.decode!(report.resp_body)["reason"] == "covered_by_review"
+    assert Repo.aggregate(Inbox.Entry, :count) == 1
+
     # The older reviews were already blocked when a verdict landed on the new head.
     # The next Retry should settle the recorded stop, without another turn or delivery.
     reason = "The review of the recorded revision stopped."
@@ -944,8 +1077,8 @@ defmodule Ryker.GitHub.RouterTest do
   end
 
   # On one PR, a push and re-applied review label led to two verdicts on the
-  # same revision. The label must still be consumed when the push wins.
-  test "push, label and a fix report share one review per revision in any arrival order" do
+  # same revision. On another, four labels added four unneeded status comments.
+  test "push, label and a fix report share one review and consume the label quietly in any order" do
     for {digit, first_action} <- [{"b", "synchronize"}, {"c", "labeled"}, {"d", "fix_report"}] do
       head = String.duplicate(digit, 40)
 
@@ -968,6 +1101,8 @@ defmodule Ryker.GitHub.RouterTest do
         {"fix_report", "pull_request_review_comment", fix_report}
       ]
 
+      {requester, feedback} = label_feedback()
+
       responses =
         for {action, event_name, payload} <- Enum.sort_by(inputs, &(elem(&1, 0) != first_action)) do
           conn =
@@ -976,10 +1111,7 @@ defmodule Ryker.GitHub.RouterTest do
               event_name: event_name,
               review_reply: fn _, _ -> {:ok, true} end,
               outstanding_review: fn _, 42, ^head -> {:ok, 77} end,
-              request_feedback: fn _, _, outcome ->
-                send(self(), {:review_feedback, outcome})
-                :ok
-              end
+              request_feedback: feedback
             )
 
           assert conn.status == 202
@@ -993,11 +1125,8 @@ defmodule Ryker.GitHub.RouterTest do
       assert second["input_ref"] == first["input_ref"]
       assert third["input_ref"] == first["input_ref"]
 
-      if first_action == "labeled" do
-        assert_received {:review_feedback, :review_requested}
-      else
-        assert_received {:review_feedback, {:review_in_progress, ^head}}
-      end
+      assert [{:delete, "/repos/octo/example/issues/42/labels/ryker%3Areview", nil, _}] =
+               GitHubRequester.requests(requester)
     end
 
     assert Repo.aggregate(Inbox.Entry, :count) == 3
@@ -1046,25 +1175,26 @@ defmodule Ryker.GitHub.RouterTest do
     assert Repo.aggregate(Inbox.Entry, :count) == 1
   end
 
-  test "a label on a reviewed head links the verdict without admitting another run" do
+  test "a label on a reviewed commit is consumed without a comment or another run" do
     head = String.duplicate("b", 40)
     url = "https://github.com/octo/example/pull/42#pullrequestreview-77"
     label = put_in(review_label_payload(), ["pull_request", "head"], %{"sha" => head})
     verdict = %{"commit_id" => head, "review_id" => 77, "url" => url, "status" => "comment"}
+    {requester, feedback} = label_feedback()
 
     conn =
       request(Jason.encode!(label),
         event_name: "pull_request",
         delivery_ref: "completed-review-label",
         review_verdict: fn _, 42, ^head -> {:ok, verdict} end,
-        request_feedback: fn _, _, receipt ->
-          send(self(), receipt)
-          :ok
-        end
+        request_feedback: feedback
       )
 
     assert Jason.decode!(conn.resp_body) == %{"status" => "already_reviewed"}
-    assert_received {:review_complete, ^head, ^url}
+
+    assert [{:delete, "/repos/octo/example/issues/42/labels/ryker%3Areview", nil, _}] =
+             GitHubRequester.requests(requester)
+
     assert Repo.aggregate(Inbox.Entry, :count) == 0
   end
 
@@ -2430,6 +2560,8 @@ defmodule Ryker.GitHub.RouterTest do
       {"issue_comment",
        put_in(payload(), ["comment", "body"], "@ryker-test please review this PR"),
        "review-preset"},
+      {"issue_comment", put_in(payload(), ["comment", "body"], "@ryker-test re-review the fixes"),
+       "github-read-only"},
       {"issue_comment",
        put_in(payload(), ["comment", "body"], "@ryker-test explain the review findings"),
        "github-read-only"}
@@ -2452,6 +2584,32 @@ defmodule Ryker.GitHub.RouterTest do
       assert {:ok, entry} = Inbox.fetch(Jason.decode!(response.resp_body)["input_ref"])
       assert entry.work_policy == expected
     end
+  end
+
+  # Rechecks use an explicitly chosen recipe even when a comment requests them.
+  test "a saved review preset covers an addressed recheck" do
+    binding =
+      binding!(%{
+        review_preset?: true,
+        review_work_profile: %{
+          policy: "review-preset",
+          policy_digest: String.duplicate("c", 64),
+          repository_ref: "octo/example"
+        }
+      })
+
+    value = put_in(payload(), ["comment", "body"], "@ryker-test please rereview the fixes")
+
+    response =
+      request(Jason.encode!(value),
+        event_name: "issue_comment",
+        delivery_ref: "review-preset-recheck",
+        bindings: %{"github-main" => binding}
+      )
+
+    assert response.status == 202
+    assert {:ok, entry} = Inbox.fetch(Jason.decode!(response.resp_body)["input_ref"])
+    assert entry.work_policy == "review-preset"
   end
 
   test "a later review label asks again but replaying its signed body never starts new work" do
@@ -2722,6 +2880,24 @@ defmodule Ryker.GitHub.RouterTest do
       "title" => "Change awaiting review",
       "updated_at" => "2026-08-28T12:00:00Z"
     })
+  end
+
+  defp label_feedback do
+    {:ok, requester} =
+      GitHubRequester.start([
+        {:ok, %{status: 200, body: [], headers: []}},
+        {:ok, %{status: 201, body: %{"id" => 701}, headers: []}},
+        {:ok, %{status: 200, body: [], headers: []}}
+      ])
+
+    {:ok, client} =
+      Client.new(
+        http: requester,
+        requester: GitHubRequester,
+        ryker_actor_id: binding!().ryker_actor_id
+      )
+
+    {requester, &RequestFeedback.deliver(&1, &2, &3, client)}
   end
 
   defp review_label_payload do

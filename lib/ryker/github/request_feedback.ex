@@ -18,34 +18,14 @@ defmodule Ryker.GitHub.RequestFeedback do
     end
   end
 
-  defp feedback_identity(input, {:review_complete, _, _}), do: [input.event_ref, "complete"]
-  defp feedback_identity(input, {:review_in_progress, _}), do: [input.event_ref, "working"]
   defp feedback_identity(input, {:review_stale, _}), do: [input.event_ref, "stale"]
   defp feedback_identity(input, _outcome), do: [input.native_input_id, input.revision]
 
   defp respond(:review_requested, api, client, repository, thread, _ref),
     do: api.remove_pull_label(client, repository, thread.number, "ryker:review")
 
-  defp respond({:review_complete, _, _} = feedback, api, client, repository, thread, ref),
-    do: acknowledge_review(feedback, api, client, repository, thread, ref)
-
-  defp respond({:review_in_progress, _} = feedback, api, client, repository, thread, ref),
-    do: acknowledge_review(feedback, api, client, repository, thread, ref)
-
   defp respond(outcome, api, client, repository, thread, ref),
     do: post(api, client, repository, thread, Publisher.marker(ref), message(outcome))
-
-  defp acknowledge_review(feedback, api, client, repository, thread, ref) do
-    with :ok <- post(api, client, repository, thread, Publisher.marker(ref), message(feedback)) do
-      api.remove_pull_label(client, repository, thread.number, "ryker:review")
-    end
-  end
-
-  defp message({:review_complete, head, url}),
-    do: "I already reviewed `#{String.slice(head, 0, 8)}`. [See the review](#{url})."
-
-  defp message({:review_in_progress, head}),
-    do: "A review of `#{String.slice(head, 0, 8)}` is already in progress."
 
   defp message({:review_stale, head}) do
     "This review request was for `#{String.slice(head, 0, 8)}`. Remove and re-add `ryker:review` to request a review of the current commit."

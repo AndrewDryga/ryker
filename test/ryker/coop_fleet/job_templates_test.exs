@@ -112,12 +112,29 @@ defmodule Ryker.CoopFleet.JobTemplatesTest do
 
   test "controller templates require no worker or policy rows" do
     templates = JobTemplates.from_settings(snapshot())
-    assert length(templates) == 27
+    assert length(templates) == 31
     assert Enum.count(templates, &(&1.scope_kind == :installation)) == 7
-    assert Enum.count(templates, &(&1.scope_kind == :repository)) == 12
-    assert Enum.count(templates, &(&1.scope_kind == :environment)) == 8
+    assert Enum.count(templates, &(&1.scope_kind == :repository)) == 14
+    assert Enum.count(templates, &(&1.scope_kind == :environment)) == 10
     assert template(templates, :conversational).policy_name == "ryker-repo-app-conversation"
     assert template(templates, :knowledge).policy_name == "ryker-repo-app-knowledge"
+  end
+
+  # The first review should cover related callers without switching routine
+  # verification or a code change to a more expensive model.
+  test "the first review has its own read-only job in a repository and a shared environment" do
+    work = %Work{}
+    templates = JobTemplates.from_settings(snapshot())
+    assert template(templates, :code_review)
+
+    assert Enum.count(templates, &(&1.scope_kind == :environment and &1.purpose == :code_review)) ==
+             2
+
+    review = JobTemplates.execution(work, :code_review, true)
+    assert review["targets"] == ["codex:gpt-6.3-astra/high@default"]
+    assert review["repository_read_only"]
+    refute review["preset_name"]
+    assert JobTemplates.execution(work, :standard, true)["targets"] == work.standard_models
   end
 
   test "retained policy categories use the same model settings as generated jobs" do
@@ -126,6 +143,7 @@ defmodule Ryker.CoopFleet.JobTemplatesTest do
       conversation_models: ["conversation"],
       standard_models: ["standard"],
       deep_models: ["deep"],
+      code_review_models: ["review"],
       contributor_models: ["contributor"],
       schedule_models: ["schedule"],
       incident_models: ["incident"],
@@ -226,7 +244,7 @@ defmodule Ryker.CoopFleet.JobTemplatesTest do
 
     for changed <- [%{app | github_access: :suspended}, %{app | source_commit: nil}] do
       templates = JobTemplates.from_settings(%{snapshot | repositories: [changed, companion]})
-      assert length(templates) == 13
+      assert length(templates) == 14
       refute Enum.any?(templates, &(&1.scope_kind == :environment or &1.scope_ref == "app"))
     end
 
@@ -277,7 +295,7 @@ defmodule Ryker.CoopFleet.JobTemplatesTest do
       |> Enum.filter(&(&1.scope_kind == :environment))
 
     assert Enum.map(environment, & &1.purpose) |> Enum.sort() ==
-             Enum.sort([:conversational, :contributor, :deep, :standard])
+             Enum.sort([:code_review, :conversational, :contributor, :deep, :standard])
 
     for template <- environment do
       assert template.repository_ref == "app"

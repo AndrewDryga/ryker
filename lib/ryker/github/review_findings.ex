@@ -8,6 +8,7 @@ defmodule Ryker.GitHub.ReviewFindings do
 
   @blocking "**Blocking** — "
   @suggestion "**Suggestion** — "
+  @severity_label ~r/^\s*(\*\*)?(?:blocking|suggestion)(\*\*)?\s*[:—–-](\*\*)?\s+/iu
 
   @query """
   query RykerReviewFindings($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -70,7 +71,16 @@ defmodule Ryker.GitHub.ReviewFindings do
   @doc "Renders the validated finding's severity before sending the native GitHub comment."
   def label(%{"severity" => severity, "body" => body} = comment) do
     prefix = if severity == "blocking", do: @blocking, else: @suggestion
-    comment |> Map.delete("severity") |> Map.put("body", prefix <> InertText.inert(body))
+    text = body |> without_label() |> InertText.inert()
+    comment |> Map.delete("severity") |> Map.put("body", prefix <> text)
+  end
+
+  # Keep the opening bold marker when it belongs to the whole headline.
+  defp without_label(body) do
+    Regex.replace(@severity_label, body, fn
+      _label, "**", "", "" -> "**"
+      _label, _opening, _before_separator, _after_separator -> ""
+    end)
   end
 
   @doc "Reads the App's own findings on a current open PR, including outdated lines."

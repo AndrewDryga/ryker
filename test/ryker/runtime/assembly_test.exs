@@ -1018,22 +1018,47 @@ defmodule Ryker.Runtime.AssemblyTest do
              WorkProfile.prepare(docs)
   end
 
-  # Andrew, 2026-09-27: "can we here limit read or read/write access per
-  # repo?" The access chosen on an environment has to reach the workspace
-  # every session there mounts: a read-only repository is mounted beside the
-  # one work changes and is never the working copy itself, so no task is
-  # placed in it, routing is not offered it, and a GitHub event about it runs
-  # with the environment's default as the working copy. Made read and write
-  # again, it can be the working copy again.
+  # One PR took five rounds. Reserve the deeper first pass for new reviews.
+  test "first reviews and fix verification keep the same repository but use separate models" do
+    settings = connected!()
+    assert {:ok, configuration} = Assembly.build(bootstrap(), settings)
+    binding = configuration.github.server.bindings["ryker-app"]
+
+    inspect_review = fn binding, content ->
+      profile =
+        Ryker.GitHub.Engagement.work_profile(:review_request, %{content: content}, binding, nil)
+
+      assert {:ok, placement} = WorkProfile.policy_for(profile, :standard)
+      placement
+    end
+
+    first = inspect_review.(binding, %{"prior_review_id" => nil})
+    assert String.ends_with?(first.name, "-code-review")
+    assert first == inspect_review.(binding, %{})
+    followup = inspect_review.(binding, %{"prior_review_id" => 42})
+    assert String.ends_with?(followup.name, "-standard")
+    assert followup == inspect_review.(binding, %{"review_acceptance" => true})
+    assert first.repository_ref == followup.repository_ref
+    assert first.repository_context == followup.repository_context
+    assert first.environment_ref == followup.environment_ref
+
+    assert {:ok, configured} =
+             Assembly.build(bootstrap(), put_in(settings.work.code_review_preset, "review"))
+
+    preset = configured.github.server.bindings["ryker-app"]
+    assert inspect_review.(preset, %{}) == inspect_review.(preset, %{"prior_review_id" => 42})
+  end
+
   test "a review recipe keeps the GitHub binding's exact work environment and repository" do
     settings = connected!()
     assert {:ok, ordinary} = Assembly.build(bootstrap(), settings)
     binding = ordinary.github.server.bindings["ryker-app"]
-    assert is_nil(binding.review_work_profile)
+    refute binding.review_preset?
 
     selected = put_in(settings.work.code_review_preset, "review")
     assert {:ok, configured} = Assembly.build(bootstrap(), selected)
     reviewed = configured.github.server.bindings["ryker-app"]
+    assert reviewed.review_preset?
     assert reviewed.work_profile == binding.work_profile
     profile = reviewed.review_work_profile
     assert profile.environment_ref == binding.work_profile.environment_ref
@@ -1045,6 +1070,13 @@ defmodule Ryker.Runtime.AssemblyTest do
     assert first.repository_ref == ref
   end
 
+  # Andrew, 2026-09-27: "can we here limit read or read/write access per
+  # repo?" The access chosen on an environment has to reach the workspace
+  # every session there mounts: a read-only repository is mounted beside the
+  # one work changes and is never the working copy itself, so no task is
+  # placed in it, routing is not offered it, and a GitHub event about it runs
+  # with the environment's default as the working copy. Made read and write
+  # again, it can be the working copy again.
   test "a repository's access reaches the workspace every session in its environment mounts" do
     settings = connected!()
 

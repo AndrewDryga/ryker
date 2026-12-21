@@ -1752,6 +1752,68 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
            )
   end
 
+  # Repeated review rounds on a single PR made it costly to use a stronger model up front.
+  # Selecting a preset hides the first review's controls, but must keep the operator's edits.
+  test "initial PR reviews have their own models and keep edits while a preset covers every round" do
+    initialize!()
+    put_preset!("review", [role("critic", "consult", "codex:gpt-6.2-sol/high@default")])
+    other = "#settings-other_models-form"
+    review = "#settings-other_models-code_review_models"
+    {:ok, view, _} = open("/settings/models")
+
+    assert has_element?(view, "#{review} legend", "Initial PR reviews")
+    assert has_element?(view, "#{review} option[value='codex:gpt-6.3-astra'][selected]")
+    assert has_element?(view, "#{review} option[value=high][selected]")
+    assert has_element?(view, "#{review} option[value=default][selected]")
+
+    view
+    |> form(other, %{
+      "contributor_models" => %{"0" => %{"effort" => "high"}},
+      "code_review_models" => %{"0" => %{"effort" => "xhigh"}},
+      "code_review_preset" => "review"
+    })
+    |> render_change()
+
+    refute has_element?(view, review)
+    assert has_element?(view, "#{other} .settings-help", "A preset covers every review round.")
+
+    assert has_element?(
+             view,
+             "#{other} input[type=hidden][name='code_review_models[0][effort]'][value=xhigh]"
+           )
+
+    assert has_element?(
+             view,
+             "#{other} select[name='contributor_models[0][effort]'] option[value=high][selected]"
+           )
+
+    view |> form(other, %{"code_review_preset" => ""}) |> render_change()
+    assert has_element?(view, "#{review} option[value=xhigh][selected]")
+
+    view
+    |> form(other, %{"code_review_preset" => "review", "contributor_preset" => "review"})
+    |> render_change()
+
+    refute has_element?(view, "#{other} select[name='contributor_models[0][model]']")
+    view |> form(other) |> render_submit()
+    work = Settings.fetch!().work
+    assert work.code_review_preset == "review"
+    assert work.code_review_models == ["codex:gpt-6.3-astra/xhigh@default"]
+    assert work.contributor_preset == "review"
+    assert work.contributor_models == ["codex:gpt-6.2-sol/high@default"]
+    assert work.standard_models == ["codex:gpt-6.2-sol/medium@default"]
+
+    {:ok, view, _} = open("/settings/models")
+    refute has_element?(view, review)
+    view |> form(other, %{"code_review_preset" => ""}) |> render_submit()
+    restored = Settings.fetch!().work
+    assert restored.code_review_preset == nil
+    assert restored.contributor_preset == "review"
+    assert restored.contributor_models == work.contributor_models
+    assert has_element?(view, "#{review} option[value=xhigh][selected]")
+    refute has_element?(view, "#{other} select[name='contributor_models[0][model]']")
+  end
+
   # Every card on the Models page saves on its own, and each save hands the page a fresh view.
   # Until 2026-11-21 only Other work's save carried the presets, so saving Requests or Model
   # accounts took Code reviews and Code changes off the page until it was reloaded.
@@ -1846,7 +1908,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
           {"#settings-request_models-form",
            ~w(routing_models conversation_models standard_models deep_models)},
           {"#settings-other_models-form",
-           ~w(contributor_models schedule_models incident_models learning_models)}
+           ~w(code_review_models contributor_models schedule_models incident_models learning_models)}
         ],
         name <- names,
         part <- ~w(model effort account) do
@@ -1999,6 +2061,9 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
              "its RYKER.md."},
           {"deep_models",
            "The same kind of work, when routing judges the request hard, ambiguous or risky."},
+          {"code_review_models",
+           "Ryker uses these models for the first review of a pull request. Automatic rechecks " <>
+             "use Standard work."},
           {"contributor_models",
            "Tasks that change code, once a person confirms them. When pull requests are on, " <>
              "Ryker opens one for the change."},
@@ -2062,7 +2127,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     {:ok, _view, html} = open("/settings/models")
     document = LazyHTML.from_document(html)
     selects = LazyHTML.query(document, ".settings-ladder select[name$='[model]']")
-    assert Enum.count(selects) == 8
+    assert Enum.count(selects) == 9
 
     orders =
       for select <- selects,
@@ -2071,7 +2136,7 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
     assert orders |> Enum.uniq() |> length() == 1
 
     assert hd(orders) ==
-             ~w(codex:gpt-5.6-luna codex:gpt-5.6-sol codex:gpt-5.6-terra codex:gpt-6-astra codex:gpt-6-luna codex:gpt-6-sol codex:gpt-6.1-sol codex:gpt-6.1-terra codex:gpt-6.2-astra codex:gpt-6.2-sol claude:claude-fable-5-1 claude:claude-fable-5-2 claude:claude-haiku-5-5 claude:claude-opus-5-5 claude:claude-sonnet-5-5)
+             ~w(codex:gpt-5.6-luna codex:gpt-5.6-sol codex:gpt-5.6-terra codex:gpt-6-astra codex:gpt-6-luna codex:gpt-6-sol codex:gpt-6.1-sol codex:gpt-6.1-terra codex:gpt-6.2-astra codex:gpt-6.2-sol codex:gpt-6.3-astra claude:claude-fable-5-1 claude:claude-fable-5-2 claude:claude-haiku-5-5 claude:claude-opus-5-5 claude:claude-sonnet-5-5)
 
     deep =
       LazyHTML.query(
@@ -2528,9 +2593,9 @@ defmodule Ryker.ControlPlane.SettingsLiveTest do
              view,
              "#settings-model_accounts .settings-error",
              "codex@default still runs gpt-6.2-sol for Routing, Standard work, Deep work, " <>
-               "Contributor work, Scheduled work, Incident rooms and Learning, and gpt-6.1-terra " <>
-               "for Conversation. Choose another account for those models above first, then " <>
-               "remove codex@default."
+               "Contributor work, Scheduled work, Incident rooms and Learning, gpt-6.1-terra " <>
+               "for Conversation, and gpt-6.3-astra for Initial PR reviews. Choose another " <>
+               "account for those models above first, then remove codex@default."
            )
 
     assert Settings.fetch!().work.model_accounts == ["codex@default"]

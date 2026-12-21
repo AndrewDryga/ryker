@@ -89,6 +89,30 @@ defmodule Ryker.Work.SubmissionBuilderTest do
       Ryker.Work.ValidationContext.build(claim.episode, turn)["visible_reply_required"]
     end
 
+    # A report arriving in an active thread could force a second answer after
+    # the PR verdict. Keep a real question in that thread visible.
+    report =
+      item.("pull_request_review_comment", %{
+        "action" => "created",
+        "pull_request" => Map.put(pr, "state", "open"),
+        "repository" => repo,
+        "comment" => %{
+          "in_reply_to_id" => 71,
+          "body" => "Done in aaaaaaaaa. The valid case works again."
+        }
+      })
+
+    question =
+      put_in(
+        report,
+        ["content", "content", "payload", "comment", "body"],
+        "Done in aaaaaaaaa. Is this enough"
+      )
+
+    refute required?.([report])
+    assert required?.([report, question])
+    assert required?.([report, edit])
+
     refute required?.([resolved, edit])
     assert required?.([resolved, comment])
     assert required?.([edit])

@@ -26,7 +26,7 @@ defmodule Ryker.CoopFleet.JobTemplates do
   @models %{
     admission: :routing_models,
     conversational: :conversation_models,
-    code_review: :standard_models,
+    code_review: :code_review_models,
     standard: :standard_models,
     # Reading a repository to write its RYKER.md is an ordinary task there.
     knowledge: :standard_models,
@@ -92,7 +92,6 @@ defmodule Ryker.CoopFleet.JobTemplates do
     repository =
       for repository <- repositories,
           purpose <- @repository,
-          purpose != :code_review or is_binary(Map.get(snapshot.work, :code_review_preset)),
           do: template(snapshot.work, purpose, :repository, repository.ref, "", [repository.ref])
 
     # Work in an environment may change any of its read and write
@@ -105,8 +104,7 @@ defmodule Ryker.CoopFleet.JobTemplates do
           refs = Settings.Environment.repository_refs(environment),
           length(refs) > 1 and Enum.all?(refs, &MapSet.member?(available, &1)),
           primary <- Settings.Environment.writable_refs(environment),
-          purpose <- @environment,
-          purpose != :code_review or is_binary(Map.get(snapshot.work, :code_review_preset)) do
+          purpose <- @environment do
         template(snapshot.work, purpose, :environment, environment.ref, primary, [
           primary | List.delete(refs, primary)
         ])

@@ -429,7 +429,7 @@ defmodule Ryker.Runtime.Assembly do
     }
   end
 
-  # Only an explicit request on this repository gets its review recipe. Keep
+  # Pin initial reviews to the repository's read-only review policy. Keep
   # the ordinary profile's environment, companions and read-only boundaries.
   defp review_work_profile(%{work_profile: %{policies: classes} = profile}, ref, policies) do
     primary = if Map.has_key?(classes, ref), do: ref, else: hd(profile.repositories)
@@ -899,8 +899,7 @@ defmodule Ryker.Runtime.Assembly do
       Map.new(settings.github_bindings, fn binding ->
         entry = github_entry(binding.repository_ref, settings, repositories, environments)
 
-        {binding.name,
-         github_binding(binding, api_url, defaults, settings.repositories, entry, policies)}
+        {binding.name, github_binding(binding, api_url, defaults, settings, entry, policies)}
       end)
 
     task_policies = task_entries(settings, repositories, environments)
@@ -1159,9 +1158,9 @@ defmodule Ryker.Runtime.Assembly do
     end
   end
 
-  defp github_binding(binding, api_url, defaults, repositories, entry, policies) do
+  defp github_binding(binding, api_url, defaults, settings, entry, policies) do
     repository =
-      Enum.find(repositories, &(&1.ref == binding.repository_ref)) ||
+      Enum.find(settings.repositories, &(&1.ref == binding.repository_ref)) ||
         raise ArgumentError, "github binding names an unknown repository"
 
     delivery_http =
@@ -1218,6 +1217,7 @@ defmodule Ryker.Runtime.Assembly do
         repository_full_name: repository.github_repository,
         repository_id: binding.repository_id,
         ryker_actor_id: binding.ryker_actor_id,
+        review_preset?: is_binary(settings.work.code_review_preset),
         review_work_profile: review_work_profile(entry, binding.repository_ref, policies),
         work_profile: entry && entry.work_profile
       })

@@ -174,7 +174,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
           }
         } = input,
         binding,
-        lookup
+        options
       )
       when is_binary(body) and is_integer(parent) and parent > 0 do
     if "review" in binding.action_grants and GitObject.id?(head) do
@@ -183,26 +183,55 @@ defmodule Ryker.GitHub.ReviewFollowup do
         | destination: %{input.destination | thread_ref: "github:#{binding.name}:pull:#{number}"}
       }
 
-      if GitHub.ReviewResolutions.acceptance_reply?(payload),
-        do: acceptance_request(input, number, head, payload["comment"]),
-        else: fix_report_request(input, binding, lookup, number, head, body)
+      cond do
+        GitHub.ReviewResolutions.acceptance_reply?(payload) ->
+          acceptance_request(input, number, head, payload["comment"])
+
+        GitHub.Input.fix_report?(input.content) ->
+          fix_report_request(input, binding, options, number, head)
+
+        true ->
+          :none
+      end
     else
       :none
     end
   end
 
-  def reply_request(_input, _binding, _lookup), do: :none
+  def reply_request(_input, _binding, _options), do: :none
 
-  defp fix_report_request(input, binding, lookup, number, head, body) do
-    with [commit] <-
-           Regex.run(~r/\AFixed in ([0-9a-f]{7,40})(?:[.\s]|\z)/i, body, capture: :all_but_first),
-         true <- String.starts_with?(head, String.downcase(commit)),
-         false <- String.contains?(body, ["?", "@"]),
-         {:ok, id} when is_integer(id) <- lookup.(binding, number, head) do
-      {:ok, with_request(input, number, head, id)}
-    else
+  defp fix_report_request(input, binding, options, number, head) do
+    case options.outstanding_review.(binding, number, head) do
+      {:ok, id} when is_integer(id) -> {:ok, with_request(input, number, head, id)}
+      {:ok, nil} -> review_coverage(input, binding, options.review_verdict, number, head)
       {:error, reason} -> {:error, reason}
-      _other -> :none
+    end
+  end
+
+  defp review_coverage(input, binding, verdict, number, head) do
+    {review, true} = coalesce(input, :review_request)
+
+    active =
+      GitHub.CommentActivity.Query.active_review(
+        binding.name,
+        binding.repository_id,
+        review.native_input_id
+      )
+
+    if Repo.exists?(active) do
+      :covered
+    else
+      case verdict.(binding, number, head) do
+        {:ok, %{"commit_id" => ^head, "status" => status}}
+        when status in ["approve", "request_changes", "comment"] ->
+          :covered
+
+        {:error, reason} ->
+          {:error, reason}
+
+        _unverified ->
+          :none
+      end
     end
   end
 
@@ -219,7 +248,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
 
   defp with_request(input, number, head, id) do
     request =
-      "Re-review PR ##{number} at #{head}. Check what changed since review #{id} and verify every open blocker. Use submit_github_review with resolved_findings for earlier threads you verified on this head. If all blockers are addressed, use accept_fixes with review_id #{id}. If blockers remain, request_changes. Distinguish code findings from pending or failed CI."
+      "Re-review PR ##{number} at #{head}. Check the diff since review #{id}, regressions and every open blocker. Reuse existing threads. Add inline comments only for distinct new problems. Give one short verdict with submit_github_review. Record verified fixes silently in resolved_findings. Use accept_fixes with review_id #{id} when all blockers are addressed, otherwise request_changes. Omit routine CI and test updates."
 
     %{input | content: Map.merge(input.content, %{"request" => request, "prior_review_id" => id})}
   end
@@ -380,7 +409,7 @@ defmodule Ryker.GitHub.ReviewFollowup do
   defp record_new_attempt(entry, input, settings),
     do: Ingress.Inbox.record(%{input | revision: entry.revision + 1}, settings)
 
-  defp in_progress(entry), do: {:ok, %{entry: entry, status: :duplicate, label_in_progress: true}}
+  defp in_progress(entry), do: {:ok, %{entry: entry, status: :duplicate}}
 
   @doc "A follow-up completes only with a native decision on its frozen PR revision."
   def before_complete(

@@ -502,10 +502,21 @@ defmodule Ryker.GitHub.Router do
   end
 
   defp record_review_reply(conn, input, binding, options, {:yes, :reply} = engagement) do
-    case GitHub.ReviewFollowup.reply_request(input, binding, options.outstanding_review) do
-      {:ok, review} -> record_engaged(conn, review, binding, options, {:yes, :review_request})
-      :none -> record_engaged(conn, input, binding, options, engagement)
-      {:error, reason} -> route_record_error(conn, reason)
+    case ReviewFollowup.reply_request(input, binding, options) do
+      :covered ->
+        Ingress.InboundHTTP.respond(conn, 200, %{
+          "status" => "ignored",
+          "reason" => "covered_by_review"
+        })
+
+      {:ok, review} ->
+        record_engaged(conn, review, binding, options, {:yes, :review_request})
+
+      :none ->
+        record_engaged(conn, input, binding, options, engagement)
+
+      {:error, reason} ->
+        route_record_error(conn, reason)
     end
   end
 
@@ -554,8 +565,8 @@ defmodule Ryker.GitHub.Router do
 
   defp record_review_label(conn, binding, input, options, settings, number, head) do
     case options.review_verdict.(binding, number, head) do
-      {:ok, %{"commit_id" => ^head, "url" => url}} ->
-        feedback = options.request_feedback.(binding, input, {:review_complete, head, url})
+      {:ok, %{"commit_id" => ^head}} ->
+        feedback = consume_review_label(binding, input, options)
         feedback_response(conn, feedback, %{"status" => "already_reviewed"})
 
       :not_found ->
@@ -580,7 +591,7 @@ defmodule Ryker.GitHub.Router do
   end
 
   defp respond_to_record(conn, binding, input, options, {:ok, %{status: :rearmed} = receipt}) do
-    feedback = acknowledge_review_label(binding, input, options, receipt)
+    feedback = consume_review_label(binding, input, options)
 
     response = %{
       "input_ref" => Ingress.Inbox.ref(receipt.entry),
@@ -596,7 +607,7 @@ defmodule Ryker.GitHub.Router do
   end
 
   defp respond_to_record(conn, binding, input, options, {:ok, receipt}) do
-    feedback = acknowledge_review_label(binding, input, options, receipt)
+    feedback = consume_review_label(binding, input, options)
 
     feedback_response(conn, feedback, %{
       "input_ref" => Ingress.Inbox.ref(receipt.entry),
@@ -607,12 +618,8 @@ defmodule Ryker.GitHub.Router do
   defp respond_to_record(conn, _binding, _input, _options, {:error, reason}),
     do: route_record_error(conn, reason)
 
-  defp acknowledge_review_label(binding, input, options, %{label_in_progress: true}) do
-    head = get_in(input.content, ["payload", "pull_request", "head", "sha"])
-    options.request_feedback.(binding, input, {:review_in_progress, head})
-  end
-
-  defp acknowledge_review_label(binding, input, options, _receipt) do
+  # The working label and the native review already show progress and the outcome.
+  defp consume_review_label(binding, input, options) do
     if Labels.review_request?(input.content["event_name"], input.content["payload"]),
       do: options.request_feedback.(binding, input, :review_requested),
       else: :ok

@@ -65,6 +65,7 @@ defmodule Ryker.Work.ValidationContext do
     resolved =
       for item <- items,
           content = github_content(item),
+          content["event_name"] == "pull_request_review_thread",
           GitHub.Input.passive_review_update?(content),
           head = GitHub.Input.review_head(content),
           into: MapSet.new(),

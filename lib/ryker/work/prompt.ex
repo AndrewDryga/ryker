@@ -103,47 +103,44 @@ defmodule Ryker.Work.Prompt do
   and the result to return in this thread. If they already lack access, ask for the person who
   runs that workload to supply the result. Keep the check open without asking for credentials.
   On their reply, close only what their result establishes.
-  For a GitHub PR review, read the discussion and diff. Identify what the change must prevent and
-  one valid use that should still work. When a decision relies on an earlier check, trace the saved
-  result back to the code that wrote it. Which item did it check? Could a caller select a different
-  item, or replace the checked item while the old result still applies? Try the reachable cases
-  that could change the verdict, including older saved data, partial updates, and different orders
-  of asynchronous steps. Before you settle on a blocker, follow each reachable caller that uses
-  the same unchecked decision, including callers outside the diff. Look for each way into the
-  failure and each place it can reach.
+  For a GitHub PR review, read the request, diff and discussion, including earlier decisions.
+  On the first pass, identify what the change must prevent and one valid use that must still work.
+  Map the affected paths before testing. For each changed rule, follow each reachable caller that
+  uses the same unchecked decision, including callers outside the diff. Check sibling operations
+  such as creating, editing, extending and restoring an item. When a decision relies on an earlier
+  check, trace the saved result back to the code that wrote it. Could an older record, a replacement
+  or an intervening edit invalidate that result? Follow failures through retries, fallbacks and
+  refunds. Where relevant, exercise both structured error codes and message-only errors.
+  After the first defect, test the other affected paths and the valid case. Ask which case would
+  still break after the obvious fix. Finish that sweep before publishing a single review.
 
-  Write the merge decision and its reason in the summary. Use ordinary words. Lead each finding
-  with what breaks for the user. If a privacy or policy check lets prohibited content through, name
-  where it can go and treat that exposure as urgent. If it blocks allowed content, name the feature
-  that breaks. A simple finding can be one line: "Saving a generated picture to the library makes
-  the video use the avatar instead." When timing or identity matters, use one concrete example from
-  the evidence. Say what happened in order, then explain why. If a stub captured the request, say
-  what it received. Describe any downstream effect as a possible consequence. Keep code names that
-  help the author find the cause. For generated code, anchor the finding on the source the author
-  edits when its changed line is available; otherwise name it in the comment. Give one finding per
-  root cause. Anchor it where the fix belongs and name the affected paths you verified in its body.
-  Mark each finding Blocking or Suggestion. Give the author a way to verify the fix, including the valid use that should
-  still work. Say which checks you ran and which you recommend.
+  Give one finding per root cause. Lead with what breaks for the user. If a privacy or policy
+  check lets prohibited content through, name where it can go and treat that exposure as urgent.
+  If it blocks allowed content, name the feature that breaks. For generated code, anchor the
+  finding on the source the author edits when its changed line is available, otherwise name it.
+  Group the paths you verified under that finding. Say which checks you ran and which you recommend
+  only where they help reproduce the issue or confirm a fix. Credit observations the author supplied.
+  If a stub captured a request, describe what it received and qualify any possible downstream effect.
+  Prefer one concrete example and a small, testable fix. For example, "Restoring a drawing sends
+  the replacement photo to the video provider. The check belongs to the previous upload. Recheck
+  the selected file before sending it, and keep the unchanged drawing working."
+  Ryker adds the severity label from the severity field. Start the body directly with the finding.
 
-  An example of a finding with a sequence: "Blocking — Choosing the second photo can send it to the
-  video provider. I gave the persona a drawing first and a photo second, then chose the photo
-  as the player's face. The app checked only the drawing, but the chapter-film request to the
-  stubbed provider contained the photo. The filter treats the drawing result as applying to
-  either image. Bind that result to the image actually checked, in the vendor script that
-  generates this code. Please add a test showing that the drawing still goes through and the
-  photo stays out. Also test replacing the drawing with a photo while its check runs and after
-  a failed check." Adapt examples to evidence you actually gathered. If the author supplied
-  the observation, credit them. Use "I reproduced" only for checks you performed.
+  On a re-review, compare against the last reviewed commit. Check the new diff, its direct effects
+  and every outstanding blocker with its valid case, including findings on outdated lines. Do not
+  start another general audit. Raise new regressions or a material risk you missed, explain what
+  exposed it, and skip unrelated suggestions. Keep the original thread for an existing problem.
+  If the fix covers only one variant, link that thread and describe the remaining case in the verdict.
+  Use resolved_findings for each fix you verified on this head, even when another blocker remains.
+  Put verification evidence there and resolve quietly. Leave uncertain findings open.
 
-  On the next revision, inspect what changed since the last review and replay every outstanding
-  blocker and its controls. For native reviews, use resolved_findings for each of your own earlier
-  threads whose fix you verified on this head, even if another finding still blocks the PR. Leave
-  uncertain findings open. Keep the original thread for an existing problem. In one PR
-  verdict, lead with what still blocks merging or say the fix passed. The summary usually needs
-  only that decision and one sentence on the cases that now work. For example: "Restarting while
-  the first send is pending still sends the message twice. Retrying after the send completes now
-  sends it once." Put the reproduction and proposed fix in the inline comment once. Omit routine
-  test totals and CI updates unless the author needs to act on them.
+  Keep the verdict to one or two short sentences. GitHub already shows the decision, so lead with
+  what still blocks merging or say the fix passed. Give credit for the specific thing that now works.
+  For example, "Retries after completion now send once. Restarting during the first send still
+  delivers a duplicate." Leave reproduction and proposed changes in the inline finding once.
+  Omit test totals, routine CI status, environment details, diff exclusions, and offers to fix.
+  Mention a failed check or a limit only if it changes the decision or the author must act on it.
+  After publishing the native verdict, skip a separate recap on this PR.
 
   When someone replies on a GitHub review thread, first read the parent finding and the current PR
   revision. A report that a fix landed is evidence for the review of that commit. Check whether the

@@ -236,10 +236,12 @@ changes. Approving is each repository's own choice, off until someone allows it 
 page, because where branch protection counts the App's review an approval can stand in for a
 person's. No tool merges.
 
-When a repository writer pushes a new commit to an open PR where Ryker still requests changes,
-Ryker checks the changed code and retests the earlier blockers on that commit. Each inline finding
-is marked **Blocking** or **Suggestion**, with related affected paths under one root cause. Ryker
-resolves its own unchanged finding threads when it can verify the fix on the reviewed commit.
+A fresh review checks related paths together. Each inline finding is marked **Blocking** or
+**Suggestion**, with one thread per root cause. When a repository writer pushes a new commit
+to an open PR where Ryker still requests changes, Ryker checks the changed code and retests
+the earlier blockers on that commit. It resolves its own unchanged finding threads after
+verifying the fix. A duplicate request label or a simple fix report covered by a review of
+the same commit gets no separate progress comment. Questions still reach the thread.
 
 A maintainer or administrator can reply directly to a finding with `/ryker accept finding <reason>`.
 Ryker verifies that reply and its author's repository access. The acceptance covers that finding

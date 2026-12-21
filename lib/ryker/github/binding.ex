@@ -24,15 +24,22 @@ defmodule Ryker.GitHub.Binding do
     :repository_full_name,
     :repository_id,
     :ryker_actor_id,
+    :review_preset?,
     :review_work_profile,
     :work_profile
   ]
   @required_fields @fields --
-                     [:action_grants, :max_body_bytes, :review_work_profile, :work_profile]
+                     [
+                       :action_grants,
+                       :max_body_bytes,
+                       :review_preset?,
+                       :review_work_profile,
+                       :work_profile
+                     ]
   @action_grants ~w(read review rerun_ci cancel_ci approve)
   @name_regex ~r/\A[a-z][a-z0-9_-]{0,63}\z/
 
-  @enforce_keys @fields -- [:review_work_profile]
+  @enforce_keys @fields -- [:review_preset?, :review_work_profile]
   defstruct @fields
 
   @type t :: %__MODULE__{
@@ -43,6 +50,7 @@ defmodule Ryker.GitHub.Binding do
           repository_full_name: String.t(),
           repository_id: pos_integer(),
           ryker_actor_id: pos_integer(),
+          review_preset?: boolean(),
           review_work_profile: Ingress.WorkProfile.t() | nil,
           work_profile: Ingress.WorkProfile.t() | nil
         }
@@ -112,6 +120,7 @@ defmodule Ryker.GitHub.Binding do
        attributes
        |> Map.put_new(:action_grants, ~w(read review rerun_ci))
        |> Map.put_new(:max_body_bytes, @default_max_body_bytes)
+       |> Map.put_new(:review_preset?, false)
        |> Map.put_new(:work_profile, nil)}
     else
       {:error, {:invalid_github_binding, :fields}}
@@ -122,6 +131,7 @@ defmodule Ryker.GitHub.Binding do
 
   defp validate(binding) do
     validations = [
+      {is_boolean(binding.review_preset?), :review_preset?},
       {valid_action_grants?(binding.action_grants), :action_grants},
       {GitHub.id?(binding.installation_id), :installation_id},
       {is_integer(binding.max_body_bytes) and binding.max_body_bytes >= 1_024 and

@@ -34,6 +34,8 @@ defmodule Ryker.Accounting.Pricing do
     "codex:gpt-5.6-sol" => {"4", "0.40", "20", ~D[2026-09-05], @openai},
     "codex:gpt-5.6-terra" => {"2", "0.20", "12", ~D[2026-09-05], @openai},
     "codex:gpt-5.6-luna" => {"0.20", "0.02", "1.20", ~D[2026-09-05], @openai},
+    # Same baseline as the pinned Coop worker's Codex rate card (client 0.177.0+).
+    "codex:gpt-6.3-astra" => {"8", "0.40", "40", ~D[2026-12-21], @openai},
     "codex:gpt-6.2-astra" => {"8", "0.40", "40", ~D[2026-11-21], @openai},
     "codex:gpt-6.2-sol" => {"2", "0.10", "10", ~D[2026-11-21], @openai},
     "codex:gpt-6.1-terra" => {"1", "0.05", "5", ~D[2026-11-21], @openai},

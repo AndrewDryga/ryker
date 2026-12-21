@@ -114,6 +114,24 @@ defmodule Ryker.GitHub.Engagement do
   def work_profile(_reason, _input, %{review_work_profile: nil} = binding, _login),
     do: binding.work_profile
 
+  # Only the host marks a recheck. A fresh request may carry a nil prior
+  # review ID when the App can approve. A selected preset owns both rounds.
+  def work_profile(
+        :review_request,
+        %{content: %{"prior_review_id" => id}},
+        %{review_preset?: false} = binding,
+        _login
+      )
+      when is_integer(id), do: binding.work_profile
+
+  def work_profile(
+        :review_request,
+        %{content: %{"review_acceptance" => true}},
+        %{review_preset?: false} = binding,
+        _login
+      ),
+      do: binding.work_profile
+
   def work_profile(:review_request, _input, binding, _login), do: binding.review_work_profile
 
   def work_profile(reason, %{content: content} = input, binding, login)
@@ -124,20 +142,23 @@ defmodule Ryker.GitHub.Engagement do
            is_map(get_in(content, ["payload", "issue", "pull_request"])))
 
     if pull_comment? and mentioned?(input, login) and
-         addressed_review?(GitHubInput.body(content), login),
+         addressed_review?(GitHubInput.body(content), login, binding.review_preset?),
        do: binding.review_work_profile,
        else: binding.work_profile
   end
 
   def work_profile(_reason, _input, binding, _login), do: binding.work_profile
 
-  defp addressed_review?(text, login) do
+  defp addressed_review?(text, login, preset?) do
     # A question about an existing review uses normal routing. The new comment
     # has to address the App and ask it to perform a review.
     pattern =
-      ~r/^\s*@#{Regex.escape(login)}(?:\[bot\])?[, :]\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:re-?review|review)\b/im
+      ~r/^\s*@#{Regex.escape(login)}(?:\[bot\])?[, :]\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?(re-?review|review)\b/im
 
-    Regex.match?(pattern, strip_quoted_and_code(text))
+    case Regex.run(pattern, strip_quoted_and_code(text), capture: :all_but_first) do
+      [verb] -> preset? or String.downcase(verb) == "review"
+      nil -> false
+    end
   end
 
   # An edit, deletion, or redelivery of an item Ryker already accepted must

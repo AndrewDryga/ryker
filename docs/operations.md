@@ -156,7 +156,13 @@ An explicit unauthorized request can receive a fixed reply. Ryker sends at most
 one denial per issue or PR and ten per repository in a rolling hour. Confirmation
 outcomes appear in the same discussion.
 
-A review with inline findings includes **Fix all findings** and **Fix selected (👍)**.
+Ryker checks related paths together on the first pass and groups examples of the
+same bug into one inline finding. On a new commit, it checks the open blockers and
+looks for regressions in the changes. It resolves verified fixes on its own threads
+and gives one short verdict. A simple “Fixed” reply covered by that review needs
+no separate response. Questions and disagreements stay in the discussion.
+
+A review with inline findings includes **Fix all** and **Choose fixes (👍)**.
 Both open a small Ryker page. Sign in with GitHub, then check the findings to fix.
 The selected view starts with your own thumbs-ups. The final button names the PR
 and selection count; opening or previewing the link starts no work. Your GitHub
@@ -345,9 +351,9 @@ Ryker creates two standard labels in connected repositories where the App can re
 
 - `ryker:review` requests a review of an open PR's current commit. Ryker consumes
   the label and uses `ryker:working` while it reviews. A push that triggers an
-  automatic re-review and a label on the same commit share one review. Reapply the
-  label to retry a review that stopped. If the review is still running or a verdict
-  already covers that commit, Ryker says so and links the verdict when available.
+  automatic re-review and a label on the same commit share one review. If the
+  review is running or a verdict already covers that commit, Ryker removes the
+  request label quietly. Reapply the label to retry a review that stopped.
   The sender needs Write access to request a review.
 - `ryker:working`: Ryker manages this label while a PR request is queued or being
   handled. It also covers automatic CI corrections and review follow-ups on PRs
@@ -1180,13 +1186,19 @@ Each model's account must be listed under **Settings → Models → Model accoun
 access saved in Ryker. Workers use temporary job-bound proxy access. A preset whose account was removed from that list says **Not
 offered** and isn't offered until the account is listed again.
 
-Once a preset can run, **Settings → Models → Other work** offers it for **Code reviews** and
-**Code changes**; with none, those two choices aren't shown. **Standard work models** keeps
-reviews on Standard work's models, and **Contributor work models** keeps code changes on
-Contributor work's models and fallback order. A review preset may have only read-only roles, so
-a preset that code reviews run can't gain a role that changes files. A reviewer assignment, the
-review label, or a PR comment addressed to the App asking it to review uses the review choice.
-Confirmed changes use the code-change choice and the existing publication approval.
+Under **Settings → Models → Other work**, **Initial PR reviews** sets the model and fallback
+order for a fresh review requested by assignment, label or a comment addressed to the App.
+Automatic rechecks use **Standard work**. New installations start with GPT-6.3 Astra at
+high effort for the first pass. Upgrades copy the current **Deep work** models and accounts
+once. If a review preset is selected, upgrades copy **Standard work** instead to keep pending
+reviews on their original settings. Choose Astra on workers with
+Codex 0.177.0 or later and an account that has access to the model.
+
+When a preset is available, **Code reviews** and **Code changes** offer it as an option.
+A review preset covers every round and can have only read-only roles. Choose **Use separate
+models** to return to the initial review and Standard work settings. **Contributor work
+models** keeps code changes on Contributor work's models and fallback order. Confirmed
+changes use the code-change choice and the existing publication approval.
 
 A preset's page edits it in place; its name can't change. New jobs read the saved recipe and
 pin it with their sources; jobs already admitted keep their role instructions. A preset that

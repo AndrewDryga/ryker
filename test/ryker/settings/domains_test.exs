@@ -18,6 +18,7 @@ defmodule Ryker.Settings.DomainsTest do
                "codex:gpt-5.6-sol",
                "codex:gpt-5.6-terra",
                "codex:gpt-5.6-luna",
+               "codex:gpt-6.3-astra",
                "codex:gpt-6.2-astra",
                "codex:gpt-6.2-sol",
                "codex:gpt-6.1-terra",
@@ -40,6 +41,7 @@ defmodule Ryker.Settings.DomainsTest do
     # most three fallbacks.
     assert snapshot.work.routing_models == ["codex:gpt-6.2-sol/medium@default"]
     assert snapshot.work.conversation_models == ["codex:gpt-6.1-terra/medium@default"]
+    assert snapshot.work.code_review_models == ["codex:gpt-6.3-astra/high@default"]
     assert snapshot.work.deep_models == ["codex:gpt-6.2-sol/xhigh@default"]
     assert snapshot.work.model_accounts == ["codex@default"]
 

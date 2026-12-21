@@ -512,16 +512,6 @@ defmodule Ryker.ControlPlane.SettingsEditor do
   defp autosave?(_section), do: false
 
   defp draft(socket, params) do
-    # A selected preset hides the model ladder. Its stored draft still belongs
-    # to this card when the browser submits only the visible controls.
-    params =
-      if socket.assigns.section.key == :other_models and
-           socket.assigns.draft["contributor_preset"] not in [nil, ""] do
-        Map.put_new(params, "contributor_models", socket.assigns.draft["contributor_models"])
-      else
-        params
-      end
-
     draft = SettingsSections.submitted(socket.assigns.section, params)
     assign(socket, draft: draft, dirty: draft != socket.assigns.baseline, refusal: nil)
   end
@@ -915,6 +905,23 @@ defmodule Ryker.ControlPlane.SettingsEditor do
     default: nil,
     doc: "{field, row, sentence} for a list row whose removal was just refused"
   )
+
+  # Keep edits in both the submitted form and the browser's saved draft while
+  # a preset hides the models. Show the controls again if a row needs fixing.
+  defp field(%{field: %{kind: :ladder, hidden: true}, error: nil} = assigns) do
+    name = SettingsSections.field_name(assigns.field)
+
+    inputs =
+      for {entry, index} <- Enum.with_index(assigns.value),
+          {part, value} <- entry,
+          do: {"#{name}[#{index}][#{part}]", value}
+
+    assigns = assign(assigns, :inputs, inputs)
+
+    ~H"""
+    <input :for={{name, value} <- @inputs} type="hidden" name={name} value={value} />
+    """
+  end
 
   # A kind of work's models, in the order Coop tries them. Its help, under its
   # title, says where Ryker uses them; the models are `ladder_box/1`.
@@ -1742,6 +1749,9 @@ defmodule Ryker.ControlPlane.SettingsEditor do
         )
   end
 
+  defp adapt(_section, %{kind: :ladder, preset: preset} = field, _view, draft),
+    do: Map.put(field, :hidden, draft[preset] not in [nil, ""])
+
   defp adapt(_section, %{options: :work_presets, name: name} = field, view, draft) do
     selected = Map.get(draft, Atom.to_string(name))
 
@@ -1785,9 +1795,6 @@ defmodule Ryker.ControlPlane.SettingsEditor do
       errors: %{required: "Choose the Slack channel where Ryker posts about these events."}
     })
   end
-
-  defp field_visible?(%{name: :contributor_models}, draft, _view),
-    do: Map.get(draft, "contributor_preset") in [nil, ""]
 
   # A choice with one option is no choice (Andrew, 2026-11-21: "whats the point
   # of dropdowns that have only one option?"): with no preset to offer, Code

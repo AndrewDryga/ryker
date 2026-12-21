@@ -177,7 +177,7 @@ defmodule Ryker.GitHub.CapabilityTools do
         },
         %{
           "description" =>
-            "Submit one native GitHub review on the exact current PR head. Give one inline comment per root cause, with path, line, side, severity and an actionable body naming the affected paths. List verified fixes in resolved_findings using the original Ryker comment ID and what you checked. For a direct /ryker accept finding reply, supply its acceptance_comment_id instead of verification. The host verifies the maintainer and thread. Leave uncertain findings open. Use accept_fixes with the earlier review_id and empty comments when every blocker is addressed. Approval is a separate repository grant.",
+            "Submit one native GitHub review on the exact current PR head. Keep the verdict to one or two sentences. Add one inline comment per new root cause. Put severity only in its field. Reuse earlier threads for remaining cases. List verified fixes in resolved_findings using the original Ryker comment ID and what you checked. For a direct /ryker accept finding reply, supply its acceptance_comment_id instead of verification. The host verifies the maintainer and thread. Leave uncertain findings open. Use accept_fixes with the earlier review_id and empty comments when every blocker is addressed. Approval is a separate repository grant.",
           "inputSchema" => %{
             "additionalProperties" => false,
             "properties" => %{

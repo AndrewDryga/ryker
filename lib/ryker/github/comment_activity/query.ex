@@ -23,7 +23,21 @@ defmodule Ryker.GitHub.CommentActivity.Query do
     )
   end
 
-  def pending_entries(name, repository_id) do
+  @doc "The exact PR revision awaiting admission or currently being reviewed."
+  def active_review(name, repository_id, native_input_id) do
+    active =
+      active_origins(name, repository_id)
+      |> where([source: o], o.native_input_id == ^native_input_id)
+
+    pending_entries(name, repository_id, [:event])
+    |> where([source: e], e.native_input_id == ^native_input_id and is_nil(e.github_withdrawn_at))
+    |> union_all(^active)
+  end
+
+  def pending_entries(name, repository_id),
+    do: pending_entries(name, repository_id, [:message, :edit])
+
+  defp pending_entries(name, repository_id, kinds) do
     conversation = "github:#{name}:repository:#{repository_id}"
 
     from(e in Ingress.Inbox.Entry,
@@ -33,7 +47,7 @@ defmodule Ryker.GitHub.CommentActivity.Query do
           e.destination_transport == "github" and e.destination_conversation_ref == ^conversation,
       where:
         e.execution_mode == :live and e.actor_kind == :user and
-          e.event_kind in [:message, :edit] and e.status == :pending,
+          e.event_kind in ^kinds and e.status == :pending,
       select: e.source_item_ref
     )
     |> current_revision()

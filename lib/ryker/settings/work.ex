@@ -4,7 +4,7 @@ defmodule Ryker.Settings.Work do
 
   The workspace names an enrolled worker workspace; a browser never invents
   one. Each kind of work the bundled worker runs has its own ordered list of
-  models: routing, conversation, standard, deep and contributor work,
+  models: routing, conversation, standard, deep, initial PR reviews, contributor work,
   schedules, incident rooms and learning. The first is used; each later one is
   fallback Coop moves to when the one before it hits a usage limit. Invalid
   sign-ins require repair rather than fallback. A model is `provider:model/effort@account`, one
@@ -47,6 +47,7 @@ defmodule Ryker.Settings.Work do
     conversation_models: ["codex:gpt-6.1-terra/medium@default"],
     standard_models: ["codex:gpt-6.2-sol/medium@default"],
     deep_models: ["codex:gpt-6.2-sol/xhigh@default"],
+    code_review_models: ["codex:gpt-6.3-astra/high@default"],
     contributor_models: ["codex:gpt-6.2-sol/medium@default"],
     schedule_models: ["codex:gpt-6.2-sol/medium@default"],
     incident_models: ["codex:gpt-6.2-sol/medium@default"],

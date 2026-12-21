@@ -71,6 +71,28 @@ defmodule Ryker.Work.PromptTest do
     assert instructions =~ "Give one finding per root cause"
   end
 
+  # Five rounds uncovered separate callers and two forms of the same refusal.
+  # The author also got repeated test logs and duplicate proof of fixed cases.
+  test "the first review checks related paths together and follow-ups report only actionable changes" do
+    instructions =
+      normalized_instructions(%{
+        "destination" => %{
+          "transport" => "github",
+          "conversation_ref" => "github:eval:repository:99",
+          "thread_ref" => "github:eval:pull:42"
+        }
+      })
+
+    assert instructions =~ "Finish that sweep before publishing a single review"
+    assert instructions =~ "structured error codes and message-only errors"
+    assert instructions =~ "Check the new diff, its direct effects and every outstanding blocker"
+    assert instructions =~ "Do not start another general audit"
+    assert instructions =~ "Keep the verdict to one or two short sentences"
+    assert instructions =~ "GitHub already shows the decision"
+    assert instructions =~ "Ryker adds the severity label"
+    refute instructions =~ "Please hold the merge"
+  end
+
   test "a documented tradeoff only blocks a merge for an independently supported reason" do
     # A review offered to fix an intentional privacy fallback alongside an actual photo exposure.
     destination = %{"transport" => "github", "conversation_ref" => "github:eval:repository:99"}
