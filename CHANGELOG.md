@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0
+
+- Ryker checks related changes together and groups examples of the same bug into one review finding. On follow-up commits it checks open blockers and new regressions, resolves its own threads when a fix is verified, and skips redundant replies.
+- Choose separate models for initial PR reviews in Settings → Models. New installations start with GPT-6.3 Astra. Upgrades keep the existing Deep work choices, or Standard work when a review preset is active.
+- Model and preset editors offer Max, Ultra and Persistent where supported. Switching models asks for a new effort when the previous one is unavailable. Activity filters include the new efforts.
+- Workers keep sending heartbeats after a delivery receipt outlives its command. Tasks keep their only working copy while a worker is offline.
+- Background learning retries interrupted history checks, releases abandoned work sooner and explains why a draft was rejected.
+
 ## 0.13.25
 
 - Background learning checks for a saved answer before timing out. Worker pickup, model execution, and answer validation have separate deadlines.
