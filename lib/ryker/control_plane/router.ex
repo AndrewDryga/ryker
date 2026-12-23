@@ -1705,7 +1705,9 @@ defmodule Ryker.ControlPlane.Router do
     # makes every context reached by protected results part of this router's cycle.
     parser =
       Plug.Parsers.init(
-        parsers: [{:multipart, length: Artifacts.maximum_bytes() + @maximum_lab_form_bytes}],
+        parsers: [
+          {:multipart, length: @maximum_lab_form_bytes, file_length: Artifacts.maximum_bytes()}
+        ],
         query_string_length: 4_096
       )
 

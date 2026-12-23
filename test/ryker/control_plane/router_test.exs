@@ -806,6 +806,22 @@ defmodule Ryker.ControlPlane.RouterTest do
     assert response.resp_body == "Chat is not ready. The bundled worker is still starting."
   end
 
+  # Plug 1.21 counts form fields and uploads separately. Sharing one limit
+  # lets the message use the entire file allowance or cuts off a valid upload.
+  test "the chat form keeps its own byte limit alongside a full-size attachment" do
+    id = Ecto.UUID.generate()
+    token = CSRF.token(@secret, "conversation_lab:send", id)
+    path = "/conversations/#{id}/messages"
+    too_long = :binary.copy("x", 65_537)
+    file = :binary.copy("x", Ryker.Artifacts.maximum_bytes())
+
+    assert multipart_request(path, token, too_long, "test.log", "text/plain", "log").status ==
+             400
+
+    assert multipart_request(path, token, "Read", "test.log", "text/plain", file).status == 303
+    assert_received {:lab_message, ^id, "Read", [%{data: ^file}]}
+  end
+
   # Manual testing, 2026-09-26: Chat's own example asks Ryker to "Summarize the
   # attached log", but a browser labels a .log file application/octet-stream,
   # so every log was refused with a bare "Invalid message" and the composer

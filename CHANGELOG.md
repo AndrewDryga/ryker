@@ -4,6 +4,7 @@
 
 - Verification tasks finish automatically after reporting a blocker. The incident and later replies still identify which checks Ryker couldn't complete.
 - Slack shows why verification stopped and omits unused pull request steps. Finished tasks no longer show optional work as running after a merge.
+- Updated Plug to 1.21.0 to protect temporary uploads from other local users (CVE-2026-155471).
 
 ## 0.14.0
 
