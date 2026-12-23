@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.1
+
+- Verification tasks finish automatically after reporting a blocker. The incident and later replies still identify which checks Ryker couldn't complete.
+- Slack shows why verification stopped and omits unused pull request steps. Finished tasks no longer show optional work as running after a merge.
+
 ## 0.14.0
 
 - Ryker checks related changes together and groups examples of the same bug into one review finding. On follow-up commits it checks open blockers and new regressions, resolves its own threads when a fix is verified, and skips redundant replies.
