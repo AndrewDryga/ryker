@@ -5,8 +5,8 @@ defmodule Ryker.Slack.TaskCardDetails do
   The request is shown whole: Slack folds a long one behind "Show more", and
   opening it shows all of it (Andrew, 2026-09-28: "when its open I want to see
   all of it"). Progress is never folded (Block Kit's `expand`: "Progress
-  should be always fully visible"). Every stage stays visible for the whole
-  task; its glyph carries the current disposition. The active stage and the
+  should be always fully visible"). Code tasks show every stage. Disposable
+  checks omit the steps that only apply to a change. The active stage and the
   active subtask are bold, and a human handoff is marked beside the item that
   needs the person.
   """
@@ -26,10 +26,20 @@ defmodule Ryker.Slack.TaskCardDetails do
   # As long as a task offer's request can be (`Ryker.Records.RecordPayload`).
   @maximum_request_characters 12_000
 
-  def valid?(task),
-    do: optional_text?(task["request"], @maximum_request_characters) and stages?(task["stages"])
+  def valid?(task) do
+    optional_text?(task["request"], @maximum_request_characters) and stages?(task["stages"]) and
+      valid_scope?(task)
+  end
 
-  def blocks(task), do: request(task) ++ progress(task["stages"])
+  defp valid_scope?(%{"verification_only" => true, "publication" => nil, "stages" => rows}) do
+    Enum.all?(Enum.take(rows, -3), &(&1["state"] == "skipped"))
+  end
+
+  defp valid_scope?(task) do
+    not Map.has_key?(task, "verification_only") and task["status"] != "verification_incomplete"
+  end
+
+  def blocks(task), do: request(task) ++ progress(task)
 
   defp request(%{"request" => request, "title" => title})
        when is_binary(request) and request != title,
@@ -37,8 +47,15 @@ defmodule Ryker.Slack.TaskCardDetails do
 
   defp request(_task), do: []
 
-  defp progress(stages) do
-    ["*Progress*" | Enum.flat_map(stages, &stage_lines/1)]
+  defp progress(%{"verification_only" => true, "stages" => stages}) do
+    checks = Enum.reject(stages, &(&1["state"] == "skipped"))
+    progress("Verification only", checks)
+  end
+
+  defp progress(task), do: progress("Progress", task["stages"])
+
+  defp progress(heading, stages) do
+    ["*#{heading}*" | Enum.flat_map(stages, &stage_lines/1)]
     |> Enum.join("\n")
     |> sections(&expanded_section/1)
   end

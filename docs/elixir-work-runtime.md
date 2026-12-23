@@ -610,7 +610,14 @@ review and draft workflow. This includes corrections to the task's open PR, even
 needs write access to commit edits in the same repository. Ryker verifies the new checkpoint
 and reviews it against the current base before updating the expected PR head. The draft can
 start repository CI. Review and publication receipts can resume the owning task without a
-human follow-up. Other blockers remain on their owning goal.
+human follow-up.
+
+For a verification-only task started from a task offer, a blocked answer ends the run once its
+reply is delivered. Ryker checks that the source stayed unchanged and preserves the blocked
+outcome for the requesting incident and later recall. It creates no review, PR or event watch.
+Queued input still takes precedence. Actual questions, approvals and event waits keep their own
+continuations. An implementation, operator fleet job or read-only conversation can still hold a
+blocked goal for resumption.
 The other outcomes are `complete`, `waiting_for_input` and `waiting_for_event`.
 A waiting result names every open wait its task holds, and one of them owns the
 task's wait: the question for `waiting_for_input`, otherwise the timed wait that falls due first,

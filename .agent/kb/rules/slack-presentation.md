@@ -129,6 +129,12 @@ The agent self-corrects and creates/updates an authorized draft PR without norma
 publication clicks. Human decisions, publication authority, merge and deployment remain distinct.
 Use exact host evidence for checks, revision and PR status; never fabricate historical subtask counts.
 
+A verification-only task shows the applicable steps under Verification only. Omit unused
+implementation and publication steps. Put Verification stopped and the current cited blocker
+above the request when a partial result ends the run. Show the reason once. A blocked goal
+without a watcher has no waiting clock, and a finished task has no active worker steps.
+Only the task that owns the publication shows its PR and merge status.
+
 A stage row carries short facts after “·” (a count, #617, “no checks set up”); why a stage failed
 is a sentence on its own indented line under the row, never another “·” clause (Andrew,
 2026-09-29: the reason "blends in too much"). The same situation reads the same everywhere: a

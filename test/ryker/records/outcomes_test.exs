@@ -14,6 +14,32 @@ defmodule Ryker.Records.OutcomesTest do
 
   @now ~U[2026-08-28 12:00:00.000000Z]
 
+  test "finishing a partial verification never turns its answer into a completed check" do
+    # A later request must not take a finished run as proof of the check it could not run.
+    conversation = "slack:TOUTCOME:CCHECK"
+    prior = claim_episode!("partial", "Verify the candidate", conversation)
+
+    complete!(prior, "The overlap and its control were not run.", %{
+      "state" => "blocked",
+      "record_refs" => ["record:goal_state:verification"],
+      "artifact_refs" => []
+    })
+
+    reader = claim_episode!("reader", "Earlier investigation", conversation)
+    assert [outcome] = Outcomes.recall(reader.episode)
+    assert outcome["state"] == "blocked"
+    refute outcome["verified"]
+    changed = Map.put(outcome, "state", "complete")
+
+    assert [] ==
+             Records.DerivedContext.filter(
+               [Records.DerivedContext.outcome(changed)],
+               reader.episode,
+               nil,
+               nil
+             )
+  end
+
   test "older outcome examples leave room for the current work briefing" do
     # A production event-wait resumption blocked before submitting its 1.8 KB
     # input: 68 KB of optional older outcomes crowded its required context out.
@@ -811,8 +837,11 @@ defmodule Ryker.Records.OutcomesTest do
     submission
   end
 
-  defp complete!(claim, message) do
-    candidate = ~s({"delivery":"reply","message":#{Jason.encode!(message)}})
+  defp complete!(claim, message, outcome \\ nil) do
+    document =
+      if outcome, do: %{"message" => message, "outcome" => outcome}, else: %{"message" => message}
+
+    candidate = Jason.encode!(Map.put(document, "delivery", "reply"))
     candidate_sha256 = digest(candidate)
 
     assert {:ok, _turn} =
@@ -827,7 +856,7 @@ defmodule Ryker.Records.OutcomesTest do
                1
              )
 
-    assert {:ok, result} = Result.new(:reply, %{"message" => message})
+    assert {:ok, result} = Result.new(:reply, document)
 
     assert {:ok, _intent} =
              Custody.prepare_validation(

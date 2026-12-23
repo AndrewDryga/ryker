@@ -595,11 +595,18 @@ behind a running agent run.
 
 ## Task progress
 
-The task card carries one stable stage list for the whole task: Workspace setup, Planning,
+The code task card carries one stable stage list for the whole task: Workspace setup, Planning,
 Implementation, Self-review and checks, Draft PR, CI, and Review and merge. Stages never
 disappear — waiting, failure, stopping, an explicit skip and unrecorded history change a stage's
 glyph (`○ ▸ ◷ ✓ ! ↻ − ?`), not the list. The active stage and the active subtask are bold, and
 `← 🙋 your turn` marks the stage that needs a person.
+
+A disposable check shows **Verification only** and leaves out unused implementation and
+publication steps. If Ryker cannot finish the checks, **Verification stopped** appears above
+the request with the reason. Delivery ends the run automatically. The missing check stays
+unverified. A blocked goal without a watcher has no waiting clock. A PR mentioned in the
+discussion belongs on its own task card. Finished work never shows an optional step as running
+just because the last plan still had it open.
 
 Workspace setup, Draft PR, CI and Review and merge are host facts: the Coop session binding,
 publication custody, and the `episode_publication_followups` check and merge receipts. Planning,

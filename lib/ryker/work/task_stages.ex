@@ -41,6 +41,15 @@ defmodule Ryker.Work.TaskStages do
   @spec unknown() :: [map()]
   def unknown, do: Enum.map(@stages, &row(&1, "unknown"))
 
+  @doc "A disposable check owns no PR, even when the conversation links to one."
+  def verification_only?(%{
+        session: %Session{workspace_task: %{"purpose" => "verification"}},
+        publication: nil
+      }),
+      do: true
+
+  def verification_only?(_facts), do: false
+
   @spec build(facts()) :: [map()]
   def build(facts) do
     stale? = stale_work?(facts)
@@ -48,20 +57,19 @@ defmodule Ryker.Work.TaskStages do
     planning = planning(facts, workspace)
     implementation = implementation(facts, planning)
     self_review = self_review(facts, stale?)
-    draft_pr = draft_pr(facts, stale?)
-    ci = ci(facts, stale?)
 
-    [
-      workspace,
-      planning,
-      implementation,
-      self_review,
-      draft_pr,
-      ci,
-      review_and_merge(facts, ci, stale?)
-    ]
+    [workspace, planning, implementation, self_review | publication_stages(facts, stale?)]
     |> open_stage_at_work(facts)
-    |> mark_current()
+    |> mark_current(facts)
+  end
+
+  defp publication_stages(facts, stale?) do
+    if verification_only?(facts) do
+      Enum.map(~w(draft_pr ci review_and_merge), &row(&1, "skipped", detail: "verification only"))
+    else
+      ci = ci(facts, stale?)
+      [draft_pr(facts, stale?), ci, review_and_merge(facts, ci, stale?)]
+    end
   end
 
   # While the worker runs and no step says it started, the first stage with open steps is the one
@@ -138,6 +146,7 @@ defmodule Ryker.Work.TaskStages do
 
     cond do
       bucket["goals"] != [] -> model_row("implementation", facts, bucket, count: true)
+      verification_only?(facts) -> row("implementation", "skipped", detail: "verification only")
       planning_state == "pending" -> row("implementation", "pending")
       unrecorded?(facts) -> row("implementation", "unknown", detail: "not recorded")
       true -> row("implementation", "pending")
@@ -196,20 +205,22 @@ defmodule Ryker.Work.TaskStages do
 
   defp review_row(facts, bucket) do
     cond do
-      bucket["goals"] != [] -> model_row("self_review", facts, bucket)
-      unrecorded?(facts) -> row("self_review", "unknown", detail: "not recorded")
-      true -> row("self_review", "pending")
+      bucket["goals"] != [] ->
+        model_row("self_review", facts, bucket)
+
+      unrecorded?(facts) ->
+        row("self_review", "unknown", detail: "not recorded")
+
+      verification_only?(facts) and finished_or_blocked?(facts.episode) ->
+        row("self_review", "skipped")
+
+      true ->
+        row("self_review", "pending")
     end
   end
 
   defp local_checks_blocked?(bucket),
     do: Enum.any?(bucket["leaves"], &(&1["required"] and &1["state"] == "blocked"))
-
-  defp draft_pr(
-         %{session: %Session{workspace_task: %{"purpose" => "verification"}}, publication: nil},
-         _stale?
-       ),
-       do: row("draft_pr", "skipped", detail: "verification only")
 
   defp draft_pr(
          %{publication: %Publication.Publication{status: status} = publication} = facts,
@@ -354,12 +365,6 @@ defmodule Ryker.Work.TaskStages do
       else: row("draft_pr", "pending")
   end
 
-  defp ci(
-         %{session: %Session{workspace_task: %{"purpose" => "verification"}}, publication: nil},
-         _stale?
-       ),
-       do: row("ci", "skipped", detail: "verification only")
-
   defp ci(%{publication: %Publication.Publication{status: status}} = facts, stale?)
        when status in @published_statuses do
     checks = checks_detail(facts.followup)
@@ -402,13 +407,6 @@ defmodule Ryker.Work.TaskStages do
 
   defp ci_state(%Publication.Followup{}, checks, url),
     do: row("ci", "running", detail: checks, url: url)
-
-  defp review_and_merge(
-         %{session: %Session{workspace_task: %{"purpose" => "verification"}}, publication: nil},
-         _ci,
-         _stale?
-       ),
-       do: row("review_and_merge", "skipped", detail: "verification only")
 
   defp review_and_merge(
          %{followup: %Publication.Followup{pr_state: :merged}} = facts,
@@ -471,7 +469,10 @@ defmodule Ryker.Work.TaskStages do
 
   defp model_row(stage, facts, bucket, options \\ []) do
     state = model_state(facts, bucket)
-    detail = if options[:count], do: subtask_count(bucket)
+
+    detail =
+      if options[:count] || (state == "failed" and verification_only?(facts)),
+        do: subtask_count(bucket)
 
     row(
       stage,
@@ -491,10 +492,22 @@ defmodule Ryker.Work.TaskStages do
   defp model_state(facts, bucket) do
     goals = bucket["leaves"]
 
-    if Enum.all?(goals, &(&1["state"] in @terminal_goal_states)),
-      do: "completed",
-      else: run_state(facts) || goal_state(goals)
+    cond do
+      Enum.all?(goals, &(&1["state"] in @terminal_goal_states)) ->
+        "completed"
+
+      # A blocked goal has no watcher. Optional goals can also outlive the
+      # worker that recorded them. Neither is evidence of work in progress.
+      finished_or_blocked?(facts.episode) ->
+        if local_checks_blocked?(bucket), do: "failed", else: "stopped"
+
+      true ->
+        run_state(facts) || goal_state(goals)
+    end
   end
+
+  defp finished_or_blocked?(episode),
+    do: episode.state == :complete or Episodes.Episode.verification_blocked?(episode)
 
   defp run_state(%{episode: %Episodes.Episode{state: :cancelled}}), do: "stopped"
 
@@ -560,10 +573,12 @@ defmodule Ryker.Work.TaskStages do
   # A stage waiting on a person or stopped needs attention first; otherwise the current stage is
   # the furthest one at work. A model that starts implementing before it closes its planning step
   # left the card reading "Planning" while files were being edited (Andrew, 2026-10-01).
-  defp mark_current(rows) do
+  defp mark_current(rows, facts) do
     current =
-      Enum.find(rows, &(&1["state"] in ["waiting", "failed"])) ||
-        rows |> Enum.filter(&(&1["state"] == "running")) |> List.last()
+      unless verification_only?(facts) and finished_or_blocked?(facts.episode) do
+        Enum.find(rows, &(&1["state"] in ["waiting", "failed"])) ||
+          rows |> Enum.filter(&(&1["state"] == "running")) |> List.last()
+      end
 
     Enum.map(rows, fn
       ^current -> current |> Map.put("current", true) |> mark_current_subtask()

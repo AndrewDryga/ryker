@@ -1540,6 +1540,53 @@ defmodule Ryker.Work.ValidatorTest do
              )
   end
 
+  test "a disposable check ends after reporting its blocker without waiting for an event" do
+    # An incident received the partial result, but its verification task stayed
+    # open indefinitely. There was no watcher and only an operator could close it.
+    ref = "record:goal_state:verification"
+    detail = "The overlap and its control were not run."
+    final = candidate(empty_outcome(%{"state" => "blocked", "record_refs" => [ref]}), detail)
+
+    goal = %{
+      "id" => "checks",
+      "requested_outcome" => "Verify the candidate",
+      "state" => "blocked",
+      "blocked_ref" => ref
+    }
+
+    workspace =
+      workspace_changes([])
+      |> Map.merge(%{
+        "bound_task" => true,
+        "purpose" => "verification",
+        "fork_head" => "base",
+        "goal_ids" => ["record:task_offer:verification"]
+      })
+
+    validation =
+      context(
+        open_required_goals: [goal],
+        records: %{ref => record("goal_state")},
+        workspace: workspace
+      )
+
+    assert {:accept, %{result: result}} = Validator.validate(final, validation, @now)
+    assert result.continuation == %{"kind" => "complete"}
+    assert result.delivery == :reply
+    assert result.delivery_document["outcome"]["state"] == "blocked"
+    assert result.delivery_document["outcome"]["record_refs"] == [ref]
+    assert result.delivery_document["message"] == detail
+
+    dirty = put_in(validation["workspace"]["unstaged_count"], 1)
+    assert {:reject, _} = Validator.validate(final, dirty, @now)
+    changed = put_in(validation["workspace"]["submitted_input_unchanged"], false)
+    assert {:reject, _} = Validator.validate(final, changed, @now)
+
+    fleet = put_in(validation["workspace"]["goal_ids"], ["operator-fleet-job:verification"])
+    assert {:accept, %{result: held}} = Validator.validate(final, fleet, @now)
+    assert held.continuation["wait_ref"] == ref
+  end
+
   test "a report can retain two blocked read-only checks and one resumption owner" do
     # Two release observations each spent every correction on the same accepted
     # goal states (service data and backups). The report had both blockers.

@@ -191,6 +191,112 @@ defmodule Ryker.StateTools.TaskStartTest do
     assert session.workspace_task["purpose"] == "verification"
   end
 
+  test "a delivered partial verification ends without turning the missing check into success" do
+    # A check returned its blocker to the incident but kept showing active
+    # progress beside a reference to a different task's already merged PR.
+    request = request!(actor_kind: :bot, repository_ref: "ryker")
+    proactive_channel!(request, :proactive)
+
+    check =
+      request
+      |> put_in([:arguments, "purpose"], "verification")
+      |> put_in([:arguments, "return_to_incident"], true)
+
+    assert {:ok, started} = call(check)
+    offer = Repo.get_by!(Record, ref: started["record_ref"])
+    card = Repo.get_by!(TaskCard, record_id: offer.id)
+
+    parent =
+      Corrections.accept!(
+        request.binding,
+        incident_reply("Checking the batching path.", [offer.ref])
+      )
+
+    Corrections.deliver!(request.binding, parent)
+    child = incident_claim!(offer.confirmed_episode_id)
+    token = child.state_token
+    detail = "The overlap and its control were not run."
+
+    for {id, state, description} <- [
+          {"measure", "completed", "The normal-return control exited 0."},
+          {"verify", "blocked", detail}
+        ] do
+      assert {:ok, _} =
+               Ryker.Records.create(token, "plan-#{id}", "goal", %{
+                 "authority" => "read_only",
+                 "id" => id,
+                 "kind" => "check",
+                 "required" => true,
+                 "stage" => "self_review",
+                 "requested_outcome" => "Verify the candidate",
+                 "completion_contract" => "The full check passes on the candidate.",
+                 "prerequisite_goal_ids" => [],
+                 "read_only_repositories" => [],
+                 "writable_repository" => nil
+               })
+
+      if id == "measure" do
+        # A cited earlier attempt is no longer the reason the check stopped.
+        assert {:ok, _} =
+                 Ryker.Records.create(token, "earlier-attempt", "goal_state", %{
+                   "goal_id" => id,
+                   "state" => "blocked",
+                   "detail" => "The required check cannot run on this worker."
+                 })
+      end
+
+      assert {:ok, _} =
+               Ryker.Records.create(token, "result-#{id}", "goal_state", %{
+                 "goal_id" => id,
+                 "state" => state,
+                 "detail" => description
+               })
+    end
+
+    blocked = Repo.get_by!(Record, episode_id: child.episode.id, operation_id: "result-verify")
+    earlier = Repo.get_by!(Record, episode_id: child.episode.id, operation_id: "earlier-attempt")
+
+    reply =
+      put_in(incident_reply(detail, [earlier.ref, blocked.ref]), ["outcome", "state"], "blocked")
+
+    accepted = Corrections.accept!(child, reply)
+    assert accepted.turn.status == :delivery_pending
+    settled = Corrections.deliver!(child, accepted)
+    assert settled.episode.state == :complete
+    assert is_nil(settled.episode.owner_ref)
+    assert settled.turn.delivery_document["outcome"]["state"] == "blocked"
+    refute Repo.get_by(Record, episode_id: child.episode.id, kind: "publication_offer")
+
+    assert {:ok, projected} = TaskCardProjection.build(card)
+    task = projected.document["task_card"]
+    assert task["status"] == "verification_incomplete"
+    assert task["verification"] == detail
+    refute Enum.any?(task["controls"], &(&1 in ~w(stop resume close)))
+    refute Enum.any?(task["stages"], &(&1["current"] or &1["your_turn"]))
+    assert {:ok, rendered} = Renderer.render(projected.document)
+    blocks = Jason.encode!(rendered["blocks"])
+    assert blocks =~ "Verification stopped"
+    assert length(String.split(blocks, detail)) == 2
+    refute blocks =~ ~r/◷|▸|○ Implementation|Draft PR|Review and merge|your turn/
+    assert {:ok, chat} = Ryker.Delivery.ChatCard.project(offer)
+    assert {"Verification stopped", detail} in chat.details
+
+    # If a later refresh cannot show the source, it must still replace the message.
+    assert {:ok, hidden} = TaskCardProjection.build(%{card | channel_ref: "COTHER"})
+    assert {:ok, neutral} = Renderer.render(hidden.document)
+    refute Jason.encode!(neutral) =~ detail
+
+    resumed = incident_claim!(request.binding.episode.id)
+    [input] = Ryker.Records.TaskInstruction.current_inputs(resumed)
+    assert input["content"]["incident_verification"]["state"] == "blocked"
+    assert [outcome] = resumed.turn.submission["context"]["related_outcomes"]
+    assert outcome["source_turn_ref"] == child.turn.id
+    assert outcome["state"] == "blocked"
+    refute outcome["verified"]
+    # Only the original incident can receive this check through its explicit return.
+    assert Ryker.Records.Outcomes.recall(resumed.episode, "ryker") == []
+  end
+
   # Seven automatic repairs were counted while the suspected serialization bottleneck
   # had no executable check. The check needs its result delivered to the investigation.
   test "a proactive incident can run a disposable check and receive its result" do

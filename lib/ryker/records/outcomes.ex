@@ -50,7 +50,7 @@ defmodule Ryker.Records.Outcomes do
 
   defp build_outcome(%Episodes.Episode{state: :complete} = episode) do
     case fetch_latest_settled_turn(episode.id) do
-      {:ok, %Work.Turn{} = turn} -> [document(episode, turn, "complete")]
+      {:ok, %Work.Turn{} = turn} -> [document(episode, turn, settled_state(turn))]
       {:error, :not_found} -> []
     end
   end
@@ -63,6 +63,12 @@ defmodule Ryker.Records.Outcomes do
   end
 
   defp build_outcome(_episode), do: []
+
+  @doc "Finishing a run does not turn the checks its answer left blocked into successes."
+  def settled_state(%Work.Turn{delivery_document: %{"outcome" => %{"state" => "blocked"}}}),
+    do: "blocked"
+
+  def settled_state(%Work.Turn{}), do: "complete"
 
   defp fetch_latest_settled_turn(episode_id),
     do: episode_id |> Work.Turn.Query.latest_settled_with_result() |> Repo.fetch()

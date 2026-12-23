@@ -181,6 +181,14 @@ defmodule Ryker.Work.Validator do
 
   defp checkpoint_violations(violations, _context), do: violations
 
+  # A disposable check that ends with a partial result still has to leave
+  # the admitted source unchanged. Operator fleet jobs own their own waits.
+  defp workspace_violations(violations, %{state: :blocked}, context) do
+    if disposable_check?(context.workspace),
+      do: workspace_violations(violations, %{state: :complete}, context),
+      else: violations
+  end
+
   defp workspace_violations(violations, %{state: :complete}, %{
          workspace: %{"purpose" => "verification", "submitted_input_unchanged" => unchanged}
        }) do
@@ -741,11 +749,17 @@ defmodule Ryker.Work.Validator do
 
   defp accepted_continuation(%{state: :complete}, _context, _now), do: %{"kind" => "complete"}
 
-  # The reply may retain several blockers. One current goal owns resumption
-  # so the work can continue without inventing a timer or another source event.
+  # A disposable check has no candidate to move through review or CI. Its
+  # blocked answer still goes to the incident and must be delivered before
+  # the episode can finish. A real pending decision or event has its own wait.
   defp accepted_continuation(%{state: :blocked} = final, context, _now) do
-    [ref | _other_blockers] = blocked_goal_refs(final, context)
-    %{"kind" => "wait", "wait_kind" => "event", "deadline_at" => nil, "wait_ref" => ref}
+    if disposable_check?(context.workspace) do
+      %{"kind" => "complete"}
+    else
+      # A saved implementation can resume on its review or a later input.
+      [ref | _other_blockers] = blocked_goal_refs(final, context)
+      %{"kind" => "wait", "wait_kind" => "event", "deadline_at" => nil, "wait_ref" => ref}
+    end
   end
 
   # A wait on an approval ends when its run does, never by the clock: Emisar
@@ -766,6 +780,16 @@ defmodule Ryker.Work.Validator do
         continuation
     end
   end
+
+  # For a bound task the executor supplies the offer as its sole workspace goal.
+  defp disposable_check?(%{
+         "bound_task" => true,
+         "purpose" => "verification",
+         "goal_ids" => ["record:task_offer:" <> _]
+       }),
+       do: true
+
+  defp disposable_check?(_workspace), do: false
 
   defp blocked_goal_refs(final, context) do
     for %{blocked_ref: ref} <- context.open_required_goals,

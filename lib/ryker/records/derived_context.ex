@@ -418,7 +418,8 @@ defmodule Ryker.Records.DerivedContext do
     not Repo.exists?(query)
   end
 
-  defp outcome_state?(%Work.Turn{result_ref: result}, "complete"), do: is_binary(result)
+  defp outcome_state?(%Work.Turn{result_ref: result} = turn, "complete"),
+    do: is_binary(result) and Outcomes.settled_state(turn) == "complete"
 
   defp outcome_state?(
          %Work.Turn{cancellation_intent: %{"action" => "block"}, cancellation_receipt: receipt},

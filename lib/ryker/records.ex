@@ -298,6 +298,17 @@ defmodule Ryker.Records do
 
   def open_required_goals(_episode_id), do: []
 
+  @doc "Current required blockers cited by an answer, from the card's source-checked records."
+  def cited_blockers(records, refs) do
+    current =
+      for %{"blocked_ref" => ref} <- current_required_goals(records),
+          ref in refs,
+          into: MapSet.new(),
+          do: ref
+
+    Enum.filter(records, &MapSet.member?(current, &1.ref))
+  end
+
   @doc "The required goals and whether they can be checked without repository write access."
   @spec validation_goals(Ecto.UUID.t()) :: map()
   def validation_goals(episode_id) do

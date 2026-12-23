@@ -40,6 +40,84 @@ defmodule Ryker.Work.TaskStagesTest do
     end
   end
 
+  test "a blocked goal with no watcher never looks like a running or scheduled check" do
+    # A delivered partial result showed a clock for hours with no event source.
+    stages =
+      TaskStages.build(
+        facts(
+          episode: %Episode{
+            state: :waiting_for_event,
+            owner_kind: :event,
+            owner_ref: "record:goal_state:verification"
+          },
+          turn: %Turn{status: :settled},
+          session: %Session{
+            coop_session_id: "session-verify",
+            workspace_task: %{"purpose" => "verification"}
+          },
+          plan:
+            plan([
+              goal("measure", "self_review", "completed"),
+              goal("verify", "self_review", "blocked")
+            ])
+        )
+      )
+
+    assert row(stages, "self_review")["state"] == "failed"
+    assert row(stages, "implementation")["state"] == "skipped"
+    refute Enum.any?(stages, &(&1["state"] in ~w(running waiting) or &1["your_turn"]))
+  end
+
+  test "unfinished optional steps cannot keep a finished PR task running after merge" do
+    # A stale plan can leave the reader waiting for edits on a merged change.
+    facts =
+      facts(
+        episode: %Episode{state: :complete},
+        turn: %Turn{status: :settled},
+        publication: published(),
+        followup: %Followup{pr_state: :merged, checks_state: :passing},
+        plan: plan([goal("drain", "implementation", "working", %{"required" => false})])
+      )
+
+    stages = TaskStages.build(facts)
+    assert row(stages, "implementation")["state"] == "stopped"
+    assert row(stages, "review_and_merge")["detail"] == "merged"
+    refute Enum.any?(stages, & &1["current"])
+
+    # New work after the merge is still real work.
+    active = %{facts | episode: %Episode{state: :working}, turn: %Turn{status: :pending}}
+    assert row(TaskStages.build(active), "implementation")["state"] == "running"
+  end
+
+  test "a verification finished in an earlier stage leaves no check pending" do
+    # A partial result can stop before self-review. No later step is scheduled.
+    facts =
+      facts(
+        episode: %Episode{state: :complete},
+        turn: %Turn{status: :settled},
+        session: %Session{
+          coop_session_id: "session-verify",
+          workspace_task: %{"purpose" => "verification"}
+        },
+        plan: plan([goal("verify", "implementation", "blocked")])
+      )
+
+    rows = TaskStages.build(facts)
+    assert row(rows, "self_review")["state"] == "skipped"
+    refute Enum.any?(rows, &(&1["state"] in ~w(running waiting pending)))
+
+    waiting = %{
+      facts
+      | episode: %Episode{
+          state: :waiting_for_event,
+          owner_kind: :event,
+          owner_ref: "record:event_wait:verification"
+        }
+    }
+
+    assert row(TaskStages.build(waiting), "implementation")["state"] == "waiting"
+  end
+
   test "a merge preserves the last observed checks on the published revision" do
     # A merged access change showed a green CI checkmark beside three of five
     # checks. The merge was the last observation; it reported CI still pending.

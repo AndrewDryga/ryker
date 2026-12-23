@@ -16,10 +16,10 @@ defmodule Ryker.Slack.Renderer.WorkCards do
   @incident_goals 8
   @goal_outcome 200
   @incident_statuses ~w(provisioning investigating action_required waiting_for_input waiting_for_event stopping resolved cancelled paused)
-  @task_statuses ~w(queued working waiting_for_input waiting_for_event blocked action_required stopping stopped reviewing ready_to_publish published completed discarded cancelled)
+  @task_statuses ~w(queued working waiting_for_input waiting_for_event blocked verification_incomplete action_required stopping stopped reviewing ready_to_publish published completed discarded cancelled)
   # Every key a task card may carry. The function head requires all but the
   # optional links, the request and the resume reference.
-  @task_fields ~w(action_needed controls publication question_url repository repository_url request resume_ref stages status summary task_ref title ui_revision updated_at verification)
+  @task_fields ~w(action_needed controls publication question_url repository repository_url request resume_ref stages status summary task_ref title ui_revision updated_at verification verification_only)
   # The work document is shared with the control-plane card, which owns diff
   # reading. `view_diff` stays a valid document control there and never becomes
   # a Slack control: Slack links out and never pages a patch.
@@ -159,8 +159,9 @@ defmodule Ryker.Slack.Renderer.WorkCards do
       # Slack truncates a notification, so what survives is the front of this
       # string: the title, which is how a person recognizes the work.
       text =
-        "#{escape(title)}: #{label}. #{escape(summary)}" <>
-          verification_text(task["verification"]) <> notice_text(status, action_needed)
+        "#{escape(title)}: #{label}. " <>
+          task_summary(status, summary, task["verification"]) <>
+          notice_text(status, action_needed)
 
       {publication_blocks, controls_block} =
         one_row(
@@ -169,7 +170,7 @@ defmodule Ryker.Slack.Renderer.WorkCards do
         )
 
       blocks =
-        ([section("*#{escape(title)}*")] ++
+        ([section("*#{escape(title)}*"), verification_result(task)] ++
            TaskCardDetails.blocks(task) ++
            [
              stopped_line(status, action_needed),
@@ -350,6 +351,7 @@ defmodule Ryker.Slack.Renderer.WorkCards do
   defp task_status_label("waiting_for_input"), do: "Waiting for input"
   defp task_status_label("waiting_for_event"), do: "Waiting for verification"
   defp task_status_label("blocked"), do: "Verification blocked"
+  defp task_status_label("verification_incomplete"), do: "Verification stopped"
   defp task_status_label("action_required"), do: "Action required"
   defp task_status_label("stopping"), do: "Stopping current work"
   defp task_status_label("stopped"), do: "Stopped"
@@ -416,6 +418,20 @@ defmodule Ryker.Slack.Renderer.WorkCards do
   defp notice_text("stopped", value) when is_binary(value), do: " " <> escape(value)
   defp notice_text(_status, value), do: action_needed_text(value)
 
+  # A finished check's result belongs above a potentially long request.
+  # Progress notes written while the worker was running can now be stale.
+  defp verification_result(%{"status" => "verification_incomplete", "verification" => text})
+       when is_binary(text),
+       do: section("*Verification stopped*\n#{escape(text)}")
+
+  defp verification_result(_task), do: nil
+
+  defp task_summary("verification_incomplete", _summary, text) when is_binary(text),
+    do: escape(text)
+
+  defp task_summary(_status, summary, text), do: escape(summary) <> verification_text(text)
+
+  defp verification_line("verification_incomplete", _text), do: nil
   defp verification_line(_status, nil), do: nil
   defp verification_line("blocked", text), do: section("*Verification blocked*\n#{escape(text)}")
   defp verification_line(_status, text), do: section("*Verification*\n#{escape(text)}")

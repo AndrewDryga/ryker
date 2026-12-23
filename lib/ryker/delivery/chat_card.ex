@@ -621,10 +621,7 @@ defmodule Ryker.Delivery.ChatCard do
       []
       |> optional_detail("Repository", task["repository"])
       |> optional_detail("Pull request", discarded(task["publication"]))
-      |> optional_detail(
-        if(task["status"] == "blocked", do: "Verification blocked", else: "Verification"),
-        task["verification"]
-      )
+      |> optional_detail(verification_label(task["status"]), task["verification"])
       |> optional_detail(next_label(task["status"]), task["action_needed"])
 
     card = %{
@@ -645,6 +642,10 @@ defmodule Ryker.Delivery.ChatCard do
     card
     |> optional_card_ref(:publication_ref, get_in(task, ["publication", "publication_ref"]))
   end
+
+  defp verification_label("blocked"), do: "Verification blocked"
+  defp verification_label("verification_incomplete"), do: "Verification stopped"
+  defp verification_label(_status), do: "Verification"
 
   defp optional_card_ref(card, key, value) when is_binary(value), do: Map.put(card, key, value)
   defp optional_card_ref(card, _key, _value), do: card

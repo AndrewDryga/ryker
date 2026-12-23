@@ -213,7 +213,7 @@ defmodule Ryker.Slack.TaskCardProjection do
       "resume_ref" => resume_ref(task_ref, turn, snapshot.workspace_hold)
     }
 
-    document = %{"task_card" => projection}
+    document = %{"task_card" => verification_result(projection, snapshot)}
 
     {:ok,
      %{
@@ -222,6 +222,42 @@ defmodule Ryker.Slack.TaskCardProjection do
        ui_revision: @ui_revision
      }}
   end
+
+  # Finishing the task after delivery only ends the run. Its answer still
+  # says which check could not run. Use only the blocked updates cited by
+  # this answer, already covered by the public source check for goal_records.
+  defp verification_result(task, snapshot) do
+    if Work.TaskStages.verification_only?(snapshot) do
+      task |> Map.put("verification_only", true) |> verification_status(snapshot)
+    else
+      task
+    end
+  end
+
+  defp verification_status(%{"status" => "completed"} = task, %{
+         turn: %Work.Turn{
+           status: :settled,
+           delivery_document: %{"outcome" => %{"state" => "blocked", "record_refs" => refs}}
+         },
+         goal_records: records
+       }) do
+    reasons =
+      records
+      |> Records.cited_blockers(refs)
+      |> Enum.map(&verification/1)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    detail =
+      case reasons do
+        [] -> "I couldn’t finish all the required checks."
+        _ -> reasons |> Enum.join(" ") |> Fields.cut(500)
+      end
+
+    %{task | "status" => "verification_incomplete", "verification" => detail}
+  end
+
+  defp verification_status(task, _snapshot), do: task
 
   defp snapshot(episode) do
     publication = latest_publication(episode.id)
@@ -502,8 +538,10 @@ defmodule Ryker.Slack.TaskCardProjection do
 
     safe =
       task
-      |> Map.take(~w(status task_ref ui_revision updated_at))
+      |> Map.take(~w(task_ref ui_revision updated_at))
       |> Map.merge(%{
+        "status" =>
+          if(task["status"] == "verification_incomplete", do: "stopped", else: task["status"]),
         "title" => "Engineering task",
         "summary" => "Task details are unavailable until their source context can be checked.",
         "action_needed" => nil,
