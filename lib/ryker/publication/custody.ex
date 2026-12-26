@@ -2030,12 +2030,31 @@ defmodule Ryker.Publication.Custody do
   end
 
   defp update!(publication, attributes, now) do
-    attributes = Map.put(attributes, :updated_at, now)
+    attributes =
+      publication
+      |> phase_attempts(attributes)
+      |> Map.put(:updated_at, now)
 
     publication
     |> Publication.Changeset.update(attributes)
     |> Repo.update!()
     |> tap(&broadcast_publication_updated/1)
+  end
+
+  # Backoff and failure reports count attempts at the current step. Keep the
+  # last count on terminal outcomes. Spending a failed review key under its
+  # existing lease still retries the same step, even with a new key.
+  defp phase_attempts(publication, attributes) do
+    status = Map.get(attributes, :status, publication.status)
+    lease = Map.get(attributes, :lease_ref, publication.lease_ref)
+
+    changes =
+      Map.take(attributes, [:status, :review_generation, :recovery_generation, :publish_round])
+
+    if status in @claimable and is_nil(lease) and
+         Enum.any?(changes, fn {key, value} -> value != Map.fetch!(publication, key) end),
+       do: Map.put(attributes, :attempt_count, 0),
+       else: attributes
   end
 
   defp attributes(attributes, fields, error) when is_list(attributes) do

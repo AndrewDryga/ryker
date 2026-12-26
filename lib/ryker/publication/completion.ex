@@ -223,14 +223,21 @@ defmodule Ryker.Publication.Completion do
 
   defp admit_once(publication, episode, turn, identity, now, outcome) do
     destination = turn_destination(turn, episode)
+    card? = Slack.TaskCards.delivered_in?(episode.id, destination)
 
-    outcome =
-      Map.put(
-        outcome,
-        "task_card_delivered",
-        Slack.TaskCards.delivered_in?(episode.id, destination)
-      )
+    # A parked implementation already delivered its failed local check. A
+    # successful draft changes the card, but cannot satisfy that check. Waking
+    # Work here forces another visible blocker and queues CI behind it.
+    if card? and outcome["status"] == "published" and outcome["candidate_turn_id"] == turn.id and
+         turn_owns_verification_wait?(turn, episode) do
+      :ok
+    else
+      content = Map.put(outcome, "task_card_delivered", card?)
+      admit_report(publication, episode, destination, identity, now, content)
+    end
+  end
 
+  defp admit_report(publication, episode, destination, identity, now, outcome) do
     with {:ok, input} <-
            Ingress.Input.new(%{
              actor: %{kind: :system, ref: @source},

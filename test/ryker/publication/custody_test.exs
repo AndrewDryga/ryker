@@ -1223,9 +1223,136 @@ defmodule Ryker.Publication.CustodyTest do
   # but full checks exhausted the worker and the requester had to keep retrying.
   test "a committed task with only local verification blocked goes to review by itself" do
     %{claim: claim} = task_episode!("local-checks-exhausted")
-
     %{claim: work, turn: turn} = blocked_candidate!(claim, "local-checks-exhausted")
+    publish_blocked_draft!(work, turn)
 
+    assert Repo.get!(Episodes.Episode, work.episode.id).state == :working
+  end
+
+  # A single blocked check was reported three times. Publishing the draft
+  # resumed the delivered blocker and passing CI queued another report.
+  test "a draft and its passing checks update the task card without repeating a delivered blocker" do
+    suffix = "carded-local-check"
+    %{episode: episode, card: card, publication: publication} = card_with_passing_checks!(suffix)
+    assert Repo.reload!(episode).queued_input_refs == []
+    assert Custody.claim_next(suffix, 60, :work) == {:ok, nil}
+    assert {:ok, projection} = Ryker.Slack.TaskCardProjection.build(card)
+    task = projection.document["task_card"]
+    assert task["status"] == "blocked"
+    assert task["publication"]["pull_request_url"] == publication.pull_request_url
+    assert Enum.find(task["stages"], &(&1["stage"] == "ci"))["state"] == "completed"
+  end
+
+  # The only card carrying a published draft and three passing checks lost
+  # every stage when Ryker could no longer attest to the original task text.
+  test "same-thread publication receipts survive an unavailable source without exposing its text" do
+    %{card: card, publication: publication, session: session} =
+      card_with_passing_checks!("withheld-task")
+
+    session
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(source_exposure_count: nil, knowledge_exposure_count: nil)
+    |> Repo.update!()
+
+    assert {:ok, projection} = Ryker.Slack.TaskCardProjection.build(card)
+    task = projection.document["task_card"]
+    assert task["repository"] == publication.github_repository
+    assert task["repository_url"] == "https://github.com/acme/ryker"
+    assert task["status"] == "blocked"
+    stages = Map.new(task["stages"], &{&1["stage"], &1})
+    assert stages["implementation"]["state"] == "completed"
+    assert stages["self_review"]["state"] == "failed"
+    assert stages["draft_pr"]["url"] == publication.pull_request_url
+    assert stages["ci"]["state"] == "completed"
+    assert stages["ci"]["detail"] == "3/3"
+    assert task["title"] == "Engineering task"
+    assert task["request"] == nil
+    assert task["publication"] == nil
+    assert task["controls"] -- ~w(stop close timeline) == []
+    assert Enum.all?(task["stages"], &(&1["subtasks"] == [] and is_nil(&1["reason"])))
+    assert {:ok, rendered} = Renderer.render(projection.document)
+    slack = Jason.encode!(rendered)
+    assert slack =~ publication.pull_request_url
+    assert slack =~ "3/3"
+    refute slack =~ "withheld-task"
+    refute slack =~ "exhausted the worker"
+    refute slack =~ "Run the full check"
+
+    for other <- [
+          %{card | channel_ref: "COTHER"},
+          %{card | thread_ref: "different"},
+          %{card | episode_id: Ecto.UUID.generate()},
+          %{card | message_ref: nil}
+        ] do
+      assert {:ok, hidden} = Ryker.Slack.TaskCardProjection.build(other)
+      neutral = hidden.document["task_card"]
+      assert neutral["repository_url"] == nil
+      assert Enum.all?(neutral["stages"], &(&1["state"] == "unknown"))
+    end
+  end
+
+  defp insert_card!(task, episode, availability) do
+    ["slack", workspace, channel] = String.split(episode.destination_conversation_ref, ":")
+
+    Repo.insert!(%Ryker.Slack.TaskCard{
+      record_id: task.id,
+      episode_id: episode.id,
+      ref: "task-card:#{task.id}",
+      workspace_ref: workspace,
+      channel_ref: channel,
+      thread_ref:
+        if(availability == :other_thread,
+          do: "different",
+          else: episode.destination_thread_ref
+        ),
+      message_ref: if(availability != :pending, do: "1787832001.000200"),
+      last_error_code: if(availability == :blocked, do: "slack_api_error"),
+      status: if(availability == :blocked, do: :blocked, else: :active)
+    })
+  end
+
+  defp card_with_passing_checks!(suffix) do
+    %{claim: claim, task: task} = task_episode!(suffix)
+    %{claim: work, turn: turn} = blocked_candidate!(claim, suffix)
+    episode = Repo.reload!(work.episode)
+    card = insert_card!(task, episode, :delivered)
+    publication = publish_blocked_draft!(work, turn)
+    assert Repo.reload!(episode).owner_ref == episode.owner_ref
+    assert {:ok, poll} = Followups.claim_poll(suffix, 60)
+
+    status = %{
+      "base_ref" => "main",
+      "checks_failed" => 0,
+      "checks_passed" => 3,
+      "checks_state" => "passing",
+      "checks_total" => 3,
+      "checks_url" => "#{publication.pull_request_url}/checks",
+      "draft" => true,
+      "head_ref" => String.replace_prefix(publication.branch_ref, "refs/heads/", ""),
+      "head_sha" => publication.commit_sha,
+      "merge_sha" => nil,
+      "merged" => false,
+      "merged_at" => nil,
+      "number" => publication.pull_request_number,
+      "state" => "open",
+      "url" => publication.pull_request_url
+    }
+
+    assert {:ok, _} = Followups.store_poll(publication.ref, poll.lease_ref, status)
+    assert {:ok, delivery} = Followups.claim_delivery(suffix, 60)
+
+    assert {:ok, %{event: %{wakeup_state: :none}, receipt: receipt}} =
+             Ryker.Publication.FollowupExecutor.run_delivery(delivery,
+               adapters: %{"slack" => :unused},
+               api: Ryker.Publication.GitHubStatus,
+               client: nil
+             )
+
+    assert receipt["message_ref"] == card.message_ref
+    %{episode: episode, card: card, publication: publication, session: claim.session}
+  end
+
+  defp publish_blocked_draft!(work, turn) do
     assert Episodes.Episode.verification_blocked?(Repo.get!(Episodes.Episode, work.episode.id))
     refute Repo.exists?(Publication.Query.by_episode_id(work.episode.id))
 
@@ -1285,11 +1412,11 @@ defmodule Ryker.Publication.CustodyTest do
 
     assert {:ok, result_claim} = PublicationCustody.claim_next("publication:draft-result", 60)
 
-    assert {:ok, %Publication{status: :published}} =
+    assert {:ok, %Publication{status: :published} = published} =
              PublicationCustody.settle_task_phase(publication.ref, result_claim.lease_ref)
 
-    assert Repo.get!(Episodes.Episode, work.episode.id).state == :working
     assert Repo.exists?(Followup.Query.by_publication_id(publication.id))
+    published
   end
 
   test "a saved update parked at local verification on an existing PR still goes to review" do
@@ -2091,23 +2218,7 @@ defmodule Ryker.Publication.CustodyTest do
       %{claim: claim, task: task} = task_episode!(name)
       %{claim: work} = corrected_candidate!(claim, name, "one")
       episode = work.episode
-      ["slack", workspace, channel] = String.split(episode.destination_conversation_ref, ":")
-
-      Repo.insert!(%Ryker.Slack.TaskCard{
-        record_id: task.id,
-        episode_id: episode.id,
-        ref: "task-card:#{task.id}",
-        workspace_ref: workspace,
-        channel_ref: channel,
-        thread_ref:
-          if(@availability == :other_thread,
-            do: "different",
-            else: episode.destination_thread_ref
-          ),
-        message_ref: if(@availability != :pending, do: "1787832001.000200"),
-        last_error_code: if(@availability == :blocked, do: "slack_api_error"),
-        status: if(@availability == :blocked, do: :blocked, else: :active)
-      })
+      insert_card!(task, episode, @availability)
 
       publish_task_publication!(work, name, "one", report: false)
       assert {:ok, report} = Custody.claim_next(name, 60, :work)
@@ -2368,6 +2479,82 @@ defmodule Ryker.Publication.CustodyTest do
     assert state["published_revision"] == nil
   end
 
+  # The first unavailable push counted the successful review and its delivery
+  # as two failures. Work started a progress report 18 seconds before the
+  # retry succeeded, then started another report for the same change.
+  test "a task reports a retryable push failure only after three attempts to publish" do
+    suffix = "publish-retries"
+    %{claim: claim} = task_episode!(suffix)
+    %{claim: work} = corrected_candidate!(claim, suffix, "one")
+    publication = Repo.get_by!(Publication, episode_id: work.episode.id)
+    review_task_publication!(publication, work, suffix, "one")
+
+    for attempt <- 1..3 do
+      assert {:ok, publishing} = PublicationCustody.claim_next("push:#{attempt}", 60)
+      assert publishing.publication.status == :publish_pending
+
+      assert {:ok, deferred} =
+               PublicationCustody.defer(
+                 publication.ref,
+                 publishing.lease_ref,
+                 60,
+                 "coop_unavailable",
+                 "Coop did not answer."
+               )
+
+      # The next poll checks for a missed report even while the push backs off.
+      assert PublicationCustody.claim_next("poll:#{attempt}", 60) == {:ok, nil}
+
+      if attempt < 3 do
+        assert Custody.claim_next("no-report:#{attempt}", 60, :work) == {:ok, nil}
+        Repo.update_all(Publication.Query.by_ref(publication.ref), set: [next_attempt_at: @now])
+      end
+
+      assert deferred.attempt_count == attempt
+    end
+
+    assert {:ok, report} = Custody.claim_next("report-push-failure", 60, :work)
+    assert report.episode.id == work.episode.id
+    assert report.turn.turn_ref =~ "publication-result:"
+    assert report.episode.queued_input_refs == []
+  end
+
+  # A lost review needs a new Coop key for each retry. Losing three reviews
+  # must still surface the failure even though each key was only used once.
+  test "replacing a failed review key keeps the current review's retry count" do
+    suffix = "spent-review"
+    %{claim: claim} = task_episode!(suffix)
+    %{claim: work} = corrected_candidate!(claim, suffix, "one")
+
+    for attempt <- 1..3 do
+      assert {:ok, review} = PublicationCustody.claim_next("review:#{attempt}", 60)
+      publication = review.publication
+
+      assert {:ok, _advanced} =
+               PublicationCustody.advance_review_generation(
+                 publication.ref,
+                 review.lease_ref,
+                 publication.review_generation
+               )
+
+      assert {:ok, deferred} =
+               PublicationCustody.defer(
+                 publication.ref,
+                 review.lease_ref,
+                 60,
+                 "publication_review_generation_spent",
+                 "The worker restarted."
+               )
+
+      assert deferred.attempt_count == attempt
+      Repo.update_all(Publication.Query.by_ref(publication.ref), set: [next_attempt_at: @now])
+    end
+
+    assert {:ok, report} = Custody.claim_next("report-review-failure", 60, :work)
+    assert report.episode.id == work.episode.id
+    assert report.turn.turn_ref =~ "publication-result:"
+  end
+
   test "an uncertain existing PR push cannot be retried or retargeted as if nothing happened" do
     %{publication: publication} = PublicationFixture.approved!("uncertain-push")
     {:ok, publishing} = PublicationCustody.claim_next("publication:uncertain-push", 60)
@@ -2427,6 +2614,7 @@ defmodule Ryker.Publication.CustodyTest do
 
     assert rearmed.id == published.id
     assert rearmed.status == :review_pending
+    assert rearmed.attempt_count == 0
 
     # A published correction reused an existing receiver, but its PR still
     # instructed the person to configure the removed webhook. Later status

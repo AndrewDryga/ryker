@@ -10,6 +10,7 @@ defmodule Ryker.Slack.TaskCardProjection do
   alias Ryker.Emisar
   alias Ryker.Episodes
   alias Ryker.GitHub
+  alias Ryker.Knowledge
   alias Ryker.Publication
   alias Ryker.Records
   alias Ryker.Repo
@@ -43,7 +44,9 @@ defmodule Ryker.Slack.TaskCardProjection do
   def build(%TaskCard{} = card) do
     # Snapshot and source checks finish before either caller performs Slack I/O.
     # A later withdrawal is handled by the next refresh, not a lock over HTTP.
-    case Repo.transaction(fn -> build_public(card) end) do
+    case Repo.transaction(fn -> build_public(card) end,
+           timeout: Knowledge.KnowledgeSnapshot.authorization_timeout()
+         ) do
       {:ok, result} -> result
       error -> error
     end
@@ -123,6 +126,7 @@ defmodule Ryker.Slack.TaskCardProjection do
 
         case public_sources(card, record, episode, snapshot) do
           :public -> {:ok, public_errors(projection, snapshot)}
+          :stale -> {:ok, receipt_progress(projection, card, snapshot.publication)}
           :withdrawn -> {:ok, neutral(projection)}
           {:error, reason} -> {:error, reason}
         end
@@ -170,7 +174,6 @@ defmodule Ryker.Slack.TaskCardProjection do
       publication_offer: publication_offer
     } = snapshot
 
-    progress = Enum.map(snapshot.progress_records, &progress_detail/1)
     fix = snapshot.automatic_fix
     settled? = settled_on_github?(snapshot.followup)
 
@@ -205,7 +208,7 @@ defmodule Ryker.Slack.TaskCardProjection do
       "question_url" => question_url(wait),
       "verification" => verification(wait),
       "status" => wait_status(status(episode, turn, attention, offer), wait),
-      "summary" => summary(record, progress),
+      "summary" => summary(record, snapshot.progress_record),
       "task_ref" => task_ref,
       "title" => record.payload["title"],
       "ui_revision" => @ui_revision,
@@ -269,11 +272,10 @@ defmodule Ryker.Slack.TaskCardProjection do
       session: Repo.peek(Work.Session.Query.latest_of_episode(episode.id)),
       publication: publication,
       followup: followup(publication),
-      records: Records.retained_records(episode.id),
       wait: active_wait(episode),
       publication_offer: latest_publication_offer(episode.id),
       goal_records: Records.goal_records(episode.id),
-      progress_records: progress_records(episode.id),
+      progress_record: latest_progress(episode.id),
       workspace_hold: Work.Recovery.workspace_hold(turn)
     }
   end
@@ -322,24 +324,15 @@ defmodule Ryker.Slack.TaskCardProjection do
 
   defp repository_url(_publication), do: nil
 
-  defp progress_records(episode_id) do
+  defp latest_progress(episode_id) do
     episode_id
     |> Records.Record.Query.by_episode_id()
     |> Records.Record.Query.by_kind("progress")
     |> Records.Record.Query.in_use()
     |> Records.Record.Query.not_feedback_progress()
     |> Records.Record.Query.ordered_by_sequence_desc()
-    |> Records.Record.Query.limit_to(4)
-    |> Repo.all()
-    |> Enum.reverse()
-  end
-
-  defp progress_detail(record) do
-    %{
-      "phase" => Fields.cut(record.payload["phase"], 60),
-      "summary" => Fields.cut(record.payload["summary"], 600),
-      "at" => DateTime.to_iso8601(record.inserted_at)
-    }
+    |> Records.Record.Query.limit_to(1)
+    |> Repo.peek()
   end
 
   defp public_sources(card, record, episode, snapshot) do
@@ -365,10 +358,10 @@ defmodule Ryker.Slack.TaskCardProjection do
       :public
     else
       # A concurrent turn may hold the source session while this card refreshes.
-      # Keep the published card until the check can finish; only a withdrawn or
-      # mismatched source authorizes replacing its details with the neutral card.
+      # Keep the published card until the check can finish. A stale proof
+      # withholds all prose, even when the task has its own GitHub receipt.
       {:error, {:work_knowledge_context_stale, _, _}} ->
-        :withdrawn
+        :stale
 
       {:error, reason} when reason != :task_card_source_not_found ->
         {:error, reason}
@@ -398,10 +391,12 @@ defmodule Ryker.Slack.TaskCardProjection do
   end
 
   defp snapshot_documents(snapshot) do
-    (Enum.map(List.wrap(snapshot.wait), &Records.Record.document/1) ++
-       snapshot.records ++
-       Enum.map(snapshot.goal_records ++ snapshot.progress_records, &Records.Record.document/1) ++
-       Enum.reject([snapshot.publication_offer], &is_nil/1))
+    # Check the records the card draws. Operator history also includes
+    # replaced measurements that cannot supply a current proof.
+    records =
+      List.wrap(snapshot.wait) ++ snapshot.goal_records ++ List.wrap(snapshot.progress_record)
+
+    (Enum.map(records, &Records.Record.document/1) ++ List.wrap(snapshot.publication_offer))
     |> Enum.uniq_by(& &1["ref"])
     |> Enum.map(&Records.DerivedContext.record/1)
   end
@@ -533,7 +528,35 @@ defmodule Ryker.Slack.TaskCardProjection do
     "This draft's branch already has a #{closed} that Ryker didn't open, so Ryker won't use it. Update publishes the change on a new branch."
   end
 
-  defp neutral(projection) do
+  # This task's card is also the delivery receipt for its GitHub updates.
+  # The publication has its own destination and repository binding. It can
+  # establish progress there without disclosing the original task text.
+  defp receipt_progress(
+         projection,
+         %TaskCard{episode_id: id, message_ref: message} = card,
+         %Publication.Publication{
+           episode_id: id,
+           status: :published,
+           publication_receipt: receipt,
+           github_repository: repository
+         } = publication
+       )
+       when is_binary(message) and is_map(receipt) and is_binary(repository) do
+    if Publication.Completion.task?(publication) and same_destination?(card, publication) and
+         publication.destination_thread_ref == card.thread_ref do
+      neutral(projection, %{
+        "repository" => repository,
+        "repository_url" => repository_url(publication),
+        "stages" => Work.TaskStages.published_progress(projection.document["task_card"]["stages"])
+      })
+    else
+      neutral(projection)
+    end
+  end
+
+  defp receipt_progress(projection, _card, _publication), do: neutral(projection)
+
+  defp neutral(projection, progress \\ %{}) do
     task = projection.document["task_card"]
 
     safe =
@@ -548,12 +571,11 @@ defmodule Ryker.Slack.TaskCardProjection do
         "repository" => "Repository details unavailable",
         "repository_url" => nil,
         "request" => nil,
-        # The stage list survives, with every disposition withheld: an
-        # unreadable source is unknown progress, not absent progress.
         "stages" => Work.TaskStages.unknown(),
         "publication" => nil,
         "controls" => Enum.filter(task["controls"], &(&1 in ~w(stop close timeline)))
       })
+      |> Map.merge(progress)
 
     replace_task(projection, safe)
   end
@@ -839,12 +861,10 @@ defmodule Ryker.Slack.TaskCardProjection do
 
   defp question_url(_wait), do: nil
 
-  defp summary(record, progress) do
-    case List.last(progress) do
-      %{"summary" => summary} -> summary
-      _missing -> record.payload["prompt"] |> StateTools.TaskTools.request() |> Fields.cut(500)
-    end
-  end
+  defp summary(record, nil),
+    do: record.payload["prompt"] |> StateTools.TaskTools.request() |> Fields.cut(500)
+
+  defp summary(_record, progress), do: Fields.cut(progress.payload["summary"], 600)
 
   defp publication(nil, _followup, _fix), do: nil
 

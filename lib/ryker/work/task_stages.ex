@@ -41,6 +41,33 @@ defmodule Ryker.Work.TaskStages do
   @spec unknown() :: [map()]
   def unknown, do: Enum.map(@stages, &row(&1, "unknown"))
 
+  @doc """
+  Progress for a task with a published draft when its source text is unavailable.
+  Keep typed dispositions and host counts and links. Reasons, subtasks and
+  review findings can contain private text and must never be copied.
+  """
+  @spec published_progress([map()]) :: [map()]
+  def published_progress(stages) do
+    Enum.map(stages, fn stage ->
+      fields =
+        case stage do
+          %{"stage" => name} when name in ~w(draft_pr ci review_and_merge) ->
+            ~w(current detail url your_turn)
+
+          %{"stage" => "implementation"} ->
+            ~w(current detail)
+
+          %{"stage" => "self_review", "detail" => "local verification incomplete"} ->
+            ~w(current detail)
+
+          _ ->
+            ~w(current)
+        end
+
+      Map.merge(row(stage["stage"], stage["state"]), Map.take(stage, fields))
+    end)
+  end
+
   @doc "A disposable check owns no PR, even when the conversation links to one."
   def verification_only?(%{
         session: %Session{workspace_task: %{"purpose" => "verification"}},

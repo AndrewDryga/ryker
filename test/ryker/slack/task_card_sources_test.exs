@@ -13,6 +13,7 @@ defmodule Ryker.Slack.TaskCardSourcesTest do
   alias Ryker.Records.Record
   alias Ryker.Slack.{InteractionAudit, InteractionRepaint, Renderer, TaskCard, TaskCardProjection}
   alias Ryker.Slack.{TaskCardWorker, WorkRecord}
+  alias Ryker.StateTools.FixedTools
   alias Ryker.Work.{Custody, Session}
 
   @captured Jason.decode!(File.read!("testdata/learning/recorded-private-source-citation.json"))
@@ -49,6 +50,32 @@ defmodule Ryker.Slack.TaskCardSourcesTest do
       assert Jason.encode!(audit.document) =~ @captured["arguments"]["observation"]
       assert Repo.get!(Record, fixture.offer.id).payload == fixture.offer.payload
     end
+  end
+
+  # One stale record could erase the repository and all seven stages even
+  # when neither the measurement nor its replacement appeared on the card.
+  test "correcting unrelated evidence preserves progress but revoking its source still hides it" do
+    fixture = fixture!(:progress)
+    binding = Map.put(fixture.task, :state_token, Records.token(fixture.task.turn))
+    args = Map.put(@captured["arguments"], "source_ref", "observation:#{fixture.source.id}")
+
+    assert {:ok, %{"record_ref" => ref}} =
+             FixedTools.call("cite_source", args, %{binding: binding})
+
+    assert {:ok, before} = TaskCardProjection.build(fixture.card)
+    assert before.document["task_card"]["repository"] == "tenant-infra"
+
+    assert {:ok, [original]} = Records.fetch_for_episode(fixture.task.episode.id, [ref])
+    replacement = Map.put(original.payload, "supersedes", [ref])
+    assert {:ok, _} = Records.create(binding.state_token, "correction", "evidence", replacement)
+
+    assert {:ok, corrected} = TaskCardProjection.build(fixture.card)
+    task = corrected.document["task_card"]
+    assert task["repository"] == "tenant-infra"
+    assert task["stages"] == before.document["task_card"]["stages"]
+    KnowledgeFixtures.revoke!(fixture.source)
+    assert {:ok, withdrawn} = TaskCardProjection.build(fixture.card)
+    assert_neutral(withdrawn.document)
   end
 
   test "interaction repaint shares the withdrawn-source publication fence" do

@@ -617,6 +617,11 @@ parent heading, another stage's goal and a superseded attempt are never counted.
 not exist yet has no denominator at all rather than `0/0`, and goals retained before typed stage
 membership existed stay in a separate unrecorded row instead of being backfilled into a guess.
 
+Ryker checks the sources behind the text on the card. Correcting unrelated evidence leaves the
+card intact. If a source can no longer be verified, Ryker hides the request, subtask text and
+failure reasons. A published draft tied to that task and Slack thread still supplies the
+repository, PR link and CI results. The card keeps the stage indicators without the private text.
+
 A completed goal is never reopened. When changed work needs a check to run again, the model plans
 a successor attempt with `successor_of` naming the terminal goal it repeats, and the earlier
 result stays exactly as recorded. `update_goal` carries `evidence_refs`, the citation records that
@@ -776,7 +781,11 @@ host rejects them for nonoperators before any repository or session mutation:
   event from the wait is not lost. A correction that completes in scope re-arms the task's own publication for a fresh
   review and updates that same pull request: one task keeps one publication and one draft PR, the
   card returns to the reviewing stage with its **Open draft PR** link intact. Automatic task
-  phases update the task card; Work writes the reply after receiving the saved publication outcome.
+  phases update the task card. If Ryker already reported a blocked local check in that thread,
+  publishing the draft and passing CI update the card without repeating the blocker. The local
+  check remains unresolved. Without an active card in that thread, Work still reports the draft.
+  Each publication step counts its own retries. A conflict needs attention immediately, while
+  a transient failure reaches Work on the third unsuccessful attempt at the same step.
   Standalone operator publication offers retain separate review notifications. After the draft merged
   or closed, a correction opens a new draft on a branch of its own instead, since GitHub keeps
   the ended pull request's branch name. The prior generation's
