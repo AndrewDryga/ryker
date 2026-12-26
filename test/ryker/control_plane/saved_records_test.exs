@@ -58,7 +58,7 @@ defmodule Ryker.ControlPlane.SavedRecordsTest do
         )
     }
 
-    [step] = TraceWork.record_steps([record])
+    [step] = TraceWork.project_records([record]).steps
     assert step.stage == "Tool call"
     assert step.at == at
     assert ToolCard.line(step).title == "Emisar run"

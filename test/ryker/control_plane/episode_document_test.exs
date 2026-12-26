@@ -82,7 +82,7 @@ defmodule Ryker.ControlPlane.EpisodeDocumentTest do
       }
     }
 
-    steps = Ryker.ControlPlane.EpisodeTrace.Work.record_steps([record])
+    steps = Ryker.ControlPlane.EpisodeTrace.Work.project_records([record]).steps
 
     document =
       snapshot
@@ -153,7 +153,7 @@ defmodule Ryker.ControlPlane.EpisodeDocumentTest do
       snapshot
       |> put_in(
         [:trace, :steps],
-        Ryker.ControlPlane.EpisodeTrace.Work.record_steps([evidence, disk, finding])
+        Ryker.ControlPlane.EpisodeTrace.Work.project_records([evidence, disk, finding]).steps
       )
       |> render_episode([])
       |> LazyHTML.from_fragment()

@@ -101,6 +101,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
     platform_actions = Outcome.platform_actions(episode.id)
     publications = Outcome.publications(episode.id)
     source = Input.source_link(episode, events, inputs)
+    projected = EpisodeTrace.Work.project_records(records)
 
     steps =
       []
@@ -117,7 +118,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
       |> Kernel.++(EpisodeTrace.Work.turn_steps(turns, sessions, events))
       |> Kernel.++(activity)
       |> Kernel.++(EpisodeTrace.Work.slack_status_steps(episode.id))
-      |> Kernel.++(EpisodeTrace.Work.record_steps(records))
+      |> Kernel.++(projected.steps)
       |> Kernel.++(EpisodeTrace.Work.coop_steps(sessions))
       |> Kernel.++(Outcome.platform_action_steps(platform_actions))
       |> Kernel.++(Outcome.incident_steps(episode.id))
@@ -156,7 +157,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace do
       state: page_state(episode, stopped),
       stats: stats(steps, activity_page, totals),
       steps: steps,
-      work_plan: EpisodeTrace.Work.work_plan(records),
+      work_plan: projected.work_plan,
       stopped: stopped
     }
   end

@@ -14,6 +14,30 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Query do
   alias Ryker.Slack
   alias Ryker.Work
 
+  # Routing context belongs to the paged model cards. A trace can show
+  # 200 inputs and 20 revisions without decoding any of those snapshots.
+  @input_fields Ingress.Inbox.Entry.__schema__(:fields) --
+                  [:admission_context, :work_profile, :source_capabilities]
+
+  @doc "The episode key for a routed message without loading its stored input."
+  def select_episode_key(input_id) do
+    from(input in Ingress.Inbox.Entry,
+      join: episode in Episodes.Episode,
+      on: input.episode_id == episode.id,
+      where: input.id == ^input_id,
+      select: episode.key
+    )
+  end
+
+  @doc "The inputs used for timing and preparation. Raw envelopes are read with revisions."
+  def inputs(episode_id) do
+    fields = @input_fields -- [:source_envelope]
+
+    episode_id
+    |> Ingress.Inbox.Entry.Query.by_episode_id()
+    |> select([ingress_inbox_entries: e], struct(e, ^fields))
+  end
+
   @doc "One retained output selected by the delivered turn in this episode."
   def delivered_artifact(episode_id, turn_id, ref) do
     from(a in Artifacts.OutputArtifact,
@@ -57,7 +81,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Query do
       where: entry.episode_id == ^episode_id,
       order_by: [desc: entry.occurred_at, desc: entry.id],
       limit: ^limit,
-      select: {entry, {current.id, current.event_kind}}
+      select: {struct(entry, ^@input_fields), {current.id, current.event_kind}}
     )
   end
 

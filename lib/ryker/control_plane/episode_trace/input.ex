@@ -5,8 +5,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Input do
   the source message.
   """
   import Ryker.ControlPlane.EpisodeTrace.Step
-  alias Ryker.ControlPlane.ConsolePeople
-  alias Ryker.ControlPlane.SourceText
+  alias Ryker.ControlPlane.{ConsolePeople, EpisodeTrace, SourceText}
   alias Ryker.ConversationRef
   alias Ryker.Episodes
   alias Ryker.GitHub
@@ -16,6 +15,8 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Input do
   alias Ryker.Slack
   alias Ryker.StateTools
 
+  @input_limit 200
+
   @doc """
   The episode's admitted inputs, oldest first: the one that started it and the
   newest 200. The oldest 200 left a long request's timeline stopping long
@@ -23,24 +24,28 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Input do
   """
   @spec rows(Ecto.UUID.t()) :: [Ingress.Inbox.Entry.t()]
   def rows(episode_id) do
-    in_episode = Ingress.Inbox.Entry.Query.by_episode_id(episode_id)
-
-    first =
-      in_episode
-      |> Ingress.Inbox.Entry.Query.ordered_by_occurred_at()
-      |> Ingress.Inbox.Entry.Query.limit_to(1)
-      |> Repo.peek()
+    in_episode = EpisodeTrace.Query.inputs(episode_id)
 
     newest =
       in_episode
       |> Ingress.Inbox.Entry.Query.ordered_by_occurred_at_desc()
-      |> Ingress.Inbox.Entry.Query.limit_to(200)
+      |> Ingress.Inbox.Entry.Query.limit_to(@input_limit)
       |> Repo.all()
       |> Enum.reverse()
 
-    if is_nil(first) or Enum.any?(newest, &(&1.id == first.id)),
-      do: newest,
-      else: [first | newest]
+    if length(newest) < @input_limit do
+      newest
+    else
+      first =
+        in_episode
+        |> Ingress.Inbox.Entry.Query.ordered_by_occurred_at()
+        |> Ingress.Inbox.Entry.Query.limit_to(1)
+        |> Repo.peek()
+
+      if is_nil(first) or Enum.any?(newest, &(&1.id == first.id)),
+        do: newest,
+        else: [first | newest]
+    end
   end
 
   @doc """

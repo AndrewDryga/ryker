@@ -502,6 +502,21 @@ defmodule Ryker.ControlPlane.BriefingCountsTest do
     refute html =~ "not sent to the model"
   end
 
+  # The trace fetched every input's full routing context in the input
+  # window and again for message revisions. Only the model cards use it.
+  test "the trace reads messages without fetching their routing snapshots" do
+    title = String.duplicate("Investigate candidate history. ", 2_000)
+    snapshot = %{"candidates" => [%{"digest" => %{"title" => title}}]}
+    {entry, episode} = admitted!(snapshot)
+
+    {{:ok, detail}, statements} =
+      QueryWork.statements(fn -> EpisodeProjection.fetch(episode.key) end)
+
+    assert [%{id: id, text: "Check the alert"}] = detail.trace.case_file.conversation
+    assert id == entry.id
+    assert QueryWork.bytes_returned(statements, "ingress_inbox_entries") < byte_size(title)
+  end
+
   # Checking candidate links cost a round trip for every routing attempt,
   # up to 200 on an expanded timeline. A shared lookup still has to keep
   # each input's links separate and omit episodes that no longer exist.

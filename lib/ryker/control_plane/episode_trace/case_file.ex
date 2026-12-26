@@ -17,6 +17,8 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
   alias Ryker.Text
   alias Ryker.Work
 
+  @message_limit 20
+
   @doc """
   The case file: the latest messages and replies in display order, the
   page's title and repository, and whether a reply is still owed.
@@ -30,21 +32,26 @@ defmodule Ryker.ControlPlane.EpisodeTrace.CaseFile do
 
     base = EpisodeTrace.Query.messages(episode_id)
 
-    first =
-      base
-      |> EpisodeTrace.Query.ordered_by_occurred_at()
-      |> EpisodeTrace.Query.limit_to(1)
-      |> Repo.peek()
-
-    first = if first, do: case_message(first, options)
-
     messages =
       base
       |> EpisodeTrace.Query.ordered_by_occurred_at_desc()
-      |> EpisodeTrace.Query.limit_to(20)
+      |> EpisodeTrace.Query.limit_to(@message_limit)
       |> Repo.all()
       |> Enum.reverse()
       |> Enum.map(&case_message(&1, options))
+
+    first =
+      if length(messages) < @message_limit do
+        List.first(messages)
+      else
+        oldest =
+          base
+          |> EpisodeTrace.Query.ordered_by_occurred_at()
+          |> EpisodeTrace.Query.limit_to(1)
+          |> Repo.peek()
+
+        if oldest, do: case_message(oldest, options)
+      end
 
     # The timeline shows each revision where it happened: the message as it was
     # sent, and an edit or deletion at the time it was made. The case file above

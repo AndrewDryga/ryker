@@ -282,48 +282,61 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Work do
   end
 
   @doc """
-  One step per state record the model wrote, at the time it was recorded.
-  Plan changes carry only that record's state, never a later result. A piece
-  of evidence carries the row its Observations card shows (`observations/1`).
+  The state records in sequence order and the latest checklist. Each change
+  keeps its own snapshot, so later results never appear on earlier cards.
   """
-  def record_steps(records) do
+  def project_records(records) do
     anchors = record_anchors(records)
+    initial = %{goals: [], by_id: %{}, states: %{}, snapshot: nil}
 
-    {steps, _history} =
+    {steps, plan} =
       records
       |> Enum.sort_by(& &1.sequence)
       |> Enum.with_index(1)
-      |> Enum.map_reduce([], &historical_step(&1, &2, anchors))
+      |> Enum.map_reduce(initial, &historical_step(&1, &2, anchors))
 
-    steps
+    %{steps: steps, work_plan: plan.snapshot}
   end
 
-  defp historical_step({%{kind: kind} = record, _index}, history, anchors)
+  defp historical_step({%{kind: kind} = record, _index}, plan, anchors)
        when kind in ~w(goal goal_state) do
-    retained = history ++ [record]
-    goals = for goal <- retained, goal.kind == "goal", into: %{}, do: {goal.subject_ref, goal}
-    previous = current_plan(history, anchors)
-    snapshot = current_plan(retained, anchors)
-    step = plan_record_step(record, goals, anchors)
+    previous = plan.snapshot
     prior = previous && Enum.find(previous.steps, &(&1.goal_id == record.subject_ref))
+
+    plan = update_plan(plan, record)
+    step = plan_record_step(record, plan.by_id, anchors)
+    snapshot = current_plan(plan, step.plan_change, prior, anchors)
 
     change =
       step.plan_change
       |> Map.put(:snapshot, snapshot)
       |> Map.put(:previous_status, prior && prior.status)
 
-    {%{step | plan_change: change}, retained}
+    {%{step | plan_change: change}, %{plan | snapshot: snapshot}}
   end
 
-  defp historical_step({record, index}, history, anchors),
-    do: {record_step(record, index, anchors), history}
+  defp historical_step({record, index}, plan, anchors),
+    do: {record_step(record, index, anchors), plan}
+
+  # Earlier states live on their own steps. Only the latest state per goal
+  # is needed to advance the checklist to the next record.
+  defp update_plan(plan, %{kind: "goal"} = record) do
+    %{
+      plan
+      | goals: plan.goals ++ [record],
+        by_id: Map.put(plan.by_id, record.subject_ref, record)
+    }
+  end
+
+  defp update_plan(plan, %{kind: "goal_state"} = record),
+    do: %{plan | states: Map.put(plan.states, record.subject_ref, record)}
 
   defp plan_record_step(record, goals, anchors) do
     change =
       case {record.kind, goals[record.subject_ref]} do
-        {"goal", goal} -> plan_goal(goal, [], goals, %{}, anchors)
-        {"goal_state", %Records.Record{} = goal} -> plan_goal(goal, [record], goals, %{}, anchors)
-        {"goal_state", nil} -> unplanned_goal(record.subject_ref, [record], anchors)
+        {"goal", goal} -> plan_goal(goal, nil, goals, %{}, anchors)
+        {"goal_state", %Records.Record{} = goal} -> plan_goal(goal, record, goals, %{}, anchors)
+        {"goal_state", nil} -> unplanned_goal(record.subject_ref, record, anchors)
       end
 
     step("record-#{record.id}", :work, record.inserted_at, %{
@@ -695,52 +708,42 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Work do
 
   defp measurements(_dimensions), do: []
 
-  @doc "The latest checklist, separate from the chronological events; nil without a retained plan."
-  def work_plan(records) do
-    anchors = record_anchors(records)
+  # Progress on a visible goal cannot change the tree. Keep the other
+  # steps shared with the last snapshot, including their evidence.
+  defp current_plan(plan, %{kind: "goal_state", goal_id: id} = change, %{depth: depth}, _anchors) do
+    updated = change |> Map.delete(:kind) |> Map.put(:depth, depth)
 
-    records =
-      records
-      |> Enum.filter(&(&1.kind in ~w(goal goal_state)))
-      |> Enum.sort_by(& &1.sequence)
+    steps =
+      Enum.map(plan.snapshot.steps, fn
+        %{goal_id: ^id} -> updated
+        other -> other
+      end)
 
-    current_plan(records, anchors)
+    %{steps: steps}
   end
 
-  defp current_plan([], _anchors), do: nil
-
-  defp current_plan(records, anchors) do
-    goals = for %Records.Record{kind: "goal"} = record <- records, do: record
-
-    states =
-      records
-      |> Enum.filter(&(&1.kind == "goal_state"))
-      |> Enum.group_by(& &1.subject_ref)
-
+  defp current_plan(%{goals: goals, states: states, by_id: by_id}, _change, _prior, anchors) do
     successors =
       for %Records.Record{subject_ref: id, payload: %{"successor_of" => predecessor}} <- goals,
           is_binary(predecessor),
           into: %{},
           do: {predecessor, id}
 
-    by_id = Map.new(goals, &{&1.subject_ref, &1})
-
     planned =
       Enum.map(goals, fn goal ->
-        plan_goal(goal, Map.get(states, goal.subject_ref, []), by_id, successors, anchors)
+        plan_goal(goal, states[goal.subject_ref], by_id, successors, anchors)
       end)
 
     # A goal whose plan record this page does not hold still shows its updates.
     unplanned =
-      for {goal_id, updates} <- states, not Map.has_key?(by_id, goal_id) do
-        unplanned_goal(goal_id, updates, anchors)
+      for {goal_id, latest} <- states, not Map.has_key?(by_id, goal_id) do
+        unplanned_goal(goal_id, latest, anchors)
       end
 
     %{steps: current_steps(planned ++ unplanned, by_id)}
   end
 
-  defp plan_goal(%Records.Record{payload: payload} = goal, updates, by_id, successors, anchors) do
-    latest = List.last(updates)
+  defp plan_goal(%Records.Record{payload: payload} = goal, latest, by_id, successors, anchors) do
     state = (latest && latest.payload["state"]) || "ready"
     {status, tone} = goal_status(state)
 
@@ -771,8 +774,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Work do
     }
   end
 
-  defp unplanned_goal(goal_id, updates, anchors) do
-    latest = List.last(updates)
+  defp unplanned_goal(goal_id, latest, anchors) do
     {status, tone} = goal_status(latest.payload["state"])
 
     %{

@@ -33,8 +33,6 @@ defmodule Ryker.CopiedHelpersTest do
   @kept [
     {"A read composed where it is used, inside the caller's own transaction.",
      ~w(Ryker.CoopFleet.ControlPlane.Shared.fetch_and_lock_worker/1 Ryker.CoopFleet.Enrollment.fetch_and_lock_worker/1)},
-    {"A read composed where it is used.",
-     ~w(Ryker.ControlPlane.ChannelDetail.settings/0 Ryker.ControlPlane.IncidentProjection.settings/0)},
     {"The worker protocol fixes these two streaming hashes (Ryker.Crypto's note).",
      ~w(Ryker.CoopFleet.Bodies.hex/1 Ryker.CoopFleet.WorkspaceCheckpointBundle.hex/1)},
     # One-line normalizers of a stored value, each reading better where it is

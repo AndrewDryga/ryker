@@ -55,14 +55,9 @@ defmodule Ryker.ControlPlane.ModelRequests do
   # Input identities address a specific incoming message, including messages
   # routed into an existing conversation rather than starting a new episode.
   def episode_ref("ingress-input:" <> id = ref) do
-    with {:ok, id} <- Ecto.UUID.cast(id),
-         {:ok, %Ingress.Inbox.Entry{episode_id: episode_id}} when not is_nil(episode_id) <-
-           Repo.fetch(Ingress.Inbox.Entry.Query.by_id(id)),
-         {:ok, %Episodes.Episode{key: key}} <-
-           Repo.fetch(Episodes.Episode.Query.by_id(episode_id)) do
-      key
-    else
-      _ -> ref
+    case Ecto.UUID.cast(id) do
+      {:ok, id} -> Repo.one(EpisodeTrace.Query.select_episode_key(id)) || ref
+      :error -> ref
     end
   end
 

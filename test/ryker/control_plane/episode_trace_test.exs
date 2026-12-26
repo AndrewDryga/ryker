@@ -549,7 +549,7 @@ defmodule Ryker.ControlPlane.EpisodeTraceTest do
       status: :open
     }
 
-    assert [step] = EpisodeTrace.Work.record_steps([record])
+    assert [step] = EpisodeTrace.Work.project_records([record]).steps
     assert %{label: "Source reference", value: source, identifier: true} in step.details
 
     # Native card review found opaque citation IDs printed as source names

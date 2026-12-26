@@ -128,7 +128,7 @@ defmodule Ryker.ControlPlane.WorkPlanCardTest do
       goal!(work, "check-again", "Check health again", %{"successor_of" => "check-health"})
 
     {:ok, detail} = EpisodeProjection.fetch(work.episode.key)
-    steps = EpisodeTrace.Work.record_steps([first, replacement])
+    steps = EpisodeTrace.Work.project_records([first, replacement]).steps
 
     html =
       render_component(&EpisodePage.render/1,
@@ -176,7 +176,7 @@ defmodule Ryker.ControlPlane.WorkPlanCardTest do
     resumed_turn = Ecto.UUID.generate()
     update = %{update | turn_id: resumed_turn}
 
-    [planned, changed] = EpisodeTrace.Work.record_steps([goal, update])
+    [planned, changed] = EpisodeTrace.Work.project_records([goal, update]).steps
     assert planned.owner == {:turn, work.turn.id}
     assert changed.owner == {:turn, resumed_turn}
     assert planned.at == goal.inserted_at
@@ -254,6 +254,29 @@ defmodule Ryker.ControlPlane.WorkPlanCardTest do
     refute LazyHTML.text(summary) =~ "Current work plan"
   end
 
+  # Every update rebuilt the complete history of updates twice. Replaying a
+  # long-lived goal should cost the work of showing each status once.
+  test "repeated progress on one goal scales with the number of updates" do
+    work = claimed!()
+    goal = goal!(work, "check-health", "Check infrastructure health")
+    update = state!(work, "check-health", "working")
+
+    cost = fn count ->
+      updates = for index <- 1..count, do: %{update | sequence: goal.sequence + index}
+      {:reductions, before} = Process.info(self(), :reductions)
+      steps = EpisodeTrace.Work.project_records([goal | updates]).steps
+      {:reductions, after_run} = Process.info(self(), :reductions)
+      assert length(steps) == count + 1
+      assert List.last(steps).plan_change.previous_status == "In progress"
+      after_run - before
+    end
+
+    cost.(10)
+    small = cost.(100)
+    large = cost.(400)
+    assert large < small * 6
+  end
+
   test "the latest saved plan status follows record sequence even if the clock moves backwards" do
     work = claimed!()
     goal = goal!(work, "check-health", "Check infrastructure health")
@@ -262,7 +285,7 @@ defmodule Ryker.ControlPlane.WorkPlanCardTest do
     completed = %{completed | inserted_at: DateTime.add(working.inserted_at, -1, :second)}
     assert completed.sequence > working.sequence
 
-    %{steps: [step]} = EpisodeTrace.Work.work_plan([goal, working, completed])
+    %{steps: [step]} = EpisodeTrace.Work.project_records([goal, working, completed]).work_plan
     assert step.status == "Done"
     assert step.detail == "Every node is ready."
     assert step.change_id == "record-#{completed.id}"
@@ -276,7 +299,7 @@ defmodule Ryker.ControlPlane.WorkPlanCardTest do
 
     snapshot =
       snapshot
-      |> put_in([:trace, :work_plan], EpisodeTrace.Work.work_plan([old_goal]))
+      |> put_in([:trace, :work_plan], EpisodeTrace.Work.project_records([old_goal]).work_plan)
       |> Map.put(:task, %{stages: [], repository_url: nil})
 
     html = render_component(&EpisodePage.render/1, snapshot: snapshot, params: %{})
