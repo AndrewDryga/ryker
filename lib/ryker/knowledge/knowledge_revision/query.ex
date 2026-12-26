@@ -19,17 +19,26 @@ defmodule Ryker.Knowledge.KnowledgeRevision.Query do
   def ordered_by_version(queryable),
     do: order_by(queryable, [conversation_knowledge_revisions: r], asc: r.version)
 
-  @doc """
-  Revision `version` of topic `knowledge_id` within its `generation`, while
-  that generation is the topic's current one and the revision keeps its words.
-  """
-  def current_reference(knowledge_id, generation, version) do
+  @doc "Referenced revisions still in the current generation that have kept their words."
+  def current_references(references) do
+    rows =
+      for reference <- references do
+        %{
+          knowledge_id: reference["knowledge_id"],
+          generation: reference["generation"],
+          version: reference["through_version"]
+        }
+      end
+
+    types = %{knowledge_id: :binary_id, generation: :integer, version: :integer}
+
     from(r in all(),
+      join: ref in values(rows, types),
+      on:
+        ref.knowledge_id == r.knowledge_id and ref.generation == r.source_generation and
+          ref.version == r.version,
       join: head in ConversationKnowledge,
       on: head.id == r.knowledge_id and head.source_generation == r.source_generation,
-      where:
-        r.knowledge_id == ^knowledge_id and r.source_generation == ^generation and
-          r.version == ^version,
       where: fragment(~s(?::jsonb <> '{"retention":"pruned"}'::jsonb), r.state)
     )
   end

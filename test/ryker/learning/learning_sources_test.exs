@@ -11,6 +11,37 @@ defmodule Ryker.Learning.LearningSourcesTest do
   alias Ryker.Learning.ConversationObservation
   alias Ryker.Learning.LearningSources
   alias Ryker.Learning.Observations
+  alias Ryker.QueryWork
+
+  # The host checked the input boundary, observations, membership and
+  # retention clock even when a disclosure had no sources at all.
+  test "an empty disclosure requires no source reads" do
+    scope = %{input_boundary: {Ecto.UUID.generate(), 1, []}}
+
+    {result, statements} =
+      QueryWork.statements(fn -> LearningSources.validated_disclosures([], [], scope) end)
+
+    assert result == {:ok, %{roots: [], input_only: MapSet.new()}}
+    assert statements == []
+  end
+
+  # Validating a receipt loaded and decoded the full observation, including
+  # the same receipt again in its source dependencies, for up to 10,000 rows.
+  test "receipt validation locks its sources without loading the learned text or its dependencies" do
+    [entry | _] = LearningFixtures.inputs!(isolate: true)
+    receipts = LearningSources.for_entry(entry)
+    {:ok, scope} = Continuity.destination_context(entry, entry.repository_ref)
+
+    {result, statements} =
+      QueryWork.statements(fn -> LearningSources.validated_roots(receipts, scope) end)
+
+    assert result == {:ok, receipts}
+
+    assert QueryWork.rows_returned(statements, "conversation_observations") == 1
+
+    assert QueryWork.bytes_returned(statements, "conversation_observations") <
+             CanonicalJSON.encoded_size(receipts)
+  end
 
   # Forget preserved fingerprints and revisions, so the locked check accepted
   # withdrawn memory even after the query prefilter had stopped returning it.
@@ -179,6 +210,39 @@ defmodule Ryker.Learning.LearningSourcesTest do
       do: send(owner, {reference, :expanded})
   end
 
+  # Every compact reference in the same disclosure added another database
+  # round trip under the session lock. One stale revision must still stop it.
+  test "one read checks all referenced topic versions and rejects a single pruned revision" do
+    destination = %Episode{
+      destination_transport: "control_plane",
+      destination_conversation_ref: "control-plane:lab:#{Ecto.UUID.generate()}"
+    }
+
+    groups =
+      for key <- ~w(topic-one topic-two topic-three) do
+        {_entry, document} = KnowledgeFixtures.learn!(destination, nil, key)
+        LearningSources.document_sources(document)
+      end
+
+    references = LearningSources.merge(groups)
+    assert {:ok, scope} = Continuity.destination_context(destination, nil)
+
+    {valid, statements} =
+      QueryWork.statements(fn -> LearningSources.valid?(references, scope) end)
+
+    assert valid
+    assert length(references) == 3
+    assert QueryWork.count(statements, "conversation_knowledge_revisions") == 1
+
+    id = Enum.at(references, 1)["knowledge_id"]
+
+    Repo.update_all(from(r in Knowledge.KnowledgeRevision, where: r.knowledge_id == ^id),
+      set: [state: %{"retention" => "pruned"}]
+    )
+
+    refute LearningSources.valid?(references, scope)
+  end
+
   test "pruned topic roots remain available to retention but cannot authorize new disclosure" do
     {entry, document} =
       KnowledgeFixtures.learn!(%Episode{
@@ -255,6 +319,28 @@ defmodule Ryker.Learning.LearningSourcesTest do
     assert [eligible] = query |> LearningSources.eligible(scope) |> Repo.all()
     assert eligible.id == source_free.id
     assert LearningSources.valid?([], scope)
+  end
+
+  # Raw receipts already fit the byte budget before duplicate removal.
+  # Serializing the full list a second time could copy another 8 MiB.
+  test "expanding raw receipts measures their size once and keeps their earliest lifetime" do
+    [entry | _] = LearningFixtures.inputs!(isolate: true)
+    [receipt] = LearningSources.for_entry(entry)
+    older = %{receipt | "retained_at" => DateTime.to_iso8601(DateTime.add(Repo.now!(), -600))}
+    trace = :trace.session_create(:expansion_cost, self(), [])
+    mfa = {CanonicalJSON, :encode!, 1}
+
+    try do
+      assert :trace.process(trace, self(), true, [:call]) == 1
+      assert :trace.function(trace, mfa, true, [:call_time]) == 1
+      assert LearningSources.expand([receipt, older]) == [older]
+      # At most the input size check and the one retained item's sort key.
+      assert {:call_time, calls} = :trace.info(trace, mfa, :call_time)
+      assert {_, count, _, _} = List.keyfind(calls, self(), 0)
+      assert count <= 2
+    after
+      :trace.session_destroy(trace)
+    end
   end
 
   test "multiple paths to one source retain its earliest expiry without spending two receipts" do

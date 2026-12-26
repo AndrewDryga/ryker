@@ -134,6 +134,28 @@ defmodule Ryker.Learning.ConversationObservation.Query do
   def by_conversation_ref(queryable, conversation_ref),
     do: where(queryable, [conversation_observations: o], o.conversation_ref == ^conversation_ref)
 
+  @doc "The fields that establish a receipt, without the note or its own source dependencies."
+  def select_receipt_fields(queryable) do
+    select(
+      queryable,
+      [conversation_observations: o],
+      struct(o, [
+        :id,
+        :source_input_id,
+        :source_fingerprint,
+        :source_result_ref,
+        :revision,
+        :workspace_ref,
+        :conversation_ref,
+        :transport,
+        :repository_ref,
+        :visibility,
+        :forgotten_at,
+        :updated_at
+      ])
+    )
+  end
+
   def select_ids(queryable), do: select(queryable, [conversation_observations: o], o.id)
 
   def forgotten(queryable),

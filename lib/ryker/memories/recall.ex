@@ -58,8 +58,8 @@ defmodule Ryker.Memories.Recall do
     entries =
       context
       |> visible_entries()
-      |> Enum.reject(&sensitive_fact?/1)
       |> Enum.sort_by(&rank/1)
+      |> Stream.reject(&sensitive_fact?/1)
       |> Enum.take(limit)
 
     account_memory(entries, context)

@@ -2,12 +2,15 @@ defmodule Ryker.Knowledge.KnowledgeSnapshotCapacityTest do
   use Ryker.DataCase, async: false
   alias Ryker.CanonicalJSON
   alias Ryker.Continuity.ConversationSummary
+  alias Ryker.Fixtures.Knowledge, as: KnowledgeFixtures
   alias Ryker.Fixtures.Learning, as: Fixtures
   alias Ryker.Fixtures.WorkSessions
+  alias Ryker.Knowledge.KnowledgeExposure
   alias Ryker.Knowledge.KnowledgeSnapshot
   alias Ryker.Learning.ConversationObservation
   alias Ryker.Learning.LearningSources
   alias Ryker.Learning.SourceExposure
+  alias Ryker.QueryWork
   alias Ryker.Work.Custody
 
   # Capacity proof, not a per-commit check: six seconds of the serial suite.
@@ -201,6 +204,38 @@ defmodule Ryker.Knowledge.KnowledgeSnapshotCapacityTest do
     assert saved.receipt == older
     assert Repo.aggregate(SourceExposure, :count) == 1000
     assert KnowledgeSnapshot.authorize_session(claim.episode, claim.session) == :ok
+  end
+
+  # A clock read and an insert for every topic held the session lock for
+  # two database round trips per version, even on a repeated disclosure.
+  test "one disclosure records its topic versions together and preserves the first exposure" do
+    [first | _] = Fixtures.inputs!()
+
+    assert {:ok, _} =
+             WorkSessions.pin_episode(first.episode_id, "read-only", String.duplicate("a", 64),
+               repository_ref: first.repository_ref
+             )
+
+    assert {:ok, claim} = Custody.claim_next("topic-disclosure", 60)
+
+    topics =
+      for key <- ~w(topic-one topic-two topic-three) do
+        {_entry, topic} = KnowledgeFixtures.learn!(claim.episode, first.repository_ref, key)
+        topic
+      end
+
+    {result, statements} = QueryWork.statements(fn -> KnowledgeSnapshot.expose(claim, topics) end)
+    assert result == :ok
+    saved = Repo.all(KnowledgeExposure)
+    assert length(saved) == length(topics)
+    assert Enum.all?(saved, &(&1.session_id == claim.session.id and &1.turn_id == claim.turn.id))
+    assert KnowledgeSnapshot.expose(claim, topics) == :ok
+    assert MapSet.new(Repo.all(KnowledgeExposure)) == MapSet.new(saved)
+
+    assert Enum.count(
+             statements,
+             &String.starts_with?(&1.sql, ~s(INSERT INTO "episode_work_knowledge_exposures"))
+           ) == 1
   end
 
   defp exposure_queries(fun) do

@@ -1062,7 +1062,7 @@ defmodule Ryker.Knowledge do
           seconds ->
             dates
             |> Enum.min_by(&DateTime.to_unix(&1, :microsecond))
-            |> then(&Learning.LearningSources.oldest(roots, &1))
+            |> then(&Learning.LearningSources.oldest_from_roots(roots, &1))
             |> DateTime.add(seconds)
             |> DateTime.to_iso8601()
         end

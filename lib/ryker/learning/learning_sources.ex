@@ -93,29 +93,30 @@ defmodule Ryker.Learning.LearningSources do
 
   @doc "Expand host references to terminal receipts; no recursive dependency graph or truncation."
   def expand(sources) when is_list(sources) and length(sources) <= @maximum_sources do
-    if Enum.all?(sources, &(valid_shape?(&1) or reference?(&1))) and
-         byte_size(CanonicalJSON.encode!(sources)) <= @maximum_bytes do
-      roots =
-        if Enum.any?(sources, &reference?/1) do
-          Repo.query!(
-            """
-            SELECT DISTINCT ON (CASE WHEN jsonb_typeof(r) = 'object' THEN r - 'retained_at' ELSE r END) r
-            FROM ryker_learning_roots($1) r
-            ORDER BY CASE WHEN jsonb_typeof(r) = 'object' THEN r - 'retained_at' ELSE r END,
-              CASE WHEN pg_input_is_valid(r->>'retained_at', 'timestamptz')
-                THEN (r->>'retained_at')::timestamptz ELSE '-infinity'::timestamptz END
-            LIMIT 10001
-            """,
-            [
-              CanonicalJSON.encode!(sources)
-            ]
-          ).rows
-          |> Enum.map(&hd/1)
-        else
-          sources
-        end
-
-      bounded_roots(roots)
+    with true <- Enum.all?(sources, &(valid_shape?(&1) or reference?(&1))),
+         encoded = CanonicalJSON.encode!(sources),
+         true <- byte_size(encoded) <= @maximum_bytes do
+      if Enum.any?(sources, &reference?/1) do
+        Repo.query!(
+          """
+          SELECT DISTINCT ON (CASE WHEN jsonb_typeof(r) = 'object' THEN r - 'retained_at' ELSE r END) r
+          FROM ryker_learning_roots($1) r
+          ORDER BY CASE WHEN jsonb_typeof(r) = 'object' THEN r - 'retained_at' ELSE r END,
+            CASE WHEN pg_input_is_valid(r->>'retained_at', 'timestamptz')
+              THEN (r->>'retained_at')::timestamptz ELSE '-infinity'::timestamptz END
+          LIMIT 10001
+          """,
+          [encoded]
+        ).rows
+        |> Enum.map(&hd/1)
+        |> bounded_roots()
+      else
+        # Raw receipts already passed the shape and size checks. Keeping
+        # the earliest copy of each one can only shrink their encoding.
+        earliest_receipts(sources)
+      end
+    else
+      _ -> nil
     end
   end
 
@@ -255,7 +256,12 @@ defmodule Ryker.Learning.LearningSources do
 
   def for_entry(entry) do
     identity = Observations.source_identity(entry)
-    source = Repo.fetch(ConversationObservation.Query.by_identity(identity))
+
+    source =
+      identity
+      |> ConversationObservation.Query.by_identity()
+      |> ConversationObservation.Query.select_receipt_fields()
+      |> Repo.fetch()
 
     case source do
       {:ok, %{source_result_ref: "source-conflict:" <> _}} ->
@@ -275,7 +281,11 @@ defmodule Ryker.Learning.LearningSources do
   end
 
   def for_source(source) do
-    existing = Repo.peek(ConversationObservation.Query.by_identity(source.identity_key))
+    existing =
+      source.identity_key
+      |> ConversationObservation.Query.by_identity()
+      |> ConversationObservation.Query.select_receipt_fields()
+      |> Repo.peek()
 
     source = if existing, do: %{source | id: existing.id}, else: source
 
@@ -788,6 +798,7 @@ defmodule Ryker.Learning.LearningSources do
         |> Enum.uniq()
         |> ConversationObservation.Query.by_ids()
         |> ConversationObservation.Query.ordered_by_id()
+        |> ConversationObservation.Query.select_receipt_fields()
         |> ConversationObservation.Query.lock_for_share()
         |> Repo.all()
         |> Observations.authorized_notes(scope)
@@ -865,6 +876,8 @@ defmodule Ryker.Learning.LearningSources do
     end
   end
 
+  defp check_roots([], _scope, _input_only), do: :ok
+
   defp check_roots(roots, scope, input_only) do
     with :ok <- check_sources(future_inputs_absent?(roots, scope), :input_newer_than_boundary) do
       ids = roots |> Enum.map(& &1["observation_id"]) |> Enum.uniq()
@@ -873,6 +886,7 @@ defmodule Ryker.Learning.LearningSources do
         ids
         |> ConversationObservation.Query.by_ids()
         |> ConversationObservation.Query.ordered_by_id()
+        |> ConversationObservation.Query.select_receipt_fields()
         |> ConversationObservation.Query.lock_for_share()
         |> Repo.all()
 
@@ -1007,16 +1021,13 @@ defmodule Ryker.Learning.LearningSources do
   end
 
   defp available_references?(sources) do
-    sources
-    |> Enum.filter(&reference?/1)
-    |> Enum.all?(fn reference ->
-      reference["knowledge_id"]
-      |> Knowledge.KnowledgeRevision.Query.current_reference(
-        reference["generation"],
-        reference["through_version"]
-      )
-      |> Repo.exists?()
-    end)
+    references = Enum.filter(sources, &reference?/1)
+
+    # Each (topic, version) identifies at most one revision. Check every
+    # generation together, including older versions retained by this session.
+    references == [] or
+      Repo.aggregate(Knowledge.KnowledgeRevision.Query.current_references(references), :count) ==
+        length(references)
   end
 
   defp valid_receipt?(receipt, source, scope, cutoff, input_only),

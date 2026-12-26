@@ -66,6 +66,31 @@ defmodule Ryker.Memories.MemoriesTest do
     assert Repo.get!(MemoryEntry, confirmed.memory.id).recall_count == 0
   end
 
+  # The credential scan examined all 1,000 candidates even for a single
+  # result. Every rejected fact must still give the next one its place.
+  test "recall stops checking credentials when the highest ranked safe facts fill the limit" do
+    fixture = delivered_offers!("bounded-recall")
+    insert_private_entries!(fixture, "slack:T123:C456", 20)
+
+    Repo.update_all(from(entry in MemoryEntry, where: entry.subject == "private_20"),
+      set: [subject: "RYKER_CHECKPOINT_KEY=synthetic-example"]
+    )
+
+    context = %{conversation_ref: "slack:T123:C456", workspace_ref: "slack:T123", repository: nil}
+    trace = :trace.session_create(:recall_cost, self(), [])
+    mfa = {Ryker.InspectionRedactor, :contains_credentials?, 1}
+
+    try do
+      assert :trace.process(trace, self(), true, [:call]) == 1
+      assert :trace.function(trace, mfa, true, [:call_time]) == 1
+      assert Enum.map(Recall.recall(context, 2), & &1["subject"]) == ["private_19", "private_18"]
+      assert {:call_time, calls} = :trace.info(trace, mfa, :call_time)
+      assert {_, 3, _, _} = List.keyfind(calls, self(), 0)
+    after
+      :trace.session_destroy(trace)
+    end
+  end
+
   test "confirmed facts remain searchable when the database clock trails the host" do
     # The cursor's database cutoff hid fresh confirmations stamped by Ecto's
     # ahead-of-database host clock. Historical confirmation and expiry are distinct.

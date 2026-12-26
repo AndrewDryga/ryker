@@ -159,7 +159,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
              Work.PersonalizationSnapshot.authorize(turn.submission, destination, current, kind),
              :exposure_personalization
            ) do
-      Enum.each(references, &record_knowledge(&1, session, turn))
+      record_knowledge(references, session, turn)
       record_inherited_knowledge(context.inherited, session, turn)
       record_sources(custody, session, automatic)
       inherit_automatic_sources(context.inherited, current)
@@ -434,17 +434,23 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     heads
   end
 
-  defp record_knowledge(reference, session, turn) do
-    Repo.insert!(
-      %KnowledgeExposure{
-        session_id: session.id,
-        turn_id: turn.id,
-        knowledge_id: reference["knowledge_id"],
-        version: reference["through_version"],
-        inserted_at: Repo.now!()
-      },
-      on_conflict: :nothing
-    )
+  defp record_knowledge([], _session, _turn), do: :ok
+
+  defp record_knowledge(references, session, turn) do
+    now = Repo.now!()
+
+    rows =
+      for reference <- references do
+        %{
+          session_id: session.id,
+          turn_id: turn.id,
+          knowledge_id: reference["knowledge_id"],
+          version: reference["through_version"],
+          inserted_at: now
+        }
+      end
+
+    Repo.insert_all(KnowledgeExposure, rows, on_conflict: :nothing)
   end
 
   defp record_sources(%{roots: []}, %Work.Session{}, %MapSet{}), do: :ok
@@ -1093,6 +1099,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
       ids
       |> Learning.ConversationObservation.Query.by_ids()
       |> Learning.ConversationObservation.Query.ordered_by_id()
+      |> Learning.ConversationObservation.Query.select_receipt_fields()
       |> Learning.ConversationObservation.Query.lock_for_share()
       |> Repo.all()
       |> Map.new(&{&1.id, &1})
