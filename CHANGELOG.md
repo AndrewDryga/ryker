@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.2
+
+- When Ryker has already reported a blocked local check, publishing a draft and passing CI update the Slack task card without repeating the blocker. Each publication step counts its own retries.
+- Correcting unrelated evidence no longer erases task progress. If Ryker cannot verify the request text, the card can still show the repository, stage indicators and GitHub results for a draft published in that thread.
+
 ## 0.14.1
 
 - Verification tasks finish automatically after reporting a blocker. The incident and later replies still identify which checks Ryker couldn't complete.
