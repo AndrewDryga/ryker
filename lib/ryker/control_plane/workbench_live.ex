@@ -2328,7 +2328,7 @@ defmodule Ryker.ControlPlane.WorkbenchLive do
   # Chat's environment choices, from the settings; none before the settings
   # exist, when the head says only where the conversation works.
   defp chat_environments do
-    case Settings.fetch() do
+    case PageRead.fetch_settings() do
       {:ok, snapshot} -> LabPage.environment_choices(snapshot)
       {:error, :settings_not_initialized} -> []
     end

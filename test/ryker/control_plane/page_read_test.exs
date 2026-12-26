@@ -3,7 +3,8 @@ defmodule Ryker.ControlPlane.PageReadTest do
   What every part of a console page asks for, read once a page read.
   """
   use Ryker.DataCase, async: false
-  alias Ryker.ControlPlane.{ConsolePeople, PageRead, RepositoryNames, SettingsView}
+  alias Ryker.ControlPlane.{ConsolePeople, PageRead, ProductReadiness}
+  alias Ryker.ControlPlane.{RepositoryNames, SettingsView}
   alias Ryker.QueryWork
   alias Ryker.Settings
 
@@ -32,6 +33,24 @@ defmodule Ryker.ControlPlane.PageReadTest do
     assert QueryWork.count(statements, "integration_credentials") == 1
     assert QueryWork.count(statements, "removed_repository_names") == 1
     assert QueryWork.count(statements, "control_plane_people") == 1
+  end
+
+  # The setup count, Chat availability and model choices each loaded all
+  # fourteen settings tables independently on the same page.
+  test "the shell and page share one settings snapshot until the next refresh" do
+    {:ok, _snapshot} = Settings.initialize("control-plane:local")
+
+    {_result, statements} =
+      QueryWork.statements(fn ->
+        for _refresh <- 1..2 do
+          PageRead.run(fn ->
+            {:ok, _view} = SettingsView.fetch()
+            ProductReadiness.current()
+          end)
+        end
+      end)
+
+    assert QueryWork.count(statements, "report_settings") == 2
   end
 
   test "the trace and its model cards read frozen work submissions once per page" do

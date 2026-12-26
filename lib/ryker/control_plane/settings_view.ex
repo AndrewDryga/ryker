@@ -111,7 +111,7 @@ defmodule Ryker.ControlPlane.SettingsView do
   def fetch, do: PageRead.memo({__MODULE__, :view}, &read/0)
 
   defp read do
-    case Settings.fetch() do
+    case PageRead.fetch_settings() do
       {:ok, snapshot} -> {:ok, view(snapshot)}
       {:error, :settings_not_initialized} -> {:error, :settings_not_initialized}
     end

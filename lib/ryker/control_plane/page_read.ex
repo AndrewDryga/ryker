@@ -12,6 +12,7 @@ defmodule Ryker.ControlPlane.PageRead do
   Nothing a page read shows changes these within the read.
   """
   alias Ryker.InspectionRedactor
+  alias Ryker.Settings
 
   @scope {__MODULE__, :memos}
 
@@ -32,6 +33,19 @@ defmodule Ryker.ControlPlane.PageRead do
 
       _open ->
         fun.()
+    end
+  end
+
+  @doc "One settings revision for the shell and projections in this read, fresh on the next."
+  @spec fetch_settings() :: {:ok, Settings.snapshot()} | {:error, :settings_not_initialized}
+  def fetch_settings, do: memo({__MODULE__, :settings}, &Settings.fetch/0)
+
+  @doc "The page's settings snapshot, or nil before setup."
+  @spec settings() :: Settings.snapshot() | nil
+  def settings do
+    case fetch_settings() do
+      {:ok, snapshot} -> snapshot
+      {:error, :settings_not_initialized} -> nil
     end
   end
 

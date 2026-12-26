@@ -8,7 +8,7 @@ defmodule Ryker.ControlPlane.IncidentProjection do
   """
   alias Ryker.Accounting
   alias Ryker.ControlPlane.{ConsolePeople, Environments, IncidentReport, PagedRelation}
-  alias Ryker.ControlPlane.{RepositoryNames, Search, UsageProjection}
+  alias Ryker.ControlPlane.{PageRead, RepositoryNames, Search, UsageProjection}
   alias Ryker.Delivery
   alias Ryker.Episodes
   alias Ryker.{Episodes, InspectionRedactor, Settings}
@@ -119,7 +119,7 @@ defmodule Ryker.ControlPlane.IncidentProjection do
            lifecycle: lifecycle(room),
            publication: publication(room.episode_id, names),
            records: records(room.episode_id),
-           room: room(room, episode, settings(), names)
+           room: room(room, episode, PageRead.settings(), names)
          }}
     end
   end
@@ -321,13 +321,6 @@ defmodule Ryker.ControlPlane.IncidentProjection do
        do: room.last_error_detail
 
   defp closed_note(_room), do: nil
-
-  defp settings do
-    case Ryker.Settings.fetch() do
-      {:ok, snapshot} -> snapshot
-      {:error, :settings_not_initialized} -> nil
-    end
-  end
 
   # An environment removed since keeps the ref the room saved: history
   # outlives settings.

@@ -7,7 +7,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
   """
   import Ryker.ControlPlane.EpisodeTrace.Step
   alias Ryker.Behaviors
-  alias Ryker.ControlPlane.{Activity, EpisodeTrace, Paths, RepositoryNames}
+  alias Ryker.ControlPlane.{Activity, EpisodeTrace, PageRead, Paths, RepositoryNames}
   alias Ryker.ConversationRef
   alias Ryker.CoopFleet
   alias Ryker.Episodes
@@ -1016,7 +1016,7 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Preparation do
   defp setup_names do
     repositories = RepositoryNames.all()
 
-    case Ryker.Settings.fetch() do
+    case PageRead.fetch_settings() do
       {:ok, snapshot} ->
         %{
           emisar: Map.new(snapshot.emisar_connections, &{&1.ref, &1.display_name}),

@@ -9,7 +9,8 @@ defmodule Ryker.ControlPlane.ChannelDetail do
   """
   alias Ryker.Accounting
   alias Ryker.ControlPlane.{Activity, ChannelContext, ChannelDetail, ChannelScope}
-  alias Ryker.ControlPlane.{Environments, PagedRelation, Paths, RepositoryNames, UsageProjection}
+  alias Ryker.ControlPlane.{Environments, PagedRelation, PageRead}
+  alias Ryker.ControlPlane.{Paths, RepositoryNames, UsageProjection}
   alias Ryker.Repo
   alias Ryker.Settings
   alias Ryker.Slack
@@ -50,7 +51,7 @@ defmodule Ryker.ControlPlane.ChannelDetail do
   end
 
   defp project(scope, params) do
-    settings = settings()
+    settings = PageRead.settings()
     configuration = configuration(scope)
     membership = membership(scope)
     incident_room = incident_room(scope)
@@ -161,13 +162,6 @@ defmodule Ryker.ControlPlane.ChannelDetail do
   defp membership(scope), do: Repo.peek(ChannelDetail.Query.membership(scope))
 
   defp incident_room(scope), do: Repo.peek(ChannelDetail.Query.incident_room(scope))
-
-  defp settings do
-    case Ryker.Settings.fetch() do
-      {:ok, snapshot} -> snapshot
-      {:error, :settings_not_initialized} -> nil
-    end
-  end
 
   # Where the channel's work runs, and so which repository its inherited
   # rules, guidance and memory resolve through. A channel with its own

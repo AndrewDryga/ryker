@@ -11,6 +11,7 @@ defmodule Ryker.ControlPlane.ProductReadiness do
   identities, policy names, credentials, or queue data.
   """
   alias Ryker.Config
+  alias Ryker.ControlPlane.PageRead
   alias Ryker.Observability
   alias Ryker.Settings
   alias Ryker.Slack
@@ -28,7 +29,7 @@ defmodule Ryker.ControlPlane.ProductReadiness do
 
   @spec current() :: t()
   def current do
-    case Settings.fetch() do
+    case PageRead.fetch_settings() do
       {:ok, snapshot} -> current(snapshot)
       {:error, _reason} -> unavailable()
     end

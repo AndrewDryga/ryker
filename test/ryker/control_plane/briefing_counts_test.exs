@@ -18,6 +18,7 @@ defmodule Ryker.ControlPlane.BriefingCountsTest do
   alias Ryker.Fixtures.WorkSessions
   alias Ryker.Ingress.Inbox
   alias Ryker.Ingress.Inbox.Entry
+  alias Ryker.QueryWork
   alias Ryker.Slack.Input
   alias Ryker.Work.{Custody, Session, Submission, Turn}
 
@@ -499,6 +500,42 @@ defmodule Ryker.ControlPlane.BriefingCountsTest do
            |> LazyHTML.attribute("href") == [href]
 
     refute html =~ "not sent to the model"
+  end
+
+  # Checking candidate links cost a round trip for every routing attempt,
+  # up to 200 on an expanded timeline. A shared lookup still has to keep
+  # each input's links separate and omit episodes that no longer exist.
+  test "routing briefings resolve their own candidate links in one batch" do
+    {_, earlier} = admitted!(nil)
+    {_, later} = admitted!(nil)
+
+    {first, episode} = admitted_with_candidate!(earlier.id)
+    read = fn -> ModelRequests.timeline(episode.key, %{}) end
+    {{:ok, _}, single} = QueryWork.statements(read)
+
+    {second, _} = admitted_with_candidate!(later.id)
+    {missing, _} = admitted_with_candidate!(Ecto.UUID.generate())
+    associate_history_entry!(second, episode.id)
+    associate_history_entry!(missing, episode.id)
+
+    {{:ok, timeline}, many} = QueryWork.statements(read)
+
+    for {entry, links} <- [
+          {first, %{"candidate" => "/timeline/" <> earlier.id}},
+          {second, %{"candidate" => "/timeline/" <> later.id}},
+          {missing, %{}}
+        ] do
+      briefing = Enum.find(timeline.items, &(&1.id == "admission-#{entry.id}-1"))
+      assert briefing.counts["candidate_episodes"] == links
+    end
+
+    assert QueryWork.count(many, "episode_kernel_episodes") ==
+             QueryWork.count(single, "episode_kernel_episodes")
+  end
+
+  defp admitted_with_candidate!(episode_id) do
+    candidate = %{"episode_ref" => "candidate", "state" => "complete"}
+    admitted!(%{"candidates" => [Map.put(candidate, "episode_id", episode_id)]}, [candidate])
   end
 
   # The briefing used to hide which skills the model could open. Changing a

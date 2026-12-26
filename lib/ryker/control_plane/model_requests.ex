@@ -6,7 +6,8 @@ defmodule Ryker.ControlPlane.ModelRequests do
   alias Ryker.ControlPlane.EpisodeProjection
   alias Ryker.ControlPlane.{EpisodeTrace, FeedbackProjection, ImprovementRequests}
   alias Ryker.ControlPlane.EpisodeTrace.{CaseFile, Input, Step}
-  alias Ryker.ControlPlane.{LearningRequests, PagedRelation, Paths, RepositoryNames, SentPrompts}
+  alias Ryker.ControlPlane.{LearningRequests, PagedRelation, PageRead}
+  alias Ryker.ControlPlane.{Paths, RepositoryNames, SentPrompts}
   alias Ryker.ControlPlane.{ThreadContext, Units, UsageProjection}
   alias Ryker.CoopFleet
   alias Ryker.Crypto
@@ -16,7 +17,6 @@ defmodule Ryker.ControlPlane.ModelRequests do
   alias Ryker.InspectionRedactor, as: Redactor
   alias Ryker.PromptDocument
   alias Ryker.Repo
-  alias Ryker.Settings
   alias Ryker.Slack
   alias Ryker.UTCDateTime
   alias Ryker.Wording
@@ -41,7 +41,7 @@ defmodule Ryker.ControlPlane.ModelRequests do
                   admission_failures: %{},
                   previous_failures: %{},
                   title_updates: %{},
-                  candidate_episodes: nil,
+                  candidate_episodes: %{},
                   saved_messages: %{},
                   sent_prompts: %{},
                   response_windows: %{},
@@ -147,6 +147,7 @@ defmodule Ryker.ControlPlane.ModelRequests do
         previous_failures: previous_failures,
         opened: disclosed,
         title_updates: title_updates,
+        candidate_episodes: candidate_episodes(entries),
         saved_messages: saved_messages(episode.id, turns),
         sent_prompts:
           sent_prompts(
@@ -246,7 +247,7 @@ defmodule Ryker.ControlPlane.ModelRequests do
   # digest matches. A reused name must never rewrite historical model evidence.
   defp with_model_choice(items) do
     bindings =
-      case Settings.fetch() do
+      case PageRead.fetch_settings() do
         {:ok, snapshot} ->
           Map.new(
             CoopFleet.JobTemplates.from_settings(snapshot),
@@ -939,7 +940,7 @@ defmodule Ryker.ControlPlane.ModelRequests do
       execution_mode: entry.execution_mode,
       admission_failures: admission_failures([entry.id], ran),
       opened: disclosed,
-      candidate_episodes: candidate_episodes(entry.admission_context),
+      candidate_episodes: candidate_episodes([entry]),
       sent_prompts:
         sent_prompts(
           Work.ActivityEvent.Query.by_admission_input_id(entry.id),
@@ -1162,7 +1163,7 @@ defmodule Ryker.ControlPlane.ModelRequests do
   # resolve to their episodes' timelines for links.
   defp admission_counts(entry, context, %Reading{candidate_episodes: resolved})
        when is_map(context) do
-    %{"candidate_episodes" => resolved || candidate_episodes(entry.admission_context)}
+    %{"candidate_episodes" => Map.get(resolved, entry.id, %{})}
   end
 
   defp admission_counts(_entry, _context, _reading), do: %{}
@@ -1171,26 +1172,39 @@ defmodule Ryker.ControlPlane.ModelRequests do
   # latest messages. The rest of that episode belongs to its own timeline, so
   # the card links there. Opaque candidate refs name the same episode in every
   # generation, so the current snapshot resolves them all.
-  defp candidate_episodes(%{"candidates" => candidates}) when is_list(candidates) do
-    refs =
-      for %{"episode_id" => id, "episode_ref" => ref} <- candidates,
-          is_binary(ref),
-          {:ok, id} <- [Ecto.UUID.cast(id)],
-          into: %{},
-          do: {id, ref}
+  defp candidate_episodes(entries) do
+    inputs = Map.new(entries, &{&1.id, candidate_refs(&1.admission_context)})
+    ids = inputs |> Map.values() |> Enum.flat_map(&Map.keys/1) |> Enum.uniq()
 
-    if refs == %{},
-      do: %{},
-      else:
-        refs
-        |> Map.keys()
-        |> Episodes.Episode.Query.by_ids()
-        |> Episodes.Episode.Query.select_ids()
-        |> Repo.all()
-        |> Map.new(&{refs[&1], Paths.request(&1)})
+    # Check existence once across attempts, but resolve a reference only
+    # against the input whose search returned it.
+    links = episode_links(ids)
+
+    Map.new(inputs, fn {input_id, candidates} ->
+      resolved = for {id, ref} <- candidates, href = links[id], into: %{}, do: {ref, href}
+      {input_id, resolved}
+    end)
   end
 
-  defp candidate_episodes(_snapshot), do: %{}
+  defp candidate_refs(%{"candidates" => candidates}) when is_list(candidates) do
+    for %{"episode_id" => id, "episode_ref" => ref} <- candidates,
+        is_binary(ref),
+        {:ok, id} <- [Ecto.UUID.cast(id)],
+        into: %{},
+        do: {id, ref}
+  end
+
+  defp candidate_refs(_snapshot), do: %{}
+
+  defp episode_links([]), do: %{}
+
+  defp episode_links(ids) do
+    ids
+    |> Episodes.Episode.Query.by_ids()
+    |> Episodes.Episode.Query.select_ids()
+    |> Repo.all()
+    |> Map.new(&{&1, Paths.request(&1)})
+  end
 
   defp count(label, known?), do: %{label: label, known?: known?}
 

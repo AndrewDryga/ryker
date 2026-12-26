@@ -9,14 +9,13 @@ defmodule Ryker.ControlPlane.RepositoryProjection do
   are the channels whose environment holds it.
   """
   alias Ryker.Accounting
-  alias Ryker.ControlPlane.{CallRun, Environments, RepositoryPage, Search, SentPrompts}
+  alias Ryker.ControlPlane.{CallRun, Environments, PageRead, RepositoryPage, Search, SentPrompts}
   alias Ryker.GitHub
   alias Ryker.InspectionRedactor, as: Redactor
   alias Ryker.Publication
   alias Ryker.{Repo, RepositoryKnowledge}
   alias Ryker.RepositoryKnowledge
   alias Ryker.Schedules
-  alias Ryker.Settings
   alias Ryker.Work
 
   @list_limit 100
@@ -29,7 +28,7 @@ defmodule Ryker.ControlPlane.RepositoryProjection do
   were read for every repository before the cut (2026-10-04 review).
   """
   def list(params) when is_map(params) do
-    settings = settings()
+    settings = PageRead.settings()
     configured = configured_repositories(settings)
 
     refs =
@@ -50,7 +49,7 @@ defmodule Ryker.ControlPlane.RepositoryProjection do
   """
   @spec fetch(String.t()) :: {:ok, map()} | :error
   def fetch(ref) when is_binary(ref) do
-    settings = settings()
+    settings = PageRead.settings()
     configured = configured_repositories(settings)
 
     if Map.has_key?(configured, ref),
@@ -254,13 +253,6 @@ defmodule Ryker.ControlPlane.RepositoryProjection do
 
   defp grouped_count(queryable, field, refs),
     do: queryable |> RepositoryPage.Query.count_by(field, refs) |> Repo.all() |> Map.new()
-
-  defp settings do
-    case Settings.fetch() do
-      {:ok, snapshot} -> snapshot
-      _error -> nil
-    end
-  end
 
   # The repositories Ryker has, by ref, as their rows show what was saved
   # for them. One removed from Ryker leaves the list, and its tasks keep their
