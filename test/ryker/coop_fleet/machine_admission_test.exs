@@ -6,6 +6,7 @@ defmodule Ryker.CoopFleet.MachineAdmissionTest do
   alias Ryker.Episodes
   alias Ryker.Fixtures.{CoopWorkers, ModelAccess, WorkerJob, WorkSessions}
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
+  alias Ryker.QueryWork
 
   setup do
     context = ModelAccess.create!()
@@ -166,6 +167,31 @@ defmodule Ryker.CoopFleet.MachineAdmissionTest do
     assert ControlPlane.worker_available?(prospective, requirements())
     {:ok, _} = ControlPlane.place_session(session.id, requirements(), 60)
     refute ControlPlane.worker_available?(prospective, requirements())
+  end
+
+  # Each unbound session added two trips to the command table per placement
+  # check, even when the worker had no commands to reconcile.
+  test "capacity checks read all pending placements and their create status together", %{
+    certificate: certificate,
+    session: session
+  } do
+    poll = report(poll("model-worker"), "a", 32_000, 64)
+    {:ok, _} = ControlPlane.handle_poll_certificate(certificate, poll)
+
+    for pending <- [session, next_session!(), next_session!()] do
+      assert {:ok, _} = ControlPlane.place_session(pending.id, requirements(), 60)
+    end
+
+    worker = Repo.get!(Worker, "model-worker")
+    prospective = %Ryker.Work.Session{execution_kind: :learning}
+    since = MachineResources.creating_since(Repo.now!())
+
+    {fits?, reads} =
+      QueryWork.statements(fn -> MachineResources.fits?(worker, prospective, since) end)
+
+    assert fits?
+    assert QueryWork.rows_returned(reads, "coop_session_placements") == 3
+    assert QueryWork.count(reads, "coop_worker_commands") == 1
   end
 
   test "placement skips an undersized worker and reserves unbound CPU and RAM", %{

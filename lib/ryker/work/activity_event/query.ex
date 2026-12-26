@@ -38,13 +38,21 @@ defmodule Ryker.Work.ActivityEvent.Query do
     )
   end
 
-  @doc "The event a session recorded at Coop sequence `sequence` of remote session `remote_session_id`."
-  def by_sequence(session_id, remote_session_id, sequence) do
-    where(
-      all(),
-      [episode_work_activity: a],
-      a.session_id == ^session_id and a.remote_session_id == ^remote_session_id and
-        a.sequence == ^sequence
+  @doc "Replay identities for one remote session, without the retained event bodies."
+  def replay_identities(session_id, remote_session_id, sequences) do
+    from(a in all(),
+      where: a.session_id == ^session_id and a.remote_session_id == ^remote_session_id,
+      where: a.sequence in ^sequences,
+      select:
+        struct(a, [
+          :sequence,
+          :remote_event_id,
+          :coop_turn_id,
+          :kind,
+          :version,
+          :remote_payload_fingerprint,
+          :occurred_at
+        ])
     )
   end
 

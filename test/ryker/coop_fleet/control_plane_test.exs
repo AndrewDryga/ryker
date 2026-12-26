@@ -2034,6 +2034,52 @@ defmodule Ryker.CoopFleet.ControlPlaneTest do
              [1, 2, 3, 4, 5]
   end
 
+  # A full page held the worker lock across 200 inserts. Losing the reply
+  # added another 200 reads before the worker could take its next command.
+  test "a full page of worker progress is stored and verified in batches" do
+    {placement, event_poll} = progress_kept_through_three("progress-page")
+
+    document =
+      event_poll.("poll:worker-a:page", 3, Enum.map(4..103, &{&1, "model.progress"}))
+
+    poll = fn -> ControlPlane.handle_poll_certificate("worker-a", document) end
+    {{:ok, response}, writes} = QueryWork.statements(poll)
+    {{:ok, replay}, reads} = QueryWork.statements(poll)
+
+    assert [%{"sequence" => 103}] = response["event_acknowledgements"]
+    assert replay["event_acknowledgements"] == response["event_acknowledgements"]
+    assert Repo.get!(Placement, placement.id).last_acked_session_event_sequence == 103
+    assert Repo.aggregate(Event, :count) == 103
+    assert Repo.aggregate(ActivityEvent, :count) == 103
+
+    for statements <- [writes, reads], table <- ["coop_worker_events", "episode_work_activity"] do
+      assert QueryWork.count(statements, table) == 1
+    end
+  end
+
+  # A partial page must not be acknowledged, even if the last row is the one
+  # whose remote identity is already in use.
+  test "an activity identity conflict leaves the whole worker page available for retry" do
+    {placement, event_poll} = progress_kept_through_three("progress-conflict")
+
+    document =
+      event_poll.("poll:worker-a:retry", 3, [{4, "model.progress"}, {5, "model.progress"}])
+
+    events = ["event_batches", Access.at(0), "events"]
+    first_id = get_in(document, events ++ [Access.at(0), "payload", "id"])
+    conflict = put_in(document, events ++ [Access.at(1), "payload", "id"], first_id)
+
+    assert refused(fn -> ControlPlane.handle_poll_certificate("worker-a", conflict) end) =~
+             "coop_activity_store"
+
+    assert Repo.get!(Placement, placement.id).last_acked_session_event_sequence == 3
+    assert Repo.aggregate(Event, :count) == 3
+    assert Repo.aggregate(ActivityEvent, :count) == 3
+
+    assert {:ok, %{"event_acknowledgements" => [%{"sequence" => 5}]}} =
+             ControlPlane.handle_poll_certificate("worker-a", document)
+  end
+
   # A tool output containing a NUL stopped every command to a reporting worker.
   # The host spent all eight attempts, then could not deliver the stop either.
   test "a worker can take its next command and replay a tool result containing NUL" do

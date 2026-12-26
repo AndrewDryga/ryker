@@ -56,7 +56,10 @@ defmodule Ryker.Admission.CandidateSearch do
     identifiers = request[:identifiers] || Episodes.RoutingDigests.identifiers([request.text])
     anchors = Episodes.RoutingDigests.anchor_keys(identifiers)
     words = Episodes.RoutingDigests.search_words(request.text)
-    weights = word_weights(request, scope, words)
+    searchable = CandidateSearch.Query.searchable(request, scope)
+    total = if words == [] and anchors == [], do: 0, else: Repo.aggregate(searchable, :count)
+    weights = word_weights(searchable, total, words)
+    origins = thread_origin_ids(request, scope)
 
     ranked_text = text_lane(request, scope, weights)
     ranked_meaning = meaning_lane(request, scope)
@@ -64,7 +67,7 @@ defmodule Ryker.Admission.CandidateSearch do
     lanes =
       %{
         identity: identity_lane(request, scope, anchors),
-        thread: thread_lane(request, scope),
+        thread: thread_lane(request, scope, origins),
         text: Enum.map(ranked_text, &elem(&1, 0)),
         meaning: Enum.map(ranked_meaning, &elem(&1, 0)),
         recent_active: recent_active_lane(request, scope)
@@ -74,10 +77,11 @@ defmodule Ryker.Admission.CandidateSearch do
 
     ranks = %{
       text: Map.new(ranked_text, fn {episode, rank} -> {episode.id, rank} end),
-      meaning: Map.new(ranked_meaning, fn {episode, similarity} -> {episode.id, similarity} end)
+      thread_origins: MapSet.new(origins)
     }
 
-    {pool, overflow} = pool(lanes, owner, request, anchor_weights(request, scope, anchors), ranks)
+    {pool, overflow} =
+      pool(lanes, owner, request, anchor_weights(searchable, total, anchors), ranks)
 
     %{selected: selected, cutoff: cutoff, selection: selection} =
       Ranking.select(pool, request, overflow)
@@ -165,12 +169,11 @@ defmodule Ryker.Admission.CandidateSearch do
   defp identity_lane(request, scope, anchors),
     do: Repo.all(CandidateSearch.Query.identity_lane(request, scope, anchors, @lane_limit))
 
-  defp thread_lane(%{thread_ref: nil}, _scope), do: []
+  defp thread_lane(%{thread_ref: nil}, _scope, _origins), do: []
 
   # An episode whose home is elsewhere still has thread gravity here when one
   # of its inputs was posted in this thread.
-  defp thread_lane(request, scope) do
-    origin_ids = thread_origin_ids(request, scope)
+  defp thread_lane(request, scope, origin_ids) do
     Repo.all(CandidateSearch.Query.thread_lane(request, scope, origin_ids, @lane_limit))
   end
 
@@ -203,13 +206,11 @@ defmodule Ryker.Admission.CandidateSearch do
   # where words appear, never by how rare they are, so "change" or "week"
   # counted as much as "haproxy", and a new request dragged in unrelated
   # work that shared one ordinary word (the routing search benchmark).
-  defp word_weights(_request, _scope, []), do: %{words: [], idf: %{}, informative: []}
+  defp word_weights(_searchable, _total, []), do: %{words: [], idf: %{}, informative: []}
 
-  defp word_weights(request, scope, words) do
+  defp word_weights(searchable, total, words) do
     stems = stems(words)
     lexemes = stems |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()
-    searchable = CandidateSearch.Query.searchable(request, scope)
-    total = Repo.aggregate(searchable, :count)
 
     # One query for every word: one each added a round trip per word to
     # every routing decision (2026-10-04 review).
@@ -261,12 +262,18 @@ defmodule Ryker.Admission.CandidateSearch do
       )
       |> Repo.all()
 
-    episodes = episodes(Enum.map(top, &elem(&1, 0)))
-    Enum.map(top, fn {id, matched} -> {Map.fetch!(episodes, id), min(matched / total, 1.0)} end)
+    top
+    |> Enum.map(fn {id, matched} -> {id, min(matched / total, 1.0)} end)
+    |> ranked_episodes()
   end
 
-  defp episodes(ids),
-    do: ids |> Episodes.Episode.Query.by_ids() |> Repo.all() |> Map.new(&{&1.id, &1})
+  defp ranked_episodes([]), do: []
+
+  defp ranked_episodes(top) do
+    ids = Enum.map(top, &elem(&1, 0))
+    episodes = ids |> Episodes.Episode.Query.by_ids() |> Repo.all() |> Map.new(&{&1.id, &1})
+    Enum.map(top, fn {id, rank} -> {Map.fetch!(episodes, id), rank} end)
+  end
 
   defp quote_lexeme(lexeme), do: "'" <> String.replace(lexeme, "'", "''") <> "'"
 
@@ -276,13 +283,10 @@ defmodule Ryker.Admission.CandidateSearch do
   # compared.
   defp meaning_lane(%{meaning: %{vector: vector, model: model}} = request, scope)
        when is_list(vector) and is_binary(model) do
-    top =
-      request
-      |> CandidateSearch.Query.meaning_lane(scope, model, vector, @meaning_floor, @lane_limit)
-      |> Repo.all()
-
-    episodes = episodes(Enum.map(top, &elem(&1, 0)))
-    Enum.map(top, fn {id, similarity} -> {Map.fetch!(episodes, id), similarity} end)
+    request
+    |> CandidateSearch.Query.meaning_lane(scope, model, vector, @meaning_floor, @lane_limit)
+    |> Repo.all()
+    |> ranked_episodes()
   end
 
   defp meaning_lane(_request, _scope), do: []
@@ -334,12 +338,11 @@ defmodule Ryker.Admission.CandidateSearch do
           Map.put_new(grouped, episode.id, {episode, [:source_owner]})
       end
 
-    episodes = Enum.map(grouped, fn {_id, {episode, _lanes}} -> episode end)
-    digests = Episodes.RoutingDigests.fetch_many(Enum.map(episodes, & &1.id))
-    claims = Episodes.CorrelationClaims.active_by_episode(Enum.map(episodes, & &1.id))
-    repositories = pinned_repositories(Enum.map(episodes, & &1.id))
-    thread_origins = MapSet.new(thread_origin_ids(request, request.scope))
-    similarities = similarities(request, Enum.map(episodes, & &1.id))
+    ids = Map.keys(grouped)
+    digests = Episodes.RoutingDigests.fetch_many(ids)
+    claims = Episodes.CorrelationClaims.active_by_episode(ids)
+    repositories = pinned_repositories(ids)
+    similarities = similarities(request, ids)
 
     grouped
     |> Enum.map(fn {id, {episode, found}} ->
@@ -353,7 +356,7 @@ defmodule Ryker.Admission.CandidateSearch do
         meaning: Map.get(similarities, id),
         anchor_overlap: anchor_overlap(digest, anchors),
         reference_weights: reference_weights(digest, anchor_weights),
-        origin_in_thread: MapSet.member?(thread_origins, id),
+        origin_in_thread: MapSet.member?(ranks.thread_origins, id),
         source_owner: owner != nil and owner.id == id,
         claims: Map.get(claims, id, []),
         repository_ref: Map.get(repositories, id)
@@ -386,11 +389,9 @@ defmodule Ryker.Admission.CandidateSearch do
   # words are: 1 for one only a single request names, falling as more do, and 0 once more than a
   # quarter of them do. Every shared identifier used to count alike, so nomad-hst02, which 54
   # requests in the Tenant history name, outranked a perfect match in words (ID1, 2026-09-30).
-  defp anchor_weights(_request, _scope, []), do: %{}
+  defp anchor_weights(_searchable, _total, []), do: %{}
 
-  defp anchor_weights(request, scope, anchors) do
-    searchable = CandidateSearch.Query.searchable(request, scope)
-    total = Repo.aggregate(searchable, :count)
+  defp anchor_weights(searchable, total, anchors) do
     common = max(@common_floor, total * @common_share)
 
     counts =

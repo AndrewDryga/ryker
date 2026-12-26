@@ -37,6 +37,8 @@ defmodule Ryker.Work.Activity do
   @required_event_fields ~w(id session_id sequence type version occurred_at)
   @maximum_payload_bytes 256 * 1_024
   @maximum_page 1_000
+  # A whole fleet page, while bounding the encoded payloads of larger direct syncs.
+  @insert_batch 100
   @sync_page_size 1_000
   @projection_limit 1_000
   # Loading older activity stays bounded: ten pages of retained events, not an
@@ -373,9 +375,9 @@ defmodule Ryker.Work.Activity do
   # the page and reports where that cursor now stands without touching the
   # session's.
   defp apply_placement_page(session, events, cursor) do
-    fresh = Enum.drop_while(events, &(&1.sequence <= cursor))
+    {replayed, fresh} = Enum.split_while(events, &(&1.sequence <= cursor))
 
-    with :ok <- verify_replay(session, events -- fresh),
+    with :ok <- verify_replay(session, replayed),
          :ok <- exact_next(cursor, fresh),
          {:ok, inserted} <- insert_fresh(session, fresh) do
       {:ok, %{cursor: next_cursor(fresh, cursor), inserted: inserted}}
@@ -387,28 +389,32 @@ defmodule Ryker.Work.Activity do
   defp verify_replay(session, events) do
     kinds = retained_kinds(session)
 
-    Enum.reduce_while(events, :ok, fn event, :ok ->
-      if event.kind in kinds do
-        verify_replayed_activity(session.id, event)
-      else
-        {:cont, :ok}
-      end
-    end)
+    events
+    |> Enum.filter(&(&1.kind in kinds))
+    |> verify_replayed_activity(session)
   end
 
-  defp verify_replayed_activity(session_id, event) do
-    stored =
-      Repo.peek(
-        ActivityEvent.Query.by_sequence(session_id, event.remote_session_id, event.sequence)
-      )
+  defp verify_replayed_activity([], _session), do: :ok
 
-    if match?(%ActivityEvent{}, stored) and replayed_activity?(stored, event),
-      do: {:cont, :ok},
-      else: {:halt, {:error, {:coop_activity_replay_conflict, event.sequence}}}
+  defp verify_replayed_activity(events, session) do
+    sequences = Enum.map(events, & &1.sequence)
+
+    stored =
+      session.id
+      |> ActivityEvent.Query.replay_identities(session.coop_session_id, sequences)
+      |> Repo.all()
+      |> Map.new(&{&1.sequence, &1})
+
+    case Enum.find(events, &(not replayed_activity?(stored[&1.sequence], &1))) do
+      nil -> :ok
+      event -> {:error, {:coop_activity_replay_conflict, event.sequence}}
+    end
   end
 
   # A replayed event is the same event when its identity, its raw remote
   # payload and its time agree; the stored projection is never re-derived.
+  defp replayed_activity?(nil, _event), do: false
+
   defp replayed_activity?(activity, event) do
     fields = [:remote_event_id, :coop_turn_id, :kind, :version]
 
@@ -439,25 +445,31 @@ defmodule Ryker.Work.Activity do
 
   defp insert_fresh(session, events) do
     kinds = retained_kinds(session)
+    now = DateTime.utc_now()
 
-    events
-    |> Enum.filter(&(&1.kind in kinds))
-    |> Enum.reduce_while({:ok, 0}, fn event, {:ok, count} ->
-      attributes =
-        event
-        |> ActivityRetention.expire()
-        |> Map.put(:episode_id, session.episode_id)
-        |> Map.put(:admission_input_id, session.admission_input_id)
-        |> Map.put(:session_id, session.id)
+    rows = for event <- events, event.kind in kinds, do: activity_row(session, event, now)
 
-      changeset = ActivityEvent.Changeset.insert(attributes)
-
-      case Repo.insert(changeset) do
-        {:ok, _stored} -> {:cont, {:ok, count + 1}}
-        {:error, changeset} -> {:halt, {:error, {:coop_activity_store, changeset.errors}}}
-      end
+    rows
+    |> Enum.chunk_every(@insert_batch)
+    |> Enum.each(fn batch ->
+      {inserted, _} = Repo.insert_all(ActivityEvent, batch, on_conflict: :nothing)
+      if inserted != length(batch), do: Repo.rollback({:coop_activity_store, :event_conflict})
     end)
-    |> announce_inserted(session)
+
+    announce_inserted({:ok, length(rows)}, session)
+  end
+
+  defp activity_row(session, event, now) do
+    event
+    |> ActivityRetention.expire()
+    |> Map.put(:episode_id, session.episode_id)
+    |> Map.put(:admission_input_id, session.admission_input_id)
+    |> Map.put(:session_id, session.id)
+    |> ActivityEvent.Changeset.insert()
+    |> case do
+      %{valid?: true, changes: row} -> Map.merge(row, %{id: Repo.generate_id(), inserted_at: now})
+      changeset -> Repo.rollback({:coop_activity_store, changeset.errors})
+    end
   end
 
   # What a turn is doing shows on its request's page, and what routing is

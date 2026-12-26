@@ -221,6 +221,27 @@ defmodule Ryker.Admission.CandidateSearchTest do
     refute deleted.id in offered
   end
 
+  # A threaded message naming a host looked up the same three sources of
+  # thread history twice and counted the whole search scope twice.
+  test "routing uses the same thread origins and search population for every match" do
+    thread = "1789000000.000100"
+    text = "Readiness probes failing on pgsql-prod-01"
+    same = episode!("routing:thread-once", channel_ref: "CALERTS", thread_ref: thread, text: text)
+
+    {result, reads} =
+      QueryWork.statements(fn ->
+        search!(channel_ref: "CALERTS", thread_ref: thread, text: text)
+      end)
+
+    assert [selected] = result.selected
+    assert selected.episode.id == same.id
+    assert selected.origin_in_thread
+    assert selected.anchor_overlap > 0
+    assert selected.text_rank > 0
+
+    assert length(reads) == length(Enum.uniq_by(reads, &{&1.sql, &1.params}))
+  end
+
   # Each word's rarity was counted by a query of its own, so a long message
   # added a round trip per word to every routing decision (2026-10-04 review).
   test "a search counts how rare its words are in one query, however many words it has" do

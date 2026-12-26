@@ -14,11 +14,6 @@ defmodule Ryker.CoopFleet.Event.Query do
     from(e in all(), join: s in subquery(sessions), on: s.id == e.session_id)
   end
 
-  @doc """
-  The event placement `placement_id` stored at `sequence`: a session event,
-  or with `session_event?` false, any other kind. Session events and the
-  coarse ones number their sequences apart.
-  """
   def by_session_ids(queryable \\ all(), session_ids),
     do: where(queryable, [coop_worker_events: e], e.session_id in ^session_ids)
 
@@ -30,19 +25,16 @@ defmodule Ryker.CoopFleet.Event.Query do
 
   def limit_to(queryable, count), do: limit(queryable, ^count)
 
-  def stored(placement_id, sequence, true) do
-    where(
-      all(),
-      [coop_worker_events: e],
-      e.placement_id == ^placement_id and e.sequence == ^sequence and e.kind == "session_event"
-    )
-  end
+  @doc "Stored replay identities by sequence. Session events and coarse events have separate cursors."
+  def replay_identities(placement_id, sequences, session_events?) do
+    query =
+      from(e in all(),
+        where: e.placement_id == ^placement_id and e.sequence in ^sequences,
+        select: {e.sequence, {e.kind, e.payload_fingerprint}}
+      )
 
-  def stored(placement_id, sequence, false) do
-    where(
-      all(),
-      [coop_worker_events: e],
-      e.placement_id == ^placement_id and e.sequence == ^sequence and e.kind != "session_event"
-    )
+    if session_events?,
+      do: where(query, [coop_worker_events: e], e.kind == "session_event"),
+      else: excluding_kind(query, "session_event")
   end
 end

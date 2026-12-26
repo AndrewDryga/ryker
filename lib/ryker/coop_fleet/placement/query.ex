@@ -53,13 +53,27 @@ defmodule Ryker.CoopFleet.Placement.Query do
 
   @doc "All unbound current requests on a daemon; uncertain creates have no age-based release."
   def unbound_allocations(worker_id, except_session_id) do
+    commands =
+      from(c in Command.Query.all(),
+        where: c.placement_id == parent_as(:coop_session_placements).id,
+        select: 1
+      )
+
+    raw = Command.Query.raw_session_creates(commands)
+    canonical = Command.Query.by_kind(commands, "create_session")
+
     from(p in all(),
       join: s in Work.Session,
       on: s.id == p.session_id,
       where:
         p.worker_id == ^worker_id and p.state in ^Placement.current_states() and
           is_nil(s.coop_session_id),
-      select: {p.id, p.inserted_at, s}
+      select: %{
+        session: s,
+        inserted_at: p.inserted_at,
+        raw_create: exists(raw),
+        canonical_create: exists(canonical)
+      }
     )
     |> except_session(except_session_id)
     |> without_closed_session()

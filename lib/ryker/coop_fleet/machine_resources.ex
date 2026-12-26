@@ -1,6 +1,6 @@
 defmodule Ryker.CoopFleet.MachineResources do
   @moduledoc false
-  alias Ryker.CoopFleet.{Command, JobTemplates, Placement, Worker}
+  alias Ryker.CoopFleet.{JobTemplates, Placement, Worker}
   alias Ryker.Repo
   alias Ryker.Retention
 
@@ -10,9 +10,9 @@ defmodule Ryker.CoopFleet.MachineResources do
     allocations = worker.id |> Placement.Query.unbound_allocations(session.id) |> Repo.all()
 
     {slots, pending_cpu, pending_memory} =
-      Enum.reduce(allocations, {0, 0, 0}, fn {placement, at, owner}, totals ->
-        if held?(placement, owner, DateTime.after?(at, since)) do
-          reserve(owner.worker_job_document, totals, machine)
+      Enum.reduce(allocations, {0, 0, 0}, fn allocation, totals ->
+        if held?(allocation, since) do
+          reserve(allocation.session.worker_job_document, totals, machine)
         else
           totals
         end
@@ -57,16 +57,12 @@ defmodule Ryker.CoopFleet.MachineResources do
     end
   end
 
-  defp held?(placement, owner, fresh?) do
-    query = Command.Query.by_placement_id(placement)
-    canonical = Command.Query.by_kind(query, "create_session")
+  defp held?(%{raw_create: true}, _since), do: true
 
-    cond do
-      Repo.exists?(Command.Query.raw_session_creates(query)) -> true
-      Repo.exists?(canonical) -> Retention.Creation.resolve(owner) != {:ok, :absent}
-      true -> fresh?
-    end
-  end
+  defp held?(%{canonical_create: true, session: session}, _since),
+    do: Retention.Creation.resolve(session) != {:ok, :absent}
+
+  defp held?(allocation, since), do: DateTime.after?(allocation.inserted_at, since)
 
   defp creates?("create_session", _payload), do: true
   defp creates?("api_request", %{"method" => "POST", "path" => "/v1/sessions"}), do: true

@@ -77,7 +77,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Events do
         apply_replayed_event_batch(placement, events, cursor, session_events?)
 
       :retired_replay ->
-        Enum.each(events, &verify_replayed_event!(placement, &1))
+        verify_replayed_events!(placement, events)
 
       :conflict ->
         Shared.rollback({:coop_worker_event_cursor_conflict, cursor, after_sequence})
@@ -105,7 +105,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Events do
   defp past_cursor(placement, after_sequence, events, cursor) when after_sequence < cursor do
     case Enum.split_while(events, &(&1["sequence"] <= cursor)) do
       {kept, [_ | _] = fresh} ->
-        Enum.each(kept, &verify_replayed_event!(placement, &1))
+        verify_replayed_events!(placement, kept)
         {cursor, fresh}
 
       {_kept, []} ->
@@ -190,7 +190,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Events do
        do: :conflict
 
   defp apply_fresh_event_batch(placement, events, cursor, last_sequence, session_events?) do
-    Enum.each(events, &insert_event!(placement, &1))
+    insert_events!(placement, events)
     ingest_session_events!(placement, events, cursor, session_events?)
     advance_event_cursor(placement, cursor, last_sequence, session_events?)
   end
@@ -202,12 +202,12 @@ defmodule Ryker.CoopFleet.ControlPlane.Events do
          last_sequence,
          session_events?
        ) do
-    Enum.each(events, &insert_event!(placement, &1))
+    insert_events!(placement, events)
     advance_event_cursor(placement, cursor, last_sequence, session_events?)
   end
 
   defp apply_replayed_event_batch(placement, events, cursor, session_events?) do
-    Enum.each(events, &verify_replayed_event!(placement, &1))
+    verify_replayed_events!(placement, events)
     ingest_session_events!(placement, events, cursor, session_events?)
   end
 
@@ -385,15 +385,23 @@ defmodule Ryker.CoopFleet.ControlPlane.Events do
     end
   end
 
-  defp insert_event!(placement, event) do
-    fingerprint = event_fingerprint(event)
+  # The poll protocol bounds a page to 100 events of one kind of stream.
+  # The worker stays locked until both this page and its activity are durable.
+  defp insert_events!(placement, events) do
+    now = DateTime.utc_now()
+    rows = Enum.map(events, &event_row(placement, &1, now))
+    {inserted, _} = Repo.insert_all(Event, rows, on_conflict: :nothing)
 
+    if inserted != length(rows), do: Shared.rollback({:coop_worker_store_error, :event_conflict})
+  end
+
+  defp event_row(placement, event, now) do
     stored_payload = if event["kind"] == "session_event", do: %{}, else: event["payload"]
 
     %{
       kind: event["kind"],
       payload: stored_payload,
-      payload_fingerprint: fingerprint,
+      payload_fingerprint: event_fingerprint(event),
       placement_generation: placement.generation,
       placement_id: placement.id,
       sequence: event["sequence"],
@@ -401,24 +409,28 @@ defmodule Ryker.CoopFleet.ControlPlane.Events do
       worker_id: placement.worker_id
     }
     |> Event.Changeset.insert()
-    |> Repo.insert()
-    |> Shared.unwrap_write()
-  end
-
-  defp verify_replayed_event!(placement, event) do
-    stored = replayed_event(placement.id, event)
-
-    if stored == nil or stored.kind != event["kind"] or
-         stored.payload_fingerprint != event_fingerprint(event) do
-      Shared.rollback({:coop_worker_event_replay_conflict, event["sequence"]})
+    |> case do
+      %{valid?: true, changes: row} -> Map.put(row, :inserted_at, now)
+      changeset -> Shared.rollback({:coop_worker_store_error, changeset})
     end
   end
 
-  defp replayed_event(placement_id, %{"kind" => "session_event", "sequence" => sequence}),
-    do: Repo.peek(Event.Query.stored(placement_id, sequence, true))
+  defp verify_replayed_events!(_placement, []), do: :ok
 
-  defp replayed_event(placement_id, %{"sequence" => sequence}),
-    do: Repo.peek(Event.Query.stored(placement_id, sequence, false))
+  defp verify_replayed_events!(placement, events) do
+    sequences = Enum.map(events, & &1["sequence"])
+
+    stored =
+      placement.id
+      |> Event.Query.replay_identities(sequences, session_event_batch?(events))
+      |> Repo.all()
+      |> Map.new()
+
+    Enum.each(events, fn event ->
+      if stored[event["sequence"]] != {event["kind"], event_fingerprint(event)},
+        do: Shared.rollback({:coop_worker_event_replay_conflict, event["sequence"]})
+    end)
+  end
 
   defp event_fingerprint(event) do
     event |> Map.take(~w(kind payload)) |> CanonicalJSON.wire_encode!() |> Crypto.sha256_hex()
