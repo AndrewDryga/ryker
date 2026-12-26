@@ -897,6 +897,45 @@ defmodule Ryker.Memories.MemoriesTest do
     refute_received {:memory_updated, _id}
   end
 
+  # Each candidate took two statements under the workspace review lock
+  # every minute. Reading the queue then took two more per review.
+  test "refreshing and reading reviews cost the same for one candidate and twenty-one" do
+    fixture = delivered_offers!("review-cost")
+    assert {:ok, _} = Memories.confirm(confirmation(fixture, fixture.workspace, "review-cost"))
+
+    old = DateTime.add(Repo.now!(), -3_600)
+    refresh = fn -> Reviews.refresh_reviews("slack:T123", 60) end
+    page = fn -> Memories.pending_reviews(100) end
+
+    :ok = Memories.subscribe_memories()
+    Repo.update_all(MemoryEntry, set: [updated_at: old])
+    assert {{:ok, %{created: 1}}, one_refresh} = queries(refresh)
+    assert {[shared], one_read} = queries(page)
+
+    insert_private_entries!(fixture, "slack:T123:C456", 20)
+    Repo.update_all(MemoryEntry, set: [updated_at: old])
+    assert {{:ok, %{created: 20}}, many_refresh} = queries(refresh)
+    assert {{:ok, %{created: 0}}, repeated} = queries(refresh)
+    {reviews, many_read} = queries(page)
+
+    assert hd(reviews) == shared
+    assert length(reviews) == 21
+
+    saved = Repo.all(MemoryReviewItem)
+
+    assert Map.new(reviews, fn review ->
+             {review["review_ref"], Enum.map(review["entries"], & &1["memory_ref"])}
+           end) == Map.new(saved, &{&1.ref, &1.entry_refs})
+
+    for %{id: id} <- saved, do: assert_received({:memory_updated, ^id})
+    refute_received {:memory_updated, _id}
+
+    assert Memories.home_reviews("slack:T123", "slack:user:U123") == %{items: [shared], total: 1}
+    assert {many_refresh, repeated, many_read} == {one_refresh, one_refresh, one_read}
+    assert many_refresh <= 11
+    assert many_read <= 3
+  end
+
   # App Home listed reviews of at most eight entries but counted every review
   # it could see, so its total named reviews no click there could reach
   # (2026-10-04 review).

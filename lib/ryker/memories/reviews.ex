@@ -120,7 +120,7 @@ defmodule Ryker.Memories.Reviews do
         |> MemoryReviewItem.Query.ordered_by_oldest()
         |> MemoryReviewItem.Query.limit_to(limit)
         |> Repo.all()
-        |> Enum.map(&review_document/1)
+        |> review_documents()
 
       %{items: items, total: Repo.aggregate(query, :count, :id)}
     else
@@ -134,7 +134,7 @@ defmodule Ryker.Memories.Reviews do
     |> MemoryReviewItem.Query.ordered_by_oldest()
     |> MemoryReviewItem.Query.limit_to(limit)
     |> Repo.all()
-    |> Enum.map(&review_document/1)
+    |> review_documents()
   end
 
   def pending_reviews(_limit), do: []
@@ -300,7 +300,16 @@ defmodule Ryker.Memories.Reviews do
           {:duplicate, group, "These entries have the same meaning in the same scope."}
         end)
 
-    created = Enum.count(candidates, &ensure_review(workspace_ref, &1))
+    rows = Enum.map(candidates, &review_row(workspace_ref, &1, now))
+
+    {created, inserted} =
+      Repo.insert_all(MemoryReviewItem, rows,
+        on_conflict: :nothing,
+        conflict_target: :source_digest,
+        returning: [:id]
+      )
+
+    Enum.each(inserted, &Memories.broadcast_memory_updated(&1.id))
     dismiss_orphan_reviews("system:memory-review", workspace_ref)
     %{created: created}
   end
@@ -309,7 +318,7 @@ defmodule Ryker.Memories.Reviews do
   # index in the statement that opens the review, never by a read before it.
   # A plain insert that met the index would have aborted the whole refresh's
   # transaction (Emisar's read-before-write rule).
-  defp ensure_review(workspace_ref, {kind, entries, reason}) do
+  defp review_row(workspace_ref, {kind, entries, reason}, now) do
     entries = Enum.sort_by(entries, &review_entry_ref/1)
     id = Repo.generate_id()
 
@@ -332,25 +341,8 @@ defmodule Ryker.Memories.Reviews do
       })
 
     if changeset.valid?,
-      do: insert_review(changeset),
+      do: Map.merge(changeset.changes, %{inserted_at: now, updated_at: now}),
       else: Repo.rollback({:memory_review_persistence, changeset.errors})
-  end
-
-  defp insert_review(changeset) do
-    now = Repo.now!()
-    review = Map.merge(changeset.changes, %{inserted_at: now, updated_at: now})
-
-    case Repo.insert_all(MemoryReviewItem, [review],
-           on_conflict: :nothing,
-           conflict_target: :source_digest
-         ) do
-      {1, _inserted} ->
-        Memories.broadcast_memory_updated(review.id)
-        true
-
-      {0, _inserted} ->
-        false
-    end
   end
 
   defp review_source(:duplicate, source), do: review_identity(source)
@@ -613,17 +605,26 @@ defmodule Ryker.Memories.Reviews do
     |> Enum.each(&dismiss!(&1, actor_ref, now))
   end
 
-  defp review_document(review) do
-    entries = review_documents(review.entry_refs)
+  defp review_document(review), do: hd(review_documents([review]))
 
-    %{
-      "action" => review.action && Atom.to_string(review.action),
-      "entries" => entries,
-      "kind" => Atom.to_string(review.kind),
-      "reason" => review.reason,
-      "review_ref" => review.ref,
-      "status" => Atom.to_string(review.status)
-    }
+  defp review_documents([]), do: []
+
+  defp review_documents(reviews) do
+    refs = reviews |> Enum.flat_map(& &1.entry_refs) |> Enum.uniq()
+    entries = entries_by_ref(refs)
+
+    Enum.map(reviews, fn review ->
+      ordered = review.entry_refs |> Enum.uniq() |> Enum.sort()
+
+      %{
+        "action" => review.action && Atom.to_string(review.action),
+        "entries" => Enum.flat_map(ordered, &Map.get(entries, &1, [])),
+        "kind" => Atom.to_string(review.kind),
+        "reason" => review.reason,
+        "review_ref" => review.ref,
+        "status" => Atom.to_string(review.status)
+      }
+    end)
   end
 
   defp entry_document(entry) do
@@ -636,24 +637,20 @@ defmodule Ryker.Memories.Reviews do
     }
   end
 
-  defp review_documents(entry_refs) do
+  defp entries_by_ref(entry_refs) do
     memories =
       entry_refs
       |> MemoryEntry.Query.by_refs()
-      |> MemoryEntry.Query.ordered_by_ref()
       |> Repo.all()
       |> Enum.map(&review_source_record(:memory, &1))
 
     guidance =
       entry_refs
       |> Behaviors.Behavior.Query.by_refs()
-      |> Behaviors.Behavior.Query.ordered_by_ref()
       |> Repo.all()
       |> Enum.map(&review_source_record(:guidance, &1))
 
-    (memories ++ guidance)
-    |> Enum.sort_by(&review_entry_ref/1)
-    |> Enum.map(&review_entry_document/1)
+    Enum.group_by(memories ++ guidance, &review_entry_ref/1, &review_entry_document/1)
   end
 
   @doc false
