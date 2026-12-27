@@ -1232,6 +1232,50 @@ defmodule Ryker.GitHub.RouterTest do
     assert Repo.get!(Inbox.Entry, entry.id).status == :pending
   end
 
+  # A push exhausted eight admissions. GitHub then dismissed the exact
+  # change request that triggered it. A later comment is not a verdict.
+  @tag isolation: "REPEATABLE READ"
+  test "an obsolete push stops waiting only when its own prior change request is dismissed" do
+    input = review_label_payload() |> Map.delete("label") |> Map.put("action", "synchronize")
+    entry = blocked_admission!(input, fn _, 42, _ -> {:ok, 77} end)
+
+    prior = %{
+      "fullDatabaseId" => "77",
+      "author" => %{"databaseId" => 99},
+      "commit" => %{"oid" => String.duplicate("a", 40)},
+      "state" => "DISMISSED"
+    }
+
+    pull = %{
+      current_pull()
+      | "headRefOid" => String.duplicate("c", 40),
+        "reviews" => %{"nodes" => [prior]}
+    }
+
+    for other <- [
+          current_pull(),
+          put_in(pull["reviews"]["nodes"], [%{prior | "state" => "COMMENTED"}]),
+          put_in(pull["reviews"]["nodes"], [%{prior | "fullDatabaseId" => "76"}]),
+          put_in(pull["reviews"]["nodes"], [put_in(prior["author"]["databaseId"], 15)]),
+          put_in(pull["headRefOid"], String.duplicate("b", 40))
+        ] do
+      admission_lookup(fn -> {:ok, other} end)
+      DeliveryPoller.poll(review_poller())
+      assert Repo.get!(Inbox.Entry, entry.id).status == :blocked
+    end
+
+    admission_lookup(fn -> {:ok, pull} end)
+    DeliveryPoller.poll(review_poller())
+
+    assert %{status: :decided, decision_action: :ignore, episode_id: nil} =
+             Repo.get!(Inbox.Entry, entry.id)
+
+    assert [action] = Repo.all(Action)
+    assert action.outcome["evidence"]["review_id"] == 77
+    assert action.outcome["evidence"]["state"] == "DISMISSED"
+    assert Repo.all(Turn) == []
+  end
+
   @tag isolation: "REPEATABLE READ"
   test "a follow-up resumes only against its original outstanding objection on the current commit" do
     input =

@@ -111,6 +111,38 @@ defmodule Ryker.GitHub.AdmissionRecovery do
 
   defp later?(_at, _entry), do: false
 
+  # A push rechecks an outstanding objection automatically. Only the
+  # dismissal of that exact objection on a superseded push retires it.
+  # Explicit review requests and inline reports have independent intent.
+  defp recheck(
+         %{
+           "headRefOid" => current,
+           "reviews" => %{
+             "nodes" => [
+               %{
+                 "author" => %{"databaseId" => actor},
+                 "fullDatabaseId" => id,
+                 "state" => "DISMISSED"
+               }
+             ]
+           }
+         },
+         %{
+           content: %{
+             "event_name" => "pull_request",
+             "payload" => %{"action" => "synchronize"},
+             "prior_review_id" => prior
+           }
+         },
+         %{ryker_actor_id: actor},
+         _server,
+         head
+       )
+       when current != head and is_integer(prior) and prior > 0 do
+    if id == prior or id == Integer.to_string(prior),
+      do: {:dismissed, %{"review_id" => prior, "state" => "DISMISSED"}}
+  end
+
   defp recheck(
          %{"headRefOid" => head, "number" => number, "isDraft" => false} = pull,
          %{content: %{"event_name" => "pull_request"}} = entry,
@@ -217,11 +249,17 @@ defmodule Ryker.GitHub.AdmissionRecovery do
     end
   end
 
-  defp apply_resolution(entry, operation) when operation in [:closed, :reviewed] do
+  defp apply_resolution(entry, operation) when operation in [:closed, :reviewed, :dismissed] do
     reason =
       case operation do
-        :closed -> "The pull request closed before the review started."
-        :reviewed -> "Ryker has since reviewed the pull request's current commit."
+        :closed ->
+          "The pull request closed before the review started."
+
+        :dismissed ->
+          "The pull request moved to a newer commit and the original change request was dismissed."
+
+        :reviewed ->
+          "Ryker has since reviewed the pull request's current commit."
       end
 
     decision = %Admission.Decision{
