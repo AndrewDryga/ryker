@@ -975,19 +975,19 @@ RESTORE_FLEET_SQL
     mkdir -p "$backup_dir"
     chmod 0700 "$backup_dir"
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/ryker-backup.XXXXXX")
-    restart_controller=0
-    restart_worker=0
-    restart_worker_docker=0
+    restart_controller=
+    restart_worker=
+    restart_worker_docker=
     finish_backup() {
       backup_status=$?
-      if [ "$restart_worker_docker" = 1 ]; then
-        compose start ryker-coop-docker >/dev/null || backup_status=1
+      if [ -n "$restart_worker_docker" ]; then
+        docker start "$restart_worker_docker" >/dev/null || backup_status=1
       fi
-      if [ "$restart_worker" = 1 ]; then
-        compose start ryker-coop >/dev/null || backup_status=1
+      if [ -n "$restart_worker" ]; then
+        docker start "$restart_worker" >/dev/null || backup_status=1
       fi
-      if [ "$restart_controller" = 1 ]; then
-        compose start ryker >/dev/null || backup_status=1
+      if [ -n "$restart_controller" ]; then
+        docker start "$restart_controller" >/dev/null || backup_status=1
       fi
       rm -rf -- "$scratch"
       release_lifecycle_lock
@@ -995,19 +995,20 @@ RESTORE_FLEET_SQL
     }
     trap finish_backup EXIT
     trap 'exit 1' HUP INT TERM
-    running_services=$(compose ps --status running --services)
-    if printf '%s\n' "$running_services" | grep -qx ryker; then
+    # Resume the exact containers we paused. Compose start checks even
+    # one-shot dependencies that no longer have a container (volume-init).
+    restart_controller=$(compose ps --status running --quiet ryker)
+    if [ -n "$restart_controller" ]; then
       echo "Pausing Ryker to capture the database and encrypted files consistently." >&2
-      restart_controller=1
       compose stop ryker
     fi
     if [ "$controller_only" = 0 ]; then
-      if printf '%s\n' "$running_services" | grep -qx ryker-coop; then
-        restart_worker=1
+      restart_worker=$(compose ps --status running --quiet ryker-coop)
+      if [ -n "$restart_worker" ]; then
         compose stop ryker-coop
       fi
-      if printf '%s\n' "$running_services" | grep -qx ryker-coop-docker; then
-        restart_worker_docker=1
+      restart_worker_docker=$(compose ps --status running --quiet ryker-coop-docker)
+      if [ -n "$restart_worker_docker" ]; then
         compose stop ryker-coop-docker
       fi
     fi

@@ -199,7 +199,13 @@ case " $* " in
     [[ -f $fake/stop.fail ]] && exit 1
     rm -f "$fake/controller.running"
     ;;
-  *" start ryker "*) touch "$fake/controller.running" ;;
+  # Compose 5.5 wrote a good backup and left Ryker down. Its start
+  # command requires a completed volume-init container even after removal.
+  *" start ryker "*) echo "ryker is missing dependency volume-init" >&2; exit 1 ;;
+  " start controller-id "*) touch "$fake/controller.running" ;;
+  *" ps --status running --quiet ryker "*) [[ -f $fake/controller.stopped ]] || echo controller-id ;;
+  *" ps --status running --quiet ryker-coop "*) echo worker-id ;;
+  *" ps --status running --quiet ryker-coop-docker "*) echo daemon-id ;;
   *" logs "*) echo "fake container log line" ;;
   *" ps --all --quiet ryker "*) [[ -f $fake/running.image ]] && echo fake-ryker-container ;;
   *" inspect --format {{.Config.Image}} fake-ryker-container "*) cat "$fake/running.image" ;;
@@ -230,10 +236,6 @@ case " $* " in
   *" exec -T database psql "*"coop_worker_commands"*)
     [[ -f $fake/inflight.fail ]] && exit 1
     cat "$fake/inflight" 2>/dev/null || echo 0
-    ;;
-  *" ps --status running --services "*)
-    [[ -f $fake/controller.stopped ]] || echo "ryker"
-    printf 'ryker-coop\nryker-coop-docker\n'
     ;;
   *" exec -T database psql "*"schema_migrations"*) cat "$fake/schema" 2>/dev/null || echo 20261005000000 ;;
   *" exec -T database psql "*) echo 1 ;;
@@ -422,7 +424,7 @@ seed
 touch "$fake/stop.fail"
 out=$(run)
 check "a pause that fails stops the deploy" "exit=1" "$out"
-check "a pause that fails starts the existing controller again" "start ryker" "$(cat "$fake/calls")"
+check "a pause that fails starts the existing controller again" "start controller-id" "$(cat "$fake/calls")"
 refute "a pause that fails never migrates" "Ryker.Release.migrate()" "$(cat "$fake/calls")"
 refute "a pause that fails never replaces the container" "up --detach" "$(cat "$fake/calls")"
 check "a pause that fails preserves the old pin" "RYKER_VERSION=$old_version" "$(cat "$state/compose.env")"
@@ -560,12 +562,14 @@ check "a backup cut short is never named like a good one" "files=0" \
 seed
 out=$(cd "$repo" && sh scripts/compose.sh backup 2>&1; echo "exit=$?")
 check "lifecycle backup succeeds" "exit=0" "$out"
-check "lifecycle backup resumes its writer" "start ryker" "$(cat "$fake/calls")"
+check "lifecycle backup resumes its writer" "start controller-id" "$(cat "$fake/calls")"
 # A full snapshot must quiesce all writers and preserve the real hardlinks.
 # An earlier rollback split the private anchors from excluded public markers
 # and quarantined 29 retained sessions. Deployment snapshots remain controller-only.
 calls=$(cat "$fake/calls")
-start_line=$(grep -n ' start ryker' <<<"$calls" | head -n 1 | cut -d: -f1)
+check "a full backup resumes each paused container in dependency order" \
+  $'start daemon-id\nstart worker-id\nstart controller-id' "$(grep '^start ' <<<"$calls")"
+start_line=$(grep -n '^start ' <<<"$calls" | head -n 1 | cut -d: -f1)
 worker_line=$(grep -n 'entrypoint tar ryker-coop' <<<"$calls" | head -n 1 | cut -d: -f1)
 if [[ -n $start_line && -n $worker_line && $start_line -gt $worker_line ]]; then
   printf 'ok   writers resume after the full snapshot\n'
@@ -641,8 +645,11 @@ out=$(cd "$repo" && sh scripts/compose.sh backup --controller-only 2>&1; echo "e
 check "controller-only backup succeeds" "exit=0" "$out"
 controller_backup=$(find "$state/backups" -name 'ryker-*.tar.gz' | head -n 1)
 refute "controller-only archive has no worker custody" "worker-state.tar.gz" "$(tar -tzf "$controller_backup")"
+check "backup restores the paused controller even without the init container" "running" \
+  "$(if [[ -f $fake/controller.running ]]; then echo running; else echo stopped; fi)"
 refute "controller-only backup does not stop the worker" "stop ryker-coop" "$(cat "$fake/calls")"
-refute "controller-only backup does not restart worker services" "start ryker-coop" "$(cat "$fake/calls")"
+refute "controller-only backup does not restart the worker" "start worker-id" "$(cat "$fake/calls")"
+refute "controller-only backup does not restart its daemon" "start daemon-id" "$(cat "$fake/calls")"
 refute "controller-only backup does not archive worker files" "entrypoint tar ryker-coop" "$(cat "$fake/calls")"
 : >"$fake/calls"
 out=$(cd "$repo" && sh scripts/compose.sh restore "$backup" --controller-only 2>&1; echo "exit=$?")
@@ -868,7 +875,7 @@ seed
 touch "$fake/archive.fail"
 out=$(cd "$repo" && sh scripts/compose.sh backup 2>&1; echo "exit=$?")
 check "lifecycle archive failure is reported" "exit=1" "$out"
-check "lifecycle archive failure resumes its writer" "start ryker" "$(cat "$fake/calls")"
+check "lifecycle archive failure resumes its writer" "start controller-id" "$(cat "$fake/calls")"
 rm "$fake/archive.fail"
 
 # All writers are stopped for a full snapshot. A changing file now means the
@@ -883,13 +890,13 @@ touch "$fake/worker.unreadable"
 out=$(cd "$repo" && sh scripts/compose.sh backup 2>&1; echo "exit=$?")
 rm "$fake/worker.unreadable"
 check "a worker that cannot be archived fails the backup" "exit=2" "$out"
-check "a failed worker archive still resumes Ryker" "start ryker" "$(cat "$fake/calls")"
+check "a failed worker archive still resumes Ryker" "start controller-id" "$(cat "$fake/calls")"
 
 seed
 touch "$fake/controller.stopped"
 out=$(cd "$repo" && sh scripts/compose.sh backup 2>&1; echo "exit=$?")
 check "an already stopped controller can be backed up" "exit=0" "$out"
-refute "backup preserves the operator's stopped controller" " start ryker"$'\n' "$(cat "$fake/calls")"$'\n'
+refute "backup preserves the operator's stopped controller" "start controller-id"$'\n' "$(cat "$fake/calls")"$'\n'
 rm "$fake/controller.stopped"
 
 # A worker image named in compose.env is a supplied build: on 2026-09-28 the

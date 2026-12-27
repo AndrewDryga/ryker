@@ -100,11 +100,11 @@ origin=$(control_origin "$(compose_env_value RYKER_CONTROL_BIND "$env_file")" "$
 
 # --- cleanup, whatever happens ---------------------------------------------
 worktree=
-restart_controller=0
+restart_controller=
 cleanup() {
   local status=$?
-  if [[ $restart_controller -eq 1 ]]; then
-    "${compose[@]}" start ryker >/dev/null || status=1
+  if [[ -n $restart_controller ]]; then
+    docker start "$restart_controller" >/dev/null || status=1
   fi
   if [[ -n $worktree && -d $worktree ]]; then
     git -C "$repository" worktree remove --force "$worktree" >/dev/null 2>&1 || rm -rf -- "$worktree"
@@ -142,10 +142,9 @@ fi
 "${compose[@]}" exec -T database pg_isready -U ryker -d ryker >/dev/null 2>&1 ||
   fail "the database container is not running; start the project first (scripts/compose.sh start)"
 
-running_services=$("${compose[@]}" ps --status running --services)
-if grep -qx ryker <<<"$running_services"; then
+restart_controller=$("${compose[@]}" ps --status running --quiet ryker)
+if [[ -n $restart_controller ]]; then
   say "pausing Ryker so the migrations run while no release writes"
-  restart_controller=1
   "${compose[@]}" stop ryker
 fi
 
@@ -189,7 +188,7 @@ report_failure() {
 # (2026-10-04 review). They run as a step of their own with the new image; the
 # container's boot then finds nothing left to run.
 say "migrating the database with $image"
-restart_controller=0
+restart_controller=
 if ! env RYKER_VERSION="$version" RYKER_IMAGE="$image" "${compose[@]}" run --rm --no-deps -T \
   --entrypoint /opt/ryker/bin/ryker ryker eval 'Ryker.Release.migrate()'; then
   report_failure "$version did not migrate the database"
