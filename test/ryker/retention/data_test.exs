@@ -1411,12 +1411,7 @@ defmodule Ryker.Retention.DataTest do
     # This is a host row-shape fixture, not a provider answer. Adding a passive
     # record kind must not turn its audit into an unresolved custody owner.
     work = settled_work!("guidance-result-expiry") |> discard_session!()
-    insert_open_record!(work)
-
-    Repo.query!(
-      "UPDATE episode_state_records SET sequence = 2, kind = 'guidance_result' WHERE episode_id = $1",
-      [uuid!(work.episode.id)]
-    )
+    insert_open_record!(work, "guidance_result")
 
     backdate_history!(work, 120)
 
@@ -1465,17 +1460,8 @@ defmodule Ryker.Retention.DataTest do
     # conclusion into permanent retention of the entire settled investigation.
     fact = settled_work!("finding-expiry") |> discard_session!()
     question = settled_work!("question-expiry") |> discard_session!()
-    insert_open_record!(fact)
-
-    Repo.query!("UPDATE episode_state_records SET sequence = 2 WHERE episode_id = $1", [
-      uuid!(fact.episode.id)
-    ])
-
+    insert_open_record!(fact, "finding")
     insert_open_record!(question)
-
-    Repo.query!("UPDATE episode_state_records SET kind = 'finding' WHERE episode_id = $1", [
-      uuid!(fact.episode.id)
-    ])
 
     backdate_history!(fact, 120)
     backdate_history!(question, 120)
@@ -2032,19 +2018,22 @@ defmodule Ryker.Retention.DataTest do
     })
   end
 
-  defp insert_open_record!(work) do
+  # Forcing the first record to sequence 2 collided with the next insert
+  # whenever this test ran first in a fresh database.
+  defp insert_open_record!(work, kind \\ "input_request") do
     Repo.query!(
       """
       INSERT INTO episode_state_records
         (id, episode_id, turn_id, ref, operation_id, kind, status, payload,
-         payload_fingerprint, sequence, inserted_at, updated_at)
-      VALUES ($1, $2, $3, $4, 'question', 'input_request', 'open', '{}', $5, DEFAULT, $6, $6)
+         payload_fingerprint, inserted_at, updated_at)
+      VALUES ($1, $2, $3, $4, 'question', $5, 'open', '{}', $6, $7, $7)
       """,
       [
         uuid!(Ecto.UUID.generate()),
         uuid!(work.episode.id),
         uuid!(work.turn.id),
         "record:open:#{work.turn.id}",
+        kind,
         String.duplicate("b", 64),
         @old
       ]
