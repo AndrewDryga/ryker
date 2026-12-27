@@ -32,38 +32,40 @@ defmodule Ryker.Accounting do
   hold: `:ok`, or `{:error, :accounting_lease_lost}`.
   """
   def observe_work(claim, remote_turn, remote_session \\ %{}) do
-    observed =
-      Repo.transaction(fn ->
-        current =
-          Work.Turn.Query.by_id(claim.turn.id)
-          |> Work.Turn.Query.lock_for_update()
-          |> Repo.peek()
+    with {:ok, _execution} <- observe_work_execution(claim, remote_turn, remote_session), do: :ok
+  end
 
-        # The lease was written with the database's clock; only that clock can
-        # say whether it still holds.
-        now = Repo.now!()
+  @doc "Records a Work observation and returns its cumulative execution, including usage from earlier polls."
+  def observe_work_execution(claim, remote_turn, remote_session \\ %{}) do
+    Repo.transaction(fn ->
+      current =
+        Work.Turn.Query.by_id(claim.turn.id)
+        |> Work.Turn.Query.lock_for_update()
+        |> Repo.peek()
 
-        session_generation =
-          Work.Session.Query.by_id(claim.session.id)
-          |> Work.Session.Query.select_generation()
-          |> Repo.one()
+      # The lease was written with the database's clock; only that clock can
+      # say whether it still holds.
+      now = Repo.now!()
 
-        if is_nil(current) or not Lease.held?(current, claim.lease_ref, now) or
-             current.session_id != claim.session.id or
-             session_generation != claim.session.generation or
-             current.submit_generation != claim.turn.submit_generation do
-          Repo.rollback(:accounting_lease_lost)
-        end
+      session_generation =
+        Work.Session.Query.by_id(claim.session.id)
+        |> Work.Session.Query.select_generation()
+        |> Repo.one()
 
-        record(
-          work_identity(claim),
-          remote_turn,
-          Work.Measurement.prepare(remote_turn, remote_session),
-          now
-        )
-      end)
+      if is_nil(current) or not Lease.held?(current, claim.lease_ref, now) or
+           current.session_id != claim.session.id or
+           session_generation != claim.session.generation or
+           current.submit_generation != claim.turn.submit_generation do
+        Repo.rollback(:accounting_lease_lost)
+      end
 
-    with {:ok, _execution} <- observed, do: :ok
+      record(
+        work_identity(claim),
+        remote_turn,
+        Work.Measurement.prepare(remote_turn, remote_session),
+        now
+      )
+    end)
   end
 
   @doc "The caller already owns the input lock and exact execution generation."

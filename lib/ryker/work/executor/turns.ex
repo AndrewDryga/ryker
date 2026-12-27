@@ -175,8 +175,12 @@ defmodule Ryker.Work.Executor.Turns do
   def await_turn(claim, remote_turn, settings, left) do
     _activity = Activity.sync(claim.session, settings.api, settings.client)
 
-    with :ok <- Ryker.Accounting.observe_work(claim, remote_turn) do
-      continue_await_turn(claim, remote_turn, settings, left)
+    with {:ok, execution} <- Ryker.Accounting.observe_work_execution(claim, remote_turn) do
+      if remote_turn["state"] in @stopped_turn_states do
+        {:error, terminal(remote_turn, claim.turn, execution)}
+      else
+        continue_await_turn(claim, remote_turn, settings, left)
+      end
     end
   end
 
@@ -204,17 +208,24 @@ defmodule Ryker.Work.Executor.Turns do
        when state in @turn_waiting_states,
        do: {:error, {:work_poll_window_elapsed, :turn}}
 
-  defp continue_await_turn(claim, %{"state" => state} = turn, _settings, _left)
-       when state in @stopped_turn_states,
-       do: {:error, terminal(state, turn, claim.turn.inserted_at)}
-
   defp continue_await_turn(_claim, _turn, _settings, _left),
     do: {:error, {:coop_protocol_error, :turn_state}}
+
+  # Classify adapter failures before scanning their text for provider hints.
+  # A deadline or lost child after a send may have lost the answer too.
+  defp terminal(%{"state" => "failed", "error_code" => code} = turn, local, execution)
+       when code in ["acp_timeout", "acp_process_error"] do
+    detail = turn["error_detail"]
+
+    if retryable_interruption?(code, detail) and unsent?(turn, local, execution),
+      do: {:work_provider_unavailable, finished_at(turn), code, detail},
+      else: {:work_turn_terminal, "failed", code, detail}
+  end
 
   # A provider that couldn't serve the model passes, as does the model's software failing on
   # something it did not expect, so the dispatcher runs the task again once its wait from the
   # failure is over (`Ryker.Work.Dispatcher`).
-  defp terminal("failed", turn, created_at) do
+  defp terminal(%{"state" => "failed"} = turn, local, _execution) do
     code = turn["error_code"]
     detail = turn["error_detail"]
 
@@ -223,9 +234,9 @@ defmodule Ryker.Work.Executor.Turns do
         {:work_provider_context_lost, code, detail}
 
       FailureCause.rate_limited?(code, detail) ->
-        {:work_provider_limited, finished_at(turn) || created_at, code, detail}
+        {:work_provider_limited, finished_at(turn) || local.inserted_at, code, detail}
 
-      FailureCause.transient?(detail) or pre_send_interruption?(turn) ->
+      FailureCause.transient?(detail) ->
         {:work_provider_unavailable, finished_at(turn), code, detail}
 
       true ->
@@ -233,28 +244,41 @@ defmodule Ryker.Work.Executor.Turns do
     end
   end
 
-  defp terminal(state, turn, _created_at),
+  defp terminal(%{"state" => state} = turn, _local, _execution),
     do: {:work_turn_terminal, state, turn["error_code"], turn["error_detail"]}
 
-  # The send receipt, not a keyword in stderr, tells us whether a fresh
-  # adapter can safely try the prompt under the bounded outage budget.
-  defp pre_send_interruption?(%{
-         "error_code" => "acp_process_error",
-         "send_state" => "none",
-         "error_detail" => detail
-       })
-       when is_binary(detail) do
-    String.starts_with?(detail, "ACP child closed before its response (")
-  end
-
-  defp pre_send_interruption?(%{
-         "error_code" => "acp_timeout",
-         "send_state" => "none",
-         "error_detail" => "turn deadline exceeded" <> _
-       }),
+  defp retryable_interruption?(
+         "acp_process_error",
+         "ACP child closed before its response (" <> _
+       ),
        do: true
 
-  defp pre_send_interruption?(_turn), do: false
+  defp retryable_interruption?("acp_timeout", "turn deadline exceeded" <> _), do: true
+  defp retryable_interruption?(_code, _detail), do: false
+
+  # Coop resets send_state when rotating providers, even after rejecting a
+  # candidate. Its turn DTO omits empty validation and usage fields. A partial
+  # snapshot must never erase evidence saved locally or on an earlier poll.
+  defp unsent?(
+         %{"send_state" => "none"} = turn,
+         %{
+           candidate: nil,
+           candidate_attempt: nil,
+           candidate_sha256: nil,
+           validation_intent: nil,
+           validation_history: [],
+           usage_recorded: false
+         },
+         %{usage_recorded: false, usage_cost_recorded: false}
+       ) do
+    is_nil(turn["candidate"]) and
+      not Enum.any?(
+        ~w(usage validation_attempt validation_error validation_candidate_sha256 validation_receipt assistant_message),
+        &Map.has_key?(turn, &1)
+      )
+  end
+
+  defp unsent?(_turn, _local, _execution), do: false
 
   defp finished_at(%{"finished_at" => finished_at}) when is_binary(finished_at) do
     case DateTime.from_iso8601(finished_at) do

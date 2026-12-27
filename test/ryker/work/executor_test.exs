@@ -5574,6 +5574,96 @@ defmodule Ryker.Work.ExecutorTest do
     assert_pre_send_retry("acp_timeout", "turn deadline exceeded")
   end
 
+  # A correction after a paid answer can rotate providers, resetting send_state
+  # before the deadline. A fresh Work run would repeat any actions in that answer.
+  test "a provider rotation before a correction cannot replay the rejected turn" do
+    claim = claim_episode!("rotated-correction-deadline")
+
+    {:ok, fake} =
+      fake_for(claim, [silent("This invalid first candidate must be repaired."), reply("Unused.")])
+
+    rotated = fn fallback ->
+      assert {:ok, %{"turn" => next}} = fallback.()
+
+      failed =
+        next
+        |> Map.delete("candidate")
+        |> Map.merge(%{
+          "state" => "failed",
+          "send_state" => "none",
+          "error_code" => "acp_timeout",
+          "error_detail" => "turn deadline exceeded",
+          "validation_attempt" => 1,
+          "validation_error" => "rejected"
+        })
+
+      FakeAPI.update(fake, &%{&1 | turn: failed})
+      {:ok, %{"turn" => failed}}
+    end
+
+    result = Executor.run(claim, protocol_options(fake, %{validate_candidate: rotated}))
+    assert [%{verdict: :reject}] = FakeAPI.state(fake).validations
+    assert Repo.reload!(claim.turn).candidate_attempt == 1
+
+    assert result ==
+             {:error, {:work_turn_terminal, "failed", "acp_timeout", "turn deadline exceeded"}}
+
+    # On resumption the final snapshot alone may have lost the correction fields.
+    FakeAPI.update(
+      fake,
+      &%{&1 | turn: Map.drop(&1.turn, ~w(validation_attempt validation_error))}
+    )
+
+    resumed = %{claim | turn: Repo.reload!(claim.turn), session: Repo.reload!(claim.session)}
+    assert Executor.run(resumed, options(fake)) == result
+    assert FakeAPI.state(fake).submit_count == 1
+  end
+
+  # A deadline left one task unfinished. Never buy another run if an earlier
+  # provider sent a prompt, even if the latest provider reports no send.
+  test "a deadline respects prior validation, usage and send evidence before provider hints" do
+    work = bound_turn!("deadline-evidence")
+    {:ok, fake} = fake_for(work, [])
+
+    assert_terminal = fn fields ->
+      detail = fields["error_detail"] || "turn deadline exceeded"
+
+      failed =
+        Map.merge(
+          %{"error_code" => "acp_timeout", "error_detail" => detail, "send_state" => "none"},
+          fields
+        )
+
+      FakeAPI.seed_turn(
+        fake,
+        work.session.coop_session_id,
+        work.turn.coop_turn_id,
+        "failed",
+        failed
+      )
+
+      assert {:error, {:work_turn_terminal, "failed", "acp_timeout", ^detail}} =
+               Executor.run(work, options(fake))
+    end
+
+    assert_terminal.(%{
+      "send_state" => "sent",
+      "error_detail" => "turn deadline exceeded: provider connection failed"
+    })
+
+    assert_terminal.(%{
+      "send_state" => "intent",
+      "error_detail" => "turn deadline exceeded: provider rate limited the turn"
+    })
+
+    assert_terminal.(%{"validation_attempt" => 1})
+    assert_terminal.(%{"validation_error" => "rejected"})
+    assert_terminal.(%{"usage" => nil})
+    assert_terminal.(%{"usage" => %{"output_tokens" => 1}})
+    assert_terminal.(%{})
+    assert FakeAPI.state(fake).submit_count == 0
+  end
+
   defp assert_pre_send_retry(code, detail) do
     work = bound_turn!("adapter-exit")
     {:ok, fake} = fake_for(work, [])
