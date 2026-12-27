@@ -1,6 +1,7 @@
 defmodule Ryker.ControlPlane.FailureListingTest do
   use Ryker.DataCase, async: true
   alias Ryker.ControlPlane.{Activity, FailureProjection, Pages, Projection}
+  alias Ryker.ControlPlane.OverviewProjection
   alias Ryker.Delivery.PlatformAction
   alias Ryker.Episodes
   alias Ryker.Episodes.Episode
@@ -9,6 +10,7 @@ defmodule Ryker.ControlPlane.FailureListingTest do
   alias Ryker.Fixtures.WorkSessions
   alias Ryker.Operator.Delivery, as: DeliveryOperator
   alias Ryker.Operator.FailureDismissals
+  alias Ryker.Slack.AppHome
   alias Ryker.Work.Custody
 
   setup do
@@ -141,7 +143,9 @@ defmodule Ryker.ControlPlane.FailureListingTest do
 
   # Twenty-one source failures and two stalled validations had the same
   # retry wrapper. Leaving one must not hide the other or a new obligation.
-  test "an acknowledgement follows the exact stopped turn in both views", %{turn: turn} do
+  test "only an unacknowledged stop asks for attention across operator and Slack views", %{
+    turn: turn
+  } do
     source = "work_retry_exhausted: {:work_retry_exhausted, :coop_worker_source_unavailable}"
 
     turn =
@@ -164,6 +168,10 @@ defmodule Ryker.ControlPlane.FailureListingTest do
 
     assert FailureProjection.list(%{}) == {:ok, []}
     assert Activity.list(%{}).views["attention"] == 0
+    # An acknowledged stop could crowd a new one off both short attention lists.
+    overview = OverviewProjection.overview()
+    assert overview.counts.blocked == 1
+    assert {overview.needs_attention, slack_stops()} == {[], []}
 
     turn
     |> Ecto.Changeset.change(
@@ -173,6 +181,13 @@ defmodule Ryker.ControlPlane.FailureListingTest do
 
     assert {:ok, [%{stop_code: "work_retry_exhausted:attempts"}]} = FailureProjection.list(%{})
     assert Activity.list(%{}).views["attention"] == 1
+    assert [%{kind: :blocked_work}] = OverviewProjection.overview().needs_attention
+    assert [{episode, _}] = slack_stops()
+    assert episode.id == turn.episode_id
+  end
+
+  defp slack_stops do
+    [EpisodeFixtures.conversation_ref()] |> AppHome.Query.listed_blocked_turns(1) |> Repo.all()
   end
 
   # Twenty-two automated notices were counted as missing replies to people.

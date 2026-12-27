@@ -9,6 +9,7 @@ defmodule Ryker.Slack.AppHome.Query do
   alias Ryker.Behaviors
   alias Ryker.Episodes
   alias Ryker.Memories
+  alias Ryker.Operator
   alias Ryker.Publication
   alias Ryker.Schedules
   alias Ryker.Slack.IncidentRoom
@@ -90,27 +91,15 @@ defmodule Ryker.Slack.AppHome.Query do
     )
   end
 
-  # Working episodes of the person's conversations whose owning turn is blocked.
-  defp blocked_turns(destination_refs) do
-    from([episode_work_turns: turn] in Work.Turn.Query.all(),
-      join: episode in Episodes.Episode,
-      as: :episode_kernel_episodes,
-      on:
-        episode.id == turn.episode_id and episode.owner_kind == :turn and
-          episode.owner_ref == turn.turn_ref,
+  @doc "Recent unacknowledged stops in the person's Slack conversations."
+  def listed_blocked_turns(destination_refs, limit) do
+    stops = Operator.FailureDismissal.Query.unacknowledged_work()
+
+    from(
+      [episode_work_turns: turn, episode_kernel_episodes: episode] in stops,
       where:
         episode.destination_transport == "slack" and
-          episode.destination_conversation_ref in ^destination_refs and
-          episode.state == :working and turn.status == :blocked
-    )
-  end
-
-  @doc "The `limit` latest of `blocked_turns/1`, as `{episode, blocked_turn}`."
-  def listed_blocked_turns(destination_refs, limit) do
-    from(
-      [episode_work_turns: turn, episode_kernel_episodes: episode] in blocked_turns(
-        destination_refs
-      ),
+          episode.destination_conversation_ref in ^destination_refs,
       order_by: [desc: turn.updated_at, desc: turn.id],
       limit: ^limit,
       select:

@@ -16,7 +16,7 @@ defmodule Ryker.ControlPlane.OverviewProjection do
     %{
       counts: %{
         active: @active_states |> in_states() |> count(),
-        blocked: count(Overview.Query.blocked_work()),
+        blocked: count(Work.Turn.Query.blocked_owners()),
         delivery_pending: :delivery_pending |> Work.Turn.Query.by_status() |> count(),
         waiting: [:waiting_for_input, :waiting_for_event] |> in_states() |> count()
       },

@@ -40,13 +40,9 @@ defmodule Ryker.ControlPlane.Failure.Query do
   episode, stop fingerprint}`, newest first.
   """
   def blocked_work do
-    from(turn in Work.Turn,
-      join: episode in Episodes.Episode,
-      as: :episode,
-      on:
-        episode.id == turn.episode_id and episode.state == :working and
-          episode.owner_kind == :turn and episode.owner_ref == turn.turn_ref,
-      where: turn.status == :blocked and is_nil(turn.delivery_ref),
+    from(
+      [episode_work_turns: turn, episode_kernel_episodes: episode] in Work.Turn.Query.blocked_owners(),
+      where: is_nil(turn.delivery_ref),
       order_by: [desc: turn.updated_at, desc: turn.id],
       select: {turn, episode, Operator.FailureDismissal.Query.work_stop(turn, episode)}
     )
@@ -59,7 +55,7 @@ defmodule Ryker.ControlPlane.Failure.Query do
   def stalled_stops(attempts) do
     from(turn in Work.Turn,
       join: episode in Episodes.Episode,
-      as: :episode,
+      as: :episode_kernel_episodes,
       on:
         episode.id == turn.episode_id and episode.state == :working and
           episode.owner_kind == :turn and episode.owner_ref == turn.turn_ref,
@@ -70,7 +66,8 @@ defmodule Ryker.ControlPlane.Failure.Query do
   end
 
   @doc "Rows of `blocked_work/0` or `stalled_stops/1` for request `key`."
-  def by_episode_key(queryable, key), do: where(queryable, [episode: e], e.key == ^key)
+  def by_episode_key(queryable, key),
+    do: where(queryable, [episode_kernel_episodes: e], e.key == ^key)
 
   @doc """
   Sessions whose cleanup is blocked, with their episode if they have one, as

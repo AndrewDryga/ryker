@@ -7,20 +7,8 @@ defmodule Ryker.ControlPlane.Overview.Query do
   use Ryker, :query
   alias Ryker.Episodes
   alias Ryker.Ingress
+  alias Ryker.Operator
   alias Ryker.Slack
-  alias Ryker.Work
-
-  @doc "Turns that own their working request and stopped."
-  def blocked_work do
-    from([episode_work_turns: turn] in Work.Turn.Query.all(),
-      join: episode in Episodes.Episode,
-      as: :episode_kernel_episodes,
-      on:
-        episode.id == turn.episode_id and episode.owner_kind == :turn and
-          episode.owner_ref == turn.turn_ref,
-      where: turn.status == :blocked and episode.state == :working
-    )
-  end
 
   @doc """
   How routing keeps up: how many messages it routes now, stopped, queued and
@@ -119,7 +107,10 @@ defmodule Ryker.ControlPlane.Overview.Query do
 
   @doc "The `limit` latest stopped work, as the attention list shows it."
   def stopped_work(limit) do
-    from([episode_work_turns: turn, episode_kernel_episodes: episode] in blocked_work(),
+    stops = Operator.FailureDismissal.Query.unacknowledged_work()
+
+    from(
+      [episode_work_turns: turn, episode_kernel_episodes: episode] in stops,
       order_by: [desc: turn.updated_at, desc: turn.id],
       limit: ^limit,
       select: %{

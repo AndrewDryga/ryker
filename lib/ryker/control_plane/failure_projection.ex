@@ -484,7 +484,7 @@ defmodule Ryker.ControlPlane.FailureProjection do
   end
 
   defp attach_work_recovery(items) do
-    ids = for %{kind: "work", episode_id: id} <- items, do: id
+    ids = for %{kind: "work", work: {_, _}, episode_id: id} <- items, do: id
 
     automated =
       if ids == [],

@@ -2,6 +2,7 @@ defmodule Ryker.Operator.FailureDismissal.Query do
   @moduledoc "Failures people left as they are, for every read of `failure_dismissals`."
   use Ryker, :query
   alias Ryker.Operator.FailureDismissal
+  alias Ryker.Work
 
   # Bind the saved cause and owner rather than the words used to display
   # them. A new obligation advances the episode's semantic version.
@@ -18,6 +19,18 @@ defmodule Ryker.Operator.FailureDismissal.Query do
   end
 
   def all, do: from(dismissals in FailureDismissal, as: :failure_dismissals)
+
+  @doc "Stopped requests still asking for attention, before the caller limits the list."
+  def unacknowledged_work do
+    from(
+      [episode_work_turns: turn, episode_kernel_episodes: episode] in Work.Turn.Query.blocked_owners(),
+      left_join: left in FailureDismissal,
+      on:
+        left.kind == "work" and left.ref == episode.key and
+          left.work_stop == work_stop(turn, episode),
+      where: is_nil(left.ref)
+    )
+  end
 
   @doc "Dismissals of any of `kinds` and any of `refs`."
   def by_kinds_and_refs(kinds, refs),

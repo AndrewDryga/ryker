@@ -10,6 +10,18 @@ defmodule Ryker.Work.Turn.Query do
 
   def all, do: from(turns in Turn, as: :episode_work_turns)
 
+  @doc "Turns that own their working request and stopped."
+  def blocked_owners(queryable \\ all()) do
+    from([episode_work_turns: turn] in queryable,
+      join: episode in Episodes.Episode,
+      as: :episode_kernel_episodes,
+      on:
+        episode.id == turn.episode_id and episode.owner_kind == :turn and
+          episode.owner_ref == turn.turn_ref,
+      where: turn.status == :blocked and episode.state == :working
+    )
+  end
+
   @doc "A page of delivered Slack wait replies, excluding large prompts and tool output."
   def monitoring_replies(queryable \\ all(), after_id) do
     query =
