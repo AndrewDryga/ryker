@@ -360,6 +360,12 @@ defmodule Ryker.Publication.FollowupsTest do
                turn_ref: "stranded-reply-turn"
              })
 
+    # Failures read admissions and wait markers separately for every waiting
+    # request, including those that could never resume.
+    {pending, reads} = Ryker.QueryWork.statements(fn -> Ryker.Waits.Inputs.pending(100) end)
+    assert Enum.any?(pending, &(&1.episode.id == episode.id))
+    assert Ryker.QueryWork.count(reads, "episode_kernel_events") == 1
+
     assert {:ok, failures} = FailureProjection.list(%{})
     failure = Enum.find(failures, &(&1.kind == "waiting" and &1.episode_id == episode.id))
     assert failure

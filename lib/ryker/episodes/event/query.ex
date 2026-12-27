@@ -33,15 +33,17 @@ defmodule Ryker.Episodes.Event.Query do
   def wait_marks(queryable, wait_ref) do
     wait_kinds = [:input_wait_started, :event_wait_started]
 
-    where(
-      queryable,
-      [episode_kernel_events: e],
-      (e.kind in ^wait_kinds and fragment("(?::jsonb)->>'wait_ref' = ?", e.payload, ^wait_ref)) or
-        (e.kind == :delivery_confirmed and
-           fragment("(?::jsonb)->'next_wait'->>'ref' = ?", e.payload, ^wait_ref)) or
-        (e.kind == :result_accepted and fragment("(?::jsonb)->>'delivery' = 'none'", e.payload) and
-           fragment("(?::jsonb)->'next_wait'->>'ref' = ?", e.payload, ^wait_ref))
-    )
+    predicate =
+      dynamic(
+        [episode_kernel_events: e],
+        (e.kind in ^wait_kinds and fragment("(?::jsonb)->>'wait_ref' = ?", e.payload, ^wait_ref)) or
+          (e.kind == :delivery_confirmed and
+             fragment("(?::jsonb)->'next_wait'->>'ref' = ?", e.payload, ^wait_ref)) or
+          (e.kind == :result_accepted and fragment("(?::jsonb)->>'delivery' = 'none'", e.payload) and
+             fragment("(?::jsonb)->'next_wait'->>'ref' = ?", e.payload, ^wait_ref))
+      )
+
+    where(queryable, ^predicate)
   end
 
   def ordered_by_occurred_at(queryable),

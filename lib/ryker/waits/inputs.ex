@@ -16,7 +16,7 @@ defmodule Ryker.Waits.Inputs do
   @doc "Waiting requests whose retained input or lifecycle observation can resume them."
   def pending(limit, retry_before \\ nil) do
     (queued_pending() ++ Publication.Followups.pending_waits(nil))
-    |> Enum.filter(&retry_ready?(&1.episode, retry_before))
+    |> retry_ready(retry_before)
     |> Enum.uniq_by(& &1.episode.id)
     |> order_pending(retry_before)
     |> Enum.take(limit)
@@ -24,9 +24,11 @@ defmodule Ryker.Waits.Inputs do
 
   defp queued_pending do
     Episodes.Episode.Query.waiting_with_queued_inputs()
+    |> Episodes.Episode.Query.with_wait_inputs()
     |> Repo.all()
-    |> Enum.flat_map(fn episode ->
-      case fetch_resume(episode) do
+    |> Enum.chunk_by(fn {episode, _, _} -> episode.id end)
+    |> Enum.flat_map(fn [{episode, _, _} | _] = rows ->
+      case first_resume(rows) do
         {:ok, resume} -> [%{episode: episode, resume: resume}]
         {:error, :not_found} -> []
       end
@@ -58,25 +60,24 @@ defmodule Ryker.Waits.Inputs do
 
   # The earliest queued input that can resume this exact wait.
   defp fetch_resume(%Episodes.Episode{} = episode) do
-    found =
-      episode.id
-      |> Episodes.Event.Query.by_episode_id()
-      |> Episodes.Event.Query.admitted_inputs(episode.queued_input_refs)
-      |> Episodes.Event.Query.ordered_by_occurred_at()
-      |> Repo.all()
-      |> Enum.find_value(fn event ->
-        with {:ok, input} <- restore_input(event),
-             true <- resumable?(episode, input) do
-          %{event: event, input: input}
-        else
-          _not_resumable -> nil
-        end
-      end)
-
-    if found, do: {:ok, found}, else: {:error, :not_found}
+    episode.id
+    |> Episodes.Episode.Query.by_id()
+    |> Episodes.Episode.Query.waiting_with_queued_inputs()
+    |> Episodes.Episode.Query.with_wait_inputs()
+    |> Repo.all()
+    |> first_resume()
   end
 
-  defp fetch_resume(_episode), do: {:error, :not_found}
+  defp first_resume(rows) do
+    Enum.find_value(rows, {:error, :not_found}, fn {episode, event, started} ->
+      with {:ok, input} <- restore_input(event),
+           true <- can_resume?(episode, input, started) do
+        {:ok, %{event: event, input: input}}
+      else
+        _not_resumable -> nil
+      end
+    end)
+  end
 
   @doc "Reconciles retained inputs stranded by an earlier admission path, once per wait."
   def reconcile do
@@ -84,16 +85,19 @@ defmodule Ryker.Waits.Inputs do
     {:ok, Enum.reduce(pending(100, retry_before), 0, &reconcile_one/2)}
   end
 
-  defp retry_ready?(_episode, nil), do: true
+  defp retry_ready(rows, nil), do: rows
+  defp retry_ready([], _retry_before), do: []
 
-  defp retry_ready?(episode, retry_before) do
-    case Repo.fetch(Records.Record.Query.by_ref(episode.owner_ref)) do
-      {:ok, %Records.Record{wait_error: "resume_failed", updated_at: failed_at}} ->
-        DateTime.compare(failed_at, retry_before) != :gt
+  defp retry_ready(rows, retry_before) do
+    cooling =
+      rows
+      |> Enum.map(& &1.episode.owner_ref)
+      |> Records.Record.Query.by_refs()
+      |> Records.Record.Query.cooling_wait_refs(retry_before)
+      |> Repo.all()
+      |> MapSet.new()
 
-      _other ->
-        true
-    end
+    Enum.reject(rows, &MapSet.member?(cooling, &1.episode.owner_ref))
   end
 
   defp reconcile_one(
@@ -217,12 +221,16 @@ defmodule Ryker.Waits.Inputs do
   @doc "Whether this input can release the episode's own wait, without changing it."
   @spec resumable?(Episodes.Episode.t(), Ingress.Input.t()) :: boolean()
   def resumable?(%Episodes.Episode{} = episode, %Ingress.Input{} = input) do
-    waiting?(episode) and
-      (Admission.Clarifications.deletes_original?(episode, input) or
-         (input_after_wait?(episode, input.occurred_at) and answers_wait?(episode, input)))
+    waiting?(episode) and can_resume?(episode, input, wait_start(episode))
   end
 
   def resumable?(_episode, _input), do: false
+
+  defp can_resume?(episode, input, started) do
+    Admission.Clarifications.deletes_original?(episode, input) or
+      (not is_nil(started) and DateTime.compare(input.occurred_at, started) == :gt and
+         answers_wait?(episode, input))
+  end
 
   defp answers_wait?(episode, input) do
     if Admission.Clarifications.waiting?(episode) do
@@ -322,6 +330,11 @@ defmodule Ryker.Waits.Inputs do
   defp waiting?(_episode), do: false
 
   defp input_after_wait?(episode, occurred_at) do
+    started = wait_start(episode)
+    not is_nil(started) and DateTime.compare(occurred_at, started) == :gt
+  end
+
+  defp wait_start(episode) do
     wait_mark =
       episode.id
       |> Episodes.Event.Query.by_episode_id()
@@ -331,8 +344,8 @@ defmodule Ryker.Waits.Inputs do
       |> Repo.fetch()
 
     case wait_mark do
-      {:error, :not_found} -> false
-      {:ok, event} -> DateTime.compare(occurred_at, event.occurred_at) == :gt
+      {:error, :not_found} -> nil
+      {:ok, event} -> event.occurred_at
     end
   end
 end

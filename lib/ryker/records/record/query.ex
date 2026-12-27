@@ -581,6 +581,13 @@ defmodule Ryker.Records.Record.Query do
   def open(queryable \\ all()),
     do: where(queryable, [episode_state_records: r], r.status == :open)
 
+  def cooling_wait_refs(queryable, retry_before) do
+    queryable
+    |> by_wait_error("resume_failed")
+    |> where([episode_state_records: r], r.updated_at > ^retry_before)
+    |> select([episode_state_records: r], r.ref)
+  end
+
   def by_wait_error(queryable, code),
     do: where(queryable, [episode_state_records: r], r.wait_error == ^code)
 

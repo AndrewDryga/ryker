@@ -151,6 +151,28 @@ defmodule Ryker.Episodes.Episode.Query do
     |> order_by([episode_kernel_episodes: e], asc: e.updated_at, asc: e.id)
   end
 
+  @doc "Queued admissions with the most recent start of their episode's current wait."
+  def with_wait_inputs(queryable) do
+    mark =
+      Event.Query.all()
+      |> where([episode_kernel_events: e], e.episode_id == parent_as(:episode_kernel_episodes).id)
+      |> Event.Query.wait_marks(dynamic([], parent_as(:episode_kernel_episodes).owner_ref))
+      |> Event.Query.ordered_by_sequence_desc()
+      |> Event.Query.limit_to(1)
+      |> select([episode_kernel_events: e], %{at: e.occurred_at})
+
+    from(ep in queryable,
+      left_lateral_join: wait in subquery(mark),
+      on: true,
+      join: e in Event,
+      on:
+        e.episode_id == ep.id and e.kind == :input_admitted and
+          e.dedupe_key in ep.queued_input_refs,
+      order_by: [asc: e.occurred_at, asc: e.sequence],
+      select: {ep, e, wait.at}
+    )
+  end
+
   @doc "Episodes Work is running a turn of."
   def working_on_turns(queryable \\ all()) do
     where(
