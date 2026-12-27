@@ -1007,6 +1007,125 @@ defmodule Ryker.CoopFleet.ClientTest do
            }
   end
 
+  # After a reboot, cleanup had already fenced the original placement.
+  # The only holder of ten days of stranded work could no longer save it.
+  test "a retained cleanup holder can save only the blocked replacement's exact checkpoint", %{
+    client: client,
+    session: session
+  } do
+    {source, holder, blocked} = retained_holder!(session)
+    key = "ryker:retained:#{source.id}:r3"
+
+    payload = %{
+      "coop_session_id" => source.coop_session_id,
+      "expected_revision" => 3,
+      "repository_ref" => source.repository_ref,
+      "session_ref" => source.id
+    }
+
+    for {body, attempt} <- [
+          {payload, "other-key"},
+          {payload, key <> ":retry"},
+          {%{payload | "expected_revision" => 4}, key},
+          {%{payload | "coop_session_id" => "other"}, key},
+          {Map.put(payload, "extra", true), key}
+        ] do
+      assert ControlPlane.enqueue_command(holder.id, "checkpoint_workspace", body, attempt) ==
+               {:error, :coop_cleanup_only_placement}
+    end
+
+    assert ControlPlane.enqueue_command(
+             holder.id,
+             "submit_turn",
+             Map.put(payload, "submission", %{}),
+             key
+           ) == {:error, :coop_cleanup_only_placement}
+
+    client = %{client | bridge: Ryker.CoopFleet.Bridge}
+    options = [executor_options: [api: Client, client: client]]
+    prove = fn -> Ryker.Work.RetainedCheckpoint.reconcile(source.episode_id, options) end
+
+    query =
+      Command.Query.by_session_id(source.id) |> Command.Query.by_kind("checkpoint_workspace")
+
+    assert prove.() == :handled
+    assert [command] = Repo.all(query)
+    assert command.worker_id == holder.worker_id
+    assert command.placement_id == holder.id
+    assert command.idempotency_key == key
+    assert command.payload == payload
+    assert prove.() == :handled
+    assert [^command] = Repo.all(query)
+    assert Repo.get!(Ryker.Work.Turn, blocked.id).status == :blocked
+
+    assert {:ok, %{"commands" => [request]}} =
+             ControlPlane.handle_poll_certificate(
+               holder.worker_id,
+               poll(holder.worker_id, "retained")
+             )
+
+    assert request["command_id"] == command.id
+    assert request["payload"]["method"] == "POST"
+    assert request["payload"]["path"] == "/v1/sessions/#{source.coop_session_id}/checkpoint"
+    assert request["payload"]["body"]["expected_revision"] == 3
+    assert request["payload"]["body"]["placement_generation"] == holder.generation
+  end
+
+  test "a new dirty plan prevents a queued retained save from leaving Ryker", %{
+    session: session,
+    client: client
+  } do
+    {source, holder, _blocked} = retained_holder!(session)
+
+    options = [
+      executor_options: [api: Client, client: %{client | bridge: Ryker.CoopFleet.Bridge}]
+    ]
+
+    assert Ryker.Work.RetainedCheckpoint.reconcile(source.episode_id, options) == :handled
+    command = Repo.get_by!(Command, placement_id: holder.id, kind: "checkpoint_workspace")
+    plan = put_in(source.discard_plan, ["workspace", "dirty"], true)
+
+    source
+    |> Ecto.Changeset.change(
+      discard_plan: plan,
+      discard_plan_fingerprint: CanonicalJSON.digest(plan)
+    )
+    |> Repo.update!()
+
+    assert {:ok, %{"commands" => []}} =
+             ControlPlane.handle_poll_certificate(
+               holder.worker_id,
+               poll(holder.worker_id, "dirty")
+             )
+
+    assert Repo.get!(Command, command.id).status == :failed
+  end
+
+  defp retained_holder!(session) do
+    {source, task} = submitted_source!(session, "stranded")
+    replacement = replacement!(source, task)
+    blocked = block_replacement!(source, replacement)
+    original = Repo.get_by!(Placement, session_id: source.id)
+    original |> Placement.Changeset.replace() |> Repo.update!()
+
+    source =
+      source
+      |> Ecto.Changeset.change(cleanup_status: :plan_pending, closed_at: Repo.now!())
+      |> Repo.update!()
+
+    requirements = %{
+      capability_names: ["controller-tools"],
+      repository_ref: source.repository_ref,
+      workspace_ref: "workspace-main"
+    }
+
+    assert {:ok, holder} = ControlPlane.place_session(source.id, requirements, 60)
+    assert holder.worker_id == original.worker_id
+    assert holder.requirements["purpose"] == "stop_or_cleanup"
+    source = retain!(source)
+    {source, holder, blocked}
+  end
+
   # A reboot stranded an unmerged commit on the original worker for ten days.
   # A replacement cannot run from the upstream tree and overwrite that work.
   test "a missing checkpoint asks only the retained holder to save its exact revision", %{
@@ -1085,7 +1204,28 @@ defmodule Ryker.CoopFleet.ClientTest do
     refute_received {:fleet_command, _, _, _, _, _}
   end
 
-  defp save_retained!(client, source, replacement) do
+  defp retain!(source) do
+    head = String.duplicate("2", 40)
+
+    plan = %{
+      "session_id" => source.coop_session_id,
+      "revision" => 3,
+      "workspace" => %{"dirty" => false, "unmerged" => true, "head" => head}
+    }
+
+    source
+    |> Ecto.Changeset.change(
+      cleanup_status: :retained,
+      retained_reason: "unpublished_unmerged",
+      closed_at: Repo.now!(),
+      discard_plan_expected_revision: 3,
+      discard_plan_fingerprint: CanonicalJSON.digest(plan),
+      discard_plan: plan
+    )
+    |> Repo.update!()
+  end
+
+  defp block_replacement!(source, replacement) do
     assert {:ok, claim} = Custody.claim_next("worker:stranded", 60, :work)
     assert claim.session.id == replacement.id
     reason = {:coop_workspace_checkpoint_required, source.id, source.generation}
@@ -1121,6 +1261,11 @@ defmodule Ryker.CoopFleet.ClientTest do
              )
 
     assert blocked.status == :blocked
+    blocked
+  end
+
+  defp save_retained!(client, source, replacement) do
+    blocked = block_replacement!(source, replacement)
     secret = Ryker.Secret.new(:binary.copy(<<7>>, 32))
     root = Path.join(System.tmp_dir!(), "retained-checkpoint-#{Ecto.UUID.generate()}")
     on_exit(fn -> File.rm_rf!(root) end)
@@ -1135,20 +1280,7 @@ defmodule Ryker.CoopFleet.ClientTest do
     prove = fn -> Ryker.Work.RetainedCheckpoint.reconcile(source.episode_id, options) end
     prove.()
     refute_received {:fleet_command, _, _, _, _, _}
-    head = String.duplicate("2", 40)
-
-    retained =
-      source
-      |> Ecto.Changeset.change(
-        cleanup_status: :retained,
-        retained_reason: "unpublished_unmerged",
-        closed_at: Repo.now!(),
-        discard_plan_expected_revision: 3,
-        discard_plan_fingerprint: digest("plan"),
-        discard_plan: %{"workspace" => %{"dirty" => false, "unmerged" => true, "head" => head}}
-      )
-      |> Repo.update!()
-
+    retained = retain!(source)
     prove.()
 
     assert_received {:fleet_command, ^retained, "checkpoint_workspace",

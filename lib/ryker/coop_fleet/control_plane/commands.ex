@@ -235,7 +235,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Commands do
         validate_create_placement(placement, kind)
         Ryker.CoopFleet.MachineResources.verify_enqueue!(placement, session, kind, payload)
 
-        case placement_request(placement, kind, payload) do
+        case placement_request(placement, kind, payload, idempotency_key) do
           :ok -> :ok
           {:error, reason} -> Shared.rollback(reason)
         end
@@ -278,6 +278,18 @@ defmodule Ryker.CoopFleet.ControlPlane.Commands do
   end
 
   defp validate_create_placement(_placement, _kind), do: :ok
+
+  defp placement_request(placement, "checkpoint_workspace", payload, "ryker:retained:" <> _ = key) do
+    with {:ok, session} <- Repo.fetch(Work.Session.Query.by_id(placement.session_id)),
+         true <- Work.RetainedCheckpoint.capture_request?(session, payload, key) do
+      :ok
+    else
+      _ -> {:error, :coop_cleanup_only_placement}
+    end
+  end
+
+  defp placement_request(placement, kind, payload, _key),
+    do: placement_request(placement, kind, payload)
 
   defp placement_request(placement, "fence_create_operation", %{"operation_key" => key} = payload) do
     with %{"purpose" => "stop_or_cleanup"} <- placement.requirements,
@@ -761,7 +773,8 @@ defmodule Ryker.CoopFleet.ControlPlane.Commands do
          checkpoint_key
        ) do
     with :ok <- submission_current(command),
-         :ok <- placement_request(placement, command.kind, command.payload),
+         :ok <-
+           placement_request(placement, command.kind, command.payload, command.idempotency_key),
          {:ok, payload} <-
            materialize_binding_at(command.payload, command, placement, state_tools_secret, [
              "controller_tools"

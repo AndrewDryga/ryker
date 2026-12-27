@@ -96,7 +96,42 @@ defmodule Ryker.CoopFleet.Bridge do
     )
   end
 
-  defp place_command(session, _kind, _key, settings) do
+  # Cleanup may have fenced the original work placement. The guarded
+  # retained save can use only the latest live holder, never a new worker.
+  defp place_command(
+         %Work.Session{cleanup_status: :retained} = session,
+         "checkpoint_workspace",
+         "ryker:retained:" <> _,
+         %{enqueue_guard: guard, workspace_ref: workspace} = settings
+       )
+       when is_function(guard, 2) do
+    session.id
+    |> Placement.Query.by_session_id()
+    |> Placement.Query.ordered_by_generation_desc()
+    |> Placement.Query.limit_to(1)
+    |> Placement.Query.lock_for_update()
+    |> Repo.fetch()
+    |> case do
+      {:ok,
+       %Placement{
+         state: :active,
+         requirements: %{"workspace_ref" => ^workspace, "purpose" => "stop_or_cleanup"}
+       } = placement} ->
+        {:ok, placement}
+
+      {:ok, %Placement{requirements: %{"workspace_ref" => ^workspace}}} ->
+        # A bound work placement can still recover on its previous worker
+        # through the normal job, capacity and authority checks.
+        place_session(session, settings)
+
+      _ ->
+        {:error, :coop_cleanup_only_placement}
+    end
+  end
+
+  defp place_command(session, _kind, _key, settings), do: place_session(session, settings)
+
+  defp place_session(session, settings) do
     ControlPlane.place_session(
       session.id,
       requirements(session, settings),
@@ -129,13 +164,7 @@ defmodule Ryker.CoopFleet.Bridge do
   """
   @spec place(Work.Session.t(), keyword()) :: {:ok, Placement.t()} | {:error, term()}
   def place(%Work.Session{} = session, options) do
-    with {:ok, settings} <- settings(options) do
-      ControlPlane.place_session(
-        session.id,
-        requirements(session, settings),
-        settings.lease_seconds
-      )
-    end
+    with {:ok, settings} <- settings(options), do: place_session(session, settings)
   end
 
   @doc "The capabilities and workspace the bridge requires for this session, without placing it."

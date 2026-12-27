@@ -17,18 +17,43 @@ defmodule Ryker.Work.RetainedCheckpoint do
     executor = options[:executor_options]
 
     with %Turn{last_error_detail: "coop_workspace_checkpoint_required:" <> _} = turn <-
-           Repo.peek(
-             Turn.Query.by_episode_id(
-               Operator.FailureDismissal.Query.unacknowledged_work(),
-               episode_id
-             )
-           ),
+           blocked_turn(episode_id),
          CoopFleet.Client <- executor[:api],
          %CoopFleet.Client{} = client <- executor[:client] do
       recover(turn, client)
       :handled
     else
       _ -> :skip
+    end
+  end
+
+  defp blocked_turn(episode_id) do
+    Operator.FailureDismissal.Query.unacknowledged_work()
+    |> Turn.Query.by_episode_id(episode_id)
+    |> Repo.peek()
+  end
+
+  # Recheck at delivery as well as enqueue. A worker poll already holds the
+  # worker lock, so never take the episode lock in reverse order here.
+  @doc false
+  def capture_request?(source, payload, key) do
+    with %Turn{session_id: id} = turn <- blocked_turn(source.episode_id),
+         %Episodes.Episode{} = episode <-
+           Repo.peek(Episodes.Episode.Query.working_for(source.episode_id, :turn, turn.turn_ref)),
+         %Session{id: ^id} = session <-
+           Repo.peek(Session.Query.latest_of_episode(source.episode_id)),
+         {:ok, _} <- CoopFleet.JobAuthority.validate(source),
+         {:ok, proof} <- proof(episode, turn, source, session),
+         :missing <- saved(proof) do
+      key == proof.key and
+        payload == %{
+          "coop_session_id" => source.coop_session_id,
+          "expected_revision" => source.discard_plan_expected_revision,
+          "repository_ref" => source.repository_ref,
+          "session_ref" => source.id
+        }
+    else
+      _ -> false
     end
   end
 
@@ -199,6 +224,7 @@ defmodule Ryker.Work.RetainedCheckpoint do
 
   defp enqueue(turn, proof, "checkpoint_workspace", operation) do
     case Repo.transaction(fn ->
+           CoopFleet.ControlPlane.lock_holding_workers(proof.source.id)
            ensure_unchanged(locked_proof(turn) == proof)
            operation.()
          end) do
@@ -254,11 +280,10 @@ defmodule Ryker.Work.RetainedCheckpoint do
   end
 
   defp locked_proof(turn) do
-    with {:ok, %{execution_mode: :live, history_pruned_at: nil, queued_input_refs: []} = episode} <-
+    with {:ok, episode} <-
            Locks.fetch_and_lock_episode_owner(turn.episode_id, :turn, turn.turn_ref),
          {:ok, session, ^turn} <-
            Locks.fetch_and_lock_turn_after_episode(episode.id, episode.owner_ref),
-         true <- unstarted?(turn),
          true <-
            Repo.exists?(
              Turn.Query.by_id(Operator.FailureDismissal.Query.unacknowledged_work(), turn.id)
@@ -267,22 +292,40 @@ defmodule Ryker.Work.RetainedCheckpoint do
            Repo.peek(Session.Query.latest_of_episode(episode.id)),
          {:ok, source} <-
            Repo.fetch(Session.Query.lock_for_update(Session.Query.previous_generation(session))),
-         %{"workspace" => %{"dirty" => false, "unmerged" => true, "head" => head}} <-
-           source.discard_plan,
-         true <- GitObject.id?(head) and eligible?(source, session),
-         true <- turn.last_error_detail == reason(source) do
-      revision = source.discard_plan_expected_revision
-
-      %{
-        episode: episode,
-        source: source,
-        session: session,
-        head: head,
-        revision: revision,
-        key: "ryker:retained:#{source.id}:r#{revision}"
-      }
+         {:ok, proof} <- proof(episode, turn, source, session) do
+      proof
     else
       _ -> Repo.rollback(:not_recoverable)
+    end
+  end
+
+  defp proof(episode, turn, source, session) do
+    revision = source.discard_plan_expected_revision
+    remote = source.coop_session_id
+
+    with %{execution_mode: :live, history_pruned_at: nil, queued_input_refs: []} <- episode,
+         true <- unstarted?(turn) and turn.last_error_detail == reason(source),
+         true <- retained?(source) and same_task?(source, session),
+         %{
+           "session_id" => ^remote,
+           "revision" => ^revision,
+           "workspace" => %{"dirty" => false, "unmerged" => true, "head" => head}
+         } <-
+           source.discard_plan,
+         true <- GitObject.id?(head),
+         true <-
+           Ryker.CanonicalJSON.digest(source.discard_plan) == source.discard_plan_fingerprint do
+      {:ok,
+       %{
+         episode: episode,
+         source: source,
+         session: session,
+         head: head,
+         revision: revision,
+         key: "ryker:retained:#{source.id}:r#{revision}"
+       }}
+    else
+      _ -> :invalid
     end
   end
 
@@ -319,10 +362,6 @@ defmodule Ryker.Work.RetainedCheckpoint do
         ],
         &is_nil/1
       )
-  end
-
-  defp eligible?(source, session) do
-    retained?(source) and same_task?(source, session)
   end
 
   defp retained?(source) do
