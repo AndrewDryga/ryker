@@ -19,6 +19,19 @@ defmodule Ryker.Knowledge.KnowledgeRevision.Query do
   def ordered_by_version(queryable),
     do: order_by(queryable, [conversation_knowledge_revisions: r], asc: r.version)
 
+  @doc "The exact versions a Work session retained, in lock order."
+  def exposed_versions(exposures) do
+    rows = Enum.map(exposures, &Map.take(&1, [:knowledge_id, :version]))
+    types = %{knowledge_id: :binary_id, version: :integer}
+
+    from(r in all(),
+      join: e in values(rows, types),
+      on: e.knowledge_id == r.knowledge_id and e.version == r.version,
+      order_by: [asc: r.knowledge_id, asc: r.version],
+      select: map(r, [:knowledge_id, :version, :source_generation, :state, :source_dependencies])
+    )
+  end
+
   @doc "Referenced revisions still in the current generation that have kept their words."
   def current_references(references) do
     rows =

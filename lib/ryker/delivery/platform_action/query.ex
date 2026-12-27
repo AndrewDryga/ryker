@@ -23,6 +23,10 @@ defmodule Ryker.Delivery.PlatformAction.Query do
 
   def select_action_refs(queryable), do: select(queryable, [platform_actions: a], a.action_ref)
 
+  @doc "Action history for Work, without the retained message, receipt or input details."
+  def select_model_actions(queryable),
+    do: select(queryable, [platform_actions: a], struct(a, [:action_ref, :kind, :status, :tool]))
+
   defp pending(queryable \\ all()),
     do: where(queryable, [platform_actions: a], a.status == :pending)
 

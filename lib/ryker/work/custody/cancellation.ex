@@ -386,7 +386,7 @@ defmodule Ryker.Work.Custody.Cancellation do
          %Episodes.Episode{state: :working, owner_kind: :turn} = episode,
          required_input_ref
        ) do
-    case fetch_turn_identity(episode.id, episode.owner_ref) do
+    case Repo.fetch(Turn.Query.current(episode)) do
       {:ok,
        %Turn{
          status: status,

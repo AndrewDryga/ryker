@@ -362,6 +362,25 @@ defmodule Ryker.Knowledge.ConversationKnowledge.Query do
     })
   end
 
+  @doc "Scope and generation of a topic. Its retained revision supplies the state and sources."
+  def select_snapshot_fields(queryable) do
+    select(
+      queryable,
+      [conversation_knowledge: k],
+      map(k, [
+        :id,
+        :topic_key,
+        :workspace_ref,
+        :conversation_ref,
+        :repository_ref,
+        :environment_ref,
+        :environment_known,
+        :visibility,
+        :source_generation
+      ])
+    )
+  end
+
   @doc "Topics learned between `from` and `to` and not forgotten, newest first, with their conversation and state."
   def learned_between(queryable \\ all(), from, to) do
     queryable

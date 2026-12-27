@@ -5,6 +5,7 @@ defmodule Ryker.Delivery.PlatformActionCustodyTest do
   alias Ryker.Episodes
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.WorkSessions
+  alias Ryker.QueryWork
   alias Ryker.Work.{Custody, DeliveryReceipt, Validator}
 
   @now ~U[2026-08-29 12:00:00.000000Z]
@@ -130,6 +131,20 @@ defmodule Ryker.Delivery.PlatformActionCustodyTest do
            } = PlatformActionCustody.validation_records(claim.episode.id)[action.action_ref]
   end
 
+  # Preflight and result acceptance both check actions, even on a turn that
+  # requested none. Each used to reload the episode and every active input.
+  test "validation without actions does not load human inputs" do
+    claim = claim!()
+
+    {records, reads} =
+      QueryWork.statements(fn ->
+        PlatformActionCustody.validation_records(claim.episode.id, claim.turn.id)
+      end)
+
+    assert records == %{}
+    assert length(reads) == 1
+  end
+
   test "model action history contains only typed identity and status rather than retained payload" do
     # Derived-context review checked this sibling read path: adding request or
     # response text here would need the same producer-source custody as records.
@@ -138,7 +153,10 @@ defmodule Ryker.Delivery.PlatformActionCustodyTest do
     assert {:ok, %{action: action}} =
              PlatformActionCustody.enqueue_in_turn(claim, reaction_attributes())
 
-    assert PlatformActionCustody.model_actions(claim.episode.id) == [
+    {history, reads} =
+      QueryWork.statements(fn -> PlatformActionCustody.model_actions(claim.episode.id) end)
+
+    assert history == [
              %{
                "action_ref" => action.action_ref,
                "kind" => "reaction",
@@ -146,6 +164,8 @@ defmodule Ryker.Delivery.PlatformActionCustodyTest do
                "tool" => "set_slack_reaction"
              }
            ]
+
+    assert length(reads) == 1
   end
 
   test "a delivered reaction removal cannot replace the reply to a current human input" do

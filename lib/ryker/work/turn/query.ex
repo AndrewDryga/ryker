@@ -682,6 +682,15 @@ defmodule Ryker.Work.Turn.Query do
 
   def lock_for_update(queryable), do: lock(queryable, "FOR UPDATE")
 
+  @doc "The owner and session to lock before reading the full turn under its own lock."
+  def select_identity(queryable) do
+    select(
+      queryable,
+      [episode_work_turns: t],
+      struct(t, [:id, :episode_id, :session_id, :turn_ref, :status, :delivery_ref])
+    )
+  end
+
   @doc "Each turn with whether its lease is still current by the database clock."
   def select_with_lease_current(queryable) do
     select(

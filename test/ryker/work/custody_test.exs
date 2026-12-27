@@ -11,6 +11,7 @@ defmodule Ryker.Work.CustodyTest do
   alias Ryker.Fixtures.WorkSessions
   alias Ryker.Publication.Custody, as: PublicationCustody
   alias Ryker.Publication.Publication
+  alias Ryker.QueryWork
   alias Ryker.Repo
   alias Ryker.Settings
   alias Ryker.Work.{Cancellation, Custody, Result, Session, Submission, Turn}
@@ -195,6 +196,7 @@ defmodule Ryker.Work.CustodyTest do
 
     model_context = %{
       "episode_id" => first.episode.id,
+      "request" => String.duplicate("Check the current state. ", 2_000),
       "semantic_version" => first.episode.semantic_version,
       "turn_ref" => first.turn.turn_ref
     }
@@ -224,13 +226,29 @@ defmodule Ryker.Work.CustodyTest do
 
     assert session.coop_session_id == "remote_episode_1"
 
+    # Each lease check and reclaim used to read the whole submission twice,
+    # once before locking the session and once with the turn locked.
+    {renewal, renewal_reads} =
+      QueryWork.statements(fn ->
+        Custody.renew(first.episode.id, first.turn.turn_ref, first.lease_ref, 90)
+      end)
+
+    assert {:ok, renewed} = renewal
+    assert renewed.submission == submission
+
     expire_lease!(first.turn.id)
-    assert {:ok, recovered} = Custody.claim_next("worker:b", 30)
+    {result, claim_reads} = QueryWork.statements(fn -> Custody.claim_next("worker:b", 30) end)
+    assert {:ok, recovered} = result
     assert recovered.turn.id == first.turn.id
     assert recovered.turn.submission == submission
     assert recovered.turn.submission_fingerprint == frozen.submission_fingerprint
     assert recovered.session.id == first.session.id
     assert recovered.session.coop_session_id == "remote_episode_1"
+
+    for reads <- [claim_reads, renewal_reads] do
+      assert QueryWork.bytes_returned(reads, "episode_work_turns") <
+               byte_size(model_context["request"]) + 5_000
+    end
   end
 
   test "a retry cannot replace the frozen context or episode session" do

@@ -920,49 +920,44 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
   end
 
   defp exposures_dependencies(exposures, scope) do
+    visible =
+      exposures
+      |> Enum.map(& &1.knowledge_id)
+      |> Enum.uniq()
+      |> visible_heads(scope)
+      |> Repo.all()
+
+    heads = Map.new(visible, &{&1.id, &1})
+    authorized = MapSet.new(Learning.Observations.authorized_notes(visible, scope), & &1.id)
+
+    revisions =
+      exposures
+      |> KnowledgeRevision.Query.exposed_versions()
+      |> KnowledgeRevision.Query.lock_for_share()
+      |> Repo.all()
+      |> Map.new(&{{&1.knowledge_id, &1.version}, &1})
+
+    # Keep only one version's direct sources in memory at a time. A session
+    # can retain many versions of one topic, each with up to 10,000 sources.
     Enum.reduce_while(exposures, {:ok, []}, fn exposure, {:ok, dependencies} ->
-      case exposure_dependencies(exposure, scope) do
-        {:ok, sources} -> {:cont, {:ok, [sources | dependencies]}}
+      id = exposure.knowledge_id
+      facts = %{knowledge_id: id, version: exposure.version}
+
+      with {:ok, revision} <-
+             topic_check(
+               Map.fetch(revisions, {id, exposure.version}),
+               :retained_topic_version_missing,
+               facts
+             ),
+           :ok <- check(exposure.version > 0, :topic_document_shape),
+           {:ok, head} <- topic_check(Map.fetch(heads, id), :topic_head_visible, facts),
+           :ok <- topic_check(MapSet.member?(authorized, id), :topic_scope, facts),
+           {:ok, sources} <- locked_dependencies(head, revision, :retained, facts) do
+        {:cont, {:ok, [sources | dependencies]}}
+      else
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
-  end
-
-  defp exposure_dependencies(exposure, scope) do
-    revision_query =
-      exposure.knowledge_id
-      |> KnowledgeRevision.Query.by_knowledge_id()
-      |> KnowledgeRevision.Query.by_version(exposure.version)
-
-    with {:ok, head} <- Repo.fetch(ConversationKnowledge.Query.by_id(exposure.knowledge_id)),
-         {:ok, revision} <- Repo.fetch(revision_query) do
-      count =
-        head.id
-        |> KnowledgeSource.Query.by_generation(revision.source_generation)
-        |> KnowledgeSource.Query.direct_through(revision.version)
-        |> KnowledgeSource.Query.select_observation_count()
-        |> Repo.one()
-
-      document =
-        Map.merge(revision.state, %{
-          "source_ref" => "knowledge:#{head.id}",
-          "version" => revision.version,
-          "topic_key" => head.topic_key,
-          "conversation_ref" => head.conversation_ref,
-          "repository_ref" => head.repository_ref,
-          "environment_ref" => head.environment_ref,
-          "environment_known" => head.environment_known,
-          "source_count" => count
-        })
-
-      document_dependencies(document, scope)
-    else
-      _ ->
-        stale(:retained_topic_version_missing, %{
-          knowledge_id: exposure.knowledge_id,
-          version: exposure.version
-        })
-    end
   end
 
   @doc """
@@ -1014,9 +1009,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     end)
   end
 
-  # Everything a topic version must still be except what its sources say, which
-  # the caller checks: on its own (`valid_document?/2`) or with the other
-  # versions it holds (`authorize_knowledge_exposures/2`).
+  # A supplied document must name a specific version of a topic.
   defp document_dependencies(
          %{"source_ref" => "knowledge:" <> id, "version" => version} = document,
          scope
@@ -1034,7 +1027,7 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
     facts = %{knowledge_id: id, version: version}
 
     with {:ok, head} <-
-           topic_check(Repo.fetch(visible_head(id, scope)), :topic_head_visible, facts),
+           topic_check(Repo.fetch(visible_heads([id], scope)), :topic_head_visible, facts),
          :ok <-
            topic_check(
              Learning.Observations.authorized_notes([head], scope) != [],
@@ -1042,8 +1035,17 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
              facts
            ),
          {:ok, revision} <-
-           topic_check(Repo.fetch(shared_revision(id, version)), :topic_revision_exists, facts),
-         :ok <-
+           topic_check(Repo.fetch(shared_revision(id, version)), :topic_revision_exists, facts) do
+      locked_dependencies(head, revision, document, facts)
+    end
+  end
+
+  # A retained exposure names a version, not a second copy of its document.
+  # Validate that exact locked revision; a supplied document must also match it.
+  defp locked_dependencies(head, revision, document, facts) do
+    state = if document == :retained, do: revision.state, else: document
+
+    with :ok <-
            topic_check(
              revision.source_generation == head.source_generation,
              :topic_generation,
@@ -1052,15 +1054,16 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
          :ok <- topic_check(revision.state["retention"] != "pruned", :topic_retention, facts),
          :ok <-
            topic_check(
-             revision.state == Map.take(document, ~w(title summary topics anchors)),
+             revision.state == Map.take(state, ~w(title summary topics anchors)),
              :topic_snapshot,
              facts
            ) do
       sources =
-        id
+        head.id
         |> KnowledgeSource.Query.by_generation(revision.source_generation)
-        |> KnowledgeSource.Query.direct_through(version)
+        |> KnowledgeSource.Query.direct_through(revision.version)
         |> KnowledgeSource.Query.ordered_by_observation()
+        |> KnowledgeSource.Query.select_snapshot_fields()
         |> KnowledgeSource.Query.lock_for_share()
         |> Repo.all()
         |> Enum.uniq_by(& &1.observation_id)
@@ -1075,11 +1078,13 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
   defp topic_check(true, _site, _facts), do: :ok
   defp topic_check(_, site, facts), do: stale(site, facts)
 
-  defp visible_head(id, scope) do
-    id
-    |> ConversationKnowledge.Query.by_id()
+  defp visible_heads(ids, scope) do
+    ids
+    |> ConversationKnowledge.Query.by_ids()
     |> ConversationKnowledge.Query.by_workspace_ref(scope.workspace_ref)
     |> Learning.Visibility.Query.visible_from(scope)
+    |> ConversationKnowledge.Query.ordered_by_id()
+    |> ConversationKnowledge.Query.select_snapshot_fields()
     |> ConversationKnowledge.Query.lock_for_share()
   end
 
@@ -1106,13 +1111,19 @@ defmodule Ryker.Knowledge.KnowledgeSnapshot do
 
     cutoff = Learning.LearningSources.horizon_cutoff()
 
+    matching_topic?(document, head, sources) and
+      Enum.all?(sources, &source_valid?(&1, observations[&1.observation_id], head, cutoff))
+  end
+
+  defp matching_topic?(:retained, _head, _sources), do: true
+
+  defp matching_topic?(document, head, sources) do
     document["topic_key"] == head.topic_key and
       document["conversation_ref"] == head.conversation_ref and
       document["repository_ref"] == head.repository_ref and
       document["environment_ref"] == head.environment_ref and
       document["environment_known"] == head.environment_known and
-      document["source_count"] == length(sources) and
-      Enum.all?(sources, &source_valid?(&1, observations[&1.observation_id], head, cutoff))
+      document["source_count"] == length(sources)
   end
 
   defp source_valid?(_source, nil, _head, _cutoff), do: false

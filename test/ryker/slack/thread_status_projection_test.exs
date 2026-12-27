@@ -3,6 +3,7 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
   alias Ryker.Episodes.Episode
   alias Ryker.Ingress.Inbox
   alias Ryker.Ingress.Inbox.Entry
+  alias Ryker.QueryWork
   alias Ryker.Repo
   alias Ryker.Slack.Input, as: SlackInput
   alias Ryker.Slack.{ThreadStatuses, ThreadStatusProjection}
@@ -15,7 +16,7 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
              SlackInput.new(%{
                actor: %{kind: :user, ref: "U123"},
                channel_ref: "C456",
-               content: %{"text" => "Please investigate"},
+               content: %{"text" => String.duplicate("Please investigate. ", 500)},
                event_kind: :message,
                event_ref: "Ev-status-snapshot",
                message_ref: "1787832000.000100",
@@ -25,10 +26,15 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
                workspace_ref: "TF2975945C602"
              })
 
-    assert {:ok, %{entry: _entry}} = Inbox.record(input)
+    assert {:ok, %{entry: entry}} = Inbox.record(input)
 
-    assert {:ok, [%{phase: :queued, status: "is queued…"}]} =
-             ThreadStatusProjection.snapshot("TF2975945C602")
+    # Every wake reads up to 1,000 inputs. A status needs no message content.
+    {result, reads} =
+      QueryWork.statements(fn -> ThreadStatusProjection.snapshot("TF2975945C602") end)
+
+    assert {:ok, [%{phase: :queued, status: "is queued…", origin_id: id}]} = result
+    assert id == entry.id
+    assert QueryWork.bytes_returned(reads, "ingress_inbox_entries") < 1_000
 
     assert ThreadStatusProjection.snapshot("TF2975945C602", :shadow) == {:ok, []}
 
@@ -116,11 +122,19 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
   test "a parked task stops telling its thread that work is still running" do
     episode = parked_episode!()
 
-    assert {:ok, [parked]} = ThreadStatusProjection.snapshot("TF2975945C602")
+    # The same wake also reads up to 1,000 episodes, regardless of history size.
+    revisions = Map.new(1..500, &{"slack-message:#{&1}", 1})
+    Repo.update_all(Episode, set: [input_revisions: revisions])
+
+    {result, reads} =
+      QueryWork.statements(fn -> ThreadStatusProjection.snapshot("TF2975945C602") end)
+
+    assert {:ok, [parked]} = result
     assert parked.phase == :blocked
     assert parked.status == ""
     assert parked.origin_kind == "episode"
     assert parked.origin_id == episode.id
+    assert QueryWork.bytes_returned(reads, "episode_kernel_episodes") < 1_000
 
     # The turn is what makes it parked, so an episode whose owner is working
     # still reports work (here a turn with nothing narrated yet), and a parked

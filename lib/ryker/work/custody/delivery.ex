@@ -445,7 +445,7 @@ defmodule Ryker.Work.Custody.Delivery do
          %Episodes.Episode{state: :working, owner_kind: :turn} = episode,
          reason
        ) do
-    case fetch_turn_identity(episode.id, episode.owner_ref) do
+    case Repo.fetch(Turn.Query.current(episode)) do
       {:ok, %Turn{cancellation_intent: %{"action" => "block", "reason" => ^reason}} = turn} ->
         resume_destination_turn(episode, turn)
 

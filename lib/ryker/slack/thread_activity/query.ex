@@ -10,6 +10,12 @@ defmodule Ryker.Slack.ThreadActivity.Query do
   alias Ryker.Slack.{ChannelConfiguration, IncidentRoom}
   alias Ryker.Work
 
+  # Every wake reads both lists. Leave message content, routing snapshots
+  # and the episode's input history in PostgreSQL.
+  @thread_fields ~w(id execution_mode destination_transport destination_conversation_ref destination_thread_ref)a
+  @entry_fields @thread_fields ++ [:status, :lease_ref, :next_attempt_at]
+  @episode_fields @thread_fields ++ [:state, :owner_kind, :owner_ref]
+
   @doc """
   The `limit` latest live Slack messages of `workspace_ref` that are pending,
   blocked or changed since `cutoff`.
@@ -22,7 +28,8 @@ defmodule Ryker.Slack.ThreadActivity.Query do
           entry.destination_transport == "slack" and entry.execution_mode == :live and
           (entry.status in [:pending, :blocked] or entry.updated_at >= ^cutoff),
       order_by: [desc: entry.updated_at],
-      limit: ^limit
+      limit: ^limit,
+      select: struct(entry, ^@entry_fields)
     )
     |> visible_in(workspace_ref, default)
   end
@@ -45,7 +52,8 @@ defmodule Ryker.Slack.ThreadActivity.Query do
           (episode.state in [:working, :waiting_for_input, :waiting_for_event] or
              episode.updated_at >= ^cutoff),
       order_by: [desc: episode.updated_at],
-      limit: ^limit
+      limit: ^limit,
+      select: struct(episode, ^@episode_fields)
     )
     |> visible_in(workspace_ref, default)
   end

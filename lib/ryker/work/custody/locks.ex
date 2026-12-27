@@ -40,15 +40,14 @@ defmodule Ryker.Work.Custody.Locks do
     end
   end
 
-  # The turn as it is, before its episode and session are locked; locking it
-  # waits for them (`fetch_and_lock_turn/2`). Missing, it is `:work_turn_not_found`, as
-  # `fetch_and_lock_turn/2` says.
+  # Only the owner and session identity. Read the submission, cancellation
+  # and result once the turn itself is locked.
   @doc false
   @spec fetch_turn_identity(Ecto.UUID.t(), String.t()) ::
           {:ok, Turn.t()} | {:error, :work_turn_not_found}
   def fetch_turn_identity(episode_id, turn_ref) do
-    with {:error, :not_found} <- Repo.fetch(turn(episode_id, turn_ref)),
-         do: {:error, :work_turn_not_found}
+    identity = episode_id |> turn(turn_ref) |> Turn.Query.select_identity()
+    with {:error, :not_found} <- Repo.fetch(identity), do: {:error, :work_turn_not_found}
   end
 
   @doc false

@@ -421,8 +421,7 @@ defmodule Ryker.Work.Custody.Sessions do
   end
 
   def ensure_session_and_turn(%Episodes.Episode{owner_kind: :delivery} = episode) do
-    delivery =
-      episode.id |> Turn.Query.by_episode_id() |> Turn.Query.by_delivery_ref(episode.owner_ref)
+    delivery = episode |> Turn.Query.current() |> Turn.Query.select_identity()
 
     with {:ok, identity} <- Repo.fetch(delivery),
          {:ok, session} <- fetch_and_lock_session(episode.id, identity.session_id),

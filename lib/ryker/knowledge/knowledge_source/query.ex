@@ -103,11 +103,12 @@ defmodule Ryker.Knowledge.KnowledgeSource.Query do
   def ordered_by_observation(queryable),
     do: order_by(queryable, [conversation_knowledge_sources: s], asc: s.observation_id)
 
-  def select_observation_count(queryable) do
+  @doc "The fields a retained topic compares against each locked observation."
+  def select_snapshot_fields(queryable) do
     select(
       queryable,
       [conversation_knowledge_sources: s],
-      count(s.observation_id, :distinct)
+      map(s, [:observation_id, :source_revision, :source_fingerprint, :retained_at])
     )
   end
 

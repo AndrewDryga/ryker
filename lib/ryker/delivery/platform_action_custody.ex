@@ -323,7 +323,7 @@ defmodule Ryker.Delivery.PlatformActionCustody do
     query = if turn_id, do: PlatformAction.Query.by_turn_id(query, turn_id), else: query
 
     actions = Repo.all(query)
-    current_human_inputs = current_human_inputs(episode_id)
+    current_human_inputs = if actions == [], do: [], else: current_human_inputs(episode_id)
 
     actions
     |> Map.new(fn action ->
@@ -374,14 +374,17 @@ defmodule Ryker.Delivery.PlatformActionCustody do
   @spec model_actions(Ecto.UUID.t()) :: [map()]
   def model_actions(episode_id) do
     episode_id
-    |> validation_records()
-    |> Enum.sort_by(fn {ref, _action} -> ref end)
-    |> Enum.map(fn {ref, action} ->
+    |> PlatformAction.Query.by_episode_id()
+    |> PlatformAction.Query.by_tools(@tools)
+    |> PlatformAction.Query.select_model_actions()
+    |> Repo.all()
+    |> Enum.sort_by(& &1.action_ref)
+    |> Enum.map(fn action ->
       %{
-        "action_ref" => ref,
-        "kind" => action["action_kind"],
-        "status" => action["status"],
-        "tool" => action["tool"]
+        "action_ref" => action.action_ref,
+        "kind" => Atom.to_string(action.kind),
+        "status" => Atom.to_string(action.status),
+        "tool" => Atom.to_string(action.tool)
       }
     end)
   end
