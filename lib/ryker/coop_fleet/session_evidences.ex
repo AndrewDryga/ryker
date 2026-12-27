@@ -37,7 +37,7 @@ defmodule Ryker.CoopFleet.SessionEvidences do
          {:ok, worker_id} <- worker_id(options),
          {:ok, generation} <- placement_generation(options) do
       Repo.transaction(fn ->
-        unwrap!(insert_locked(session_id, evidence, worker_id, generation))
+        Repo.unwrap_or_rollback(insert_locked(session_id, evidence, worker_id, generation))
       end)
     end
   end
@@ -61,9 +61,6 @@ defmodule Ryker.CoopFleet.SessionEvidences do
   @doc "The decoded document of one recorded capture."
   @spec document(SessionEvidence.t()) :: {:ok, map()} | {:error, term()}
   def document(%SessionEvidence{document: document}), do: Document.decode(document)
-
-  defp unwrap!({:ok, result}), do: result
-  defp unwrap!({:error, reason}), do: Repo.rollback(reason)
 
   defp insert_locked(session_id, evidence, worker_id, generation) do
     case Repo.fetch(Work.Session.Query.by_id(session_id)) do

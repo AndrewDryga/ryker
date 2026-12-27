@@ -4,6 +4,19 @@ defmodule Ryker.RepoTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias Ryker.Repo
 
+  test "unwrapping a write preserves the result or aborts with its exact reason" do
+    :ok = Sandbox.checkout(Repo)
+    assert Repo.transaction(fn -> Repo.unwrap_or_rollback({:ok, 42}) end) == {:ok, 42}
+
+    result =
+      Repo.transaction(fn ->
+        Repo.unwrap_or_rollback({:error, {:refused, 42}})
+        flunk("a refused write must stop the transaction")
+      end)
+
+    assert result == {:error, {:refused, 42}}
+  end
+
   # Every column is `timestamp without time zone` holding UTC, and SQL compares them with
   # now() and clock_timestamp(), which PostgreSQL reads in the session's zone. Against a
   # server in another zone every lease and retention horizon shifted by its offset

@@ -78,10 +78,13 @@ defmodule Ryker.Operator.API.Review do
       source = owned_source!(run, actor)
 
       if operation == "flywheel_resume" do
-        Flywheel.Runs.resume(run.id, run.lease_ref) |> unwrap!() |> bind(actor) |> summary()
+        Flywheel.Runs.resume(run.id, run.lease_ref)
+        |> Repo.unwrap_or_rollback()
+        |> bind(actor)
+        |> summary()
       else
         Flywheel.Runs.with_run(run.id, run.lease_ref, &apply_request(operation, args, &1, source))
-        |> unwrap!()
+        |> Repo.unwrap_or_rollback()
       end
     end)
   end
@@ -90,15 +93,16 @@ defmodule Ryker.Operator.API.Review do
     case Repo.fetch(Flywheel.Run.Query.by_request_ref(request["request_ref"])) do
       {:ok, existing} ->
         owned_source!(existing, actor)
-        request |> Map.put("lease_ref", existing.lease_ref) |> Flywheel.Runs.start() |> unwrap!()
+
+        request
+        |> Map.put("lease_ref", existing.lease_ref)
+        |> Flywheel.Runs.start()
+        |> Repo.unwrap_or_rollback()
 
       {:error, :not_found} ->
-        request |> Flywheel.Runs.start() |> unwrap!() |> bind(actor)
+        request |> Flywheel.Runs.start() |> Repo.unwrap_or_rollback() |> bind(actor)
     end
   end
-
-  defp unwrap!({:ok, value}), do: value
-  defp unwrap!({:error, reason}), do: Repo.rollback(reason)
 
   defp bind(run, actor) do
     [source] = Map.keys(run.progress)

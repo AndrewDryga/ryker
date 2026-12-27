@@ -37,7 +37,7 @@ defmodule Ryker.Operator.API.Recovery do
              outcome: %{
                "worker_id" => result.worker.id,
                "status" => to_string(result.status),
-               "stopped_at" => timestamp(result.worker.admission_stopped_at)
+               "stopped_at" => UTCDateTime.iso8601(result.worker.admission_stopped_at)
              }
            }}
         end
@@ -61,7 +61,4 @@ defmodule Ryker.Operator.API.Recovery do
         {:error, :invalid_request}
     end
   end
-
-  defp timestamp(nil), do: nil
-  defp timestamp(time), do: DateTime.to_iso8601(time)
 end

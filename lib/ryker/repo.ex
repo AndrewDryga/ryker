@@ -137,6 +137,11 @@ defmodule Ryker.Repo do
 
   # Every Repo.transaction/2 runs through transact/2, so this is the one place
   # that sees each transaction open and close.
+  @doc "Returns the successful value or rolls back the current transaction with the original error."
+  @spec unwrap_or_rollback({:ok, value} | {:error, term()}) :: value when value: term()
+  def unwrap_or_rollback({:ok, value}), do: value
+  def unwrap_or_rollback({:error, reason}), do: rollback(reason)
+
   defoverridable transact: 2
 
   @doc """
