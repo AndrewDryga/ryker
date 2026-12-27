@@ -3,6 +3,7 @@ defmodule Ryker.GitHub.PublicRepositoriesTest do
   # reaches (2026-10-03): whether such a repository is public decides whether its code is
   # fetched without credentials, and only GitHub not answering is worth another attempt.
   use ExUnit.Case, async: true
+  alias Ryker.Config
   alias Ryker.Crypto
   alias Ryker.GitHub.PublicRepositories
 
@@ -64,6 +65,77 @@ defmodule Ryker.GitHub.PublicRepositoriesTest do
 
     defp repository(name, id, private?),
       do: %{"full_name" => name, "id" => id, "private" => private?}
+  end
+
+  defmodule Held do
+    def request(client, method, path, document, headers) do
+      send(Config.fetch_env!(:lookup_observer), {:checking, self()})
+      receive do: (:release -> Answers.request(client, method, path, document, headers))
+    end
+  end
+
+  # Twenty-one Work turns depended on one broken companion. All concurrent
+  # readers missed the backoff while the first GitHub response was in flight.
+  test "simultaneous failures make one probe per credential" do
+    Config.put_override(:lookup_observer, self())
+    token = Ecto.UUID.generate()
+    leader = held_lookup(token, "acme/limited")
+    assert_receive {:checking, first}, 2_000
+    waiters = for _ <- 1..5, do: held_lookup(token, "acme/limited")
+    other = held_lookup(Ecto.UUID.generate(), "acme/limited")
+    other_pid = other.pid
+    assert_receive {:checking, ^other_pid}, 2_000
+    refute_receive {:checking, _}
+    send(first, :release)
+    send(other_pid, :release)
+
+    for task <- [leader, other | waiters] do
+      assert Task.await(task) == {:error, {:github_api_error, 403}}
+    end
+
+    refute_received {:checking, _}
+  end
+
+  test "a finished or lost probe releases callers to verify their own grants in parallel" do
+    Config.put_override(:lookup_observer, self())
+
+    for outcome <- [:success, :killed] do
+      token = Ecto.UUID.generate()
+      owner = held_lookup(token, "skypjack/entt")
+      assert_receive {:checking, _}, 2_000
+      waiters = for _ <- 1..2, do: held_lookup(token, "skypjack/entt")
+      refute_receive {:checking, _}
+
+      case outcome do
+        :success -> release_public(owner)
+        :killed -> Task.shutdown(owner, :brutal_kill)
+      end
+
+      for task <- waiters do
+        pid = task.pid
+        assert_receive {:checking, ^pid}, 2_000
+      end
+
+      Enum.each(waiters, &release_public/1)
+    end
+  end
+
+  defp release_public(task) do
+    send(task.pid, :release)
+    assert {:ok, %{id: 2}} = Task.await(task)
+  end
+
+  defp held_lookup(token, slug) do
+    test = self()
+
+    task =
+      Task.async(fn ->
+        send(test, :started)
+        PublicRepositories.lookup("https://api.github.invalid", slug, token, Held)
+      end)
+
+    assert_receive :started, 2_000
+    task
   end
 
   # Twenty-one unrelated turns spent 168 claims resolving the same unavailable

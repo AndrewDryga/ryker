@@ -16,6 +16,7 @@ defmodule Ryker.GitHub.PublicRepositories do
   alias Ryker.LookupCache
 
   @failure_ttl_ms 30_000
+  @probe_wait_retries 8
 
   @headers [
     {"accept", "application/vnd.github+json"},
@@ -43,13 +44,38 @@ defmodule Ryker.GitHub.PublicRepositories do
            }) do
       key = {client.base_url, slug, Crypto.sha256_hex(token)}
 
-      case LookupCache.get(__MODULE__, key) do
-        {:ok, reason} -> {:error, reason}
-        :miss -> check_public(client, slug, key, requester)
-      end
+      request = fn -> check_public(client, slug, key, requester) end
+      cached_or(key, fn -> probe(key, request) end)
     else
       false -> {:error, :not_public}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp cached_or(key, request) do
+    case LookupCache.get(__MODULE__, key) do
+      {:ok, reason} -> {:error, reason}
+      :miss -> request.()
+    end
+  end
+
+  # Only the first caller holds a local lock over HTTP. Contenders wait for
+  # that probe (or its owner's death), then verify their own grants in parallel.
+  # Neither a fresh grant nor the credential itself is shared.
+  defp probe(key, request) do
+    lock = {{__MODULE__, key}, self()}
+    check = fn -> cached_or(key, request) end
+
+    case :global.trans(lock, check, [node()], 0) do
+      :aborted -> after_probe(lock, check)
+      result -> result
+    end
+  end
+
+  defp after_probe(lock, check) do
+    case :global.trans(lock, fn -> :released end, [node()], @probe_wait_retries) do
+      :released -> check.()
+      :aborted -> {:error, {:delivery_transport_unavailable, :backoff}}
     end
   end
 
