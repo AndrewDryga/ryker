@@ -1106,6 +1106,48 @@ defmodule Ryker.GitHub.RouterTest do
     assert Inbox.claim_next("no-duplicate", DateTime.utc_now(), 60) == {:ok, nil}
   end
 
+  # An inline fix report and a push can own the same re-review. If the report
+  # arrived first, a later verdict still left the eight-attempt stop open.
+  @tag isolation: "REPEATABLE READ"
+  test "a verified later verdict settles an inline re-review without replaying the comment" do
+    first =
+      report_fix("Fixed in bbbbbbbbb. The regression test failed before the fix.",
+        outstanding_review: fn _, 42, _ -> {:ok, 77} end
+      )
+
+    entry = stop_admission!(first)
+    assert entry.content["prior_review_id"] == 77
+    pull = current_pull()
+
+    review = %{
+      "fullDatabaseId" => "77",
+      "author" => %{"databaseId" => 99},
+      "commit" => %{"oid" => String.duplicate("a", 40)},
+      "submittedAt" => "2026-08-27T12:00:00Z",
+      "state" => "CHANGES_REQUESTED"
+    }
+
+    admission_lookup(fn -> {:ok, put_in(pull["reviews"]["nodes"], [review])} end)
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :blocked
+    assert Repo.all(Action) == []
+
+    verified = %{
+      review
+      | "fullDatabaseId" => "78",
+        "submittedAt" => "2026-08-29T12:00:00Z",
+        "state" => "APPROVED",
+        "commit" => %{"oid" => pull["headRefOid"]}
+    }
+
+    admission_lookup(fn -> {:ok, put_in(pull["reviews"]["nodes"], [verified])} end)
+    DeliveryPoller.poll(review_poller())
+    assert %{status: :decided, decision_action: :ignore} = Repo.get!(Inbox.Entry, entry.id)
+    assert [action] = Repo.all(Action)
+    assert action.outcome["evidence"]["review_id"] == 78
+    assert Repo.all(Turn) == []
+  end
+
   @tag isolation: "REPEATABLE READ"
   test "a closed PR settles the exact input and concurrent recovery preserves the current holder" do
     entry = blocked_admission!()
@@ -1278,6 +1320,10 @@ defmodule Ryker.GitHub.RouterTest do
         outstanding_review: outstanding
       )
 
+    stop_admission!(first)
+  end
+
+  defp stop_admission!(first) do
     ref = Jason.decode!(first.resp_body)["input_ref"]
     now = DateTime.utc_now()
     assert {:ok, claim} = Inbox.claim_next("review-stopped", now, 300)

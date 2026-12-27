@@ -43,7 +43,6 @@ defmodule Ryker.GitHub.AdmissionRecovery do
            native_input_id: "github-review:" <> _,
            engagement_receipt: %{"reason" => "review_request"},
            content: %{
-             "event_name" => "pull_request",
              "payload" =>
                %{
                  "pull_request" => %{"number" => number, "head" => %{"sha" => head}},
@@ -58,7 +57,7 @@ defmodule Ryker.GitHub.AdmissionRecovery do
          when is_function(lookup, 3) <- Config.get_env(:github),
          %Binding{name: name, repository_id: id} = binding <- bindings[entry.source_ref],
          :ok <- Binding.authorize_payload(binding, payload),
-         true <- "review" in binding.action_grants and requested?(payload, binding),
+         true <- "review" in binding.action_grants and requested?(entry.content, binding),
          {:ok, %{binding: ^name, repository_id: ^id, thread: %{kind: "pull", number: ^number}}} <-
            Target.destination(entry.destination_conversation_ref, entry.destination_thread_ref) do
       {:ok, binding, server, number, head}
@@ -69,8 +68,17 @@ defmodule Ryker.GitHub.AdmissionRecovery do
 
   defp scope(_entry), do: :none
 
-  defp requested?(%{"action" => "synchronize"}, _binding), do: true
-  defp requested?(payload, binding), do: Input.review_requested?("pull_request", payload, binding)
+  defp requested?(%{"event_name" => "pull_request", "payload" => payload}, binding) do
+    payload["action"] == "synchronize" or
+      Input.review_requested?("pull_request", payload, binding)
+  end
+
+  # An inline fix report can start a re-review before the push arrives.
+  # Settle it only on a later closure or verdict. Never replay the comment.
+  defp requested?(%{"prior_review_id" => id} = content, _binding)
+       when is_integer(id) and id > 0, do: Input.fix_report?(content)
+
+  defp requested?(_content, _binding), do: false
 
   defp resolve(%{"state" => state, "closedAt" => at}, entry, _binding, _server, _head)
        when state in ["CLOSED", "MERGED"] do
@@ -105,7 +113,7 @@ defmodule Ryker.GitHub.AdmissionRecovery do
 
   defp recheck(
          %{"headRefOid" => head, "number" => number, "isDraft" => false} = pull,
-         entry,
+         %{content: %{"event_name" => "pull_request"}} = entry,
          binding,
          server,
          head

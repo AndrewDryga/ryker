@@ -636,10 +636,12 @@ could not do it itself. Every row and page now answers those questions.
   GitHub review every five minutes. If admission exhausted its attempts on a
   stale set of active tasks before any model run, Ryker checks the pull request
   and the App's latest verdict. A later closure or verdict on the current
-  commit ends that request. An outstanding request on its original open commit
-  can return to routing once, after checking the sender's access, the original
-  assignment or objection, the absence of another verdict and the saved
-  placement. An acknowledged or withdrawn request stays stopped.
+  commit ends that request, including a re-review triggered by an inline fix
+  report. Ryker never replays that comment. An outstanding review request
+  from a pull request event on its original open commit can return to routing
+  once, after checking the sender's access, the original assignment or
+  objection, the absence of another verdict and the saved placement.
+  An acknowledged or withdrawn request stays stopped.
 - A revision-only Work review can close automatically
   when the worker confirmed that no run started and the same App has approved
   or requested changes on the open pull request's current, different commit.
