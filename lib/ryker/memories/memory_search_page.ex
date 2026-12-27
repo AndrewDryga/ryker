@@ -1,7 +1,31 @@
 defmodule Ryker.Memories.MemorySearchPage do
   @moduledoc false
+  alias Ryker.CanonicalJSON
   alias Ryker.Memories.SearchPage
   alias Ryker.Repo
+
+  @maximum_bytes 65_536
+
+  # A cursor stays before the first hit that did not fit. Only count a hit
+  # once its projection fits, with the owner's final visibility check intact.
+  def include(page, document, position, account) do
+    case fit({:ok, document, position}, page) do
+      :full -> :full
+      hit -> if account.(), do: hit, else: {:skip, position}
+    end
+  end
+
+  def fit({:ok, document, position}, %{bytes_used: used}) do
+    size = byte_size(CanonicalJSON.encode!(document)) + 1
+
+    cond do
+      size + 1 > @maximum_bytes -> Repo.rollback(:memory_search_result_too_large)
+      used + size > @maximum_bytes -> :full
+      true -> {:ok, document, position, used + size}
+    end
+  end
+
+  def fit(result, _page), do: result
 
   # How far ahead of the database clock a row's own stamp may be and still
   # count as written before the search began.

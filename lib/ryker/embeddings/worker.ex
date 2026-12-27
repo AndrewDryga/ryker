@@ -6,7 +6,7 @@ defmodule Ryker.Embeddings.Worker do
 
   A digest's vector is cleared whenever its text changes: a new message, or
   the title Work gives it (`Ryker.Episodes.RoutingDigests`). This lane embeds
-  the digests that have none, newest first, a batch at a time, and writes a
+  the digests missing a vector for the configured model, newest first, a batch at a time, and writes a
   vector only if the digest has not changed since it was read. It runs while
   `RYKER_EMBEDDINGS_URL` names a server (`Ryker.Runtime.Assembly`). An episode
   changing wakes it at once; a server that does not answer is asked again a
@@ -80,7 +80,7 @@ defmodule Ryker.Embeddings.Worker do
   end
 
   @doc """
-  Embeds the next batch of digests that have no vector: `:idle` when none
+  Embeds the next batch of digests missing a current vector: `:idle` when none
   waits, how many were written, or why the server gave none.
   """
   @spec embed_next(map() | keyword()) :: :idle | {:ok, non_neg_integer()} | {:error, term()}
@@ -88,7 +88,7 @@ defmodule Ryker.Embeddings.Worker do
     options = Map.new(options)
 
     digests =
-      Episodes.RoutingDigest.Query.without_embedding()
+      Episodes.RoutingDigest.Query.needs_embedding(options.model)
       |> Episodes.RoutingDigest.Query.ordered_by_recently_updated()
       |> Episodes.RoutingDigest.Query.limit_to(@batch)
       |> Repo.all()
@@ -135,7 +135,6 @@ defmodule Ryker.Embeddings.Worker do
       digest.episode_id
       |> Episodes.RoutingDigest.Query.by_episode_id()
       |> Episodes.RoutingDigest.Query.unchanged_since(digest)
-      |> Episodes.RoutingDigest.Query.without_embedding()
       |> Repo.update_all(set: [embedding: vector, embedding_model: model, embedded_at: now])
 
     count

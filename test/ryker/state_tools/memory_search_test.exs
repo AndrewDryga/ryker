@@ -527,6 +527,28 @@ defmodule Ryker.StateTools.MemorySearchTest do
     assert only["occurred_at"] < "2026-09-05T17:25:00Z"
   end
 
+  # A full response previously charged the first omitted record once per page.
+  test "only returned facts count as recalled when a page fills its byte limit", %{
+    claim: claim,
+    options: options
+  } do
+    for i <- 1..20, do: fact!(claim, i, String.duplicate(@captured <> " ", 55))
+    args = %{@args | "limit" => 20}
+    assert {:ok, page} = Tools.call("search_memory", args, options)
+    assert is_binary(page["cursor"])
+    returned = page["memories"] ++ page["related_memory"]
+    assert length(returned) in 1..19
+
+    assert Repo.aggregate(MemoryEntry, :sum, :recall_count) |> Decimal.to_integer() ==
+             length(returned)
+
+    assert {:ok, next} =
+             Tools.call("search_memory", %{args | "cursor" => page["cursor"]}, options)
+
+    assert length(returned ++ next["memories"] ++ next["related_memory"]) == 20
+    assert Enum.all?(Repo.all(MemoryEntry), &(&1.recall_count == 1))
+  end
+
   test "every later page is reachable without retrieval counters moving the cursor", %{
     claim: claim,
     options: options
@@ -984,14 +1006,14 @@ defmodule Ryker.StateTools.MemorySearchTest do
     })
   end
 
-  defp fact!(claim, index) do
+  defp fact!(claim, index, value \\ @captured) do
     payload = %{
       "expires_in" => "30d",
       "kind" => "entity_relationship",
       "repository" => nil,
       "scope" => "workspace",
       "subject" => "fixture-#{index}",
-      "value" => @captured,
+      "value" => value,
       "visibility" => "workspace"
     }
 

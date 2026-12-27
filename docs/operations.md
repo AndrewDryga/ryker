@@ -1306,7 +1306,9 @@ a time, and one for each message as it arrives: in Docker on an M3 Pro a short m
 identifiers, each request's "How" card says why the search by meaning did not run, and the
 watchdog alerts. Any server that answers the OpenAI embeddings API works: set
 `RYKER_EMBEDDINGS_URL` in `.ryker/compose.env`, and `RYKER_EMBEDDINGS_MODEL` when its model is not
-bge-m3.
+bge-m3. Changing the configured model queues retained requests for reindexing in the same
+four-request batches. Only vectors from the current model participate in search by meaning.
+Routing can still find the other requests by words and identifiers while reindexing runs.
 
 ## Weekly report
 

@@ -14,7 +14,6 @@ defmodule Ryker.Memories.MemorySearch do
   alias Ryker.StateTools
 
   @continuity ~w(knowledge observation summary rollup)
-  @maximum_bytes 65_536
   @maximum_visits 64
   @cursor_lifetime 3600
 
@@ -229,52 +228,27 @@ defmodule Ryker.Memories.MemorySearch do
     end
   end
 
-  defp collect_lane(page, {state, lane, next} = selection, limit, fetch, progress) do
-    {documents, bytes, visits} = progress
-    current = %{page | position: state["positions"][lane]}
+  defp collect_lane(page, {state, lane, next}, limit, fetch, {documents, bytes, visits}) do
+    current = Map.put(%{page | position: state["positions"][lane]}, :bytes_used, bytes)
+    advance = &put_in(next, ["positions", lane], &1)
 
-    case fetch.(lane, current) do
+    case MemorySearchPage.fit(fetch.(lane, current), current) do
       :done ->
-        collect(
-          page,
-          put_in(next, ["positions", lane], "done"),
-          limit,
-          fetch,
-          {documents, bytes, visits + 1}
-        )
+        collect(page, advance.("done"), limit, fetch, {documents, bytes, visits + 1})
 
       {:skip, position} ->
-        collect(
-          page,
-          put_in(next, ["positions", lane], position),
-          limit,
-          fetch,
-          {documents, bytes, visits + 1}
-        )
+        collect(page, advance.(position), limit, fetch, {documents, bytes, visits + 1})
 
-      {:ok, document, position} ->
-        collect_document(page, selection, limit, fetch, progress, document, position)
-    end
-  end
-
-  defp collect_document(page, {state, lane, next}, limit, fetch, progress, document, position) do
-    {documents, bytes, visits} = progress
-    size = byte_size(CanonicalJSON.encode!(document)) + 1
-
-    cond do
-      size > @maximum_bytes ->
-        Repo.rollback(:memory_search_result_too_large)
-
-      bytes + size > @maximum_bytes ->
+      :full ->
         {Enum.reverse(documents), state, {bytes, visits + 1}}
 
-      true ->
+      {:ok, document, position, used} ->
         collect(
           page,
-          put_in(next, ["positions", lane], position),
+          advance.(position),
           limit - 1,
           fetch,
-          {[document | documents], bytes + size, visits + 1}
+          {[document | documents], used, visits + 1}
         )
     end
   end

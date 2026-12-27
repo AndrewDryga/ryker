@@ -67,21 +67,4 @@ defmodule Ryker.Admission.SearchReceiptTest do
       assert Context.validate_snapshot(%{"routing_receipt" => receipt}) == :ok
     end
   end
-
-  test "eligible results outside the combined pool keep their real pool-limit reason" do
-    # Five 50-result lanes can exceed the 200-result pool. Omitting these IDs
-    # would leave a method claiming findings that could never be inspected.
-    overflow = [%{episode: %{id: "bounded-out"}, lanes: [:text, :meaning]}]
-    result = Ranking.select([], %{candidate_limit: 20}, overflow)
-    assert result.selected == []
-
-    assert result.selection["items"] == [
-             %{
-               "episode_id" => "bounded-out",
-               "lanes" => ["text", "meaning"],
-               "offered" => false,
-               "reason" => "pool_limit"
-             }
-           ]
-  end
 end

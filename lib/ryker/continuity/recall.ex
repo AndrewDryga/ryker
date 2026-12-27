@@ -88,7 +88,11 @@ defmodule Ryker.Continuity.Recall do
   for a hit the reader may no longer see, or `:done`.
   """
   @spec search_page(:summary | :rollup, map(), String.t() | nil, map()) ::
-          {:ok, map(), term()} | {:skip, term()} | :done
+          {:ok, map(), term()}
+          | {:ok, map(), term(), non_neg_integer()}
+          | {:skip, term()}
+          | :done
+          | :full
   def search_page(kind, episode, repository_ref, page) when kind in [:summary, :rollup] do
     case Learning.Observations.fetch_and_lock_scope(episode, repository_ref) do
       {:ok, context} -> search_visible_page(kind, context, page, counted?(episode))
@@ -119,25 +123,28 @@ defmodule Ryker.Continuity.Recall do
     |> Learning.LearningSources.eligible(context)
     |> Memories.SearchPage.Query.related_sources(page)
     |> Memories.MemorySearchPage.one(page, fields.text, fields.changed, fields.source)
-    |> account_search_result(kind, context, counted?)
+    |> account_search_result(kind, context, counted?, page)
   end
 
-  defp account_search_result({:ok, item, position}, kind, context, counted?) do
+  defp account_search_result({:ok, item, position}, kind, context, counted?, page) do
     if not InspectionRedactor.contains_credentials?(item.state) and
          continuity_search_candidate_visible?({kind, item}, context) do
-      cond do
-        not counted? -> :ok
-        kind == :summary -> mark_summaries_recalled([item], Repo.now!())
-        true -> mark_rollups_recalled([item], Repo.now!())
-      end
+      document = continuity_search_document({kind, item})
 
-      {:ok, continuity_search_document({kind, item}), position}
+      Memories.MemorySearchPage.include(page, document, position, fn ->
+        count_search_hit(kind, item, counted?)
+        true
+      end)
     else
       {:skip, position}
     end
   end
 
-  defp account_search_result(:done, _kind, _context, _counted?), do: :done
+  defp account_search_result(:done, _kind, _context, _counted?, _page), do: :done
+
+  defp count_search_hit(_kind, _item, false), do: :ok
+  defp count_search_hit(:summary, item, true), do: mark_summaries_recalled([item], Repo.now!())
+  defp count_search_hit(:rollup, item, true), do: mark_rollups_recalled([item], Repo.now!())
 
   defp recall_locked(context, request, episode) do
     current =
@@ -234,8 +241,7 @@ defmodule Ryker.Continuity.Recall do
     |> ConversationSummary.Query.limit_to(@maximum_descriptors)
     |> ConversationSummary.Query.select_descriptors()
     |> Repo.all()
-    |> Enum.filter(&Relevance.related?(state_text(&1.state), request))
-    |> Enum.sort_by(&summary_rank(&1, context, request))
+    |> Relevance.rank(request, &state_text(&1.state), &summary_rank(&1, context))
     |> Stream.map(&Repo.peek(ConversationSummary.Query.by_id(checked, &1.id)))
     |> Stream.reject(&is_nil/1)
     |> Stream.filter(&Knowledge.safe_for_briefing?(&1.state))
@@ -321,12 +327,11 @@ defmodule Ryker.Continuity.Recall do
 
   # What the summary shares with the request first (`Ryker.Continuity.Relevance`), then where it
   # was said and how recently, as before.
-  defp summary_rank(summary, context, request) do
-    relevance = -Relevance.score(state_text(summary.state), request)
+  defp summary_rank(summary, context) do
     conversation_rank = if summary.conversation_ref == context.conversation_ref, do: 0, else: 1
     repository_rank = if summary.repository_ref == context.repository_ref, do: 0, else: 1
     recent = -DateTime.to_unix(summary.updated_at, :microsecond)
-    {relevance, conversation_rank, repository_rank, recent, summary.ref}
+    {conversation_rank, repository_rank, recent, summary.ref}
   end
 
   defp state_text(%{} = state),

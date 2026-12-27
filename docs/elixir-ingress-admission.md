@@ -290,6 +290,8 @@ episode's model-attempt budget because no episode turn has started yet.
 Confirmed failed Coop operations get a fresh durable execution generation; ambiguous transport
 failures retain the original operation key for reconciliation. An operation whose outcome Coop
 cannot prove leaves explicit blocked custody instead of silently replaying an unsafe mutation.
+When a host decision such as an explicit GitHub review is rejected because its snapshot is stale,
+the next attempt rebuilds the snapshot under the same retry budget. No model turn is pending.
 
 A cancelled, interrupted or budget-exhausted turn decided nothing, and nothing on the worker can
 read the message from it again. It spends its execution generation like a confirmed failed
@@ -345,10 +347,11 @@ it neither moves historical ownership nor repeatedly retries an impossible conti
 
 ### Bounded retrieval and the best twenty
 
-Five indexed lanes fill a pool of at most 200 eligible episodes, each returning its own best 50:
-source-backed identity matches, this exact thread, wording, meaning, and recent active work as a
-fallback for input without a subject. The exact source item's existing owner is resolved
-separately, so no lane cap can hide the episode that owns a revision.
+Five indexed lanes each return up to 50 matches. They cover source-backed identity, the exact
+thread, wording, meaning, and recent active work for input without a subject. Routing resolves
+the exact source owner separately, so a lane limit cannot hide the episode that owns a revision.
+It ranks all eligible matches before limiting the inspection pool to 200, keeping every offered
+option and recording why each remaining match was omitted.
 
 - **Identity** matches the links and identifiers the message names: URLs and UUIDs, and the names
   operations gives things, such as hosts and services numbered like pgsql-prod-01, run IDs,

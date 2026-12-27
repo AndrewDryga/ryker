@@ -137,6 +137,10 @@ defmodule Ryker.Behaviors.Recall do
   defp account_guidance([], _context), do: []
 
   defp account_guidance(behaviors, context) do
+    behaviors |> current_guidance(context) |> Enum.map(&guidance_document/1)
+  end
+
+  defp current_guidance(behaviors, context) do
     # The share lock waits out a concurrent edit or delete and reads the result,
     # and holds no other turn's recall or snapshot back.
     current =
@@ -149,7 +153,7 @@ defmodule Ryker.Behaviors.Recall do
 
     charge_use(current, context)
     retained = MapSet.new(current)
-    behaviors |> Enum.filter(&MapSet.member?(retained, &1.id)) |> Enum.map(&guidance_document/1)
+    Enum.filter(behaviors, &MapSet.member?(retained, &1.id))
   end
 
   # A shadow turn reads what a live one would and counts no use: its reads kept
@@ -221,17 +225,16 @@ defmodule Ryker.Behaviors.Recall do
       fields.message
     )
     |> Memories.MemorySearchPage.one(page, fields.text, fields.changed, fields.source)
-    |> account_search_result(context)
+    |> account_search_result(context, page)
   end
 
-  defp account_search_result({:ok, behavior, position}, context) do
-    case account_guidance([behavior], context) do
-      [document] -> {:ok, document, position}
-      [] -> {:skip, position}
-    end
+  defp account_search_result({:ok, behavior, position}, context, page) do
+    Memories.MemorySearchPage.include(page, guidance_document(behavior), position, fn ->
+      current_guidance([behavior], context) != []
+    end)
   end
 
-  defp account_search_result(:done, _context), do: :done
+  defp account_search_result(:done, _context, _page), do: :done
 
   defp active_for_context(kind, context) do
     now = Repo.now!()

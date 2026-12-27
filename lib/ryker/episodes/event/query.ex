@@ -49,8 +49,27 @@ defmodule Ryker.Episodes.Event.Query do
   def ordered_by_occurred_at(queryable),
     do: order_by(queryable, [episode_kernel_events: e], asc: e.occurred_at, asc: e.sequence)
 
-  def ordered_by_occurred_at_desc(queryable),
-    do: order_by(queryable, [episode_kernel_events: e], desc: e.occurred_at, desc: e.sequence)
+  # Two bounded index probes per episode, one round trip for the shortlist.
+  def input_endpoints(episode_ids) do
+    inputs =
+      from(event in all(),
+        where:
+          event.episode_id == parent_as(:episode_kernel_episodes).id and
+            event.kind == :input_admitted,
+        limit: 1
+      )
+
+    first = ordered_by_occurred_at(inputs)
+    latest = order_by(inputs, [episode_kernel_events: e], desc: e.occurred_at, desc: e.sequence)
+
+    from(episode in Episode.Query.by_ids(episode_ids),
+      inner_lateral_join: first in subquery(first),
+      on: true,
+      inner_lateral_join: latest in subquery(latest),
+      on: true,
+      select: {episode.id, first, latest}
+    )
+  end
 
   def limit_to(queryable, count), do: limit(queryable, ^count)
 
@@ -182,8 +201,13 @@ defmodule Ryker.Episodes.Event.Query do
   def before_sequence(queryable, sequence),
     do: where(queryable, [episode_kernel_events: e], e.sequence < ^sequence)
 
-  def excluding_dedupe_key(queryable, dedupe_key),
-    do: where(queryable, [episode_kernel_events: e], e.dedupe_key != ^dedupe_key)
+  def select_digest_inputs(queryable) do
+    select(
+      queryable,
+      [episode_kernel_events: e],
+      struct(e, [:payload, :occurred_at, :sequence])
+    )
+  end
 
   def by_dedupe_keys(queryable, dedupe_keys),
     do: where(queryable, [episode_kernel_events: e], e.dedupe_key in ^dedupe_keys)

@@ -1764,40 +1764,10 @@ defmodule Ryker.Admission do
   def input_event_endpoints([]), do: %{}
 
   def input_event_endpoints(episode_ids) do
-    first = endpoint_rows(episode_ids, :first)
-    latest = endpoint_rows(episode_ids, :latest)
-
-    Enum.reduce(first ++ latest, %{}, fn {position, row}, endpoints ->
-      Map.update(endpoints, row.episode_id, %{position => row}, &Map.put(&1, position, row))
-    end)
-  end
-
-  defp endpoint_rows(episode_ids, :first) do
-    Enum.map(episode_ids, &endpoint_row(&1, :first))
-    |> Enum.reject(&is_nil/1)
-    |> Enum.map(&{:first, &1})
-  end
-
-  defp endpoint_rows(episode_ids, :latest) do
-    Enum.map(episode_ids, &endpoint_row(&1, :latest))
-    |> Enum.reject(&is_nil/1)
-    |> Enum.map(&{:latest, &1})
-  end
-
-  defp endpoint_row(episode_id, position) do
-    admissions =
-      episode_id
-      |> Episodes.Event.Query.by_episode_id()
-      |> Episodes.Event.Query.by_kind(:input_admitted)
-
-    ordered =
-      if position == :first,
-        do: Episodes.Event.Query.ordered_by_occurred_at(admissions),
-        else: Episodes.Event.Query.ordered_by_occurred_at_desc(admissions)
-
-    ordered
-    |> Episodes.Event.Query.limit_to(1)
-    |> Repo.peek()
+    episode_ids
+    |> Episodes.Event.Query.input_endpoints()
+    |> Repo.all()
+    |> Map.new(fn {id, first, latest} -> {id, %{first: first, latest: latest}} end)
   end
 
   defp selected_candidate(_context, nil), do: {:ok, nil}

@@ -86,19 +86,20 @@ defmodule Ryker.Memories.Recall do
       fields.message
     )
     |> MemorySearchPage.one(page, fields.text, fields.changed, fields.source)
-    |> account_search_result(context)
+    |> account_search_result(context, page)
   end
 
-  defp account_search_result({:ok, entry, position}, context) do
-    with false <- sensitive_fact?(entry),
-         [document] <- account_memory([entry], context) do
-      {:ok, document, position}
+  defp account_search_result({:ok, entry, position}, context, page) do
+    if sensitive_fact?(entry) do
+      {:skip, position}
     else
-      _ -> {:skip, position}
+      MemorySearchPage.include(page, document(entry), position, fn ->
+        current_memory([entry], context) != []
+      end)
     end
   end
 
-  defp account_search_result(:done, _context), do: :done
+  defp account_search_result(:done, _context, _page), do: :done
 
   defp sensitive_fact?(entry),
     do: InspectionRedactor.contains_credentials?([entry.subject, entry.payload])
@@ -120,6 +121,10 @@ defmodule Ryker.Memories.Recall do
   defp account_memory([], _context), do: []
 
   defp account_memory(entries, context) do
+    entries |> current_memory(context) |> Enum.map(&document/1)
+  end
+
+  defp current_memory(entries, context) do
     # The operator may revoke or edit a row while this UPDATE waits on its lock.
     # Charge and disclose only the exact still-active content we selected.
     current =
@@ -131,7 +136,7 @@ defmodule Ryker.Memories.Recall do
 
     ids = charge(current, context)
     retained = MapSet.new(ids)
-    entries |> Enum.filter(&MapSet.member?(retained, &1.id)) |> Enum.map(&document/1)
+    Enum.filter(entries, &MapSet.member?(retained, &1.id))
   end
 
   # A shadow turn reads what a live one would and counts no use: its reads kept

@@ -603,6 +603,13 @@ defmodule Ryker.Knowledge.KnowledgeTest do
     # A DNS follow-up received sixteen unrelated topics. A photo review also
     # received a load-harness sign-in procedure from the same repository.
     cases = [
+      # A firewall follow-up brought a DNS and an OOM lesson into its briefing.
+      # These are lexical boundaries over the recorded alert subjects.
+      {"VA1 OOM warning", "workload-memory", @firing["summary"], "VA1 firewall warning",
+       "What caused the VA1 OOM warning?"},
+      {"VA1 DNS warning", "metrics-resolution",
+       "Grafana reported that it could not resolve the metrics service and could not evaluate six rules.",
+       "VA1 firewall warning", "What caused the VA1 DNS warning?"},
       {"Regional proxy reload burst warnings", "proxy-reload-burst",
        "More than 10 proxy configuration reloads on node-01 through node-05.",
        "Recheck bridge DNS on node-01 through node-05 for the forwarding limit.",

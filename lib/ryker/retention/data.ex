@@ -97,7 +97,7 @@ defmodule Ryker.Retention.Data do
         end
       end)
 
-    broadcast_history_pruned({:ok, result})
+    broadcast_history_pruned(result)
 
     case failed do
       [] -> {:ok, result}
@@ -1573,7 +1573,7 @@ defmodule Ryker.Retention.Data do
 
   defp pruning_topic, do: "retention:pruning"
 
-  defp broadcast_history_pruned({:ok, %{} = result}) do
+  defp broadcast_history_pruned(result) do
     case for({kind, count} <- result, is_integer(count) and count > 0, do: kind) do
       [] ->
         :ok
@@ -1586,6 +1586,4 @@ defmodule Ryker.Retention.Data do
         end)
     end
   end
-
-  defp broadcast_history_pruned(_not_pruned), do: :ok
 end

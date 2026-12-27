@@ -216,7 +216,8 @@ defmodule Ryker.Admission.CandidateSearch.Query do
         origin.transport == ^request.transport and
           origin.conversation_ref == ^scope.conversation_ref and
           origin.thread_ref == ^request.thread_ref,
-      distinct: true,
+      group_by: origin.episode_id,
+      order_by: [desc: max(origin.occurred_at), asc: origin.episode_id],
       limit: ^limit,
       select: origin.episode_id
     )
@@ -317,7 +318,7 @@ defmodule Ryker.Admission.CandidateSearch.Query do
 
   @doc """
   The `limit` eligible episodes whose meaning vector from `model` is at
-  least `floor` similar to `vector`, as IDs with the nearest
+  least `floor` similar to `vector`, as IDs and similarities with the nearest
   first. The dot product of two normalized vectors is their cosine.
   """
   def meaning_lane(request, scope, model, vector, floor, limit) do
@@ -342,7 +343,7 @@ defmodule Ryker.Admission.CandidateSearch.Query do
       where: row.similarity >= ^floor,
       order_by: [desc: row.similarity, desc: row.updated_at, asc: row.id],
       limit: ^limit,
-      select: row.id
+      select: {row.id, row.similarity}
     )
   end
 

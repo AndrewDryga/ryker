@@ -28,12 +28,23 @@ defmodule Ryker.Episodes.RoutingDigest.Query do
     )
   end
 
-  def without_embedding(queryable \\ all()),
-    do: where(queryable, [episode_routing_digests: d], is_nil(d.embedding_model))
+  def needs_embedding(queryable \\ all(), model) do
+    where(
+      queryable,
+      [episode_routing_digests: d],
+      fragment("? IS DISTINCT FROM ?", d.embedding_model, ^model)
+    )
+  end
 
   @doc "Still as `digest` was read: not rewritten since."
-  def unchanged_since(queryable, digest),
-    do: where(queryable, [episode_routing_digests: d], d.updated_at == ^digest.updated_at)
+  def unchanged_since(queryable, digest) do
+    where(
+      queryable,
+      [episode_routing_digests: d],
+      d.updated_at == ^digest.updated_at and
+        fragment("? IS NOT DISTINCT FROM ?", d.embedding_model, ^digest.embedding_model)
+    )
+  end
 
   def ordered_by_recently_updated(queryable) do
     order_by(queryable, [episode_routing_digests: d],

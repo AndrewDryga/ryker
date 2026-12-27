@@ -14,6 +14,7 @@ defmodule Ryker.Continuity.Relevance do
   alias Ryker.Episodes
 
   @identifier_weight 3
+  @severity MapSet.new(~w(warning warnings))
 
   @type request :: %{
           required(:identifiers) => MapSet.t(String.t()),
@@ -26,10 +27,13 @@ defmodule Ryker.Continuity.Relevance do
   def request(texts) do
     texts = Enum.filter(texts, &is_binary/1)
 
-    %{
-      identifiers: texts |> Episodes.RoutingDigests.identifiers() |> MapSet.new(),
-      words: texts |> Enum.map(&words/1) |> Enum.reduce(MapSet.new(), &MapSet.union/2)
-    }
+    words = Enum.reduce(texts, MapSet.new(), &MapSet.union(words(&1), &2))
+
+    # In a detailed request a site and the shared severity alone selected
+    # unrelated DNS and memory incidents. Keep short subjects like "DNS warning".
+    subject = if MapSet.size(words) > 2, do: MapSet.difference(words, @severity), else: words
+
+    %{identifiers: MapSet.new(Episodes.RoutingDigests.identifiers(texts)), words: subject}
   end
 
   @doc "The subject of a learned-topic lookup, including named environments and provider operations."
@@ -101,46 +105,36 @@ defmodule Ryker.Continuity.Relevance do
     |> String.replace(~r/^CI apply — ([0-9a-f]{7,40}) — GitHub [0-9]+\/[0-9]+$/m, "\\1")
   end
 
-  @spec score(String.t(), request()) :: non_neg_integer()
-  def score(text, %{identifiers: identifiers, words: words}) when is_binary(text) do
-    shared_identifiers =
-      [text]
-      |> Episodes.RoutingDigests.identifiers()
-      |> MapSet.new()
-      |> MapSet.intersection(identifiers)
-
-    shared_words = text |> words() |> MapSet.intersection(words)
-
-    @identifier_weight * MapSet.size(shared_identifiers) + MapSet.size(shared_words)
-  end
-
-  def score(_text, _request), do: 0
-
   @doc "Whether a candidate has enough subject overlap to enter automatic recall."
   @spec related?(String.t(), request()) :: boolean()
-  def related?(text, %{identifiers: identifiers, words: words} = request) when is_binary(text) do
-    candidate = request([text])
-    shared = MapSet.intersection(candidate.words, words)
+  def related?(text, request), do: score(text, request) > 0
 
-    not MapSet.disjoint?(candidate.identifiers, identifiers) or
-      MapSet.size(shared) >= 2 or
-      (MapSet.size(shared) == 1 and shares_qualifier?(text, request))
+  defp score(text, request) when is_binary(text) do
+    ids =
+      [text]
+      |> Episodes.RoutingDigests.identifiers()
+      |> Enum.count(&MapSet.member?(request.identifiers, &1))
+
+    shared = text |> words() |> MapSet.intersection(request.words) |> MapSet.size()
+
+    if ids > 0 or shared >= 2 or (shared == 1 and shares_qualifier?(text, request)),
+      do: @identifier_weight * ids + shared,
+      else: 0
   end
 
-  def related?(_text, _request), do: false
+  defp score(_text, _request), do: 0
 
   defp shares_qualifier?(text, %{qualifiers: expected}),
     do: not MapSet.disjoint?(qualifiers(text), expected)
 
   defp shares_qualifier?(_text, _request), do: false
 
-  @doc "Relevant items first by shared subject, preserving input order for equal scores."
-  @spec rank([term()], request(), (term() -> String.t())) :: [term()]
-  def rank(items, request, text) do
-    items
-    |> Enum.filter(&related?(text.(&1), request))
-    |> Enum.with_index()
-    |> Enum.sort_by(fn {item, index} -> {-score(text.(item), request), index} end)
-    |> Enum.map(&elem(&1, 0))
+  @doc "Rank relevant items by shared subject, preserving input order for equal scores."
+  def rank(items, request, text, tie_break \\ fn _item -> nil end) do
+    for item <- items, points = score(text.(item), request), points > 0 do
+      {{-points, tie_break.(item)}, item}
+    end
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
   end
 end

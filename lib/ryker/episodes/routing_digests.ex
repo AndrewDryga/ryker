@@ -85,22 +85,67 @@ defmodule Ryker.Episodes.RoutingDigests do
 
   @doc false
   @spec refresh_in_transaction(Episode.t(), Event.t()) :: :ok | {:error, term()}
-  def refresh_in_transaction(%Episode{} = episode, %Event{kind: :input_admitted} = event) do
-    events = admitted_events(episode.id, event)
-    {texts, identifiers} = events |> Enum.map(&input_terms(input_content(&1))) |> Enum.unzip()
+  def refresh_in_transaction(%Episode{id: id}, %Event{kind: :input_admitted} = event) do
+    previous =
+      if event.sequence == 1,
+        do: %RoutingDigest{},
+        else: Repo.peek(RoutingDigest.Query.by_episode_id(id))
+
+    {text, keys} = input_terms(input_content(event))
+
+    if previous && appendable?(previous.search_text, text) do
+      write(id, previous, [event], [text], [keys])
+    else
+      rebuild(id)
+    end
+  end
+
+  def refresh_in_transaction(_episode, _event), do: :ok
+
+  # Search text deduplicates entire inputs, including multiline ones. At a
+  # possible duplicate or a partial UTF-8 boundary only the ledger can tell
+  # where the original text ended. An already full prefix cannot change.
+  defp appendable?(nil, _text), do: true
+  defp appendable?(_stored, ""), do: true
+  defp appendable?(stored, _text) when byte_size(stored) == @search_bytes, do: true
+
+  defp appendable?(stored, text),
+    do: byte_size(stored) <= @search_bytes - 4 and not String.contains?(stored, text)
+
+  defp rebuild(id) do
+    events =
+      id
+      |> Event.Query.by_episode_id()
+      |> Event.Query.by_kind(:input_admitted)
+      |> Event.Query.ordered_by_sequence()
+      |> Event.Query.select_digest_inputs()
+      |> Repo.all()
+
+    case events do
+      [] ->
+        {:error, :no_inputs}
+
+      _ ->
+        {texts, identifiers} = events |> Enum.map(&input_terms(input_content(&1))) |> Enum.unzip()
+        write(id, %RoutingDigest{}, events, texts, identifiers)
+    end
+  end
+
+  defp write(id, previous, events, texts, identifiers) do
     latest = List.last(events)
+    count = previous.input_count + length(events)
 
     attributes = %{
-      episode_id: episode.id,
-      objective: bounded(hd(texts), @objective_bytes),
-      latest_development: bounded(latest_development(texts), @development_bytes),
-      search_text: bounded(search_text(texts), @search_bytes),
-      anchor_keys: anchor_keys_for(identifiers),
-      conversation_refs: conversation_refs(events),
-      input_count: length(events),
+      episode_id: id,
+      objective: previous.objective || bounded(hd(texts), @objective_bytes),
+      latest_development: if(count > 1, do: bounded(List.last(texts), @development_bytes)),
+      search_text: bounded(search_text([previous.search_text || "" | texts]), @search_bytes),
+      anchor_keys: anchor_keys_for(previous.anchor_keys, identifiers),
+      conversation_refs: conversation_refs(previous.conversation_refs, events),
+      input_count: count,
       covered_through_sequence: latest.sequence,
       covered_through_at: latest.occurred_at,
-      latest_revision: latest_revision(events)
+      latest_revision: max(previous.latest_revision || 1, latest_revision(events))
     }
 
     now = DateTime.utc_now()
@@ -123,13 +168,10 @@ defmodule Ryker.Episodes.RoutingDigests do
     end
   end
 
-  def refresh_in_transaction(_episode, _event), do: :ok
-
   @doc """
   Rebuilds every digest from its retained inputs, one transaction each, and
-  returns how many it rebuilt. A digest is otherwise rebuilt only when a new
-  message arrives, so a new kind of identifier (2026-09-30: hosts, runs,
-  versions, alert rules) reaches existing work only after this runs once.
+  returns how many it rebuilt. Admissions normally extend the existing
+  digest. Run this after changing which kinds of identifiers are recognized.
   Titles stay; vectors are cleared for the embeddings worker to compute again.
   """
   @spec refresh_all() :: non_neg_integer()
@@ -142,21 +184,18 @@ defmodule Ryker.Episodes.RoutingDigests do
   end
 
   defp refresh(episode_id) do
-    with {:ok, %Episode{} = episode} <- Repo.fetch(Episode.Query.by_id(episode_id)),
-         {:ok, %Event{} = latest_event} <- Repo.fetch(latest_admission(episode_id)),
-         :ok <- refresh_in_transaction(episode, latest_event) do
+    # Serialize an operator rebuild with admissions on this same episode.
+    query =
+      episode_id
+      |> Episode.Query.by_id()
+      |> Episode.Query.lock_for_update()
+      |> Episode.Query.select_ids()
+
+    with {:ok, _episode} <- Repo.fetch(query), :ok <- rebuild(episode_id) do
       :ok
     else
       _nothing -> Repo.rollback(:not_refreshed)
     end
-  end
-
-  defp latest_admission(episode_id) do
-    episode_id
-    |> Event.Query.by_episode_id()
-    |> Event.Query.by_kind(:input_admitted)
-    |> Event.Query.ordered_by_sequence_desc()
-    |> Event.Query.limit_to(1)
   end
 
   @doc "Each episode's current title, for the episodes that have one."
@@ -264,21 +303,6 @@ defmodule Ryker.Episodes.RoutingDigests do
     }
   end
 
-  defp admitted_events(episode_id, %Event{} = event) do
-    stored =
-      episode_id
-      |> Event.Query.by_episode_id()
-      |> Event.Query.by_kind(:input_admitted)
-      |> Event.Query.excluding_dedupe_key(event.dedupe_key)
-      |> Event.Query.ordered_by_sequence()
-      |> Repo.all()
-
-    Enum.sort_by(stored ++ [event], & &1.sequence)
-  end
-
-  defp latest_development([_only]), do: nil
-  defp latest_development(texts), do: List.last(texts)
-
   defp search_text(texts) do
     texts
     |> Enum.reject(&(&1 == ""))
@@ -286,11 +310,15 @@ defmodule Ryker.Episodes.RoutingDigests do
     |> Enum.join("\n")
   end
 
-  defp anchor_keys_for(identifiers) do
+  defp anchor_keys_for(previous, identifiers) do
+    # Merging the smallest K keys with new keys preserves the smallest K.
     identifiers
     |> Enum.concat()
     |> Enum.uniq()
     |> anchor_keys()
+    |> Enum.concat(previous)
+    |> Enum.uniq()
+    |> Enum.sort()
     |> Enum.take(@maximum_anchors)
   end
 
@@ -452,10 +480,11 @@ defmodule Ryker.Episodes.RoutingDigests do
   defp unnumbered(text),
     do: Enum.flat_map(@unnumbered, &(&1 |> Regex.scan(text) |> List.flatten()))
 
-  defp conversation_refs(events) do
+  defp conversation_refs(previous, events) do
     events
     |> Enum.map(&Origins.from_event/1)
     |> Enum.map(& &1.conversation_ref)
+    |> Enum.concat(previous)
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
     |> Enum.sort()
@@ -473,8 +502,6 @@ defmodule Ryker.Episodes.RoutingDigests do
 
   defp input_content(%Event{payload: payload}) when is_map(payload), do: payload
   defp input_content(_event), do: nil
-
-  defp bounded(nil, _limit), do: nil
 
   defp bounded(text, limit) do
     if byte_size(text) <= limit, do: text, else: String.byte_slice(text, 0, limit)

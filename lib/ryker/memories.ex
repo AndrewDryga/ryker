@@ -570,39 +570,20 @@ defmodule Ryker.Memories do
   end
 
   defp capacity(prepared) do
-    now = Repo.now!()
+    current =
+      prepared.workspace_ref
+      |> MemoryEntry.Query.by_workspace()
+      |> MemoryEntry.Query.active()
+      |> MemoryEntry.Query.unexpired_at(Repo.now!())
 
-    existing? = existing_memory?(prepared)
-    total = active_memory_count(prepared.workspace_ref, now)
-    scoped = scoped_memory_count(prepared, now)
+    # An expired row still awaiting retention occupies no slot to replace.
+    scoped = MemoryEntry.Query.scoped_to(current, prepared.scope_kind, prepared.scope_ref)
 
-    if existing? or (total < @maximum_total and scoped < @maximum_per_scope),
-      do: :ok,
-      else: {:error, :memory_capacity_reached}
-  end
-
-  defp existing_memory?(prepared) do
-    prepared
-    |> MemoryEntry.Query.same_subject()
-    |> MemoryEntry.Query.active()
-    |> Repo.exists?()
-  end
-
-  defp active_memory_count(workspace_ref, now) do
-    workspace_ref
-    |> MemoryEntry.Query.by_workspace()
-    |> MemoryEntry.Query.active()
-    |> MemoryEntry.Query.unexpired_at(now)
-    |> Repo.aggregate(:count)
-  end
-
-  defp scoped_memory_count(prepared, now) do
-    prepared.workspace_ref
-    |> MemoryEntry.Query.by_workspace()
-    |> MemoryEntry.Query.scoped_to(prepared.scope_kind, prepared.scope_ref)
-    |> MemoryEntry.Query.active()
-    |> MemoryEntry.Query.unexpired_at(now)
-    |> Repo.aggregate(:count)
+    if Repo.exists?(MemoryEntry.Query.same_subject(current, prepared)) or
+         (Repo.aggregate(scoped, :count) < @maximum_per_scope and
+            Repo.aggregate(current, :count) < @maximum_total),
+       do: :ok,
+       else: {:error, :memory_capacity_reached}
   end
 
   # Callers hold the review maintenance lock: a superseded entry leaves any

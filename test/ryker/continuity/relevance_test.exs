@@ -27,6 +27,38 @@ defmodule Ryker.Continuity.RelevanceTest do
     assert Relevance.related?("Review website replica capacity", subject)
   end
 
+  test "an alert's site and severity alone cannot recall another service's warning" do
+    [input | _] =
+      File.read!("testdata/learning/retained-haproxy-lifecycle.json")
+      |> Jason.decode!()
+      |> Map.fetch!("inputs")
+
+    alert = Ingress.RecallText.from(input["content"])
+    request = Relevance.request([alert])
+    refute Relevance.related?("VA1 firewall warning", request)
+    assert Relevance.related?("VA1 OOM warning", request)
+    assert Relevance.related?("VA1 DNS warning", Relevance.topic_request("DNS warning"))
+    assert Relevance.related?("Another service reached its workload cgroup limit", request)
+    assert Relevance.related?("Recheck a different service on nomad-hst01", request)
+  end
+
+  test "ranking reads each candidate once and keeps equally relevant results in input order" do
+    parent = self()
+
+    text = fn candidate ->
+      send(parent, {:read, candidate})
+      candidate
+    end
+
+    rows = ["Terraform state locking", "Terraform state", "Deployment history"]
+
+    assert Relevance.rank(rows, Relevance.request(["Terraform state"]), text) ==
+             Enum.take(rows, 2)
+
+    for row <- rows, do: assert_received({:read, ^row})
+    refute_received {:read, _}
+  end
+
   # A routine build briefing carried about 10,000 tokens of unrelated incidents.
   # These lexical boundary cases exercise selection, not fabricated model output.
   test "broad names and notification boilerplate cannot fill automatic recall" do

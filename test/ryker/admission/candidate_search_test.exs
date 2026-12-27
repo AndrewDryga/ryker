@@ -19,6 +19,68 @@ defmodule Ryker.Admission.CandidateSearchTest do
     :ok
   end
 
+  test "the strongest identifier survives a search with more than 200 distinct eligible entries" do
+    url = "https://grafana.example.net/alerting/grafana/va1-traefik-reload-frequency/view?orgId=1"
+    thread = "1789000000.000100"
+
+    target =
+      episode!("routing:rule-page",
+        channel_ref: "CALERTS",
+        content: grafana_alert(url),
+        id: "ffffffff-ffff-4fff-bfff-ffffffffffff",
+        updated_at: DateTime.add(@now, -7200, :second)
+      )
+
+    for index <- 1..50 do
+      episode!("routing:lane-filler-#{index}",
+        channel_ref: "CALERTS",
+        text: "Terraform plan summary #{index}",
+        updated_at: DateTime.add(@now, -2100 - index, :second)
+      )
+
+      episode!("routing:local-#{index}",
+        channel_ref: "CALERTS",
+        text: "Routine deploy #{index} finished for the marketing website",
+        thread_ref: thread,
+        updated_at: DateTime.add(@now, -1200 - index, :second)
+      )
+
+      episode!("routing:active-#{index}",
+        channel_ref: "CALERTS",
+        text: "Checkout latency is up",
+        updated_at: DateTime.add(@now, -index, :second)
+      )
+
+      meaning =
+        episode!("routing:semantic-#{index}",
+          channel_ref: "CDEVOPS",
+          text: "Readiness probes failed on the payments service during the rollout",
+          updated_at: DateTime.add(@now, -3200 - index, :second)
+        )
+
+      Repo.update_all(from(d in Episodes.RoutingDigest, where: d.episode_id == ^meaning.id),
+        set: [embedding: [1.0, 0.0], embedding_model: "bge-m3", embedded_at: @now]
+      )
+    end
+
+    result =
+      search!(
+        channel_ref: "CALERTS",
+        thread_ref: thread,
+        text: "Terraform " <> url,
+        meaning: %{model: "bge-m3", vector: [1.0, 0.0]}
+      )
+
+    assert result.receipt["pool_saturated"]
+    assert length(result.pool) == 200
+    assert target.id in Enum.map(result.selected, & &1.episode.id)
+    items = result.receipt["selection"]["items"]
+    assert length(items) == 201
+
+    assert [%{"offered" => false, "lanes" => [_], "episode_id" => _}] =
+             Enum.filter(items, &(&1["reason"] == "pool_limit"))
+  end
+
   test "a matching incident in another channel survives more than a hundred nearer distractors" do
     # Admission only ever searched the destination conversation, so the #devops
     # alert and the #alerts alert for one outage became two episodes with two
@@ -240,6 +302,26 @@ defmodule Ryker.Admission.CandidateSearchTest do
     assert selected.text_rank > 0
 
     assert length(reads) == length(Enum.uniq_by(reads, &{&1.sql, &1.params}))
+  end
+
+  test "a meaning match keeps its measured similarity without a second vector query" do
+    episode!("routing:vector", channel_ref: "CDEVOPS", text: "Checkout returns 502")
+
+    Repo.update_all(Episodes.RoutingDigest,
+      set: [embedding: [1.0, 0.0], embedding_model: "bge-m3", embedded_at: @now]
+    )
+
+    {result, reads} =
+      QueryWork.statements(fn ->
+        search!(
+          channel_ref: "CALERTS",
+          text: "Checkout",
+          meaning: %{model: "bge-m3", vector: [1.0, 0.0]}
+        )
+      end)
+
+    assert [%{meaning: 1.0}] = result.selected
+    assert Enum.count(reads, &String.contains?(&1.sql, "sum(a * b)")) == 1
   end
 
   # A single match on the host, thread, wording and active work used to
@@ -612,6 +694,7 @@ defmodule Ryker.Admission.CandidateSearchTest do
       repository_ref: Keyword.get(options, :repository_ref),
       work_scope: %{environment_ref: nil, emisar_connection_ref: nil},
       occurrences: Keyword.get(options, :occurrences, []),
+      meaning: options[:meaning],
       candidate_limit: 20,
       history_cutoff: DateTime.add(@now, -30 * 24 * 60 * 60, :second),
       now: @now
@@ -641,7 +724,7 @@ defmodule Ryker.Admission.CandidateSearchTest do
         workspace_ref: workspace_ref
       })
 
-    id = Ecto.UUID.generate()
+    id = Keyword.get_lazy(options, :id, &Ecto.UUID.generate/0)
 
     {:ok, _transition} =
       Episodes.apply(%Command.AdmitInput{

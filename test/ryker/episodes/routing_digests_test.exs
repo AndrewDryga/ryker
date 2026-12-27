@@ -70,6 +70,32 @@ defmodule Ryker.Episodes.RoutingDigestsTest do
              RoutingDigests.anchor_keys(["https://app.terraform.io/app/Other/other/runs/run-ZZZ"])
   end
 
+  # Re-reading every admitted payload made a long conversation pay for the
+  # same history on every message. Appending must match a fresh ledger rebuild.
+  test "a digest advances without loading earlier messages and agrees with a rebuild" do
+    episode = admit!("digest:incremental", "Database is unavailable\nReplica recovered")
+
+    for n <- 1..10, do: admit_more!(episode, "Database is unavailable on pgsql-prod-#{n}")
+
+    {_episode, reads} =
+      Ryker.QueryWork.statements(fn ->
+        admit_more!(episode, "Checkout returns 502", channel_ref: "CALERTS")
+      end)
+
+    assert Ryker.QueryWork.bytes_returned(reads, "episode_kernel_events") < 4_096
+
+    # The text of a whole new input can also be a line in an earlier input.
+    admit_more!(episode, "Replica recovered")
+    admit_more!(episode, "Replica recovered")
+    admit_more!(episode, String.duplicate("Replica recovered 🚀", 500))
+    admit_more!(episode, "Checkout returns 504", channel_ref: "CALERTS")
+    before = Inspectors.routing_digest(episode.id)
+    assert before.search_text =~ "Checkout returns 502\nReplica recovered\n"
+    assert RoutingDigests.refresh_all() >= 1
+    after_rebuild = Inspectors.routing_digest(episode.id)
+    assert Map.drop(before, [:updated_at]) == Map.drop(after_rebuild, [:updated_at])
+  end
+
   test "coverage advances with each admitted input and records every contributing conversation" do
     episode = admit!("digest:coverage", "Database is unavailable", channel_ref: "CDEVOPS")
     first = Inspectors.routing_digest(episode.id)

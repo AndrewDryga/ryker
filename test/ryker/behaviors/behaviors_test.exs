@@ -34,6 +34,22 @@ defmodule Ryker.Behaviors.BehaviorsTest do
        |> DateTime.truncate(:second)
        |> Map.put(:microsecond, {0, 6})
 
+  test "replacing expired guidance needs a free slot even before retention sweeps it" do
+    fixture = delivered_offers!("capacity")
+    insert_unrelated_guidance!(fixture.guidance, 101, scope_ref: "slack:T123:C456")
+
+    Repo.update_all(from(b in Behavior, where: b.identity_key == "unrelated-1"),
+      set: [
+        identity_key: fixture.guidance.payload["subject"],
+        confirmed_at: @now,
+        expires_at: DateTime.add(DateTime.utc_now(), -1, :second)
+      ]
+    )
+
+    assert Behaviors.confirm(confirmation(fixture, fixture.guidance, "replacement")) ==
+             {:error, :behavior_capacity_reached}
+  end
+
   test "confirmed repository guidance preserves open-ended, exact, and historical lifetimes" do
     deadline = DateTime.add(@now, 12, :day) |> DateTime.to_iso8601()
 

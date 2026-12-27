@@ -658,6 +658,24 @@ defmodule Ryker.Admission.ContextTest do
                "Coop cannot prove whether the mutation was accepted"}}
   end
 
+  test "chronological endpoints for a full shortlist take at most two reads" do
+    ids =
+      for n <- 1..20 do
+        create_episode!(
+          key: "bounded-endpoints-#{n}",
+          thread_ref: "1787830000.0000#{n}",
+          content: %{"text" => "chronological first"}
+        ).id
+      end
+
+    {found, statements} =
+      Ryker.QueryWork.statements(fn -> Admission.input_event_endpoints(ids) end)
+
+    assert map_size(found) == 20
+    assert Enum.all?(found, fn {_id, endpoints} -> endpoints.first == endpoints.latest end)
+    assert length(statements) <= 2
+  end
+
   test "candidate history fetches only chronological first and latest inputs" do
     episode =
       create_episode!(

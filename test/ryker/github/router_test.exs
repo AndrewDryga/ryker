@@ -4,8 +4,11 @@ defmodule Ryker.GitHub.RouterTest do
   import Phoenix.LiveViewTest, only: [render_component: 2]
   import Plug.Conn
   import Plug.Test
+  alias Ryker.Admission
   alias Ryker.Config
   alias Ryker.ControlPlane.{EpisodePage, EpisodeProjection, ModelRequests}
+  alias Ryker.Episodes
+  alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.Publication, as: PublicationFixture
   alias Ryker.GitHub.{Auth, Binding, Client, RequestFeedback, ReviewRecovery, ReviewReply, Router}
   alias Ryker.Ingress.Inbox
@@ -15,6 +18,7 @@ defmodule Ryker.GitHub.RouterTest do
   alias Ryker.Learning.LearningSources
   alias Ryker.Operator.{Action, Failures}
   alias Ryker.Publication.{Followup, Followups, LifecycleEvent}
+  alias Ryker.TestSupport.FakeCoopAPI, as: FakeAPI
   alias Ryker.TestSupport.GitHubRequester
   alias Ryker.Work.{Cancellation, Custody, OperationKeys}
 
@@ -1349,6 +1353,87 @@ defmodule Ryker.GitHub.RouterTest do
     end
 
     assert Repo.aggregate(Ryker.Ingress.Inbox.Entry, :count) == 0
+  end
+
+  # Take exactly one real snapshot, then change the active set once. The dispatcher
+  # and executor are unchanged, as are all subsequent retries. No provider calls.
+  defmodule InterruptOnce do
+    @moduledoc false
+    def run(ref, options) do
+      now = options[:now].()
+
+      {:ok, context} =
+        Admission.context(ref,
+          lease_ref: options[:lease_ref],
+          continuation_window: 1_800,
+          history_window: 2_592_000,
+          now: now,
+          embedder: nil
+        )
+
+      {:ok, _} = Inbox.bind_context(ref, options[:lease_ref], Admission.Context.snapshot(context))
+      {:ok, _} = Episodes.apply(EpisodeFixtures.cancel_episode(%{occurred_at: now}))
+      Admission.Executor.run(ref, options)
+    end
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "a GitHub review recovers after one unrelated PR changes the repository's active set" do
+    request =
+      request(Jason.encode!(review_label_payload()),
+        delivery_ref: "explicit-review",
+        event_name: "pull_request"
+      )
+
+    assert request.status == 202
+    ref = Jason.decode!(request.resp_body)["input_ref"]
+    {:ok, entry} = Inbox.fetch(ref)
+    now = DateTime.add(entry.inserted_at, 10, :second)
+
+    assert {:ok, _} =
+             Episodes.apply(
+               EpisodeFixtures.admit_input(%{
+                 destination: %{
+                   conversation_ref: entry.destination_conversation_ref,
+                   thread_ref: "github:github-main:pull:43",
+                   transport: "github"
+                 },
+                 actor_ref: entry.actor_ref,
+                 occurred_at: DateTime.add(now, -2, :second),
+                 native_input_id: "github:github-main:comment:9001",
+                 payload: payload()
+               })
+             )
+
+    {:ok, fake} = FakeAPI.start_link([])
+
+    run = fn executor, at ->
+      Admission.Dispatcher.run_once(
+        worker_ref: "review-router",
+        executor: executor,
+        now: fn -> at end,
+        executor_options: [
+          api: FakeAPI,
+          client: fake,
+          max_polls: 1,
+          poll_interval_ms: 0,
+          now: fn -> at end,
+          policy: "admission-read-only",
+          policy_digest: String.duplicate("a", 64)
+        ]
+      )
+    end
+
+    # A review exhausted all eight retries on one stale active set.
+    assert {:ok,
+            {:deferred, ^ref,
+             {:admission_rejected, :context_stale, {_, :conversation_active_episodes_changed}, _}}} =
+             run.(InterruptOnce, now)
+
+    assert {:ok, {:decided, execution}} = run.(Admission.Executor, DateTime.add(now, 61, :second))
+    assert execution.result.entry.execution_generation == 2
+    assert execution.result.entry.decision_ref == "host:github_review_request:#{entry.id}"
+    assert FakeAPI.state(fake).submit_count == 0
   end
 
   @tag isolation: "REPEATABLE READ"

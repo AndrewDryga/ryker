@@ -5,6 +5,32 @@ defmodule Ryker.EmbeddingsTest do
   use ExUnit.Case, async: true
   alias Ryker.Embeddings
 
+  test "malformed rows return a fallback error without raising" do
+    for row <- ["bad", [], 42, %{"embedding" => [1.0e300]}] do
+      request = fn _, _, _ -> {:ok, %{"data" => [row]}} end
+
+      assert Embeddings.embed(["first"], url: "http://embed.test", request: request) ==
+               {:error, :unreadable_answer}
+    end
+  end
+
+  test "a vector must belong to exactly one input" do
+    row = %{"embedding" => [1.0]}
+
+    for indexes <- [[0, 0], [1, 2], [-1, 0], [0, nil], [0, "1"], [0, 1.0]] do
+      data = Enum.map(indexes, &Map.put(row, "index", &1))
+      request = fn _, _, _ -> {:ok, %{"data" => data}} end
+
+      assert Embeddings.embed(["first", "second"], url: "http://embed.test", request: request) ==
+               {:error, :unreadable_answer}
+    end
+
+    request = fn _, _, _ -> {:ok, %{"data" => [row, row]}} end
+
+    assert Embeddings.embed(["first", "second"], url: "http://embed.test", request: request) ==
+             {:ok, [[1.0], [1.0]]}
+  end
+
   test "vectors come back in the order asked, each of length one" do
     request = fn url, body, _timeout ->
       assert url == "http://embed.test:8180/v1/embeddings"

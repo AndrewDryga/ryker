@@ -114,29 +114,45 @@ defmodule Ryker.Embeddings do
   end
 
   defp vectors(%{"data" => data}, count) when is_list(data) and length(data) == count do
-    vectors =
-      data
-      |> Enum.sort_by(&(&1["index"] || 0))
-      |> Enum.map(&normalize(&1["embedding"]))
+    dimensions = data |> Enum.map(&dimension/1) |> Enum.uniq()
 
-    dimensions = vectors |> Enum.map(&length(&1 || [])) |> Enum.uniq()
-
-    if Enum.all?(vectors, &is_list/1) and
-         match?([dimension] when dimension in 1..@maximum_dimensions, dimensions),
-       do: {:ok, vectors},
-       else: {:error, :unreadable_answer}
+    with [dimension] when dimension in 1..@maximum_dimensions <- dimensions,
+         {:ok, rows} <- in_request_order(data, count),
+         vectors = Enum.map(rows, &normalize(&1["embedding"])),
+         true <- Enum.all?(vectors, &is_list/1) do
+      {:ok, vectors}
+    else
+      _ -> {:error, :unreadable_answer}
+    end
   end
 
   defp vectors(_answer, _count), do: {:error, :unreadable_answer}
 
-  defp normalize(vector) when is_list(vector) and vector != [] do
+  # A positional provider omits every index. Once indexed, each input must
+  # have exactly one row or the worker could save another request's vector.
+  defp in_request_order(data, count) do
+    if Enum.any?(data, &Map.has_key?(&1, "index")) do
+      rows = Enum.sort_by(data, & &1["index"])
+
+      if Enum.map(rows, & &1["index"]) === Enum.to_list(0..(count - 1)),
+        do: {:ok, rows},
+        else: :error
+    else
+      {:ok, data}
+    end
+  end
+
+  defp dimension(%{"embedding" => vector}) when is_list(vector), do: length(vector)
+  defp dimension(_row), do: 0
+
+  defp normalize(vector) do
     if Enum.all?(vector, &is_number/1) do
       norm = vector |> Enum.map(&(&1 * &1)) |> Enum.sum() |> :math.sqrt()
       if norm > 0, do: Enum.map(vector, &(&1 / norm)), else: nil
     end
+  rescue
+    ArithmeticError -> nil
   end
-
-  defp normalize(_vector), do: nil
 
   defp endpoint(url), do: String.trim_trailing(url, "/") <> "/v1/embeddings"
 

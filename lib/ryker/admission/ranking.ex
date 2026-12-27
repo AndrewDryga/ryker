@@ -43,13 +43,13 @@ defmodule Ryker.Admission.Ranking do
 
   @type scored :: map()
 
-  @spec select([map()], map()) :: %{selected: [scored()], cutoff: String.t(), selection: map()}
-  @spec select([map()], map(), [map()]) :: %{
+  @spec select([map()], map(), pos_integer()) :: %{
           selected: [scored()],
+          pool: [scored()],
           cutoff: String.t(),
           selection: map()
         }
-  def select(pool, request, overflow \\ []) do
+  def select(pool, request, pool_limit \\ 200) do
     weights = Map.merge(@weights, Map.get(request, :weights, %{}))
 
     examined = Enum.map(pool, &score(&1, request, weights))
@@ -75,6 +75,11 @@ defmodule Ryker.Admission.Ranking do
     offered_ids = MapSet.new(selected, & &1.episode.id)
     reserved_ids = MapSet.new(reserved, & &1.episode.id)
 
+    # Only five bounded lanes and an owner reach here. Apply the inspection
+    # cap after scoring them so UUID order cannot drop the only exact match
+    # or an episode that earned a reserved non-local place.
+    {examined, overflow} = bounded_pool(examined, offered_ids, pool_limit)
+
     selection = %{
       "version" => 1,
       "limit" => limit,
@@ -94,9 +99,18 @@ defmodule Ryker.Admission.Ranking do
 
     %{
       selected: selected,
-      cutoff: cutoff(length(pool), length(selected), limit, reserved),
+      pool: examined,
+      cutoff: cutoff(length(examined), length(selected), limit, reserved),
       selection: selection
     }
+  end
+
+  defp bounded_pool(entries, _offered, limit) when length(entries) <= limit, do: {entries, []}
+
+  defp bounded_pool(entries, offered, limit) do
+    entries
+    |> Enum.sort_by(&{not MapSet.member?(offered, &1.episode.id), ordering(&1)})
+    |> Enum.split(limit)
   end
 
   # Save the decision where it is made. No source prose is copied into this

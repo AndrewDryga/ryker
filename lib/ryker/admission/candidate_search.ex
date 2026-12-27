@@ -2,8 +2,8 @@ defmodule Ryker.Admission.CandidateSearch do
   @moduledoc """
   Bounded, indexed, explainable retrieval of episodes one input may belong to.
 
-  Five indexed lanes fill a pool of at most 200 eligible episodes, each lane
-  returning its own best 50 by relevance rather than the newest rows overall:
+  Five indexed lanes return their best 50 matches each. We rank the eligible
+  matches before capping the inspection pool at 200. The lanes cover
   shared links and identifiers, this thread, wording weighted by how rare each
   word is, meaning (`Ryker.Embeddings`, when a server is set up), and running
   work. The exact source item's existing owner is resolved separately so no
@@ -61,35 +61,33 @@ defmodule Ryker.Admission.CandidateSearch do
     weights = word_weights(searchable, total, words)
     origins = thread_origin_ids(request, scope)
 
-    ranked_text = text_lane(request, scope, weights)
-
-    lanes =
-      %{
-        identity: identity_lane(request, scope, anchors),
-        thread: thread_lane(request, scope, origins),
-        text: Enum.map(ranked_text, &elem(&1, 0)),
-        meaning: meaning_lane(request, scope),
-        recent_active: recent_active_lane(request, scope)
-      }
-
-    owner = Repo.one(CandidateSearch.Query.source_owner_id(request))
-
     ranks = %{
-      text: Map.new(ranked_text),
+      text: Map.new(text_lane(request, scope, weights)),
+      meaning: Map.new(meaning_lane(request, scope)),
       thread_origins: MapSet.new(origins)
     }
 
-    {pool, overflow} =
+    lanes = %{
+      identity: identity_lane(request, scope, anchors),
+      thread: thread_lane(request, scope, origins),
+      text: Map.keys(ranks.text),
+      meaning: Map.keys(ranks.meaning),
+      recent_active: recent_active_lane(request, scope)
+    }
+
+    owner = Repo.one(CandidateSearch.Query.source_owner_id(request))
+
+    eligible =
       pool(lanes, owner, request, anchor_weights(searchable, total, anchors), ranks)
 
-    %{selected: selected, cutoff: cutoff, selection: selection} =
-      Ranking.select(pool, request, overflow)
+    %{pool: pool, selected: selected, cutoff: cutoff, selection: selection} =
+      Ranking.select(eligible, request, @pool_limit)
 
-    selection = Map.put(selection, "ineligible", scope_exclusions(lanes, pool ++ overflow))
+    selection = Map.put(selection, "ineligible", scope_exclusions(lanes, eligible))
 
     %{
       selected: selected,
-      # Everything examined, for tuning ranking on the benchmark.
+      # Bounded inspection pool for tuning the ranking benchmark.
       pool: pool,
       receipt:
         receipt(lanes, pool, selected, scope, cutoff, anchors)
@@ -288,7 +286,8 @@ defmodule Ryker.Admission.CandidateSearch do
     candidates = if ids == [], do: [], else: Repo.all(CandidateSearch.Query.candidates(ids))
     claims = Episodes.CorrelationClaims.active_by_episode(ids)
     repositories = pinned_repositories(ids)
-    similarities = similarities(request, ids)
+    unmeasured = Enum.reject(ids, &Map.has_key?(ranks.meaning, &1))
+    similarities = Map.merge(ranks.meaning, similarities(request, unmeasured))
 
     candidates
     |> Enum.map(fn {episode, digest} ->
@@ -311,7 +310,6 @@ defmodule Ryker.Admission.CandidateSearch do
     end)
     |> Enum.filter(&authorized?(&1, request))
     |> Enum.sort_by(&{not &1.source_owner, &1.episode.id})
-    |> Enum.split(@pool_limit)
   end
 
   # Cross-conversation reading never widens an audience. An episode that has

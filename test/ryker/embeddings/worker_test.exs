@@ -19,6 +19,31 @@ defmodule Ryker.Embeddings.WorkerTest do
     :ok
   end
 
+  test "one request is re-indexed when the configured model changes" do
+    episode = admit!("Checkout returns 502 on the cart page")
+    embed = fn texts, _options -> {:ok, Enum.map(texts, fn _ -> [1.0, 0.0] end)} end
+    assert Worker.embed_next(options(embed)) == {:ok, 1}
+    assert vector(episode) == {[1.0, 0.0], "bge-m3"}
+    assert Worker.embed_next(%{options(embed) | model: "new-model"}) == {:ok, 1}
+    assert vector(episode) == {[1.0, 0.0], "new-model"}
+    assert Worker.embed_next(%{options(embed) | model: "new-model"}) == :idle
+  end
+
+  test "a delayed vector cannot overwrite a concurrent model change" do
+    episode = admit!("Checkout returns 502 on the cart page")
+
+    embed = fn _, _ ->
+      Repo.update_all(RoutingDigest,
+        set: [embedding: [0.0, 1.0], embedding_model: "other-model", embedded_at: @now]
+      )
+
+      {:ok, [[1.0, 0.0]]}
+    end
+
+    assert Worker.embed_next(options(embed)) == {:ok, 0}
+    assert vector(episode) == {[0.0, 1.0], "other-model"}
+  end
+
   test "every request without a vector gets one, then the worker has nothing to do" do
     checkout = admit!("Checkout returns 502 on the cart page")
     database = admit!("pgsql-prod-01 is unreachable")

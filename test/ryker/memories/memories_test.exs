@@ -39,6 +39,24 @@ defmodule Ryker.Memories.MemoriesTest do
     end
   end
 
+  test "replacing an expired fact needs a free slot before retention removes it" do
+    fixture = delivered_offers!("capacity")
+    assert {:ok, _} = Memories.confirm(confirmation(fixture, fixture.first, "first"))
+    Repo.update_all(MemoryEntry, set: [expires_at: DateTime.add(DateTime.utc_now(), -1, :second)])
+    insert_private_entries!(fixture, "slack:T123:C456", 100)
+
+    assert Memories.confirm(confirmation(fixture, fixture.replacement, "replacement")) ==
+             {:error, :memory_capacity_reached}
+  end
+
+  test "replacing a current fact in a full conversation needs no extra slot" do
+    fixture = delivered_offers!("capacity")
+    assert {:ok, _} = Memories.confirm(confirmation(fixture, fixture.first, "first"))
+    insert_private_entries!(fixture, "slack:T123:C456", 99)
+    assert {:ok, _} = Memories.confirm(confirmation(fixture, fixture.replacement, "replacement"))
+    assert Repo.aggregate(MemoryEntry.Query.active(), :count) == 100
+  end
+
   test "the Facts page separates delivered proposals from saved facts" do
     fixture = delivered_offers!("proposed-fact")
     projection = Ryker.ControlPlane.MemoryProjection.fetch()

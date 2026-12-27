@@ -316,6 +316,11 @@ defmodule Ryker.Admission.Executor do
              work_policy: work_policy
            ) do
       {:ok, %{cleanup: :none, decision: decision, result: result, session_id: nil, turn_id: nil}}
+    else
+      # This host decision has no pending submission to reconcile. A rejected
+      # start cannot succeed by reading the same frozen active set again.
+      {:error, {:admission_rejected, :context_stale, _, _} = reason} -> generation_spent(reason)
+      {:error, reason} -> {:error, reason}
     end
   end
 

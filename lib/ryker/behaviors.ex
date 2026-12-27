@@ -534,37 +534,20 @@ defmodule Ryker.Behaviors do
     do: {:ok, Records.OfferConfirmation.expires_at(now, duration)}
 
   defp capacity(prepared) do
-    now = Repo.now!()
+    current =
+      prepared.workspace_ref
+      |> Behavior.Query.by_workspace()
+      |> Behavior.Query.by_status(:active)
+      |> Behavior.Query.unexpired_at(Repo.now!())
 
-    existing? = existing_behavior?(prepared)
-    total = active_behavior_count(prepared.workspace_ref, now)
-    scoped = scoped_behavior_count(prepared, now)
+    # An expired row still awaiting retention occupies no slot to replace.
+    scoped = Behavior.Query.scoped_to(current, prepared.scope_kind, prepared.scope_ref)
 
-    if existing? or (total < @maximum_total and scoped < @maximum_per_scope),
-      do: :ok,
-      else: {:error, :behavior_capacity_reached}
-  end
-
-  defp existing_behavior?(prepared) do
-    prepared
-    |> Behavior.Query.same_identity()
-    |> Behavior.Query.by_status(:active)
-    |> Repo.exists?()
-  end
-
-  defp active_behavior_count(workspace_ref, now) do
-    Behavior.Query.by_workspace(workspace_ref)
-    |> Behavior.Query.by_status(:active)
-    |> Behavior.Query.unexpired_at(now)
-    |> Repo.aggregate(:count)
-  end
-
-  defp scoped_behavior_count(prepared, now) do
-    Behavior.Query.by_workspace(prepared.workspace_ref)
-    |> Behavior.Query.scoped_to(prepared.scope_kind, prepared.scope_ref)
-    |> Behavior.Query.by_status(:active)
-    |> Behavior.Query.unexpired_at(now)
-    |> Repo.aggregate(:count)
+    if Repo.exists?(Behavior.Query.same_identity(current, prepared)) or
+         (Repo.aggregate(scoped, :count) < @maximum_per_scope and
+            Repo.aggregate(current, :count) < @maximum_total),
+       do: :ok,
+       else: {:error, :behavior_capacity_reached}
   end
 
   defp supersede_existing(prepared) do
