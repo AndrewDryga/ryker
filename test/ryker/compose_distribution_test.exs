@@ -274,6 +274,24 @@ defmodule Ryker.ComposeDistributionTest do
     end
   end
 
+  # A release-only rebuild invalidated every tool layer after the application.
+  test "controller releases reuse all the installed runtime tools" do
+    runtime = read("Dockerfile") |> String.split(~r/^FROM /m) |> List.last()
+
+    [_base, after_release] =
+      String.split(runtime, "COPY --from=build /build/_build/prod/rel/ryker ./")
+
+    refute after_release =~ ~r/^(COPY|RUN) /m
+  end
+
+  # Removing the payload after packing left all the original binaries in
+  # earlier layers of the VM image, alongside a second copy in the ISO.
+  test "the worker VM ships the tools once as a mountable ISO" do
+    runtime = read("deploy/worker-vm/Dockerfile") |> String.split(~r/^FROM /m) |> List.last()
+    refute runtime =~ "payload/"
+    assert runtime =~ ~r/^COPY --from=\S+ \S*tools\.iso /m
+  end
+
   # Voice messages are transcribed inside the container (2026-09-27), by the
   # programs Ryker.Transcription.Local runs from fixed paths. The gate never
   # builds the image, so this holds the Dockerfile to those paths and to

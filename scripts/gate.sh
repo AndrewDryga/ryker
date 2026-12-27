@@ -68,10 +68,13 @@ snapshot_tree=$(GIT_INDEX_FILE=$index git write-tree)
 rm -f "$index"
 changes=$(git diff --name-only HEAD "$snapshot_tree" | wc -l | tr -d ' ')
 
-if [[ -f $home/passed/$snapshot_tree ]]; then
-  echo "gate passed: tree ${snapshot_tree:0:12} already passed $(cat "$home/passed/$snapshot_tree")"
-  exit 0
-fi
+use_passed_result() {
+  if [[ -f $home/passed/$snapshot_tree ]]; then
+    echo "gate passed: tree ${snapshot_tree:0:12} already passed $(cat "$home/passed/$snapshot_tree")"
+    exit 0
+  fi
+}
+use_passed_result
 
 snapshot=$(git commit-tree --no-gpg-sign "$snapshot_tree" -p HEAD \
   -m "gate snapshot of $(git rev-parse --short HEAD) with $changes changed files")
@@ -129,6 +132,9 @@ done
 holding=1
 echo $$ >"$lock/pid"
 echo "PID $$ from $source_root, since $(date '+%H:%M')" >"$lock/what"
+
+# The previous lock holder may just have checked this very tree.
+use_passed_result
 
 # The world eval shares the test PostgreSQL and the eval suites' databases;
 # a gate beside it fails on contention, not code (2026-09-12: 88 failures).

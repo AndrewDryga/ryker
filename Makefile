@@ -255,11 +255,17 @@ test-db-ready:
 # gate's own self-test is among them: the gate passing a failure it misread
 # is the one defect no later gate would catch.
 .PHONY: chart-check
-chart_renderer = _build/charts/$(shell uname -s)-$(shell uname -m)/vl-convert
+# Gate snapshots give the same installer a fresh mtime. Share its binary
+# by platform and installer contents, including the pinned checksums.
+chart_root := _build/charts
+ifdef MIX_BUILD_ROOT
+chart_root := $(MIX_BUILD_ROOT)/charts/$(shell git hash-object scripts/install-chart-renderer.sh)
+endif
+chart_renderer := $(chart_root)/$(shell uname -s)-$(shell uname -m)/vl-convert
 chart-check: $(chart_renderer) | elixir-deps-ready
-	RYKER_CHART_RENDERER="$(CURDIR)/$(chart_renderer)" MIX_ENV=test scripts/elixir-mix.sh test --no-start test/charts/native_chart_test.exs
+	RYKER_CHART_RENDERER="$(abspath $(chart_renderer))" MIX_ENV=test scripts/elixir-mix.sh test --no-start test/charts/native_chart_test.exs
 
-$(chart_renderer): scripts/install-chart-renderer.sh
+$(chart_renderer): $(if $(MIX_BUILD_ROOT),,scripts/install-chart-renderer.sh)
 	scripts/install-chart-renderer.sh "$@" --host
 
 static-check:

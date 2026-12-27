@@ -23,6 +23,30 @@ check() {
   fi
 }
 
+# A fresh worktree discarded the chart renderer and downloaded it again
+# even when the installer (including its pinned checksums) hadn't changed.
+chart_build() (
+  cd "$work/charts-$1" || exit
+  mkdir -p scripts
+  cat >scripts/install-chart-renderer.sh <<'INSTALL'
+#!/bin/sh
+mkdir -p "$(dirname "$1")"
+echo installed >> "$MIX_BUILD_ROOT/downloads"
+touch -t 200001010000 "$1"
+INSTALL
+  echo "# $2" >>scripts/install-chart-renderer.sh
+  chmod 0755 scripts/install-chart-renderer.sh
+  MIX_BUILD_ROOT="$work/chart-build" make -s -f "$root/Makefile" -f - renderer <<'MAKE'
+renderer: $(chart_renderer)
+MAKE
+)
+mkdir "$work/charts-a" "$work/charts-b" "$work/chart-build"
+chart_build a current
+chart_build b current
+check "two gate snapshots install the renderer once" installed "$(cat "$work/chart-build/downloads")"
+chart_build b updated
+check "a new installer gets a fresh renderer" $'installed\ninstalled' "$(cat "$work/chart-build/downloads")"
+
 # A repository holding gate.sh and a stand-in suite. make records each target and what the
 # gate's tree holds; the suite fails the files GATE_TEST_FAIL names or prints the run
 # GATE_TEST_LOG holds, and the rerun alone (scripts/elixir-test.sh) fails those
@@ -120,6 +144,24 @@ calls=$(wc -l <"$work/calls")
 gate
 check "a tree that passed passes again" 0 "$?"
 check "without running anything" "$calls" "$(wc -l <"$work/calls")"
+
+# A second caller can queue before the first has written the pass marker.
+# Finish the holder at the waiter's first sleep, without waiting five seconds.
+mkdir "$work/lock"
+echo $$ >"$work/lock/pid"
+mv "$work/home/passed" "$work/lock/passed"
+cat >"$work/bin/sleep" <<'FAKE'
+#!/bin/sh
+[ "$1" = 5 ] || exec /bin/sleep "$@"
+mv "$RYKER_GATE_LOCK"/passed/* "$RYKER_GATE_HOME/passed/"
+rm "$RYKER_GATE_LOCK/pid"
+rmdir "$RYKER_GATE_LOCK/passed" "$RYKER_GATE_LOCK"
+FAKE
+chmod 0755 "$work/bin/sleep"
+gate
+check "the queued gate accepts the holder's result" 0 "$?"
+check "without running the same suite twice" "$calls" "$(wc -l <"$work/calls")"
+rm "$work/bin/sleep"
 
 echo "a format slip" >>"$repo/untracked.txt"
 : >"$work/calls"

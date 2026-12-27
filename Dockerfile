@@ -132,7 +132,6 @@ RUN apt-get update \
 # cannot rewrite the code it restarts into (2026-10-04 review); it writes only
 # under /var/lib/ryker.
 WORKDIR /opt/ryker
-COPY --from=build /build/_build/prod/rel/ryker ./
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=whisper /opt/whisper /opt/whisper
 COPY --from=charts /opt/vl-convert /usr/local/bin/vl-convert
@@ -143,6 +142,8 @@ RUN chmod 0755 /usr/local/bin/ryker-entrypoint /usr/local/bin/ryker-gateway-pki 
  && mkdir -p /var/lib/ryker \
  && chown ryker:ryker /var/lib/ryker
 
+# Keep release-only changes after the reusable tools and entrypoints.
+COPY --from=build /build/_build/prod/rel/ryker ./
 USER ryker
 # A crash dump goes where the release can write, now that /opt/ryker is root's.
 ENV LANG=C.UTF-8 \
