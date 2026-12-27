@@ -48,19 +48,7 @@ defmodule Ryker.Evals.WorldCoverageTest do
   end
 
   test "coverage cannot claim an unknown or duplicate scenario" do
-    fixture =
-      Path.join(
-        System.tmp_dir!(),
-        "ryker-world-coverage-#{System.unique_integer([:positive])}"
-      )
-
-    File.mkdir_p!(fixture)
-    on_exit(fn -> File.rm_rf!(fixture) end)
-
-    source = Path.join(@scenario_root, "universal-webhook-unknown-payload")
-    destination = Path.join(fixture, "universal-webhook-unknown-payload")
-    File.cp_r!(source, destination)
-
+    fixture = fixture_root!()
     coverage = coverage_document("universal-webhook-unknown-payload")
     File.write!(Path.join(fixture, "coverage.json"), Jason.encode!(coverage))
     assert {:ok, %{complete?: true}} = WorldCoverage.report(fixture)
@@ -155,7 +143,10 @@ defmodule Ryker.Evals.WorldCoverageTest do
     on_exit(fn -> File.rm_rf!(fixture) end)
 
     source = Path.join(@scenario_root, "universal-webhook-unknown-payload")
-    File.cp_r!(source, Path.join(fixture, "universal-webhook-unknown-payload"))
+    {:ok, scenario} = WorldCase.load(source)
+    destination = Path.join(fixture, scenario.id)
+    File.cp_r!(source, destination)
+    File.write!(Path.join(destination, "tool-catalog.json"), Jason.encode!(scenario.tool_catalog))
     fixture
   end
 end

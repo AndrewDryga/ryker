@@ -736,7 +736,7 @@ defmodule Ryker.Evals.WorldCaseTest do
 
     source = Path.join(@scenario_root, case_id)
     File.cp!(Path.join(source, "scenario.json"), Path.join(scenario_dir, "scenario.json"))
-    File.cp!(Path.join(source, "tool-catalog.json"), Path.join(scenario_dir, "tool-catalog.json"))
+    copy_catalog!(source, scenario_dir)
 
     scenario_path = Path.join(scenario_dir, "scenario.json")
     scenario = scenario_path |> File.read!() |> Jason.decode!()
@@ -770,7 +770,7 @@ defmodule Ryker.Evals.WorldCaseTest do
     on_exit(fn -> File.rm_rf!(fixture) end)
 
     File.cp!(Path.join(source, "scenario.json"), Path.join(scenario_dir, "scenario.json"))
-    File.cp!(Path.join(source, "tool-catalog.json"), Path.join(scenario_dir, "tool-catalog.json"))
+    copy_catalog!(source, scenario_dir)
     File.write!(Path.join(repository_dir, "gate.py"), "def timeout_window():\n    return 300\n")
 
     scenario_path = Path.join(scenario_dir, "scenario.json")
@@ -841,10 +841,7 @@ defmodule Ryker.Evals.WorldCaseTest do
     write_world = fn repositories ->
       File.mkdir_p!(scenario_dir)
 
-      File.cp!(
-        Path.join(source, "tool-catalog.json"),
-        Path.join(scenario_dir, "tool-catalog.json")
-      )
+      copy_catalog!(source, scenario_dir)
 
       scenario =
         Path.join(source, "scenario.json")
@@ -1094,9 +1091,19 @@ defmodule Ryker.Evals.WorldCaseTest do
     source = Path.join(@scenario_root, case_id)
     File.mkdir_p!(scenario_dir)
     File.cp!(Path.join(source, "scenario.json"), Path.join(scenario_dir, "scenario.json"))
-    File.cp!(Path.join(source, "tool-catalog.json"), Path.join(scenario_dir, "tool-catalog.json"))
+    copy_catalog!(source, scenario_dir)
 
     {fixture, case_id, Path.join(scenario_dir, "scenario.json")}
+  end
+
+  # A scenario can reference a sibling outside the temporary test root.
+  defp copy_catalog!(source, scenario_dir) do
+    {:ok, scenario} = WorldCase.load(source)
+
+    File.write!(
+      Path.join(scenario_dir, "tool-catalog.json"),
+      Jason.encode!(scenario.tool_catalog)
+    )
   end
 
   defp repository_digest(directory) do
