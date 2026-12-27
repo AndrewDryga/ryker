@@ -9,6 +9,7 @@ defmodule Ryker.ControlPlane.Failure.Query do
   use Ryker, :query
   alias Ryker.CoopFleet
   alias Ryker.Episodes
+  alias Ryker.Ingress
   alias Ryker.Learning
   alias Ryker.Operator
   alias Ryker.Publication
@@ -17,6 +18,22 @@ defmodule Ryker.ControlPlane.Failure.Query do
   require Ryker.Operator.FailureDismissal.Query
 
   def limit_to(queryable, count), do: limit(queryable, ^count)
+
+  @doc "Requests with only ambient bot messages or system events. Missing evidence stays unclassified."
+  def automated_requests(ids) do
+    from(entry in Ingress.Inbox.Entry,
+      where: entry.episode_id in ^ids,
+      group_by: entry.episode_id,
+      having:
+        fragment(
+          "bool_and(coalesce(?, false))",
+          (entry.source_kind == "slack" and entry.slack_audience == :ambient and
+             entry.actor_kind in [:bot, :app]) or
+            (entry.source_kind == "github" and entry.actor_kind == :system)
+        ),
+      select: entry.episode_id
+    )
+  end
 
   @doc """
   Blocked turns that hold their working episode, not delivering, as `{turn,

@@ -484,6 +484,13 @@ defmodule Ryker.ControlPlane.FailureProjection do
   end
 
   defp attach_work_recovery(items) do
+    ids = for %{kind: "work", episode_id: id} <- items, do: id
+
+    automated =
+      if ids == [],
+        do: MapSet.new(),
+        else: ids |> Failure.Query.automated_requests() |> Repo.all() |> MapSet.new()
+
     Enum.map(items, fn
       %{kind: "work", work: {turn, episode}} = item ->
         recovery = Work.Recovery.brief(turn)
@@ -495,6 +502,7 @@ defmodule Ryker.ControlPlane.FailureProjection do
           # A task whose room was deleted is closed by Ryker itself; running it
           # again would only post into a room that no longer exists.
           action: if(room_deleted?(paused_room), do: nil, else: recovery.action),
+          automated: MapSet.member?(automated, episode.id),
           paused_room: paused_room,
           work_recovery: recovery,
           worker_condition: completion_condition(recovery, item.diagnosis, turn.last_error_detail)

@@ -56,7 +56,8 @@ defmodule Ryker.Fixtures.Answers do
                workspace_ref: Keyword.fetch!(options, :workspace)
              })
 
-    assert {:ok, %{entry: entry}} = Inbox.record(input, work_profile: options[:work_profile])
+    addressing = Keyword.take(options, [:slack_audience, :slack_bot_user_ref, :work_profile])
+    assert {:ok, %{entry: entry}} = Inbox.record(input, addressing)
     entry
   end
 
@@ -373,7 +374,7 @@ defmodule Ryker.Fixtures.Answers do
     seconds |> Kernel.*(1_000_000) |> round() |> DateTime.from_unix!(:microsecond)
   end
 
-  defp decide!(entry, action, episode_id, messages \\ nil) do
+  def decide!(entry, action, episode_id, messages \\ nil) do
     assert {:ok, decision} =
              Decision.parse(%{
                "action" => action,

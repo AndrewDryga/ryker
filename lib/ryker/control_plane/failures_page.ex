@@ -16,7 +16,7 @@ defmodule Ryker.ControlPlane.FailuresPage do
   The words come from `FailureExplanation`, which the confirmation pages read
   too, so the page and the confirmation cannot describe one action two ways.
   Rows are Kit rows grouped by impact: failures that leave someone without a
-  reply, an update or a result come first, cleanup nobody waits on second.
+  reply come first, followed by automated notices and housekeeping.
   An open list or failure page redraws when anything that can stop, or be
   retried, changes (`subscriptions/0`).
   """
@@ -74,24 +74,34 @@ defmodule Ryker.ControlPlane.FailuresPage do
   def list(rows, now \\ DateTime.utc_now(), options \\ []) do
     explained = Enum.map(rows, &{&1, FailureExplanation.explain(&1, now)})
 
-    {people, housekeeping} =
-      Enum.split_with(explained, fn {_row, explanation} -> explanation.impact == :people end)
+    groups = Enum.group_by(explained, fn {_row, explanation} -> explanation.impact end)
 
     %{
       __changed__: nil,
-      people: people,
-      housekeeping: housekeeping,
-      counts: counts(people, housekeeping, now, Keyword.get(options, :page_only, false)),
+      groups: groups,
+      counts: counts(explained, groups, now, Keyword.get(options, :page_only, false)),
       now: now
     }
     |> list_view()
     |> Safe.to_iodata()
   end
 
+  defp sections do
+    [
+      {:people, "affects-people", "Affects people",
+       "Requests that may need a reply, an update or a result.", "Failures that affect people"},
+      {:automated, "automated-notices", "Automated notices",
+       "Alerts and jobs with no recorded request from a person.", "Automated notices"},
+      {:housekeeping, "housekeeping", "Housekeeping",
+       "Background work such as cleanup and learning. No reply, update or result depends on these, but some need a decision from you.",
+       "Housekeeping failures"}
+    ]
+  end
+
   defp list_view(assigns) do
     ~H"""
     <div class="failures-page">
-      <%= if @people == [] and @housekeeping == [] do %>
+      <%= if @groups == %{} do %>
         <Kit.empty
           icon={:check}
           title="Nothing needs you"
@@ -99,24 +109,15 @@ defmodule Ryker.ControlPlane.FailuresPage do
         />
       <% else %>
         <Kit.counts label="Failures" items={@counts} />
-        <section :if={@people != []} class="failures-group" aria-labelledby="affects-people">
-          <Kit.section_head
-            id="affects-people"
-            title="Affects people"
-            lede="Someone is waiting on these for a reply, an update or a result."
-          />
-          <Kit.entity_list label="Failures that affect people">
-            <.row :for={{row, explanation} <- @people} row={row} e={explanation} now={@now} />
-          </Kit.entity_list>
-        </section>
-        <section :if={@housekeeping != []} class="failures-group" aria-labelledby="housekeeping">
-          <Kit.section_head
-            id="housekeeping"
-            title="Housekeeping"
-            lede="Background work such as cleanup and learning. No reply, update or result depends on these, but some need a decision from you."
-          />
-          <Kit.entity_list label="Housekeeping failures">
-            <.row :for={{row, explanation} <- @housekeeping} row={row} e={explanation} now={@now} />
+        <section
+          :for={{impact, id, title, lede, label} <- sections()}
+          :if={@groups[impact]}
+          class="failures-group"
+          aria-labelledby={id}
+        >
+          <Kit.section_head id={id} title={title} lede={lede} />
+          <Kit.entity_list label={label}>
+            <.row :for={{row, explanation} <- @groups[impact]} row={row} e={explanation} now={@now} />
           </Kit.entity_list>
         </section>
       <% end %>
@@ -261,7 +262,7 @@ defmodule Ryker.ControlPlane.FailuresPage do
             </dd>
           </div>
           <div :if={@e.affects != []}>
-            <dt>Who is waiting</dt>
+            <dt>{if @e.impact == :automated, do: "What is affected", else: "Who is waiting"}</dt>
             <dd>
               <p :for={paragraph <- @e.affects}>{paragraph}</p>
             </dd>
@@ -378,8 +379,10 @@ defmodule Ryker.ControlPlane.FailuresPage do
 
   # "1 affects people · 2 housekeeping · 1 should work if retried · 10 h since
   # the oldest stopped": who is affected first, then what a person can do now.
-  defp counts(people, housekeeping, now, page_only?) do
-    explained = people ++ housekeeping
+  defp counts(explained, groups, now, page_only?) do
+    people = Map.get(groups, :people, [])
+    automated = Map.get(groups, :automated, [])
+    housekeeping = Map.get(groups, :housekeeping, [])
     ready = Enum.count(explained, fn {_row, explanation} -> explanation.outlook == :ready end)
 
     [
@@ -389,6 +392,12 @@ defmodule Ryker.ControlPlane.FailuresPage do
           value: length(people),
           label: Wording.word(length(people), "affects people", "affect people"),
           tone: :warn
+        }
+      ),
+      if(automated != [],
+        do: %{
+          value: length(automated),
+          label: Wording.word(length(automated), "automated notice", "automated notices")
         }
       ),
       if(housekeeping != [], do: %{value: length(housekeeping), label: "housekeeping"}),

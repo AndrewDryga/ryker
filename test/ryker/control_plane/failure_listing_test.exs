@@ -4,6 +4,7 @@ defmodule Ryker.ControlPlane.FailureListingTest do
   alias Ryker.Delivery.PlatformAction
   alias Ryker.Episodes
   alias Ryker.Episodes.Episode
+  alias Ryker.Fixtures.Answers
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.WorkSessions
   alias Ryker.Operator.Delivery, as: DeliveryOperator
@@ -172,6 +173,62 @@ defmodule Ryker.ControlPlane.FailureListingTest do
 
     assert {:ok, [%{stop_code: "work_retry_exhausted:attempts"}]} = FailureProjection.list(%{})
     assert Activity.list(%{}).views["attention"] == 1
+  end
+
+  # Twenty-two automated notices were counted as missing replies to people.
+  # A person joining the request must bring it back to the first group.
+  test "only requests made entirely of automated notices are grouped as such", %{turn: turn} do
+    turn
+    |> Ecto.Changeset.change(
+      status: :blocked,
+      lease_ref: nil,
+      lease_owner: nil,
+      lease_expires_at: nil,
+      last_error_code: "work_execution_blocked",
+      last_error_detail:
+        "work_retry_exhausted: {:work_retry_exhausted, :coop_worker_source_unavailable}"
+    )
+    |> Repo.update!()
+
+    refute page(%{}) =~ "Automated notices"
+
+    bot =
+      Answers.slack_message!(
+        workspace: "T123",
+        channel: "C456",
+        text: "Run finished",
+        actor_kind: :bot,
+        actor: "B1",
+        slack_audience: :ambient,
+        slack_bot_user_ref: "U1",
+        ts: "1787832000.000100"
+      )
+
+    Answers.decide!(bot, "start_episode", turn.episode_id)
+
+    html = page(%{})
+    assert html =~ "Automated notices"
+    refute html =~ "Affects people"
+
+    detail =
+      Pages.page(["failures", "work", turn.episode_id], %{}, %{projection: Projection.callbacks()})
+
+    assert detail.status == 200
+    refute detail.body =~ "The person who asked"
+    assert detail.body =~ "automated notice"
+
+    human =
+      Answers.slack_message!(
+        workspace: "T123",
+        channel: "C456",
+        text: "Please investigate",
+        ts: "1787832001.000100",
+        thread: "1787832000.000100"
+      )
+
+    Answers.decide!(human, "continue_episode", turn.episode_id)
+    assert page(%{}) =~ "Affects people"
+    refute page(%{}) =~ "Automated notices"
   end
 
   defp page(params) do

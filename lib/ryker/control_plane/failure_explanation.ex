@@ -875,6 +875,7 @@ defmodule Ryker.ControlPlane.FailureExplanation do
   defp work(row, now) do
     brief = Map.get(row, :work_recovery) || %{}
     cause = work_cause(row, brief)
+    {impact, affected, consequence} = work_impact(row, brief)
 
     retry = %{
       label: brief[:action_label] || "Run the task again",
@@ -884,13 +885,13 @@ defmodule Ryker.ControlPlane.FailureExplanation do
 
     %{
       title: work_title(row, brief),
-      impact: :people,
-      lede: "#{work_affected(brief)} #{outlook_short(cause.outlook)}",
-      summary: "#{work_affected(brief)} #{cause.short}",
+      impact: impact,
+      lede: "#{affected} #{outlook_short(cause.outlook)}",
+      summary: "#{affected} #{cause.short}",
       happened: [work_happened(row, brief)],
       affects:
         Enum.reject(
-          [work_affects(brief), if(brief[:not_started], do: brief[:workspace])],
+          [consequence, if(brief[:not_started], do: brief[:workspace])],
           &is_nil/1
         ),
       tried: [tried(row, now), work_tried(row, brief)],
@@ -935,17 +936,19 @@ defmodule Ryker.ControlPlane.FailureExplanation do
 
   defp work_question(_brief), do: "Run this task again?"
 
-  defp work_affected(%{kind: :completion}),
-    do: "The work is done, but the answer has not been sent."
-
-  defp work_affected(_brief), do: "The person who asked has no answer yet."
-
-  defp work_affects(%{kind: :completion}) do
-    "The person who asked is waiting for an answer the worker already wrote. It stays saved, unsent, until the result is saved."
+  defp work_impact(%{automated: true}, _brief) do
+    {:automated, "An automated notice started this task.",
+     "This task came from an automated notice. Check whether a later update resolved the alert or job."}
   end
 
-  defp work_affects(_brief) do
-    "The person who asked has no answer yet, and nothing was posted to say the task stopped. The request stays open."
+  defp work_impact(_row, %{kind: :completion}) do
+    {:people, "The work is done, but the answer has not been sent.",
+     "The answer stays saved and unsent until Ryker finishes saving the result."}
+  end
+
+  defp work_impact(_row, _brief) do
+    {:people, "The request is still open.",
+     "Ryker stopped before finishing this request. Earlier updates may already have reached the conversation."}
   end
 
   defp work_happened(%{stop_code: "operator_stop"}, _brief),
