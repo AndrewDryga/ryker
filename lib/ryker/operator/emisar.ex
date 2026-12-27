@@ -29,9 +29,11 @@ defmodule Ryker.Operator.Emisar do
   such approval without a trace here: the watch was not blocked, so nothing
   was listed while tasks waited for good.
   """
-  @spec failures(pos_integer()) :: {:ok, [map()]} | {:error, term()}
-  def failures(limit) do
-    if is_integer(limit) and limit in 1..@maximum_list do
+  @spec failures(pos_integer(), non_neg_integer()) :: {:ok, [map()]} | {:error, term()}
+  def failures(limit, dismissed \\ 0) do
+    # Bound the visible prefix separately from rows the projection will omit.
+    if limit in 1..@maximum_list and is_integer(dismissed) and dismissed >= 0 do
+      limit = limit + dismissed
       unwatched = unwatched_accounts()
 
       blocked =

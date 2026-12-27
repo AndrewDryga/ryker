@@ -1530,6 +1530,29 @@ defmodule Ryker.ControlPlane.RouterTest do
     assert_received {:rearmed_retention, "learning:one"}
   end
 
+  # Confirming an old screen must never silence a different failure.
+  test "leaving a failure only confirms the displayed cause" do
+    path = "/actions/delivery/one/leave"
+    confirm = request(:get, path)
+    assert confirm.status == 200
+    [_, token] = Regex.run(~r/name="_token" value="([^"]+)"/, confirm.resp_body)
+    form = URI.encode_query(%{"_token" => token})
+
+    options = options()
+    read = options.projection.failure
+
+    changed =
+      put_in(options.projection.failure, fn kind, ref ->
+        {:ok, row} = read.(kind, ref)
+        {:ok, %{row | summary: "other_reason"}}
+      end)
+
+    assert request_with_options(:post, path, form, changed).status == 409
+    refute_received {:left_failure, _, _}
+    assert request(:post, path, form).status == 303
+    assert_received {:left_failure, "delivery", "delivery:one"}
+  end
+
   test "a blocked delivery can be rearmed only from its exact confirmed intent" do
     confirm = request(:get, "/actions/delivery/one/rearm")
     assert confirm.status == 200

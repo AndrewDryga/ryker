@@ -84,6 +84,59 @@ defmodule Ryker.ControlPlane.FailureListingTest do
     refute listed =~ "Older failures"
   end
 
+  # Even one dismissal made the last legal page exceed the operator limit.
+  test "leaving one failure preserves all valid pages", %{turn: turn} do
+    ref = blocked_reply!(turn, 0, ~U[2099-01-01 00:00:00.000000Z])
+    assert {:ok, [row]} = FailureProjection.list(%{})
+    assert row.ref == ref
+
+    assert {:ok, _dismissal} =
+             Ryker.Operator.FailureDismissals.leave(row.kind, ref, row.summary, "operator")
+
+    assert {:ok, %{rows: []}} = FailureProjection.page(%{"page" => "100"})
+  end
+
+  # Two different stops used the same outer code and hid the second failure.
+  test "a different task stop cause is shown after a dismissal", %{turn: turn} do
+    turn =
+      turn
+      |> Ecto.Changeset.change(
+        status: :blocked,
+        lease_ref: nil,
+        lease_owner: nil,
+        lease_expires_at: nil,
+        last_error_code: "work_execution_blocked",
+        last_error_detail:
+          ~S|coop_worker_capacity_unavailable: {:coop_worker_capacity_unavailable, "8faf8d81"}|
+      )
+      |> Repo.update!()
+
+    assert {:ok, [%{stop_code: "coop_worker_capacity_unavailable"} = row]} =
+             FailureProjection.list(%{})
+
+    assert {:ok, _dismissal} =
+             Ryker.ControlPlane.Actions.callbacks().leave_failure.(
+               "work",
+               row.ref,
+               row.summary,
+               nil
+             )
+
+    assert FailureProjection.list(%{}) == {:ok, []}
+
+    turn
+    |> Ecto.Changeset.change(
+      last_error_detail:
+        ~S|work_retry_exhausted: {:work_retry_exhausted, {:coop_unavailable, "private host"}}|
+    )
+    |> Repo.update!()
+
+    assert {:ok, %{stop_code: "work_retry_exhausted:coop_unavailable"}} =
+             FailureProjection.fetch("work", row.ref)
+
+    assert {:ok, [_new_failure]} = FailureProjection.list(%{})
+  end
+
   defp page(params) do
     page = Pages.page(["failures"], params, %{projection: Projection.callbacks()})
     assert page.status == 200

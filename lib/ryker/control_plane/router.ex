@@ -589,7 +589,7 @@ defmodule Ryker.ControlPlane.Router do
 
   defp confirmation_subject(_kind, _action, ref, _viewer), do: {:ok, ref}
 
-  @revisioned_actions ~w(finding:confirm-diagnosis: finding:withdraw-diagnosis: schedule:run-now: learning:drop: work:retry: person-fact:forget: memory:forget:
+  @revisioned_actions ~w(failure:leave: finding:confirm-diagnosis: finding:withdraw-diagnosis: schedule:run-now: learning:drop: work:retry: person-fact:forget: memory:forget:
     behavior:active: behavior:disabled: behavior:deleted: schedule:active: schedule:paused: schedule:deleted:
     knowledge:archive: knowledge:restore: retention:discard_changes: retention:discard_unmerged:)
 
@@ -1062,7 +1062,7 @@ defmodule Ryker.ControlPlane.Router do
          {:ok, row} <- options.projection.failure.(kind, resource_ref),
          true <- is_nil(row[:left_at]),
          {:ok, title, explanation} <- FailureExplanation.leave_confirmation(row) do
-      {:ok, title, explanation, "failure:leave", :primary}
+      {:ok, title, explanation, "failure:leave:#{kind}:#{row.summary}", :primary}
     else
       _unavailable -> {:error, :not_found}
     end
@@ -1309,6 +1309,13 @@ defmodule Ryker.ControlPlane.Router do
     )
   end
 
+  # The confirmed cause is the only one we may dismiss, even if a different
+  # failure arrives after the confirmation check and before the write.
+  defp perform(kind, ref, "leave", "failure:leave:" <> cause, actions, conn) do
+    [^kind, summary] = String.split(cause, ":", parts: 2)
+    actions.leave_failure.(kind, ref, summary, conn.assigns.viewer)
+  end
+
   defp perform(kind, resource_ref, action, _canonical_action, actions, conn),
     do: perform(kind, resource_ref, action, actions, conn.assigns.viewer)
 
@@ -1351,9 +1358,6 @@ defmodule Ryker.ControlPlane.Router do
 
   defp perform("slack_incident", resource_ref, "close", actions, viewer),
     do: actions.close_incident_room.(resource_ref, viewer)
-
-  defp perform(kind, resource_ref, "leave", actions, viewer),
-    do: actions.leave_failure.(kind, resource_ref, viewer)
 
   defp perform("slack_task_card", resource_ref, "rearm", actions, viewer),
     do: actions.rearm_slack_task_card.(resource_ref, viewer)

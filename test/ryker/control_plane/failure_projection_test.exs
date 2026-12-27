@@ -960,7 +960,8 @@ defmodule Ryker.ControlPlane.FailureProjectionTest do
 
     assert listed?(ref)
 
-    assert {:ok, _left} = Actions.callbacks().leave_failure.("retention", ref, nil)
+    assert {:ok, _left} =
+             Actions.callbacks().leave_failure.("retention", ref, "coop_protocol_error", nil)
 
     refute listed?(ref)
 
@@ -993,7 +994,8 @@ defmodule Ryker.ControlPlane.FailureProjectionTest do
     [open | newer] = Enum.map(1..102, &blocked_admission!/1)
 
     for entry <- newer do
-      assert {:ok, _left} = Actions.callbacks().leave_failure.("admission", Inbox.ref(entry), nil)
+      assert {:ok, _left} =
+               Actions.callbacks().leave_failure.("admission", Inbox.ref(entry), "blocked", nil)
     end
 
     assert {:ok, failures} = FailureProjection.list(%{})

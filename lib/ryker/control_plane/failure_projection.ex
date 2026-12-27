@@ -153,8 +153,9 @@ defmodule Ryker.ControlPlane.FailureProjection do
       |> Repo.all()
       |> Enum.map(&learning_item/1)
 
-    with {:ok, delivery_items} <- Operator.Delivery.list_blocked(deep.("delivery")),
-         {:ok, emisar_items} <- Operator.Emisar.failures(deep.("emisar")) do
+    with {:ok, delivery_items} <-
+           Operator.Delivery.list_blocked(fetch, Map.get(left, "delivery", 0)),
+         {:ok, emisar_items} <- Operator.Emisar.failures(fetch, Map.get(left, "emisar", 0)) do
       failures =
         work ++
           admission ++
@@ -459,6 +460,8 @@ defmodule Ryker.ControlPlane.FailureProjection do
   # page shows (`attach_work_recovery/1`), not for every row each kind fetched
   # to fill it (2026-10-04 review).
   defp work_item({%Work.Turn{} = turn, %Episodes.Episode{} = episode}) do
+    cause = stop_code(turn)
+
     %{
       action: nil,
       attempt_count: max(turn.work_attempt_count, turn.cancel_attempt_count),
@@ -472,8 +475,8 @@ defmodule Ryker.ControlPlane.FailureProjection do
       session_id: turn.session_id,
       source: turn.execution_target,
       status: turn.status,
-      stop_code: stop_code(turn),
-      summary: turn.last_error_code || "work blocked",
+      stop_code: cause,
+      summary: cause || turn.last_error_code || "work blocked",
       updated_at: turn.updated_at,
       work: {turn, episode}
     }

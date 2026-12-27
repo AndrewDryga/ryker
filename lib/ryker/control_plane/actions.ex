@@ -5,7 +5,6 @@ defmodule Ryker.ControlPlane.Actions do
   alias Ryker.CanonicalJSON
   alias Ryker.ControlPlane.Actor
   alias Ryker.ControlPlane.ConversationLab
-  alias Ryker.ControlPlane.FailureProjection
   alias Ryker.ControlPlane.InstructionSettings
   alias Ryker.ControlPlane.SettingsCommands
   alias Ryker.ControlPlane.WorkChanges
@@ -114,7 +113,7 @@ defmodule Ryker.ControlPlane.Actions do
       rearm_retention: &retry_failure("retention", &1, &2),
       rearm_slack_incident: &retry_failure("slack_incident", &1, &2),
       close_incident_room: &Slack.IncidentRooms.request_close(&1, Actor.of(&2)),
-      leave_failure: &leave_failure/3,
+      leave_failure: &leave_failure/4,
       rearm_slack_interaction: &retry_failure("slack_interaction", &1, &2),
       rearm_slack_task_card: &retry_failure("slack_task_card", &1, &2),
       rearm_slack_thread_status: &retry_failure("slack_thread_status", &1, &2),
@@ -191,19 +190,8 @@ defmodule Ryker.ControlPlane.Actions do
     )
   end
 
-  # How the failure fails now, so failing some other way lists it again.
-  defp leave_failure(kind, ref, viewer) do
-    case FailureProjection.fetch(kind, ref) do
-      {:ok, row} ->
-        Operator.FailureDismissals.leave(row.kind, row.ref, row.summary, Actor.of(viewer))
-
-      :not_found ->
-        {:error, :failure_not_found}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
+  defp leave_failure(kind, ref, summary, viewer),
+    do: Operator.FailureDismissals.leave(kind, ref, summary, Actor.of(viewer))
 
   defp retry_failure(kind, ref, viewer) do
     Operator.Failures.retry(kind, ref,

@@ -87,7 +87,7 @@ defmodule Ryker.Fixtures.ControlPlaneOptions do
           send(parent, {:lab_reaction, conversation_id, message_ref, action, emoji_name})
           {:ok, %{status: :applied}}
         end,
-        leave_failure: fn kind, ref, _viewer ->
+        leave_failure: fn kind, ref, _summary, _viewer ->
           send(parent, {:left_failure, kind, ref})
           {:ok, %{kind: kind, ref: ref}}
         end,

@@ -20,9 +20,12 @@ defmodule Ryker.Operator.Delivery do
   Each kind was read oldest first, so past `limit` the newest blocked replies,
   the ones people were still waiting on, were the ones never listed.
   """
-  @spec list_blocked(pos_integer()) :: {:ok, [map()]} | {:error, term()}
-  def list_blocked(limit \\ 100) do
-    if is_integer(limit) and limit > 0 and limit <= @maximum_list do
+  @spec list_blocked(pos_integer(), non_neg_integer()) :: {:ok, [map()]} | {:error, term()}
+  def list_blocked(limit \\ 100, dismissed \\ 0) do
+    # Bound the visible prefix separately from rows the projection will omit.
+    if limit in 1..@maximum_list and is_integer(dismissed) and dismissed >= 0 do
+      limit = limit + dismissed
+
       messages =
         Work.Turn.Query.blocked_deliveries()
         |> Work.Turn.Query.ordered_by_recently_updated()
