@@ -171,7 +171,15 @@ defmodule Ryker.GitHub.Router do
 
         {:ok, receipt} ->
           response =
-            admit_event(conn, binding, delivery_ref, event_ref, event_name, payload, options)
+            admit_event(
+              conn,
+              binding,
+              delivery_ref,
+              event_ref,
+              event_name,
+              payload,
+              Map.put(options, :receipt, receipt)
+            )
 
           _ = Events.complete(receipt, disposition(response), response_reason(response))
           response
@@ -575,7 +583,7 @@ defmodule Ryker.GitHub.Router do
           binding,
           input,
           options,
-          ReviewFollowup.record_label(input, settings)
+          ReviewFollowup.record_label(input, settings, options.receipt)
         )
 
       :stale_head ->

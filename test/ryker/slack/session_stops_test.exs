@@ -212,6 +212,7 @@ defmodule Ryker.Slack.SessionStopsTest do
         assert note.conversation_ref == destination.conversation
         assert note.thread_ref == @thread
         assert note.ref == notice.ref
+        assert note.frozen_at == notice.inserted_at
         assert note.message == "Stopped the queued request."
         {:ok, {:posted, %{"channel" => destination.channel}}}
       end)

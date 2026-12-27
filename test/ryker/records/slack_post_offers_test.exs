@@ -76,6 +76,27 @@ defmodule Ryker.Records.SlackPostOffersTest do
     assert post["message_url"] ==
              "https://example-team.slack.com/archives/C789/p1787833000000400?cid=C789&thread_ts=1787832888.000300"
 
+    # A confirmed card could render in a preview yet fail when a later turn cited it.
+    request = %{
+      kind: :message,
+      transport: "slack",
+      conversation_ref: "slack:T123:C456",
+      thread_ref: fixture.receipt["thread_ref"],
+      ref: action.action_ref,
+      source_item_ref: nil,
+      document: %{"message" => "Posted.", "records" => [post]}
+    }
+
+    assert {:ok, _request} = Ryker.Delivery.Request.new(request)
+
+    for invalid <- [
+          %{post | "message_url" => "https://example.org"},
+          %{post | "status" => "open"}
+        ] do
+      assert Ryker.Delivery.Request.new(put_in(request.document["records"], [invalid])) ==
+               {:error, {:invalid_delivery_request, :records}}
+    end
+
     assert audit = event_ref |> InteractionAudit.Query.by_event_ref() |> Repo.peek()
     assert audit.action_id == "post_delivery_receipt"
     assert audit.repaint_status == :pending

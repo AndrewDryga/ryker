@@ -28,6 +28,10 @@ defmodule Ryker.Slack.CollectionsTest do
 
     posts = posts(options)
     assert length(posts) == 6
+
+    assert FakeSlackAPI.state(options.client).searched_since ==
+             List.duplicate("1787828400.000000", 6)
+
     assert Enum.all?(posts, &(&1.thread == "77.000001"))
 
     cards = Enum.take(posts, 5)
@@ -370,6 +374,7 @@ defmodule Ryker.Slack.CollectionsTest do
     %{
       channel_ref: @channel,
       request_ref: request_ref,
+      source_message_ref: "1787832000.000100",
       thread_ref: "77.000001",
       workspace_ref: @workspace
     }

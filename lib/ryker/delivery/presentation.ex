@@ -27,15 +27,22 @@ defmodule Ryker.Delivery.Presentation do
 
     with {:ok, records} <- Slack.ReplyRecords.fetch(episode.id, final.record_refs, turn.id),
          :ok <- validate_native_records(transport, records) do
-      render(transport, episode, %{
-        "message" => final.message,
-        "records" => Slack.ReplyRecords.documents(transport, episode.id, records)
-      })
+      render(transport, episode, document(transport, episode.id, final.message, records))
     end
   end
 
   def validate(_episode, _turn, _final),
     do: {:error, {:invalid_delivery_presentation, :document}}
+
+  @doc "Project the same record shapes at validation and dispatch, for the answer's destination."
+  def document(_transport, _episode_id, message, []), do: %{"message" => message}
+
+  def document(transport, episode_id, message, records) do
+    %{
+      "message" => message,
+      "records" => Slack.ReplyRecords.documents(transport, episode_id, records)
+    }
+  end
 
   defp render("slack", episode, document) do
     mentions = Slack.Mentions.authority(episode)

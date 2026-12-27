@@ -29,6 +29,7 @@ defmodule Ryker.Admission.UnavailableNote do
       %Delivery.HostNote{
         conversation_ref: entry.destination_conversation_ref,
         execution_mode: entry.execution_mode,
+        frozen_at: DateTime.new!(DateTime.to_date(now), ~T[00:00:00]),
         message: @message,
         ref:
           "model-unavailable:#{entry.destination_conversation_ref}:" <>

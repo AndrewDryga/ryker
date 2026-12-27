@@ -98,6 +98,54 @@ defmodule Ryker.Webhooks.AdapterEndToEndTest do
     assert Jason.decode!(conn.resp_body)["count"] == 100
   end
 
+  # A repeat with a changed group message rolled back new alerts alongside it.
+  test "changing a group message when another alert fires cannot drop the second alert" do
+    route = route!(%{kind: :grafana, group_by_labels: ["cluster", "service"]})
+    a = alert("HighErrors", "errors", "2026-09-04T07:55:00Z")
+    b = alert("Readiness", "ready", "2026-09-04T07:56:00Z")
+    envelope = %{"status" => "firing", "groupKey" => "group:api"}
+    first = Map.merge(envelope, %{"alerts" => [a], "message" => a["annotations"]["summary"]})
+
+    second =
+      Map.merge(envelope, %{
+        "alerts" => [a, b],
+        "message" => a["annotations"]["summary"] <> " " <> b["annotations"]["summary"]
+      })
+
+    first_ref = request("grafana", route, Jason.encode!(first)) |> response_ref()
+    conn = request("grafana", route, Jason.encode!(second))
+    assert conn.status == 202
+    assert Repo.aggregate(Inbox.Entry, :count) == 2
+    assert request("grafana", route, Jason.encode!(%{second | "alerts" => [b, a]})).status == 202
+    assert Repo.aggregate(Inbox.Entry, :count) == 2
+    assert request("grafana", route, Jason.encode!(first)).status == 202
+    assert {:ok, original} = Inbox.fetch(first_ref)
+    assert original.content["payload"]["summary"] == first["message"]
+
+    changed = put_in(a, ["labels", "severity"], "critical")
+
+    assert request("grafana", route, Jason.encode!(%{second | "alerts" => [b, changed]})).status ==
+             409
+
+    updated = put_in(a, ["annotations", "description"], "Readiness")
+
+    assert request("grafana", route, Jason.encode!(%{second | "alerts" => [b, updated]})).status ==
+             202
+
+    assert Repo.aggregate(Inbox.Entry, :count) == 3
+  end
+
+  # A valid map whose normalized content exceeded the ingress budget raised in the adapter.
+  test "a large normalized alert is refused cleanly before recording its siblings" do
+    route = route!(%{kind: :grafana, group_by_labels: []})
+    first = alert("HighErrors", "errors", "2026-09-04T07:55:00Z")
+    labels = Map.new(1..60, &{"label-#{&1}", String.duplicate("a", 1_000)})
+    second = alert("Readiness", "ready", "2026-09-04T07:56:00Z") |> Map.put("labels", labels)
+    body = Jason.encode!(%{"status" => "firing", "alerts" => [first, second]})
+    assert request("grafana", route, body).status == 400
+    assert Repo.aggregate(Inbox.Entry, :count) == 0
+  end
+
   test "Grafana firing and resolved deliveries retain one stable item with ordered revisions" do
     route = route!(%{kind: :grafana, group_by_labels: []})
 

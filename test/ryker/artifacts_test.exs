@@ -42,6 +42,9 @@ defmodule Ryker.ArtifactsTest do
     assert {:ok, [loaded]} = Artifacts.fetch_many([artifact.ref])
     assert loaded.data == @png
     assert {:ok, ^loaded} = Artifacts.fetch_source("slack", "T123:F123")
+    assert {:ok, metadata} = Artifacts.fetch_source_metadata("slack", "T123:F123")
+    assert metadata.byte_size == byte_size(@png)
+    refute Map.has_key?(metadata, :data)
 
     assert Artifacts.put(%{attributes | data: @png <> "changed"}) ==
              {:error, :input_artifact_source_conflict}

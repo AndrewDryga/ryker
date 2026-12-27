@@ -23,6 +23,7 @@ defmodule Ryker.Slack.IncidentRoomWorker do
   alias Ryker.PollingWorker
   alias Ryker.Repo
   alias Ryker.Slack.{ChannelConfigurations, IncidentRoom, IncidentRoomCard, IncidentRooms}
+  alias Ryker.Slack.Client.Messages
   alias Ryker.Slack.{InteractionAudit, InteractionRepaint}
   alias Ryker.Work
   require Logger
@@ -487,6 +488,7 @@ defmodule Ryker.Slack.IncidentRoomWorker do
   # Fixed words, no model, in the room while Ryker can still post there.
   defp room_note(%{status: :ready, channel_state: :active} = room, mode) do
     %Delivery.HostNote{
+      frozen_at: room.inserted_at,
       conversation_ref: ConversationRef.slack(room.workspace_ref, room.channel_ref),
       execution_mode: mode,
       message:
@@ -505,6 +507,7 @@ defmodule Ryker.Slack.IncidentRoomWorker do
     alert_thread = IncidentRooms.alert_thread(room)
 
     %Delivery.HostNote{
+      frozen_at: room.inserted_at,
       conversation_ref: alert_thread["conversation_ref"],
       execution_mode: mode,
       message: closed_message(room),
@@ -607,6 +610,7 @@ defmodule Ryker.Slack.IncidentRoomWorker do
     alert_thread = IncidentRooms.alert_thread(room)
 
     %Delivery.HostNote{
+      frozen_at: room.inserted_at,
       conversation_ref: alert_thread["conversation_ref"],
       execution_mode: episode.execution_mode,
       message: "The incident room ##{room.channel_name} was deleted. Reply here to pick it up.",
@@ -771,7 +775,14 @@ defmodule Ryker.Slack.IncidentRoomWorker do
   end
 
   defp root_message(room, card, delivery_ref, options) do
-    case options.api.find_message(options.client, room.channel_ref, nil, delivery_ref) do
+    case Messages.find_delivery(
+           options.api,
+           options.client,
+           room.channel_ref,
+           nil,
+           delivery_ref,
+           room.inserted_at
+         ) do
       {:ok, message_ref} ->
         {:ok, message_ref}
 
@@ -855,11 +866,13 @@ defmodule Ryker.Slack.IncidentRoomWorker do
     delivery_ref = "incident-room:#{room.ref}:handoff"
 
     result =
-      case options.api.find_message(
+      case Messages.find_delivery(
+             options.api,
              options.client,
              room.source_channel_ref,
              room.source_thread_ref,
-             delivery_ref
+             delivery_ref,
+             room.inserted_at
            ) do
         {:ok, message_ref} ->
           {:ok, message_ref}

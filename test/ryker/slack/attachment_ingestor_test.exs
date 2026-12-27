@@ -389,6 +389,61 @@ defmodule Ryker.Slack.AttachmentIngestorTest do
     input
   end
 
+  # Two cached files could exceed Coop's turn limit without either being downloaded again.
+  test "reused files share the byte budget with new ones" do
+    files = [file(), %{file() | "id" => "F124"}]
+    input = input!(files)
+
+    for file <- files do
+      assert {:ok, _} =
+               Artifacts.put(%{
+                 source_kind: "slack",
+                 source_ref: input.source.ref <> ":" <> file["id"],
+                 name: file["name"],
+                 media_type: file["mimetype"],
+                 data: @png <> :binary.copy("x", div(Artifacts.maximum_bytes(), 2))
+               })
+    end
+
+    assert {:ok, enriched} =
+             AttachmentIngestor.ingest(%{audience: :mention, input: input}, %{
+               client: %{observer: self(), result: {:error, :must_not_download}},
+               downloader: Downloader,
+               store: Artifacts
+             })
+
+    files = enriched.input.content["files"]
+    refs = for %{"artifact_ref" => ref} <- files, do: ref
+    assert [%{"status" => "available"}, %{"reason" => "attachment_bytes_exceeded"}] = files
+    assert {:ok, [_]} = Artifacts.coop_inputs(refs)
+  end
+
+  test "a cached file leaves precisely the remaining capacity for a new download" do
+    second = %{file() | "id" => "F124"}
+    input = input!([file(), second])
+
+    {:ok, _} =
+      Artifacts.put(%{
+        source_kind: "slack",
+        source_ref: input.source.ref <> ":F123",
+        name: file()["name"],
+        media_type: file()["mimetype"],
+        data: @png <> :binary.copy("x", Artifacts.maximum_bytes() - 2 * byte_size(@png))
+      })
+
+    assert {:ok, enriched} =
+             AttachmentIngestor.ingest(%{audience: :mention, input: input}, %{
+               client: %{observer: self(), result: {:ok, second, @png}},
+               downloader: Downloader,
+               store: Artifacts
+             })
+
+    assert_received {:download, "F124", remaining}
+    assert remaining == byte_size(@png)
+    refs = Enum.map(enriched.input.content["files"], & &1["artifact_ref"])
+    assert {:ok, [_, _]} = Artifacts.coop_inputs(refs)
+  end
+
   defp file do
     %{
       "id" => "F123",

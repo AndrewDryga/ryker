@@ -196,6 +196,7 @@ defmodule Ryker.Delivery.PlatformActionCustody do
     Request.new(%{
       conversation_ref: action.conversation_ref,
       document: action.document,
+      frozen_at: action.inserted_at,
       kind: action.kind,
       ref: action.action_ref,
       source_item_ref: action.source_item_ref,

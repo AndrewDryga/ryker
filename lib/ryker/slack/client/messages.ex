@@ -8,12 +8,29 @@ defmodule Ryker.Slack.Client.Messages do
   HTTP response cannot duplicate a visible reply; the file shares in
   `Client.Files` are found by the same walk.
   """
+  alias Ryker.Adapter
   alias Ryker.Slack.Client
   alias Ryker.Slack.Client.{Fields, Pagination, Transport}
   alias Ryker.Slack.Renderer
   alias Ryker.Slack.Renderer.Blocks
+  alias Ryker.Slack.Timestamp
 
   @page_size 100
+
+  @doc "Find a prior post from its earliest possible send time, allowing for clock skew."
+  def find_delivery(api, client, channel, thread, ref, source_message)
+      when is_binary(source_message) do
+    case Timestamp.to_datetime(source_message) do
+      {:ok, at} -> find_delivery(api, client, channel, thread, ref, at)
+      :error -> api.find_message(client, channel, thread, ref)
+    end
+  end
+
+  def find_delivery(api, client, channel, thread, ref, frozen_at) do
+    if is_struct(frozen_at, DateTime) and Adapter.implements?(api, find_message: 5),
+      do: api.find_message(client, channel, thread, ref, oldest(frozen_at)),
+      else: api.find_message(client, channel, thread, ref)
+  end
 
   def find_message(client, channel, thread, delivery_ref),
     do: find_message(client, channel, thread, delivery_ref, nil)

@@ -25,6 +25,7 @@ defmodule Ryker.Delivery.Request do
   alias Ryker.Crypto
   alias Ryker.Emisar
   alias Ryker.Reference
+  alias Ryker.Slack
 
   @enforce_keys [
     :conversation_ref,
@@ -212,6 +213,13 @@ defmodule Ryker.Delivery.Request do
 
   defp validate_records(_records), do: {:error, {:invalid_delivery_request, :records}}
 
+  defp valid_record?(
+         %{"kind" => "slack_post_offer", "status" => "confirmed", "message_url" => url} = record
+       )
+       when map_size(record) == 5 do
+    Slack.Permalink.archive_url?(url) and valid_record?(Map.delete(record, "message_url"))
+  end
+
   defp valid_record?(%{"presentation" => presentation} = record)
        when map_size(record) == 5 and is_map(presentation),
        do: record |> Map.delete("presentation") |> valid_record?()
@@ -255,8 +263,8 @@ defmodule Ryker.Delivery.Request do
     Enum.all?([
       bytes in 1..@maximum_artifact_bytes,
       bytes == byte_size(data),
-      safe_name?(name),
-      reference?(ref),
+      Artifacts.Outputs.valid_name?(name) and String.trim(name) != "",
+      Reference.token?(ref),
       Crypto.sha256_hex?(sha256),
       Crypto.sha256_hex(data) == sha256,
       Artifacts.Outputs.image_matches?(media_type, data)
@@ -268,7 +276,7 @@ defmodule Ryker.Delivery.Request do
   # One upload at most for each artifact the request carries.
   defp upload_refs(values, artifacts)
        when is_list(values) and length(values) <= length(artifacts) do
-    if Enum.uniq(values) == values and Enum.all?(values, &reference?/1),
+    if Enum.uniq(values) == values and Enum.all?(values, &Reference.token?/1),
       do: :ok,
       else: {:error, {:invalid_delivery_request, :upload_refs}}
   end
@@ -283,15 +291,6 @@ defmodule Ryker.Delivery.Request do
     digests = Enum.map(artifacts, & &1["sha256"])
     Enum.uniq(refs) == refs and Enum.uniq(digests) == digests
   end
-
-  defp safe_name?(value) do
-    Reference.valid?(value, 255) and value not in [".", ".."] and
-      not String.contains?(value, ["/", "\\"]) and
-      not Enum.any?(String.to_charlist(value), &(&1 < 32 or &1 == 127))
-  end
-
-  defp reference?(value),
-    do: Reference.valid?(value, 256) and Regex.match?(~r/\A[A-Za-z0-9_.:-]+\z/, value)
 
   defp transport(value) do
     if is_binary(value) and Regex.match?(~r/\A[a-z][a-z0-9_-]{0,63}\z/, value),

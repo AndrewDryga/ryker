@@ -214,6 +214,7 @@ defmodule Ryker.Publication.CustodyTest do
     assert {:ok, review_delivery} =
              PublicationCustody.delivery_request(review_delivery_claim.publication)
 
+    assert review_delivery.frozen_at == publication.inserted_at
     assert review_delivery.ref == "publication-review:#{publication.id}:g1"
 
     assert review_delivery.document["records"] |> hd() |> Map.fetch!("kind") ==
@@ -291,6 +292,7 @@ defmodule Ryker.Publication.CustodyTest do
     assert {:ok, published_delivery} =
              PublicationCustody.delivery_request(published_delivery_claim.publication)
 
+    assert published_delivery.frozen_at == publication.inserted_at
     assert published_delivery.document["message"] =~ "pull/91"
     assert published_delivery.document["message"] =~ publication_receipt["commit_sha"]
 

@@ -99,6 +99,45 @@ defmodule Ryker.GitHub.DeliveryPollerTest do
     assert Repo.aggregate(Entry, :count) == 1
   end
 
+  # A poll between receipt and admission used to advance the cursor past a lost comment.
+  test "a receipt that was processing at first poll is recovered if its owner then dies" do
+    comment = delivery(1, "delivery-comment", "issue_comment", ~U[2026-09-28 20:50:00Z])
+    state = state([comment], %{1 => comment_payload()})
+
+    {:ok, %Event{id: id}} =
+      Events.record(
+        binding!(),
+        "delivery-comment",
+        "comment:7",
+        "issue_comment",
+        comment_payload()
+      )
+
+    state = DeliveryPoller.poll(state)
+    assert Repo.aggregate(Entry, :count) == 0
+    refute_received {:github, "/app/hook/deliveries/1"}
+    assert state.through == 0
+
+    # A restarted poller must read past a newer page to find this receipt.
+    check = delivery(2, "delivery-check", "check_run", @now)
+
+    restarted =
+      paged_state([[check], [comment]], %{1 => comment_payload(), 2 => check_payload(2)})
+
+    state = DeliveryPoller.poll(restarted)
+    assert Events.delivery_cursor(@app_id) == 0
+    assert_received {:github, "/app/hook/deliveries/2"}
+    refute_received {:github, "/app/hook/deliveries/1"}
+
+    Repo.update_all(Event, set: [inserted_at: DateTime.add(Repo.now!(), -11 * 60, :second)])
+    assert Events.delivery_states(["delivery-comment"]) == %{"delivery-comment" => :retry}
+    DeliveryPoller.poll(state)
+    assert Repo.get!(Event, id).disposition == "routed"
+    assert Repo.aggregate(Entry, :count) == 1
+    assert Events.delivery_cursor(@app_id) == 2
+    refute_received {:github, "/app/hook/deliveries/2"}
+  end
+
   test "a delivery older than a day and a ping are not replayed" do
     old = delivery(1, "delivery-old", "issue_comment", ~U[2026-09-26 20:00:00Z])
     ping = delivery(2, "delivery-ping", "ping", ~U[2026-09-28 20:55:00Z])

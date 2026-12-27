@@ -40,13 +40,14 @@ defmodule Ryker.GitHub.EventsTest do
     assert {:ok, event} = record.()
     assert {:ok, _failed} = Events.complete(event, "failed", "temporarily_unavailable")
 
-    assert {:ok, %Event{id: id, disposition: "received", reason: nil, processed_at: nil}} =
+    assert {:ok, %Event{id: id, disposition: "received", reason: nil, processed_at: nil} = retry} =
              record.()
 
     assert id == event.id
     assert record.() == {:ok, :duplicate}
 
-    assert {:ok, _routed} = Events.complete(%{event | id: id}, "routed")
+    assert Events.complete(event, "failed") == {:error, :stale_github_delivery}
+    assert {:ok, _routed} = Events.complete(retry, "routed")
     assert record.() == {:ok, :duplicate}
     assert Repo.get!(Event, id).duplicate_count == 2
   end
@@ -57,9 +58,12 @@ defmodule Ryker.GitHub.EventsTest do
     payload = %{"action" => "created", "comment" => %{"id" => 8}}
     record = fn -> Events.record(binding, "delivery-3", "comment:8", "issue_comment", payload) end
 
-    assert {:ok, %Event{id: id}} = record.()
+    assert {:ok, %Event{id: id} = first} = record.()
     assert record.() == {:ok, :duplicate}
-    assert Events.settled(["delivery-3", "delivery-unknown"]) == MapSet.new(["delivery-3"])
+
+    assert Events.delivery_states(["delivery-3", "delivery-unknown"]) == %{
+             "delivery-3" => :active
+           }
 
     nine_minutes_ago = DateTime.add(Repo.now!(), -9 * 60, :second)
     Repo.update_all(Event, set: [inserted_at: nine_minutes_ago])
@@ -67,8 +71,19 @@ defmodule Ryker.GitHub.EventsTest do
 
     eleven_minutes_ago = DateTime.add(Repo.now!(), -11 * 60, :second)
     Repo.update_all(Event, set: [inserted_at: eleven_minutes_ago])
-    assert Events.settled(["delivery-3"]) == MapSet.new()
-    assert {:ok, %Event{id: ^id, disposition: "received"}} = record.()
+    assert Events.delivery_states(["delivery-3"]) == %{"delivery-3" => :retry}
+    assert {:ok, %Event{id: ^id, disposition: "received"} = retried} = record.()
+    # A new owner used to be immediately eligible for takeover again.
+    assert record.() == {:ok, :duplicate}
+    assert Events.complete(first, "routed") == {:error, :stale_github_delivery}
+    assert Events.delivery_states(["delivery-3"]) == %{"delivery-3" => :active}
+
+    Repo.update_all(Event, set: [takeover_at: eleven_minutes_ago])
+    assert {:ok, %Event{id: ^id} = latest} = record.()
+    assert Events.complete(retried, "failed") == {:error, :stale_github_delivery}
+    assert {:ok, _} = Events.complete(latest, "routed")
+    assert Events.complete(first, "failed") == {:error, :stale_github_delivery}
+    assert %Event{inserted_at: ^eleven_minutes_ago, disposition: "routed"} = Repo.get!(Event, id)
   end
 
   defp github_binding do

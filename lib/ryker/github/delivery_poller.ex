@@ -16,7 +16,7 @@ defmodule Ryker.GitHub.DeliveryPoller do
   router's checks, deduplication and routing apply unchanged, so a delivery
   that did reach the listener, or was fetched before, is taken once. One Ryker
   could not take is fetched again until it is taken
-  (`Ryker.GitHub.Events.settled/1`).
+  (`Ryker.GitHub.Events.delivery_states/1`).
 
   A delivery older than a day is not replayed: a Ryker that was off for days
   should not answer week-old comments or act on week-old CI results. One read
@@ -154,14 +154,19 @@ defmodule Ryker.GitHub.DeliveryPoller do
       |> Enum.uniq_by(& &1["guid"])
       |> Enum.split_with(&recent?(&1, oldest))
 
-    settled = Events.settled(Enum.map(fresh, & &1["guid"]))
-    state = remember(state, Enum.map(stale, & &1["guid"]) ++ MapSet.to_list(settled))
+    states = Events.delivery_states(Enum.map(fresh, & &1["guid"]))
+    state = remember(state, Enum.map(stale, & &1["guid"]))
 
     {state, pending} =
       fresh
-      |> Enum.reject(&MapSet.member?(settled, &1["guid"]))
       |> Enum.sort_by(& &1["id"])
-      |> Enum.reduce({state, []}, &deliver/2)
+      |> Enum.reduce({state, []}, fn delivery, {state, pending} = acc ->
+        case states[delivery["guid"]] do
+          :settled -> {remember(state, [delivery["guid"]]), pending}
+          :active -> {state, [delivery["id"] | pending]}
+          _unsettled -> deliver(delivery, acc)
+        end
+      end)
 
     keep(state, through(state.through, deliveries, pending))
   end
@@ -203,8 +208,9 @@ defmodule Ryker.GitHub.DeliveryPoller do
       {:ok, %{body: %{"request" => %{"payload" => %{} = payload}}}} when is_binary(event_name) ->
         conn = route(state, guid, event_name, payload)
 
-        # The router could not take it now; it is asked again next time.
-        if conn.status == 503,
+        # The listener can win the race between the batch lookup and
+        # routing. Its duplicate response says nothing about completion.
+        if conn.status == 503 or duplicate?(conn),
           do: {state, [id | pending]},
           else: {remember(state, [guid]), pending}
 
@@ -215,6 +221,15 @@ defmodule Ryker.GitHub.DeliveryPoller do
         {failing(state, reason), [id | pending]}
     end
   end
+
+  defp duplicate?(%{status: 202, resp_body: body}) do
+    case Jason.decode(body) do
+      {:ok, %{"status" => "duplicate"}} -> true
+      _other -> false
+    end
+  end
+
+  defp duplicate?(_conn), do: false
 
   defp route(state, guid, event_name, payload) do
     body = Jason.encode!(payload)

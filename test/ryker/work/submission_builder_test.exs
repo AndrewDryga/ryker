@@ -1799,6 +1799,34 @@ defmodule Ryker.Work.SubmissionBuilderTest do
     refute inspect(submission["context"]["operator_context"]) =~ "12 March"
   end
 
+  # Coop refused the frozen turn when several active files exceeded its aggregate limit.
+  test "required files above the byte budget are rejected before freezing an unusable turn" do
+    files =
+      for name <- ["current.txt", "future.txt"] do
+        {:ok, artifact} =
+          Artifacts.put(%{
+            data: String.duplicate("x", div(Artifacts.maximum_bytes(), 2) + 1),
+            media_type: "text/plain",
+            name: name,
+            source_kind: "slack",
+            source_ref: "TD0983425B9D3:F-" <> name
+          })
+
+        %{"artifact_ref" => artifact.ref, "status" => "available", "bytes" => artifact.byte_size}
+      end
+
+    claim =
+      claim_episode_payload!("artifact-snapshot", %{
+        "files" => files,
+        "text" => "Inspect the attached diagnostic."
+      })
+
+    limit = Artifacts.maximum_bytes()
+
+    assert Inspectors.submission(claim) ==
+             {:error, {:work_active_artifact_bytes_overflow, limit + 2, limit}}
+  end
+
   test "only attachments visible to this logical turn enter its frozen artifact manifest" do
     assert {:ok, current_artifact} =
              Artifacts.put(%{

@@ -699,6 +699,7 @@ defmodule Ryker.Slack.ChannelSetup do
              %{
                channel_ref: interaction.channel_ref,
                request_ref: interaction.event_ref,
+               source_message_ref: interaction.message_ref,
                thread_ref: interaction.thread_ref || interaction.message_ref,
                workspace_ref: interaction.workspace_ref
              },
@@ -1020,6 +1021,7 @@ defmodule Ryker.Slack.ChannelSetup do
              %{
                channel_ref: channel_ref,
                request_ref: input.event_ref,
+               source_message_ref: input.source_item_ref,
                thread_ref: thread_ref || input.source_item_ref,
                workspace_ref: workspace_ref
              },
@@ -1038,7 +1040,14 @@ defmodule Ryker.Slack.ChannelSetup do
 
     with {:ok, document} <- settings_document(workspace_ref, channel_ref, :thread, options),
          :not_found <-
-           options.api.find_message(options.client, channel_ref, thread_ref, delivery_ref),
+           Messages.find_delivery(
+             options.api,
+             options.client,
+             channel_ref,
+             thread_ref,
+             delivery_ref,
+             input.source_item_ref
+           ),
          {:ok, _message_ref} <-
            options.api.post_message(
              options.client,

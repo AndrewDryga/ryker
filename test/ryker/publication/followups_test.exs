@@ -1960,6 +1960,8 @@ defmodule Ryker.Publication.FollowupsTest do
 
     assert renewed_event.lease_ref == delivery_claim.lease_ref
     assert {:ok, request} = Followups.delivery_request(renewed_event)
+    # A retry could exhaust a busy Slack channel's history before looking for this update.
+    assert request.frozen_at == event.inserted_at
     assert request.document["message"] =~ "GitHub checks passed"
     assert request.document["message"] =~ "#91"
 

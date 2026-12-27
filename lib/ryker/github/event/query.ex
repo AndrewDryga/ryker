@@ -54,7 +54,8 @@ defmodule Ryker.GitHub.Event.Query do
       queryable,
       [github_repository_events: e],
       e.disposition == "failed" or
-        (e.disposition == "received" and e.inserted_at < ^abandoned_before)
+        (e.disposition == "received" and
+           coalesce(e.takeover_at, e.inserted_at) < ^abandoned_before)
     )
   end
 
@@ -78,8 +79,23 @@ defmodule Ryker.GitHub.Event.Query do
     })
   end
 
-  def select_delivery_refs(queryable),
-    do: select(queryable, [github_repository_events: e], e.delivery_ref)
+  def select_delivery_states(queryable) do
+    select(
+      queryable,
+      [github_repository_events: e],
+      {e.delivery_ref, e.disposition, coalesce(e.takeover_at, e.inserted_at)}
+    )
+  end
+
+  # The first attempt owns a nil takeover time. A late completion cannot
+  # overwrite a receipt taken by a different processor, even after failure.
+  def owned(%Event{id: id, takeover_at: at}) do
+    query = from(e in by_id(id), where: e.disposition == "received")
+
+    if is_nil(at),
+      do: where(query, [github_repository_events: e], is_nil(e.takeover_at)),
+      else: where(query, [github_repository_events: e], e.takeover_at == ^at)
+  end
 
   def recent_denials(binding, since) do
     from(e in all(),

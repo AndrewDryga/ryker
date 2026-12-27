@@ -1991,6 +1991,7 @@ defmodule Ryker.Publication.Custody do
     Delivery.Request.new(%{
       conversation_ref: publication.destination_conversation_ref,
       document: document,
+      frozen_at: publication.inserted_at,
       kind: :message,
       ref: ref,
       source_item_ref: nil,

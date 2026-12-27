@@ -13,7 +13,6 @@ defmodule Ryker.GitHub.Renderer do
 
   @maximum_records 64
   @investigation_kinds ~w(evidence coverage finding progress goal goal_state alert_assessment guidance_result)
-  @offer_kinds ~w(task_offer publication_offer schedule_offer automation_change_offer memory_offer preference_offer guidance_offer standing_assignment_offer)
   @confirmable_offer_kinds ~w(automation_change_offer memory_offer preference_offer guidance_offer standing_assignment_offer)
 
   @spec render(map(), String.t() | nil) :: {:ok, String.t()} | {:error, term()}
@@ -153,8 +152,6 @@ defmodule Ryker.GitHub.Renderer do
      """
      ### Waiting for an external event
 
-     #{escape(payload["verification"])}
-
      Deadline: `#{escape(payload["deadline_at"])}`
      """
      |> String.trim()}
@@ -193,9 +190,6 @@ defmodule Ryker.GitHub.Renderer do
     {:ok,
      "**Ryker offer — #{escape(title)}:** This durable behavior remains inert.#{confirmation(ref)}"}
   end
-
-  defp record_markdown(kind, _payload, _ref, "open") when kind in @offer_kinds,
-    do: {:error, {:invalid_github_render, :record}}
 
   defp record_markdown(_kind, _payload, _ref, _status),
     do: {:error, {:invalid_github_render, :record}}

@@ -10,7 +10,8 @@ defmodule Ryker.Delivery.Dispatcher do
   alias Ryker.Artifacts
   alias Ryker.Backoff
   alias Ryker.Defaults
-  alias Ryker.Delivery.{Adapters, PlatformActionCustody, Request, Retry, RoutingResponseCustody}
+  alias Ryker.Delivery.{Adapters, PlatformActionCustody, Presentation, Request, Retry}
+  alias Ryker.Delivery.RoutingResponseCustody
   alias Ryker.Episodes
   alias Ryker.ErrorDetail
   alias Ryker.GitHub
@@ -312,26 +313,14 @@ defmodule Ryker.Delivery.Dispatcher do
          {:ok, artifacts} <- Artifacts.Outputs.fetch_many(projection.turn_id, projection.refs) do
       message = Artifacts.Shares.append(message, projection.suffix)
 
-      document =
-        if records == [],
-          do: %{"message" => message},
-          else: %{
-            "message" => message,
-            "records" =>
-              Slack.ReplyRecords.documents(
-                claim.episode.destination_transport,
-                claim.episode.id,
-                records
-              )
-          }
-
       target = Work.Custody.delivery_target(claim.episode, claim.turn)
 
       Request.new(%{
         also_answered: Work.Custody.also_answered(claim.episode, claim.turn),
         artifacts: Enum.map(artifacts, &artifact_document/1),
         conversation_ref: target["conversation_ref"],
-        document: document,
+        document: Presentation.document(target["transport"], claim.episode.id, message, records),
+        frozen_at: claim.turn.accepted_at,
         kind: :message,
         ref: claim.turn.delivery_ref,
         source_item_ref: nil,

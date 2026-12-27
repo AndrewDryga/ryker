@@ -61,19 +61,15 @@ defmodule Ryker.Webhooks.Transforms do
 
   defp map_grafana_alerts(route, payload, alerts, common_labels, common_annotations, metadata) do
     alerts
-    |> Enum.with_index()
-    |> Enum.reduce_while({:ok, []}, fn {alert, index}, {:ok, inputs} ->
+    |> Enum.reduce_while({:ok, []}, fn alert, {:ok, inputs} ->
       case grafana_input(route, payload, alert, common_labels, common_annotations, metadata) do
         {:ok, input} -> {:cont, {:ok, [input | inputs]}}
-        {:error, reason} -> {:halt, {:error, {:grafana_alert, index, reason}}}
+        {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
     |> case do
-      {:ok, inputs} ->
-        {:ok, Enum.reverse(inputs)}
-
-      {:error, {:grafana_alert, _index, {:invalid_webhook_transform, field}}} ->
-        {:error, {:invalid_webhook_transform, field}}
+      {:ok, inputs} -> {:ok, Enum.reverse(inputs)}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -556,30 +552,7 @@ defmodule Ryker.Webhooks.Transforms do
     do: is_integer(value) and value > 0 and value <= @maximum_revision
 
   defp bounded(value, maximum) do
-    value = value |> String.replace(<<0>>, "") |> String.trim()
-
-    if byte_size(value) <= maximum do
-      value
-    else
-      value |> bounded_codepoints(maximum) |> IO.iodata_to_binary()
-    end
-  end
-
-  defp bounded_codepoints(value, maximum) do
-    {codepoints, _size} =
-      value
-      |> String.codepoints()
-      |> Enum.reduce_while({[], 0}, &take_codepoint(&1, &2, maximum))
-
-    Enum.reverse(codepoints)
-  end
-
-  defp take_codepoint(codepoint, {codepoints, size}, maximum) do
-    next_size = size + byte_size(codepoint)
-
-    if next_size <= maximum,
-      do: {:cont, {[codepoint | codepoints], next_size}},
-      else: {:halt, {codepoints, size}}
+    value |> String.replace(<<0>>, "") |> String.trim() |> String.byte_slice(0, maximum)
   end
 
   defp transform_error(field), do: {:error, {:invalid_webhook_transform, field}}

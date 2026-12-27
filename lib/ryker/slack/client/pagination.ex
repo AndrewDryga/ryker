@@ -59,16 +59,16 @@ defmodule Ryker.Slack.Client.Pagination do
   def collect(%Client{} = client, path, page, page_size),
     do: collect(client, path, page, page_size, nil, 1, [])
 
-  defp collect(client, path, page, page_size, cursor, number, items) do
+  defp collect(client, path, page, page_size, cursor, number, pages) do
     with {:ok, page_items, next_cursor} <- fetch(client, path, page, cursor) do
-      items = items ++ page_items
+      pages = [page_items | pages]
 
       cond do
         next_cursor == "" ->
-          {:ok, items}
+          {:ok, pages |> Enum.reverse() |> Enum.concat()}
 
         number < @maximum_pages ->
-          collect(client, path, page, page_size, next_cursor, number + 1, items)
+          collect(client, path, page, page_size, next_cursor, number + 1, pages)
 
         true ->
           incomplete(page_size)

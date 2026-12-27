@@ -230,30 +230,16 @@ defmodule Ryker.Slack.Publisher do
     end
   end
 
-  # A request its custody froze at a known moment cannot have been posted
-  # before then, so the walk for an earlier copy starts an hour before it,
-  # a margin for Slack's clock, instead of at the channel's first message.
-  defp find_message(
-         api,
-         client,
-         %Delivery.Request{frozen_at: %DateTime{} = frozen_at} = request,
-         target
-       ) do
-    if function_exported?(api, :find_message, 5) do
-      api.find_message(
-        client,
-        target.channel_ref,
-        target.thread_ref,
-        request.ref,
-        Messages.oldest(frozen_at)
-      )
-    else
-      api.find_message(client, target.channel_ref, target.thread_ref, request.ref)
-    end
+  defp find_message(api, client, request, target) do
+    Messages.find_delivery(
+      api,
+      client,
+      target.channel_ref,
+      target.thread_ref,
+      request.ref,
+      request.frozen_at
+    )
   end
-
-  defp find_message(api, client, request, target),
-    do: api.find_message(client, target.channel_ref, target.thread_ref, request.ref)
 
   # Slack shares uploaded files a moment after the upload completes. An
   # attempt that uploaded them without seeing the share yet left their ids in

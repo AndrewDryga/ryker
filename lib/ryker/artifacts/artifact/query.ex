@@ -16,6 +16,14 @@ defmodule Ryker.Artifacts.Artifact.Query do
   def by_refs(queryable \\ all(), refs),
     do: where(queryable, [input_artifacts: a], a.ref in ^refs)
 
+  def select_metadata(queryable) do
+    select(
+      queryable,
+      [input_artifacts: a],
+      map(a, [:id, :ref, :source_kind, :name, :media_type, :sha256, :byte_size])
+    )
+  end
+
   def ordered_by_ref(queryable), do: order_by(queryable, [input_artifacts: a], a.ref)
 
   # The artifacts stay while the references that name them are written.

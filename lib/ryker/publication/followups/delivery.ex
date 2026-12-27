@@ -404,6 +404,7 @@ defmodule Ryker.Publication.Followups.Delivery do
     Delivery.Request.new(%{
       conversation_ref: publication.destination_conversation_ref,
       document: %{"message" => event.summary},
+      frozen_at: event.inserted_at,
       kind: :message,
       ref: event.delivery_ref,
       source_item_ref: nil,

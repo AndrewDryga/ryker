@@ -71,6 +71,11 @@ defmodule Ryker.Slack.IncidentRoomsTest do
       Agent.get(agent, &message_result(&1, channel_ref, thread_ref, delivery_ref))
     end
 
+    def find_message(agent, channel, thread, ref, oldest) do
+      Agent.update(agent, &Map.update(&1, :bounds, [oldest], fn bounds -> [oldest | bounds] end))
+      find_message(agent, channel, thread, ref)
+    end
+
     defp message_result(state, channel_ref, thread_ref, delivery_ref) do
       error = get_in(state, [:find_errors, delivery_ref])
       message_ref = Map.get(state.messages, {channel_ref, thread_ref, delivery_ref})
@@ -378,6 +383,9 @@ defmodule Ryker.Slack.IncidentRoomsTest do
     assert confirmed_episode_id == episode.id
 
     state = Agent.get(agent, & &1)
+
+    assert Map.get(state, :bounds) ==
+             List.duplicate(Ryker.Slack.Client.Messages.oldest(room.inserted_at), 2)
 
     assert [{name, true, "U-BOT", requested_at}] = state.conversations
     assert name == room.channel_name

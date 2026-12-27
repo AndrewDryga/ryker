@@ -19,6 +19,11 @@ defmodule Ryker.Slack.TaskCardWorkerTest do
   defmodule API do
     def find_message(agent, _channel, _thread, _ref), do: Agent.get(agent, & &1.found)
 
+    def find_message(agent, channel, thread, ref, oldest) do
+      Agent.update(agent, &Map.put(&1, :oldest, oldest))
+      find_message(agent, channel, thread, ref)
+    end
+
     def post_message(agent, _channel, _thread, _document, _ref) do
       Agent.get_and_update(agent, fn state ->
         {Map.get(state, :post_result, {:ok, "1787832001.000444"}),
@@ -70,6 +75,9 @@ defmodule Ryker.Slack.TaskCardWorkerTest do
       assert {:ok, _} = TaskCardWorker.run_once(options(client))
       assert %{posts: 0, updates: ^expected_updates} = Agent.get(client, & &1)
       saved = Repo.get!(TaskCard, card.id)
+
+      assert Agent.get(client, &Map.get(&1, :oldest)) ==
+               Ryker.Slack.Client.Messages.oldest(card.inserted_at)
 
       assert_reconciled_card(saved, found)
     end

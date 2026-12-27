@@ -163,11 +163,46 @@ defmodule Ryker.Delivery.DispatcherTest do
     assert settled.external_receipt["delivery_ref"] == accepted.turn.delivery_ref
 
     assert [{:message, request}] = Agent.get(publisher, &Enum.reverse(&1.calls))
+    # Without an oldest bound Slack can spend its entire history limit on old messages.
+    assert request.frozen_at == accepted.turn.accepted_at
     assert request.document == %{"message" => "Finished from generic delivery."}
     assert request.transport == "slack"
     assert request.conversation_ref == "slack:T123:C456"
     assert request.thread_ref == "1787832000.000100"
     assert request.source_item_ref == nil
+  end
+
+  # An answer to a PR comment on a Slack task passed validation then failed to render on GitHub.
+  test "a Slack task answering on GitHub projects the wait for its frozen destination" do
+    timer = %{
+      "kind" => "timer",
+      "deadline_at" => DateTime.to_iso8601(DateTime.add(Repo.now!(), 3600)),
+      "event_matcher" => %{
+        "type" => "after",
+        "delay" => "30m",
+        "on_timeout" => "Private follow-up."
+      },
+      "verification" => "Private command instructions."
+    }
+
+    accepted = delivery_pending!("github-timer", timer: timer)
+
+    target = %{
+      "transport" => "github",
+      "conversation_ref" => "github:main:repository:12",
+      "thread_ref" => "github:main:pull:16"
+    }
+
+    Repo.update!(Ecto.Changeset.change(accepted.turn, delivery_target: target))
+    {:ok, publisher} = Agent.start_link(fn -> %{calls: [], responses: []} end)
+
+    assert {:ok, {:delivered, :message, _}} =
+             Dispatcher.run_once(dispatcher_options(:message, publisher, GitHubPublisher))
+
+    assert [{:message, request}] = Agent.get(publisher, & &1.calls)
+    assert {:ok, rendered} = Ryker.GitHub.Renderer.render(request.document)
+    assert rendered =~ timer["deadline_at"]
+    refute rendered =~ "Private"
   end
 
   test "a completed PR review settles on the posted findings without publishing another review" do
@@ -792,6 +827,8 @@ defmodule Ryker.Delivery.DispatcherTest do
       worker_ref: "delivery:action:update"
     ]
 
+    assert {:ok, request} = PlatformActionCustody.request(update)
+    assert request.frozen_at == update.inserted_at
     action_ref = update.action_ref
 
     assert {:ok, {:deferred, :action, ^action_ref, {:delivery_uncertain, _lost}}} =
@@ -1659,6 +1696,25 @@ defmodule Ryker.Delivery.DispatcherTest do
     )
   end
 
+  defp cited_record!(claim, options) do
+    cond do
+      payload = options[:task_offer] ->
+        assert {:ok, record} =
+                 Records.create(Records.token(claim.turn), "task-offer", "task_offer", payload)
+
+        record
+
+      timer = options[:timer] ->
+        assert {:ok, wait} =
+                 Records.create(Records.token(claim.turn), "timer", "event_wait", timer)
+
+        wait
+
+      true ->
+        nil
+    end
+  end
+
   defp delivery_pending!(suffix, options \\ []) do
     id = Ecto.UUID.generate()
 
@@ -1691,18 +1747,7 @@ defmodule Ryker.Delivery.DispatcherTest do
 
     assert {:ok, claim} = Custody.claim_next("work:prepare:#{suffix}", 60, :work)
 
-    record =
-      case Keyword.fetch(options, :task_offer) do
-        {:ok, payload} ->
-          assert {:ok, record} =
-                   Records.create(Records.token(claim.turn), "task-offer", "task_offer", payload)
-
-          record
-
-        :error ->
-          nil
-      end
-
+    record = cited_record!(claim, options)
     reaction = cited_reaction!(claim, options)
     output_artifact = Keyword.get(options, :output_artifact)
 

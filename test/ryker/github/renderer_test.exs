@@ -425,6 +425,8 @@ defmodule Ryker.GitHub.RendererTest do
 
     assert {:ok, rendered} = Renderer.render(%{"message" => "Current work", "records" => records})
     assert rendered =~ "Waiting for an external event"
+    # Timer verification describes work for the next turn, not a public message.
+    refute rendered =~ "Verify the exact deployment became healthy."
     refute rendered =~ "claim-health"
     refute rendered =~ "Coverage"
     refute rendered =~ "unexplained"

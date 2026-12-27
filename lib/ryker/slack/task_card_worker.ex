@@ -17,6 +17,7 @@ defmodule Ryker.Slack.TaskCardWorker do
   alias Ryker.Options
   alias Ryker.PollingWorker
   alias Ryker.Records
+  alias Ryker.Slack.Client.Messages
   alias Ryker.Slack.{Publisher, TaskCard, TaskCardProjection, TaskCards}
   require Logger
 
@@ -222,11 +223,13 @@ defmodule Ryker.Slack.TaskCardWorker do
        do: {:ok, message_ref}
 
   defp maybe_update(%{message_ref: nil} = card, projection, options) do
-    case options.api.find_message(
+    case Messages.find_delivery(
+           options.api,
            options.client,
            card.channel_ref,
            card.thread_ref,
-           TaskCard.delivery_ref(card)
+           TaskCard.delivery_ref(card),
+           card.inserted_at
          ) do
       {:ok, message_ref} ->
         # A response-lost post may contain an older offer; update it before marking

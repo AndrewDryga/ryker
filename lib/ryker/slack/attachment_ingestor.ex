@@ -23,7 +23,6 @@ defmodule Ryker.Slack.AttachmentIngestor do
   # artifacts per turn. Two per source event keeps every active attachment
   # model-visible without silently truncating a later correction.
   @maximum_files 2
-  @maximum_bytes 8 * 1_024 * 1_024
 
   @spec ingest(%{audience: atom(), input: Ingress.Input.t()}, map()) ::
           {:ok, %{audience: atom(), input: Ingress.Input.t()}} | {:error, term()}
@@ -65,7 +64,10 @@ defmodule Ryker.Slack.AttachmentIngestor do
   defp ingest_file(input, %{} = file, _index, total, options) do
     case stored(input, file, total, options) do
       {:ok, artifact} ->
-        {:ok, available(artifact, file), total + artifact.byte_size}
+        # Cache hits have no downloader to enforce the remaining byte limit.
+        if total + artifact.byte_size <= Artifacts.maximum_bytes(),
+          do: {:ok, available(artifact, file), total + artifact.byte_size},
+          else: {:ok, unavailable("attachment_bytes_exceeded", file), total}
 
       {:unavailable, reason} ->
         {:ok, unavailable(reason, file), total}
@@ -86,7 +88,7 @@ defmodule Ryker.Slack.AttachmentIngestor do
          :ok <- transcribable(file),
          :ok <- available_capacity(file, total),
          {:ok, resolved, data} <-
-           options.downloader.download(options.client, file, @maximum_bytes - total),
+           options.downloader.download(options.client, file, Artifacts.maximum_bytes() - total),
          {:ok, media_type} <- readable(resolved["mimetype"], data),
          {:ok, artifact} <-
            options.store.put(%{
@@ -138,7 +140,7 @@ defmodule Ryker.Slack.AttachmentIngestor do
   defp lasting?(_answer), do: false
 
   defp existing(store, source_ref) do
-    case store.fetch_source("slack", source_ref) do
+    case store.fetch_source_metadata("slack", source_ref) do
       {:ok, artifact} -> {:ok, artifact}
       {:error, :input_artifact_not_found} -> {:miss, source_ref}
       {:error, reason} -> {:error, reason}
@@ -215,12 +217,11 @@ defmodule Ryker.Slack.AttachmentIngestor do
 
   defp readable(_declared, _data), do: {:error, :unsupported_media_type}
 
-  defp available_capacity(%{"size" => size}, total)
-       when is_integer(size) and size > 0 and total <= @maximum_bytes - size,
-       do: :ok
-
-  defp available_capacity(%{"size" => size}, _total) when is_integer(size) and size > 0,
-    do: {:error, :attachment_capacity_exceeded}
+  defp available_capacity(%{"size" => size}, total) when is_integer(size) and size > 0 do
+    if total + size <= Artifacts.maximum_bytes(),
+      do: :ok,
+      else: {:error, :attachment_capacity_exceeded}
+  end
 
   defp available_capacity(_file, _total), do: {:error, {:slack_file_rejected, :metadata}}
 
@@ -294,7 +295,7 @@ defmodule Ryker.Slack.AttachmentIngestor do
 
   defp options(%{client: _client, downloader: downloader, store: store} = settings) do
     if Adapter.implements?(downloader, download: 3, resolve: 2) and
-         Adapter.implements?(store, fetch_source: 2, put: 1),
+         Adapter.implements?(store, fetch_source_metadata: 2, put: 1),
        do: {:ok, Map.take(settings, [:client, :downloader, :store])},
        else: {:error, {:invalid_slack_attachment_ingestor, :settings}}
   end

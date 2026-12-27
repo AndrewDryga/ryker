@@ -302,11 +302,11 @@ defmodule Ryker.GitHub.ReviewFollowup do
   end
 
   @doc "An explicit label may recover an unfinished review without duplicating one in flight."
-  def record_label(input, settings) do
+  def record_label(input, settings, event) do
     Repo.transaction(fn ->
       with {:ok, receipt} <- Ingress.Inbox.record(input, settings),
            {:ok, result} <- retry_label(input, settings, receipt),
-           :ok <- remember_rearm(input, result) do
+           :ok <- remember_rearm(event, result) do
         result
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -314,8 +314,11 @@ defmodule Ryker.GitHub.ReviewFollowup do
     end)
   end
 
-  defp remember_rearm(input, %{status: :rearmed}), do: GitHub.Events.remember_review_rearm(input)
-  defp remember_rearm(_input, _receipt), do: :ok
+  defp remember_rearm(event, %{status: :rearmed}) do
+    with {:ok, _} <- GitHub.Events.complete(event, "routed", "review_rearmed"), do: :ok
+  end
+
+  defp remember_rearm(_event, _receipt), do: :ok
 
   defp retry_label(
          %{event_ref: event_ref},

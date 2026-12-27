@@ -122,6 +122,7 @@ defmodule Ryker.Delivery.RequestTest do
           [Map.put(hd(artifacts), "extra", true)],
           [%{hd(artifacts) | "bytes" => 0}],
           [%{hd(artifacts) | "name" => "../chart.png"}],
+          [%{hd(artifacts) | "name" => "  "}],
           [%{hd(artifacts) | "ref" => "bad ref"}],
           [%{hd(artifacts) | "sha256" => String.duplicate("a", 64)}],
           [%{hd(artifacts) | "media_type" => "text/plain"}],
@@ -160,7 +161,18 @@ defmodule Ryker.Delivery.RequestTest do
     assert {:ok, %Request{upload_refs: ["F101"]}} =
              Request.new(Map.put(attributes, :upload_refs, ["F101"]))
 
-    for invalid <- [:invalid, [nil], ["bad ref"], ["F101", "F102"]] do
+    longest = "._:-" <> String.duplicate("a", 252)
+    assert {:ok, _} = Request.new(Map.put(attributes, :upload_refs, [longest]))
+
+    for invalid <- [
+          :invalid,
+          [nil],
+          ["  "],
+          [<<255>>],
+          [longest <> "a"],
+          ["bad ref"],
+          ["F101", "F102"]
+        ] do
       assert Request.new(Map.put(attributes, :upload_refs, invalid)) ==
                {:error, {:invalid_delivery_request, :upload_refs}}
     end

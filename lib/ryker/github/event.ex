@@ -17,6 +17,7 @@ defmodule Ryker.GitHub.Event do
     field(:denial_thread, :string)
     field(:denial_reserved_at, :utc_datetime_usec)
     field(:occurred_at, :utc_datetime_usec)
+    field(:takeover_at, :utc_datetime_usec)
     field(:processed_at, :utc_datetime_usec)
     field(:duplicate_count, :integer, default: 0)
     field(:last_duplicate_at, :utc_datetime_usec)

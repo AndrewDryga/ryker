@@ -12,11 +12,12 @@ defmodule Ryker.Delivery.HostNote do
   alias Ryker.Delivery.{Adapters, Request}
 
   @enforce_keys [:conversation_ref, :execution_mode, :message, :ref, :thread_ref, :transport]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [frozen_at: nil]
 
   @type t :: %__MODULE__{
           conversation_ref: String.t(),
           execution_mode: :live | :shadow,
+          frozen_at: DateTime.t() | nil,
           message: String.t(),
           ref: String.t(),
           thread_ref: String.t() | nil,
@@ -61,6 +62,7 @@ defmodule Ryker.Delivery.HostNote do
     Request.new(%{
       conversation_ref: note.conversation_ref,
       document: %{"message" => note.message},
+      frozen_at: note.frozen_at,
       kind: :message,
       ref: note.ref,
       source_item_ref: nil,

@@ -43,6 +43,7 @@ defmodule Ryker.Slack.SessionStopNotices do
   defp message(notice) do
     %Delivery.HostNote{
       transport: "slack",
+      frozen_at: notice.inserted_at,
       conversation_ref: ConversationRef.slack(notice.workspace_ref, notice.channel_ref),
       thread_ref: notice.thread_ref,
       execution_mode: :live,

@@ -86,7 +86,19 @@ defmodule Ryker.Artifacts do
   """
   @spec fetch_source(String.t(), String.t()) :: {:ok, Artifact.t()} | {:error, term()}
   def fetch_source(source_kind, source_ref) do
-    Artifact.Query.by_source(source_kind, source_ref)
+    source_kind |> Artifact.Query.by_source(source_ref) |> fetch_artifact()
+  end
+
+  @doc "Read the descriptor for a previously saved attachment without loading its bytes."
+  def fetch_source_metadata(source_kind, source_ref) do
+    source_kind
+    |> Artifact.Query.by_source(source_ref)
+    |> Artifact.Query.select_metadata()
+    |> fetch_artifact()
+  end
+
+  defp fetch_artifact(query) do
+    query
     |> Repo.fetch()
     |> case do
       {:ok, artifact} -> {:ok, artifact}
@@ -133,7 +145,7 @@ defmodule Ryker.Artifacts do
   def coop_inputs(refs) do
     with true <- is_list(refs) and length(refs) <= 5,
          {:ok, artifacts} <- fetch_many(refs),
-         true <- Enum.sum(Enum.map(artifacts, & &1.byte_size)) <= @maximum_bytes,
+         :ok <- check_budget(artifacts),
          true <- Enum.all?(artifacts, &stored_artifact_valid?/1) do
       {:ok,
        Enum.map(artifacts, fn artifact ->
@@ -148,6 +160,13 @@ defmodule Ryker.Artifacts do
       false -> {:error, :input_artifact_bound_exceeded}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  @doc "All referenced files together must fit a single Coop turn."
+  def check_budget(artifacts) do
+    if Enum.sum(Enum.map(artifacts, & &1.byte_size)) <= @maximum_bytes,
+      do: :ok,
+      else: {:error, :input_artifact_bound_exceeded}
   end
 
   @doc "The most bytes one artifact, or all a turn takes together, may hold: 8 MiB."

@@ -87,7 +87,7 @@ defmodule Ryker.Work.SubmissionBuilder do
              Prompt.build(context, contract.mode, contract.output_schema),
              contract.output_schema,
              contract.contract_version,
-             model_artifact_refs(context),
+             Enum.map(model_artifacts(context), & &1["artifact_ref"]),
              Map.new(skills, &{&1["name"], &1["document"]})
            ) do
       {:ok,
@@ -437,22 +437,16 @@ defmodule Ryker.Work.SubmissionBuilder do
     bare = Enum.reduce(@optional_notes, context, &without_notes/2)
     measure = &measure_inputs(bare, snapshot, documents, &1)
 
-    dropped =
-      if fits?(measure.(0)), do: 0, else: fewest_dropped(1, length(historical), measure)
+    fit =
+      case measure.(0) do
+        {:ok, inputs} -> {:ok, inputs}
+        {:error, reason} when historical == [] -> {:error, reason}
+        {:error, _reason} -> measure.(fewest_dropped(1, length(historical), measure))
+      end
 
-    case measure.(dropped) do
-      %{bytes: bytes, artifacts: artifacts} = fit
-      when bytes <= @maximum_context_bytes and artifacts <= 5 ->
-        {fitted, eligible} =
-          context |> Map.put("inputs", fit.inputs) |> fit_optional_notes()
-
-        {:ok, fitted, eligible}
-
-      %{artifacts: artifacts} when artifacts > 5 ->
-        {:error, {:work_active_artifact_overflow, artifacts, 5}}
-
-      %{bytes: bytes} ->
-        {:error, {:work_active_input_bytes_overflow, bytes, @maximum_context_bytes}}
+    with {:ok, inputs} <- fit do
+      {fitted, eligible} = context |> Map.put("inputs", inputs) |> fit_optional_notes()
+      {:ok, fitted, eligible}
     end
   end
 
@@ -477,17 +471,31 @@ defmodule Ryker.Work.SubmissionBuilder do
       "omitted_count" => total_count - length(selected)
     }
 
-    measured = Map.put(bare, "inputs", inputs)
-
-    %{
-      artifacts: measured |> model_artifact_refs() |> length(),
-      bytes: CanonicalJSON.encoded_size(measured),
-      inputs: inputs
-    }
+    with :ok <- check_size(Map.put(bare, "inputs", inputs)), do: {:ok, inputs}
   end
 
-  defp fits?(%{bytes: bytes, artifacts: artifacts}),
-    do: bytes <= @maximum_context_bytes and artifacts <= 5
+  # Ingress checked the descriptors against the stored bytes. Count each
+  # file once, without reloading its body during each fitting attempt.
+  defp check_size(context) do
+    artifacts = model_artifacts(context)
+    total = Enum.sum(for %{"bytes" => size} <- artifacts, is_integer(size), do: size)
+    limit = Artifacts.maximum_bytes()
+    bytes = CanonicalJSON.encoded_size(context)
+
+    cond do
+      length(artifacts) > 5 ->
+        {:error, {:work_active_artifact_overflow, length(artifacts), 5}}
+
+      total > limit ->
+        {:error, {:work_active_artifact_bytes_overflow, total, limit}}
+
+      bytes > @maximum_context_bytes ->
+        {:error, {:work_active_input_bytes_overflow, bytes, @maximum_context_bytes}}
+
+      true ->
+        :ok
+    end
+  end
 
   # The fewest of `low..high` earlier messages to drop for the briefing to
   # fit; `high`, all of them, when none is enough.
@@ -496,13 +504,14 @@ defmodule Ryker.Work.SubmissionBuilder do
   defp fewest_dropped(low, high, measure) do
     middle = div(low + high, 2)
 
-    if fits?(measure.(middle)),
+    if match?({:ok, _}, measure.(middle)),
       do: fewest_dropped(low, middle, measure),
       else: fewest_dropped(middle + 1, high, measure)
   end
 
   defp continuation_context(episode, session, snapshot, records, previous, metadata) do
     delivery = historical_delivery(previous, episode, session)
+    items = current_documents(snapshot.active, episode)
 
     context =
       %{
@@ -517,18 +526,7 @@ defmodule Ryker.Work.SubmissionBuilder do
           "prior_input_count" => snapshot.total_count
         },
         "current_inputs" => %{
-          "items" =>
-            Enum.map(
-              snapshot.active,
-              &input_document(
-                &1,
-                episode,
-                Map.new(Episodes.Origins.for_episode(episode.id), fn origin ->
-                  {origin.input_ref, origin}
-                end),
-                routing_notes(episode)
-              )
-            ),
+          "items" => items,
           "omitted_count" => 0
         },
         "signals" => signal_summary(episode),
@@ -550,47 +548,51 @@ defmodule Ryker.Work.SubmissionBuilder do
       |> put_thread_backdrop(current_thread_backdrop(episode, snapshot.active))
       |> fit_optional_notes()
 
-    context_bytes = context |> CanonicalJSON.encode!() |> byte_size()
-
-    if context_bytes <= @maximum_context_bytes,
-      do: {:ok, context, eligible},
-      else: {:error, {:work_active_input_bytes_overflow, context_bytes, @maximum_context_bytes}}
+    with :ok <- check_size(context), do: {:ok, context, eligible}
   end
 
-  defp model_artifact_refs(%{"mode" => "full", "inputs" => %{"items" => items}}),
-    do: artifact_refs_from_items(items)
+  defp current_documents([], _episode), do: []
 
-  defp model_artifact_refs(%{
+  defp current_documents(events, episode) do
+    origins = Map.new(Episodes.Origins.for_episode(episode.id), &{&1.input_ref, &1})
+    notes = routing_notes(episode)
+    Enum.map(events, &input_document(&1, episode, origins, notes))
+  end
+
+  defp model_artifacts(%{"mode" => "full", "inputs" => %{"items" => items}}),
+    do: artifacts_from_items(items)
+
+  defp model_artifacts(%{
          "mode" => "continuation",
          "current_inputs" => %{"items" => items}
        }),
-       do: artifact_refs_from_items(items)
+       do: artifacts_from_items(items)
 
-  defp model_artifact_refs(_context), do: []
+  defp model_artifacts(_context), do: []
 
-  defp artifact_refs_from_items(items) do
+  defp artifacts_from_items(items) do
     items
-    |> Enum.flat_map(&collect_artifact_refs(&1["content"]))
-    |> Enum.uniq()
+    |> Enum.flat_map(&collect_artifacts(&1["content"]))
+    |> Enum.uniq_by(& &1["artifact_ref"])
   end
 
   # A voice message or video reaches the model as the transcript beside it in
   # the input; Coop takes no audio or video file.
-  defp collect_artifact_refs(%{"artifact_ref" => ref, "status" => "available"} = descriptor)
+  defp collect_artifacts(%{"artifact_ref" => ref, "status" => "available"} = descriptor)
        when is_binary(ref) do
-    if Artifacts.recording?(descriptor["media_type"]), do: [], else: [ref]
+    if Artifacts.recording?(descriptor["media_type"]), do: [], else: [descriptor]
   end
 
-  defp collect_artifact_refs(%{} = value) do
+  defp collect_artifacts(%{} = value) do
     value
     |> Enum.sort_by(fn {key, _value} -> key end)
-    |> Enum.flat_map(fn {_key, child} -> collect_artifact_refs(child) end)
+    |> Enum.flat_map(fn {_key, child} -> collect_artifacts(child) end)
   end
 
-  defp collect_artifact_refs(value) when is_list(value),
-    do: Enum.flat_map(value, &collect_artifact_refs/1)
+  defp collect_artifacts(value) when is_list(value),
+    do: Enum.flat_map(value, &collect_artifacts/1)
 
-  defp collect_artifact_refs(_value), do: []
+  defp collect_artifacts(_value), do: []
 
   defp resume_cause(%Episodes.Episode{active_input_refs: [_first | _rest]}, _previous),
     do: "new_input"

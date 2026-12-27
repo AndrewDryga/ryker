@@ -18,6 +18,7 @@ defmodule Ryker.Slack.Collections do
   alias Ryker.Memories
   alias Ryker.Repo
   alias Ryker.Schedules
+  alias Ryker.Slack.Client.Messages
   alias Ryker.Slack.{Collection, SavedEntity}
 
   @page_size 5
@@ -27,6 +28,7 @@ defmodule Ryker.Slack.Collections do
   @type request :: %{
           channel_ref: String.t(),
           request_ref: String.t(),
+          source_message_ref: String.t(),
           thread_ref: String.t(),
           workspace_ref: String.t()
         }
@@ -143,11 +145,13 @@ defmodule Ryker.Slack.Collections do
   end
 
   defp post_once(document, delivery_ref, request, options) do
-    case options.api.find_message(
+    case Messages.find_delivery(
+           options.api,
            options.client,
            request.channel_ref,
            request.thread_ref,
-           delivery_ref
+           delivery_ref,
+           request.source_message_ref
          ) do
       {:ok, _message_ref} ->
         :ok

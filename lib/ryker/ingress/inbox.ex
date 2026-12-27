@@ -935,6 +935,23 @@ defmodule Ryker.Ingress.Inbox do
     end
   end
 
+  # Grafana recalculates its group title and message when another alert
+  # joins. Keep the first display text for this occurrence. Its annotations,
+  # labels, status, destination and other fields must still match exactly.
+  defp reconcile_record(
+         %Input{
+           source: %{kind: "webhook"},
+           event_ref: "grafana-event:" <> _,
+           content: %{"payload" => %{"adapter" => "grafana"}}
+         } = input,
+         %Entry{content: %{"payload" => %{"adapter" => "grafana"} = original}} = entry,
+         %{revision_ties: :receipt_order_unbounded}
+       ) do
+    display = Map.take(original, ~w(title summary))
+    content = Map.update!(input.content, "payload", &Map.merge(&1, display))
+    reconcile(%{input | content: content, revision: entry.revision}, entry, entry.execution_mode)
+  end
+
   defp reconcile_record(input, %Entry{} = entry, %{revision_ties: revision_ties})
        when revision_ties in [:receipt_order, :receipt_order_unbounded],
        do: reconcile(%{input | revision: entry.revision}, entry, entry.execution_mode)

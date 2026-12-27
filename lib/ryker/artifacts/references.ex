@@ -47,7 +47,8 @@ defmodule Ryker.Artifacts.References do
   def attach_turn(turn_id, refs) when is_binary(turn_id) and is_list(refs) do
     with :ok <- transaction_open(),
          true <- Enum.uniq(refs) == refs,
-         {:ok, artifacts} <- fetch_and_lock_artifacts(refs) do
+         {:ok, artifacts} <- fetch_and_lock_artifacts(refs),
+         :ok <- Ryker.Artifacts.check_budget(artifacts) do
       now = DateTime.utc_now()
 
       rows =
@@ -84,6 +85,7 @@ defmodule Ryker.Artifacts.References do
         Artifact.Query.by_refs(refs)
         |> Artifact.Query.ordered_by_ref()
         |> Artifact.Query.lock_for_key_share()
+        |> Artifact.Query.select_metadata()
         |> Repo.all()
 
       if length(artifacts) == length(refs),

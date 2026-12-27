@@ -116,14 +116,17 @@ defmodule Ryker.GitHub.Events do
 
   def complete(%Event{} = event, disposition, reason)
       when disposition in @dispositions do
-    event
-    |> Changeset.change(%{
-      disposition: disposition,
-      reason: bounded(reason),
-      processed_at: Repo.now!()
-    })
-    |> Repo.update()
-    |> tap(fn _result -> broadcast_delivery_updated(event.binding_ref) end)
+    query = event |> Event.Query.owned() |> Event.Query.select_rows()
+    fields = [disposition: disposition, reason: bounded(reason), processed_at: Repo.now!()]
+
+    case Repo.update_all(query, set: fields) do
+      {1, [updated]} ->
+        broadcast_delivery_updated(event.binding_ref)
+        {:ok, updated}
+
+      {0, []} ->
+        {:error, :stale_github_delivery}
+    end
   end
 
   def complete(:duplicate, _disposition, _reason), do: {:ok, :duplicate}
@@ -131,13 +134,6 @@ defmodule Ryker.GitHub.Events do
   @doc "Whether this signed label already recovered a review, even under another delivery header."
   def review_rearmed?(%{source: %{ref: binding}, event_ref: "github-label:" <> digest}) do
     Repo.exists?(Event.Query.rearmed_review_label(binding, digest))
-  end
-
-  @doc "Settles the delivery in the same transaction as the review recovery."
-  def remember_review_rearm(input) do
-    event = Repo.fetch!(Event.Query.by_delivery(input.source.ref, input.content["delivery_ref"]))
-
-    with {:ok, _event} <- complete(event, "routed", "review_rearmed"), do: :ok
   end
 
   @doc """
@@ -168,20 +164,30 @@ defmodule Ryker.GitHub.Events do
   end
 
   @doc """
-  The deliveries among `delivery_refs` that were taken and will not be taken
-  again: recorded, and neither failed nor abandoned.
+  A GUID can cover several bindings. Keep it pending while a listener owns
+  any receipt. Once free, retry if any binding failed or was abandoned.
   """
-  @spec settled([String.t()]) :: MapSet.t(String.t())
-  def settled([]), do: MapSet.new()
+  @spec delivery_states([String.t()]) :: %{String.t() => :active | :retry | :settled}
+  def delivery_states([]), do: %{}
 
-  def settled(delivery_refs) when is_list(delivery_refs) do
-    recorded = Event.Query.by_delivery_refs(delivery_refs)
-    retryable = Event.Query.retryable(recorded, abandoned_before(Repo.now!()))
+  def delivery_states(delivery_refs) do
+    cutoff = abandoned_before(Repo.now!())
 
-    MapSet.difference(
-      MapSet.new(Repo.all(Event.Query.select_delivery_refs(recorded))),
-      MapSet.new(Repo.all(Event.Query.select_delivery_refs(retryable)))
-    )
+    delivery_refs
+    |> Event.Query.by_delivery_refs()
+    |> Event.Query.select_delivery_states()
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn {ref, disposition, started}, states ->
+      state =
+        cond do
+          states[ref] == :active -> :active
+          disposition == "received" and DateTime.compare(started, cutoff) != :lt -> :active
+          disposition in ["received", "failed"] -> :retry
+          true -> Map.get(states, ref, :settled)
+        end
+
+      Map.put(states, ref, state)
+    end)
   end
 
   @doc """
@@ -210,7 +216,9 @@ defmodule Ryker.GitHub.Events do
       |> Event.Query.retryable(abandoned_before(now))
       |> Event.Query.select_rows()
 
-    case Repo.update_all(query, set: [disposition: "received", reason: nil, processed_at: nil]) do
+    case Repo.update_all(query,
+           set: [disposition: "received", reason: nil, processed_at: nil, takeover_at: now]
+         ) do
       {1, [event]} ->
         broadcast_delivery_updated(binding_ref)
         {:ok, event}
