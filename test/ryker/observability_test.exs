@@ -33,6 +33,30 @@ defmodule Ryker.ObservabilityTest do
 
   @now ~U[2026-08-29 12:00:00.000000Z]
 
+  # Each readiness probe issued four statements per queue, even when idle.
+  # A count and its oldest timestamp also disagreed if a claim landed between reads.
+  test "each queue measures claimable and leased work in one snapshot" do
+    {result, statements} =
+      Ryker.QueryWork.statements(fn -> Observability.Queues.snapshot(@now) end)
+
+    assert {:ok, queues} = result
+    assert Enum.all?(queues, &(&1.active_leases == 0 and &1.claimable == 0))
+    # Retention also reads the sessions with protected working copies.
+    assert length(statements) <= length(queues) + 1
+  end
+
+  # Every readiness check and Activity refresh re-read worker states and
+  # checkpoint history just to count the same rows.
+  test "fleet totals share the reads that supply their breakdown and latest checkpoint" do
+    {result, statements} =
+      Ryker.QueryWork.statements(fn -> Observability.Fleet.snapshot(@now) end)
+
+    assert {:ok, fleet} = result
+    assert fleet.current_placements == Enum.sum(Map.values(fleet.placements))
+    assert Ryker.QueryWork.count(statements, "coop_workers") == 1
+    assert Ryker.QueryWork.count(statements, "coop_worker_workspace_checkpoints") == 1
+  end
+
   # During disk isolation, the retiring worker keeps reporting its retained
   # storage. That headroom cannot make an exhausted receiving worker ready.
   test "retiring worker headroom cannot mask refused storage on the receiving worker" do

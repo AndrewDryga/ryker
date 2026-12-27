@@ -551,8 +551,8 @@ defmodule Ryker.Admission.Prompt do
 
   @doc "Whether the complete prompt and frozen context both fit with the supplied inputs."
   def fits?(context) do
-    byte_size(CanonicalJSON.encode!(request(context))) <= @max_encoded_bytes and
-      byte_size(CanonicalJSON.encode!(Context.fitting_snapshot(context))) <= @max_snapshot_bytes
+    CanonicalJSON.encoded_size(request(context)) <= @max_encoded_bytes and
+      CanonicalJSON.encoded_size(Context.fitting_snapshot(context)) <= @max_snapshot_bytes
   end
 
   defp fit_context_memory(context, key) do
@@ -569,7 +569,9 @@ defmodule Ryker.Admission.Prompt do
   defp with_previews(context, captured, limit),
     do: %{context | candidates: Enum.map(captured, &Candidate.with_preview_limit(&1, limit))}
 
-  defp expand_previews(context, [], _lower, _upper), do: context
+  # When narrowing left both messages intact, every larger limit gives
+  # the same prompt and snapshot.
+  defp expand_previews(%{candidates: captured} = context, captured, _lower, _upper), do: context
 
   defp expand_previews(context, captured, limit, limit),
     do: with_previews(context, captured, limit)
@@ -585,7 +587,7 @@ defmodule Ryker.Admission.Prompt do
   defp fit_memory(request, key) do
     notes = get_in(request, ["context", key]) || []
 
-    if notes != [] and byte_size(CanonicalJSON.encode!(request)) > @max_encoded_bytes do
+    if notes != [] and CanonicalJSON.encoded_size(request) > @max_encoded_bytes do
       kept = Enum.drop(notes, -1)
 
       request

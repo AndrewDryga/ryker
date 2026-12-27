@@ -10,6 +10,7 @@ defmodule Ryker.Knowledge.KnowledgeSourcesTest do
   alias Ryker.Learning.ConversationObservation
   alias Ryker.Learning.LearningSources
   alias Ryker.Learning.Observations
+  alias Ryker.QueryWork
   alias Ryker.Repo
 
   setup do
@@ -84,13 +85,21 @@ defmodule Ryker.Knowledge.KnowledgeSourcesTest do
     assert Repo.aggregate(ConversationKnowledge, :count) == 1
     dependencies = LearningSources.merge([raw, LearningSources.document_sources(offered)])
 
-    assert Repo.transaction(fn ->
-             Knowledge.record_sources_in_transaction(entries, proposal(), [offered], %{
-               result_ref: "learning-result:complete-offered-topic",
-               source_dependencies: dependencies,
-               omissions: []
-             })
-           end) == {:ok, :ok}
+    # A 10,000-source write exhausted its transaction while storing memberships.
+    # Once the plan has resolved the roots under lock, saving must reuse them.
+    {result, statements} =
+      QueryWork.statements(fn ->
+        Repo.transaction(fn ->
+          Knowledge.record_sources_in_transaction(entries, proposal(), [offered], %{
+            result_ref: "learning-result:complete-offered-topic",
+            source_dependencies: dependencies,
+            omissions: []
+          })
+        end)
+      end)
+
+    assert result == {:ok, :ok}
+    assert Enum.count(statements, &String.contains?(&1.sql, "FROM ryker_learning_roots($1)")) <= 4
 
     assert length(Knowledge.context(hd(entries), "tenant-infra")) == 2
     Ryker.Fixtures.Knowledge.revoke!(old_source)

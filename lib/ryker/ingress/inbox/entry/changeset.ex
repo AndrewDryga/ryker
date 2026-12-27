@@ -130,13 +130,12 @@ defmodule Ryker.Ingress.Inbox.Entry.Changeset do
   defp bounded_envelope(nil), do: nil
 
   defp bounded_envelope(envelope) when is_map(envelope) do
-    case Ryker.CanonicalJSON.validate(envelope) do
+    case Ryker.CanonicalJSON.validate(envelope, max_bytes: @envelope_bytes) do
       :ok ->
-        bytes = envelope |> Ryker.CanonicalJSON.encode!() |> byte_size()
+        envelope
 
-        if bytes <= @envelope_bytes,
-          do: envelope,
-          else: %{"omitted" => "oversized", "bytes" => bytes, "bound" => @envelope_bytes}
+      {:error, {:too_large, bytes, bound}} ->
+        %{"omitted" => "oversized", "bytes" => bytes, "bound" => bound}
 
       {:error, _reason} ->
         %{"omitted" => "invalid"}
@@ -148,12 +147,7 @@ defmodule Ryker.Ingress.Inbox.Entry.Changeset do
   # A receipt is small structured evidence; anything malformed or oversized is
   # dropped rather than failing the input, and its absence reads as unrecorded.
   defp bounded_receipt(receipt) when is_map(receipt) do
-    with :ok <- Ryker.CanonicalJSON.validate(receipt),
-         true <- byte_size(Ryker.CanonicalJSON.encode!(receipt)) <= 8_192 do
-      receipt
-    else
-      _ -> nil
-    end
+    if Ryker.CanonicalJSON.validate(receipt, max_bytes: 8_192) == :ok, do: receipt
   end
 
   defp bounded_receipt(_receipt), do: nil

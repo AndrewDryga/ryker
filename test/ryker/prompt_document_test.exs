@@ -4,6 +4,21 @@ defmodule Ryker.PromptDocumentTest do
   use ExUnit.Case, async: true
   alias Ryker.PromptDocument
 
+  # Repository reading has ten fallback steps. A prompt already within
+  # budget paid for ten full encodings before it could be submitted.
+  test "the cost of a fitting prompt is independent of unused fallback steps" do
+    context = %{"items" => Enum.to_list(1..1_000)}
+    steps = List.duplicate(fn _ -> flunk("already fits") end, 20)
+    assert PromptDocument.fits?("Read.", context, 8_000)
+
+    {:reductions, start} = Process.info(self(), :reductions)
+    assert PromptDocument.fit("Read.", context, 8_000, [hd(steps)]) == context
+    {:reductions, middle} = Process.info(self(), :reductions)
+    assert PromptDocument.fit("Read.", context, 8_000, steps) == context
+    {:reductions, finish} = Process.info(self(), :reductions)
+    assert finish - middle < 4 * (middle - start)
+  end
+
   test "the instructions lead, then the context in the order given, then the rest alphabetically" do
     prompt = %{
       "context" => %{"zeta" => 1, "input" => "hi", "alpha" => [true], "repository" => "r"},

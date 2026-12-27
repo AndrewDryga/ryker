@@ -51,43 +51,45 @@ defmodule Ryker.GitHub.Payload do
   defp without_files(%{} = commit), do: Map.drop(commit, ~w(added modified removed))
   defp without_files(other), do: other
 
-  # Each pass cuts the longest text by what is still too much, so a text's
-  # escaped size only costs another pass.
+  # A cut either covers the excess or reaches the minimum. Escaping can
+  # only increase the savings, so no field ever needs a second cut.
   defp cut_to(payload, budget) do
-    excess = byte_size(CanonicalJSON.encode!(payload)) - budget
+    excess = CanonicalJSON.encoded_size(payload) - budget
 
-    case excess > 0 and longest_text(payload, [], nil) do
-      false ->
-        {:ok, payload}
-
-      {path, text} when byte_size(text) > @shortest_cut ->
-        keep = max(@shortest_cut, byte_size(text) - excess)
-        payload |> put_in(path, Text.cut(text, keep)) |> cut_to(budget)
-
-      _all_short ->
-        {:error, :too_large}
+    if excess > 0 do
+      payload
+      |> long_texts([])
+      |> Enum.sort_by(fn {_path, text} -> byte_size(text) end, :desc)
+      |> cut_texts(payload, excess)
+    else
+      {:ok, payload}
     end
   end
 
-  defp longest_text(%{} = map, path, longest) do
+  defp cut_texts(_texts, payload, excess) when excess <= 0, do: {:ok, payload}
+  defp cut_texts([], _payload, _excess), do: {:error, :too_large}
+
+  defp cut_texts([{path, text} | rest], payload, excess) do
+    cut = Text.cut(text, max(@shortest_cut, byte_size(text) - excess))
+    saved = CanonicalJSON.encoded_size(text) - CanonicalJSON.encoded_size(cut)
+    cut_texts(rest, put_in(payload, Enum.reverse(path), cut), excess - saved)
+  end
+
+  # Stable size ties follow the original key and array order.
+  defp long_texts(%{} = map, path) do
     map
     |> Enum.sort()
-    |> Enum.reduce(longest, fn {key, value}, longest ->
-      longest_text(value, path ++ [Access.key(key)], longest)
-    end)
+    |> Enum.flat_map(fn {key, value} -> long_texts(value, [Access.key(key) | path]) end)
   end
 
-  defp longest_text(list, path, longest) when is_list(list) do
+  defp long_texts(list, path) when is_list(list) do
     list
     |> Enum.with_index()
-    |> Enum.reduce(longest, fn {value, index}, longest ->
-      longest_text(value, path ++ [Access.at(index)], longest)
-    end)
+    |> Enum.flat_map(fn {value, index} -> long_texts(value, [Access.at(index) | path]) end)
   end
 
-  defp longest_text(text, path, {_path, longest_text} = longest) when is_binary(text),
-    do: if(byte_size(text) > byte_size(longest_text), do: {path, text}, else: longest)
+  defp long_texts(text, path) when is_binary(text) and byte_size(text) > @shortest_cut,
+    do: [{path, text}]
 
-  defp longest_text(text, path, nil) when is_binary(text), do: {path, text}
-  defp longest_text(_value, _path, longest), do: longest
+  defp long_texts(_value, _path), do: []
 end

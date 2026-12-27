@@ -19,8 +19,9 @@ defmodule Ryker.CoopFleet.WorkspaceCheckpointTransfer.Query do
     )
   end
 
-  def select_latest_insert(queryable),
-    do: select(queryable, [coop_worker_workspace_checkpoints: t], max(t.inserted_at))
+  def select_summary(queryable) do
+    select(queryable, [coop_worker_workspace_checkpoints: t], {count(t.id), max(t.inserted_at)})
+  end
 
   @doc """
   The latest checkpoint a replacement of `session` may restore, with the

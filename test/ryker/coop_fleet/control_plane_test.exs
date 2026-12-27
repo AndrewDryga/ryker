@@ -2034,6 +2034,36 @@ defmodule Ryker.CoopFleet.ControlPlaneTest do
              [1, 2, 3, 4, 5]
   end
 
+  # Every readiness probe scanned the entire event history of every live
+  # placement just to find the last number in each of its two streams.
+  test "fleet lag reads only the end of each independent event stream" do
+    {placement, _poll} = progress_kept_through_three("lag")
+    event = Repo.one!(from(e in Event, where: e.sequence == 3))
+
+    row =
+      Map.take(event, [
+        :worker_id,
+        :session_id,
+        :placement_id,
+        :placement_generation,
+        :payload,
+        :payload_fingerprint,
+        :inserted_at
+      ])
+
+    rows = for sequence <- 1..400, do: Map.merge(row, %{kind: "turn", sequence: sequence})
+    Repo.insert_all(Event, rows)
+
+    Repo.update_all(from(p in Placement, where: p.id == ^placement.id),
+      set: [last_acked_event_sequence: 395, last_acked_session_event_sequence: 2]
+    )
+
+    {result, statements} = QueryWork.statements(&Observability.fleet/0)
+    assert {:ok, %{event_cursor_lag: 6}} = result
+    [lag] = Enum.filter(statements, &String.contains?(&1.sql, "coop_worker_events"))
+    assert QueryWork.rows_scanned([lag], "coop_worker_events") <= 2
+  end
+
   # A full page held the worker lock across 200 inserts. Losing the reply
   # added another 200 reads before the worker could take its next command.
   test "a full page of worker progress is stored and verified in batches" do

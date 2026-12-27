@@ -92,9 +92,9 @@ defmodule Ryker.Delivery.JSONClient do
   defp request_body(nil, headers), do: {:ok, nil, headers}
 
   defp request_body(document, headers) do
-    case CanonicalJSON.validate(document, max_bytes: @maximum_request_bytes) do
-      :ok ->
-        {:ok, CanonicalJSON.encode!(document), [{"content-type", "application/json"} | headers]}
+    case CanonicalJSON.encode(document, max_bytes: @maximum_request_bytes) do
+      {:ok, encoded} ->
+        {:ok, encoded, [{"content-type", "application/json"} | headers]}
 
       {:error, _reason} ->
         {:error, {:invalid_delivery_json_request, :document}}

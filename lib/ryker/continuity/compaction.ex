@@ -276,7 +276,7 @@ defmodule Ryker.Continuity.Compaction do
     |> Kernel.++(new_refs)
     |> Enum.uniq()
     |> Enum.sort()
-    |> bounded_json_items(@maximum_rollup_source_refs, @maximum_rollup_source_ref_bytes)
+    |> bounded_json_items(@maximum_rollup_source_refs, @maximum_rollup_source_ref_bytes - 2)
   end
 
   defp merged_source_scopes(existing_scopes, sources) do
@@ -424,19 +424,15 @@ defmodule Ryker.Continuity.Compaction do
   end
 
   defp merge_list_field(states, field, merged) do
-    states
-    |> Enum.flat_map(fn {_updated_at, state} -> state[field] end)
-    |> Enum.uniq()
-    |> Enum.take(20)
-    |> Enum.reduce_while(merged, &append_bounded_value(&1, &2, field))
-  end
+    available = @maximum_state_bytes - CanonicalJSON.encoded_size(merged)
 
-  defp append_bounded_value(value, current, field) do
-    candidate = Map.update!(current, field, &(&1 ++ [value]))
+    kept =
+      states
+      |> Stream.flat_map(fn {_updated_at, state} -> state[field] end)
+      |> Stream.uniq()
+      |> bounded_json_items(20, available)
 
-    if byte_size(CanonicalJSON.encode!(candidate)) <= @maximum_state_bytes,
-      do: {:cont, candidate},
-      else: {:halt, current}
+    Map.put(merged, field, kept)
   end
 
   defp summary_source_scope(summary) do
@@ -455,7 +451,7 @@ defmodule Ryker.Continuity.Compaction do
 
   defp exact_source_scopes(scopes) do
     if length(scopes) <= @maximum_rollup_source_scopes and
-         byte_size(CanonicalJSON.encode!(scopes)) <= @maximum_rollup_source_scope_bytes,
+         CanonicalJSON.encoded_size(scopes) <= @maximum_rollup_source_scope_bytes,
        do: scopes
   end
 
@@ -468,16 +464,20 @@ defmodule Ryker.Continuity.Compaction do
     end
   end
 
-  defp bounded_json_items(items, maximum_items, maximum_bytes) do
+  # The caller has counted both brackets. Each item costs its escaped
+  # bytes and, after the first, one comma.
+  defp bounded_json_items(items, maximum_items, available) do
     items
     |> Enum.take(maximum_items)
-    |> Enum.reduce_while([], fn item, kept ->
-      candidate = kept ++ [item]
+    |> Enum.reduce_while({[], available}, fn item, {kept, remaining} = acc ->
+      cost = CanonicalJSON.encoded_size(item) + if(kept == [], do: 0, else: 1)
 
-      if byte_size(CanonicalJSON.encode!(candidate)) <= maximum_bytes,
-        do: {:cont, candidate},
-        else: {:halt, kept}
+      if cost <= remaining,
+        do: {:cont, {[item | kept], remaining - cost}},
+        else: {:halt, acc}
     end)
+    |> elem(0)
+    |> Enum.reverse()
   end
 
   defp beginning_of_week(datetime) do

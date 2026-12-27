@@ -150,20 +150,7 @@ defmodule Ryker.Observability.Queues do
     claimable = Retention.Cleanup.Query.unleased_at(base, now)
     active = Retention.Cleanup.Query.leased_at(base, now)
 
-    with {:ok, oldest_active} <- Reads.one(Projection.Query.select_oldest_update(active)),
-         {:ok, active_leases} <- Reads.count(active),
-         {:ok, claimable_count} <- Reads.count(claimable),
-         {:ok, oldest_claimable} <-
-           Reads.one(Retention.Cleanup.Query.select_oldest_eligible_at(claimable)) do
-      {:ok,
-       %{
-         active_leases: active_leases,
-         claimable: claimable_count,
-         name: :retention,
-         oldest_active_age_seconds: UTCDateTime.age_seconds(now, oldest_active),
-         oldest_age_seconds: UTCDateTime.age_seconds(now, oldest_claimable)
-       }}
-    end
+    queue(Retention.Cleanup.Query.select_eligible_summary(claimable), active, :retention, now)
   end
 
   defp leased_queue(base, name, age_field, now) do
@@ -198,11 +185,12 @@ defmodule Ryker.Observability.Queues do
   defp runnable(query, _name, _now), do: query
 
   defp projection(claimable, active, name, age_field, now) do
-    with {:ok, oldest_claimable} <-
-           Reads.one(Projection.Query.select_oldest_due(claimable, age_field)),
-         {:ok, oldest_active} <- Reads.one(Projection.Query.select_oldest_update(active)),
-         {:ok, active_leases} <- Reads.count(active),
-         {:ok, claimable_count} <- Reads.count(claimable) do
+    queue(Projection.Query.select_due_summary(claimable, age_field), active, name, now)
+  end
+
+  defp queue(due, active, name, now) do
+    with {:ok, {claimable_count, oldest_claimable, active_leases, oldest_active}} <-
+           Reads.one(Projection.Query.select_queue(due, active)) do
       {:ok,
        %{
          active_leases: active_leases,

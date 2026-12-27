@@ -11,32 +11,38 @@ defmodule Ryker.Slack.EmojiCatalog do
   def document(emoji) when is_map(emoji) do
     valid = Enum.filter(emoji, fn {name, value} -> valid_name?(name) and is_binary(value) end)
 
-    selected =
-      valid
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.take(@maximum_names)
-      |> Enum.reduce_while(%{"names" => [], "aliases" => %{}, "truncated" => false}, fn {name,
-                                                                                         value},
-                                                                                        document ->
-        candidate = %{
-          document
-          | "names" => document["names"] ++ [name],
-            "aliases" => with_alias(document["aliases"], name, value)
-        }
+    entries = valid |> Enum.sort_by(&elem(&1, 0)) |> Enum.take(@maximum_names)
+    selected = catalog(entries)
 
-        if byte_size(CanonicalJSON.encode!(candidate)) <= @maximum_bytes,
-          do: {:cont, candidate},
-          else: {:halt, document}
-      end)
+    # Most catalogs fit on the first pass. Adding a name can only increase
+    # the encoded size, so find the longest fitting prefix of a large one.
+    fitted =
+      if CanonicalJSON.encoded_size(selected) <= @maximum_bytes,
+        do: selected,
+        else: fit(entries, 0, length(entries) - 1)
 
-    %{selected | "truncated" => length(valid) > length(selected["names"])}
+    %{fitted | "truncated" => length(valid) > length(fitted["names"])}
   end
 
-  defp with_alias(aliases, name, "alias:" <> target) do
-    if valid_name?(target), do: Map.put(aliases, name, target), else: aliases
+  defp fit(entries, count, count), do: catalog(Enum.take(entries, count))
+
+  defp fit(entries, lower, upper) do
+    count = div(lower + upper + 1, 2)
+
+    if CanonicalJSON.encoded_size(catalog(Enum.take(entries, count))) <= @maximum_bytes,
+      do: fit(entries, count, upper),
+      else: fit(entries, lower, count - 1)
   end
 
-  defp with_alias(aliases, _name, _value), do: aliases
+  defp catalog(entries) do
+    aliases =
+      for {name, "alias:" <> target} <- entries,
+          valid_name?(target),
+          into: %{},
+          do: {name, target}
+
+    %{"names" => Enum.map(entries, &elem(&1, 0)), "aliases" => aliases, "truncated" => false}
+  end
 
   defp valid_name?(value), do: is_binary(value) and Regex.match?(@name, value)
 end

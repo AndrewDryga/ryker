@@ -32,9 +32,13 @@ defmodule Ryker.Text do
   """
   @spec shorten(String.t(), pos_integer()) :: String.t()
   def shorten(text, count) when is_binary(text) and is_integer(count) and count > 0 do
-    if String.length(text) <= count,
-      do: text,
-      else: String.slice(text, 0, count - 1) <> @ellipsis
+    {prefix, rest} = String.split_at(text, count - 1)
+
+    case String.next_grapheme_size(rest) do
+      nil -> text
+      {_size, ""} -> text
+      _more -> prefix <> @ellipsis
+    end
   end
 
   @doc """
@@ -45,9 +49,10 @@ defmodule Ryker.Text do
   """
   @spec shorten_to_word(String.t(), pos_integer()) :: String.t()
   def shorten_to_word(text, count) when is_binary(text) and is_integer(count) and count > 0 do
-    if String.length(text) <= count,
-      do: text,
-      else: (text |> String.slice(0, count) |> String.replace(~r/\s+\S*\z/u, "")) <> @ellipsis
+    case String.split_at(text, count) do
+      {_whole, ""} -> text
+      {prefix, _rest} -> String.replace(prefix, ~r/\s+\S*\z/u, "") <> @ellipsis
+    end
   end
 
   @doc """
@@ -56,15 +61,7 @@ defmodule Ryker.Text do
   """
   @spec bytes(String.t(), non_neg_integer()) :: String.t()
   def bytes(text, max_bytes) when is_binary(text) and is_integer(max_bytes) and max_bytes >= 0 do
-    if byte_size(text) <= max_bytes,
-      do: text,
-      else: text |> String.graphemes() |> Enum.reduce_while("", &within(&1, &2, max_bytes))
-  end
-
-  defp within(grapheme, kept, max_bytes) do
-    if byte_size(kept) + byte_size(grapheme) <= max_bytes,
-      do: {:cont, kept <> grapheme},
-      else: {:halt, kept}
+    prefix(text, max_bytes, &byte_size/1)
   end
 
   @doc """
@@ -72,7 +69,12 @@ defmodule Ryker.Text do
   `char_length` count them: code points.
   """
   @spec char_length(String.t()) :: non_neg_integer()
-  def char_length(text) when is_binary(text), do: text |> String.codepoints() |> length()
+  def char_length(text) when is_binary(text), do: count_codepoints(text, 0)
+
+  defp count_codepoints(<<_::utf8, rest::binary>>, count), do: count_codepoints(rest, count + 1)
+  # String.codepoints/1 treats each malformed byte as one character.
+  defp count_codepoints(<<_, rest::binary>>, count), do: count_codepoints(rest, count + 1)
+  defp count_codepoints("", count), do: count
 
   @doc """
   The start of `text` within `count` characters as PostgreSQL's `char_length`
@@ -81,17 +83,27 @@ defmodule Ryker.Text do
   """
   @spec characters(String.t(), non_neg_integer()) :: String.t()
   def characters(text, count) when is_binary(text) and is_integer(count) and count >= 0 do
-    text
-    |> String.graphemes()
-    |> Enum.reduce_while({[], 0}, fn grapheme, {kept, used} ->
-      size = grapheme |> String.codepoints() |> length()
+    prefix(text, count, &char_length/1)
+  end
 
-      if used + size > count,
-        do: {:halt, {kept, used}},
-        else: {:cont, {[grapheme | kept], used + size}}
-    end)
-    |> elem(0)
-    |> Enum.reverse()
-    |> IO.iodata_to_binary()
+  # The byte count bounds both measures.
+  defp prefix(text, limit, _measure) when byte_size(text) <= limit, do: text
+
+  defp prefix(text, limit, measure) do
+    kept = prefix_bytes(text, limit, measure, 0)
+    # A retained preview must not keep a large source binary alive.
+    text |> binary_part(0, kept) |> :binary.copy()
+  end
+
+  defp prefix_bytes("", _remaining, _measure, kept), do: kept
+  defp prefix_bytes(_text, 0, _measure, kept), do: kept
+
+  defp prefix_bytes(text, remaining, measure, kept) do
+    {grapheme, rest} = String.next_grapheme(text)
+    cost = measure.(grapheme)
+
+    if cost <= remaining,
+      do: prefix_bytes(rest, remaining - cost, measure, kept + byte_size(grapheme)),
+      else: kept
   end
 end

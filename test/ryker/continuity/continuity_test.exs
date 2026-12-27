@@ -1042,28 +1042,7 @@ defmodule Ryker.Continuity.ContinuityTest do
       dependencies = receipt_group(receipt, unquote(boundary))
 
       overflow_after_submission = fn ->
-        for dependency <- dependencies do
-          source =
-            original
-            |> Map.from_struct()
-            |> Map.delete(:__meta__)
-            |> Map.merge(%{
-              id: dependency["observation_id"],
-              identity_key: CanonicalJSON.digest(dependency),
-              source_input_id: dependency["source_input_id"],
-              repository_ref: dependency["repository_ref"],
-              source_dependencies: [dependency]
-            })
-
-          Repo.insert!(struct!(ConversationObservation, source))
-
-          Repo.insert!(%SourceExposure{
-            session_id: work.claim.session.id,
-            observation_id: source.id,
-            source_input_id: source.source_input_id,
-            receipt: dependency
-          })
-        end
+        seed_overflow!(work.claim.session.id, original, dependencies)
 
         assert {:error, {:work_knowledge_context_stale, _, _}} =
                  KnowledgeSnapshot.authorize_session(work.claim.episode, work.claim.session)
@@ -1286,6 +1265,40 @@ defmodule Ryker.Continuity.ContinuityTest do
 
     assert Repo.one!(ConversationRollup).state == summary.state
     assert Repo.one!(ConversationRollup).id == rollup.id
+  end
+
+  # The count boundary took 20,002 inserts and timed out before exercising
+  # acceptance. Keep every historical receipt and the real custody deadline.
+  defp seed_overflow!(session_id, original, dependencies) do
+    template = Map.take(original, ConversationObservation.__schema__(:fields))
+
+    for batch <- Enum.chunk_every(dependencies, 500) do
+      sources =
+        for dependency <- batch do
+          %{
+            template
+            | id: dependency["observation_id"],
+              identity_key: CanonicalJSON.digest(dependency),
+              source_input_id: dependency["source_input_id"],
+              repository_ref: dependency["repository_ref"],
+              source_dependencies: [dependency]
+          }
+        end
+
+      exposures =
+        for dependency <- batch do
+          Map.from_struct(%SourceExposure{
+            session_id: session_id,
+            observation_id: dependency["observation_id"],
+            source_input_id: dependency["source_input_id"],
+            receipt: dependency
+          })
+          |> Map.delete(:__meta__)
+        end
+
+      assert Repo.insert_all(ConversationObservation, sources) == {length(batch), nil}
+      assert Repo.insert_all(SourceExposure, exposures) == {length(batch), nil}
+    end
   end
 
   defp receipt_group(receipt, boundary) do
@@ -2259,6 +2272,31 @@ defmodule Ryker.Continuity.ContinuityTest do
 
     assert Repo.aggregate(ConversationSummary, :count) == 0
     assert Repo.get!(Ryker.Work.Turn, claim.turn.id).result_ref == nil
+  end
+
+  # A rollup with 500 retained references used to encode 125,250 strings
+  # while holding the rollup lock, once for every growing prefix.
+  test "rollup references take one exact byte budget without re-encoding earlier items" do
+    joined!("T123", "C901")
+    work = open_work!("long-refs", "slack:T123:C901", nil, "ryker")
+    assert {:ok, _} = Continuity.stage(work.state_token, state("Retained references"))
+    accept!(work)
+    summary = Repo.one!(ConversationSummary)
+    old = DateTime.add(DateTime.utc_now(), -120)
+    summaries_written_at!(old)
+    compact = fn -> Repo.transaction(fn -> Compaction.compact_in_transaction(60, 7200) end) end
+    assert compact.() == {:ok, {:ok, 1}}
+
+    rollup = Repo.one!(ConversationRollup)
+    refs = for n <- 1..499, do: String.pad_leading(to_string(n), 62, "0")
+    Repo.update!(Ecto.Changeset.change(rollup, source_refs: refs))
+    Repo.insert!(%{summary | updated_at: old})
+    {:reductions, start} = Process.info(self(), :reductions)
+    assert compact.() == {:ok, {:ok, 1}}
+    {:reductions, finish} = Process.info(self(), :reductions)
+
+    assert Repo.one!(ConversationRollup).source_refs == Enum.sort([summary.ref | refs])
+    assert finish - start < 1_000_000
   end
 
   test "compaction applies one deterministic byte budget across merged summaries" do

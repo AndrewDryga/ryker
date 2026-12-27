@@ -37,26 +37,29 @@ defmodule Ryker.PromptDocument do
   changes nothing more is done with, whether or not the prompt fits yet.
   """
   @spec fit(term(), map(), pos_integer(), [(map() -> map())]) :: map()
-  def fit(instructions, context, max_bytes, steps),
-    do: Enum.reduce(steps, context, &until_fits(instructions, &2, max_bytes, &1))
+  def fit(_instructions, context, _max_bytes, []), do: context
+
+  def fit(instructions, context, max_bytes, steps) do
+    if fits?(instructions, context, max_bytes),
+      do: context,
+      else: shrink(instructions, context, max_bytes, steps)
+  end
+
+  defp shrink(_instructions, context, _max_bytes, []), do: context
+
+  defp shrink(instructions, context, max_bytes, [step | rest] = steps) do
+    case step.(context) do
+      ^context -> shrink(instructions, context, max_bytes, rest)
+      smaller -> fit(instructions, smaller, max_bytes, steps)
+    end
+  end
 
   @doc "Whether the prompt of `instructions` and `context` is at most `max_bytes` once encoded."
   @spec fits?(term(), map(), pos_integer()) :: boolean()
   def fits?(instructions, context, max_bytes) do
-    encoded = CanonicalJSON.encode!(%{"instructions" => instructions, "context" => context})
-    byte_size(encoded) <= max_bytes
+    CanonicalJSON.encoded_size(%{"instructions" => instructions, "context" => context}) <=
+      max_bytes
   end
-
-  defp until_fits(instructions, context, max_bytes, step) do
-    if fits?(instructions, context, max_bytes),
-      do: context,
-      else: smaller(instructions, context, max_bytes, step, step.(context))
-  end
-
-  defp smaller(_instructions, context, _max_bytes, _step, context), do: context
-
-  defp smaller(instructions, _context, max_bytes, step, next),
-    do: until_fits(instructions, next, max_bytes, step)
 
   @cut_marker " …[cut]"
 

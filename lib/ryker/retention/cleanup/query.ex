@@ -190,8 +190,8 @@ defmodule Ryker.Retention.Cleanup.Query do
   def excluding_session_ids(queryable, ids),
     do: where(queryable, [episode_work_sessions: s], s.id not in ^ids)
 
-  @doc "The earliest moment one of `queryable`'s sessions, an `eligible/1` query, became claimable."
-  def select_oldest_eligible_at(queryable) do
+  @doc "The eligible count and the earliest moment a session became claimable."
+  def select_eligible_summary(queryable) do
     from(
       [
         episode_work_sessions: session,
@@ -203,19 +203,22 @@ defmodule Ryker.Retention.Cleanup.Query do
         weekly_report_reviews: weekly_review,
         ingress_inbox_entries: admission
       ] in queryable,
-      select:
-        min(
-          eligible_at(
-            session,
-            episode,
-            learning,
-            improvement,
-            knowledge,
-            review,
-            weekly_review,
-            admission
+      select: %{
+        total: count(session.id),
+        oldest:
+          min(
+            eligible_at(
+              session,
+              episode,
+              learning,
+              improvement,
+              knowledge,
+              review,
+              weekly_review,
+              admission
+            )
           )
-        )
+      }
     )
   end
 

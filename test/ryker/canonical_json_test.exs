@@ -3,6 +3,32 @@ defmodule Ryker.CanonicalJSONTest do
   alias Ryker.CanonicalJSON
   alias Ryker.Crypto
 
+  test "size, identity and validation use exactly the emitted bytes" do
+    value = %{"quoted" => ["a\\b", "🌱", 3.5, nil, "a\nb"], "empty" => %{}}
+    encoded = CanonicalJSON.encode!(value)
+    bytes = byte_size(encoded)
+    assert CanonicalJSON.encoded_size(value) == bytes
+    assert CanonicalJSON.digest(value) == Crypto.sha256_hex(encoded)
+    assert CanonicalJSON.validate(value, max_bytes: bytes) == :ok
+    assert CanonicalJSON.encode(value, max_bytes: bytes) == {:ok, encoded}
+
+    assert CanonicalJSON.encode(value, max_bytes: bytes - 1) ==
+             {:error, {:too_large, bytes, bytes - 1}}
+
+    assert CanonicalJSON.validate(value, max_bytes: bytes - 1) ==
+             {:error, {:too_large, bytes, bytes - 1}}
+  end
+
+  test "the first invalid nested field keeps its full sorted path and array position" do
+    value = %{"list" => [0, 1, %{"z" => :invalid, "a" => [false, <<255>>]}]}
+
+    assert CanonicalJSON.validate(value) ==
+             {:error, {:invalid_json_value, "$.list[2].a[1]", :invalid_utf8}}
+
+    assert CanonicalJSON.validate([%{"child" => %{"x" => 1, x: 2}}]) ==
+             {:error, {:duplicate_key, "$[0].child", "x"}}
+  end
+
   describe "encode!/1" do
     test "orders every object while preserving list order" do
       value = %{"z" => %{"b" => 1, "a" => 2}, "list" => [%{"d" => 4, "c" => 3}, 1]}

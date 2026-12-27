@@ -40,20 +40,32 @@ defmodule Ryker.Observability.Projection.Query do
     from(row in queryable, where: row.id in subquery(ids))
   end
 
-  def select_oldest_update(queryable), do: from(row in queryable, select: min(row.updated_at))
+  # Both aggregates always yield one row, including on an empty queue.
+  # Keeping their predicates separate preserves the custody query for each.
+  def select_queue(due, active) do
+    leased = from(row in active, select: %{total: count(row.id), oldest: min(row.updated_at)})
+
+    from(d in subquery(due),
+      cross_join: a in subquery(leased),
+      select: {d.total, d.oldest, a.total, a.oldest}
+    )
+  end
 
   @doc """
-  When the oldest row fell due. A row that waits out a backoff or a poll
+  The count and when the oldest row fell due. A row that waits out a backoff or a poll
   interval falls due again when that wait ends, so it has waited since the
   later of `age_field` and its retry time. A follow-up's next poll is
   already its due time.
   """
-  def select_oldest_due(queryable, :next_poll_at),
-    do: from(row in queryable, select: min(row.next_poll_at))
+  def select_due_summary(queryable, :next_poll_at),
+    do: from(row in queryable, select: %{total: count(row.id), oldest: min(row.next_poll_at)})
 
-  def select_oldest_due(queryable, age_field) do
+  def select_due_summary(queryable, age_field) do
     from(row in queryable,
-      select: min(fragment("GREATEST(?, ?)", field(row, ^age_field), row.next_attempt_at))
+      select: %{
+        total: count(row.id),
+        oldest: min(fragment("GREATEST(?, ?)", field(row, ^age_field), row.next_attempt_at))
+      }
     )
   end
 

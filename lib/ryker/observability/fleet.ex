@@ -16,25 +16,17 @@ defmodule Ryker.Observability.Fleet do
 
   @slot_kinds ~w(session turn workspace)a
 
+  # The unique index orders each placement's two streams by sequence.
+  # Read the last event of each, even if one stream has no events yet.
   @event_cursor_lag """
-  SELECT COALESCE(SUM(
-    GREATEST(
-      COALESCE(events.maximum_coarse_sequence, 0) - placement.last_acked_event_sequence,
-      0
-    ) +
-    GREATEST(
-      COALESCE(events.maximum_session_sequence, 0) - placement.last_acked_session_event_sequence,
-      0
-    )
-  ), 0)::bigint
+  SELECT COALESCE(SUM(GREATEST(0, (
+    SELECT sequence FROM coop_worker_events
+    WHERE placement_id = placement.id AND (kind = 'session_event') = stream.session_event
+    ORDER BY sequence DESC LIMIT 1
+  ) - CASE WHEN stream.session_event THEN placement.last_acked_session_event_sequence
+           ELSE placement.last_acked_event_sequence END)), 0)::bigint
   FROM coop_session_placements AS placement
-  LEFT JOIN LATERAL (
-    SELECT
-      MAX(event.sequence) FILTER (WHERE event.kind <> 'session_event') AS maximum_coarse_sequence,
-      MAX(event.sequence) FILTER (WHERE event.kind = 'session_event') AS maximum_session_sequence
-    FROM coop_worker_events AS event
-    WHERE event.placement_id = placement.id
-  ) AS events ON TRUE
+  CROSS JOIN (VALUES (false), (true)) AS stream(session_event)
   WHERE placement.state IN ('active', 'revoking')
   """
 
@@ -55,18 +47,15 @@ defmodule Ryker.Observability.Fleet do
              |> CoopFleet.Command.Query.still_awaited(now)
              |> CoopFleet.Command.Query.select_oldest_insert()
            ),
-         {:ok, latest_checkpoint} <-
-           Reads.one(CoopFleet.WorkspaceCheckpointTransfer.Query.select_latest_insert(transfers)),
-         {:ok, checkpoints} <- Reads.count(transfers),
+         {:ok, {checkpoints, latest_checkpoint}} <-
+           Reads.one(CoopFleet.WorkspaceCheckpointTransfer.Query.select_summary(transfers)),
          # Readiness and every Activity redraw ask this, so it counts the
          # commands and placements still in play, never every one kept: those
          # counts read the whole history on each probe (2026-11-03).
          {:ok, commands} <- Reads.counts(CoopFleet.Command.Query.in_flight(), :status),
-         {:ok, current} <- Reads.count(current_placements),
          {:ok, event_cursor_lag} <- event_cursor_lag(),
          {:ok, expired} <- Reads.count(expired_placements),
-         {:ok, placements} <- Reads.counts(current_placements, :state),
-         {:ok, worker_states} <- Reads.counts(CoopFleet.Worker.Query.all(), :state) do
+         {:ok, placements} <- Reads.counts(current_placements, :state) do
       fresh = Enum.filter(workers, &fresh?(&1, cutoff))
       eligible = Enum.filter(fresh, &eligible?(&1, settings.workspace_ref, settings.capabilities))
 
@@ -79,7 +68,7 @@ defmodule Ryker.Observability.Fleet do
            total: checkpoints
          },
          commands: commands,
-         current_placements: current,
+         current_placements: Enum.sum(Map.values(placements)),
          eligible_workers: length(eligible),
          event_cursor_lag: event_cursor_lag,
          expired_current_placements: expired,
@@ -89,9 +78,9 @@ defmodule Ryker.Observability.Fleet do
          provider_states: Enum.frequencies_by(fresh, &provider_state/1),
          required: settings.required,
          required_capabilities: length(settings.capabilities),
-         stale_workers: Enum.count(workers, &(not fresh?(&1, cutoff))),
+         stale_workers: length(workers) - length(fresh),
          storage: storage(workers, cutoff, now),
-         workers: worker_states
+         workers: Enum.frequencies_by(workers, & &1.state)
        }}
     end
   end

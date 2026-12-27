@@ -14,7 +14,7 @@ defmodule Ryker.CanonicalJSON do
   @spec digest(Jason.Encoder.t()) :: String.t()
   def digest(value) do
     value
-    |> encode!()
+    |> encode_iodata!(&jsonb_string?/1)
     |> Crypto.sha256_hex()
   end
 
@@ -34,7 +34,7 @@ defmodule Ryker.CanonicalJSON do
   """
   @spec worker_encode!(Jason.Encoder.t()) :: String.t()
   def worker_encode!(value) do
-    case order(value, "$", &jsonb_string?/1) do
+    case order(value, [], &jsonb_string?/1) do
       {:ok, ordered} ->
         ordered
         |> go_floats()
@@ -153,7 +153,7 @@ defmodule Ryker.CanonicalJSON do
   for a duplicate or non-string key, or a value JSON cannot hold.
   """
   @spec encode!(Jason.Encoder.t()) :: String.t()
-  def encode!(value), do: encode!(value, &jsonb_string?/1)
+  def encode!(value), do: value |> encode_iodata!(&jsonb_string?/1) |> IO.iodata_to_binary()
 
   @doc """
   Canonical JSON bytes for wire evidence. JSON escapes U+0000, which may occur in
@@ -161,17 +161,17 @@ defmodule Ryker.CanonicalJSON do
   All previously storable values retain exactly the same bytes and digest.
   """
   @spec wire_encode!(Jason.Encoder.t()) :: binary()
-  def wire_encode!(value), do: encode!(value, &String.valid?/1)
+  def wire_encode!(value), do: value |> encode_iodata!(&String.valid?/1) |> IO.iodata_to_binary()
 
-  defp encode!(value, valid_string?) do
-    case encode(value, valid_string?) do
+  defp encode_iodata!(value, valid_string?) do
+    case encode_iodata(value, valid_string?) do
       {:ok, encoded} -> encoded
       {:error, reason} -> raise ArgumentError, format_error(reason)
     end
   end
 
   @doc "The number of bytes in this value’s canonical JSON representation."
-  def encoded_size(value), do: value |> encode!() |> byte_size()
+  def encoded_size(value), do: value |> encode_iodata!(&jsonb_string?/1) |> IO.iodata_length()
 
   @doc """
   Whether `value` encodes as canonical JSON within `max_bytes` when given:
@@ -182,14 +182,23 @@ defmodule Ryker.CanonicalJSON do
   def validate(value, options \\ []) do
     max_bytes = Keyword.get(options, :max_bytes)
 
-    with {:ok, encoded} <- encode(value) do
+    with {:ok, encoded} <- encode_iodata(value, &jsonb_string?/1) do
       within_limit(encoded, max_bytes)
     end
   end
 
-  defp encode(value, valid_string? \\ &jsonb_string?/1) do
-    with {:ok, ordered} <- order(value, "$", valid_string?),
-         {:ok, encoded} <- Jason.encode(ordered) do
+  @doc "Encode once when the caller needs both validation and the canonical bytes."
+  @spec encode(term(), keyword()) :: {:ok, binary()} | {:error, term()}
+  def encode(value, options \\ []) do
+    with {:ok, encoded} <- encode_iodata(value, &jsonb_string?/1),
+         :ok <- within_limit(encoded, Keyword.get(options, :max_bytes)) do
+      {:ok, IO.iodata_to_binary(encoded)}
+    end
+  end
+
+  defp encode_iodata(value, valid_string?) do
+    with {:ok, ordered} <- order(value, [], valid_string?),
+         {:ok, encoded} <- Jason.encode_to_iodata(ordered) do
       {:ok, encoded}
     else
       {:error, %Jason.EncodeError{} = error} ->
@@ -200,47 +209,36 @@ defmodule Ryker.CanonicalJSON do
     end
   end
 
+  # Keep the path as a stack. Only an error needs its text.
   defp order(%{} = value, path, valid_string?) do
-    case Enum.find(Map.keys(value), &invalid_object_key?(&1, valid_string?)) do
-      nil ->
-        entries = Enum.map(value, fn {key, nested} -> {to_string(key), key, nested} end)
+    keys = Map.keys(value)
 
-        case duplicate_key(entries) do
-          nil -> order_entries(entries, path, valid_string?)
-          key -> {:error, {:duplicate_key, path, key}}
+    case Enum.find(keys, &invalid_object_key?(&1, valid_string?)) do
+      nil ->
+        with {:ok, sorted} <- sorted_keys(keys, path) do
+          order_entries(sorted, value, path, valid_string?, [])
         end
 
       invalid_key ->
-        {:error, {:invalid_json_key, path, kind(invalid_key)}}
+        {:error, {:invalid_json_key, format_path(path), kind(invalid_key)}}
     end
   end
 
-  defp order(value, path, valid_string?) when is_list(value) do
-    value
-    |> Enum.with_index()
-    |> Enum.reduce_while({:ok, []}, fn {nested, index}, {:ok, values} ->
-      case order(nested, "#{path}[#{index}]", valid_string?) do
-        {:ok, ordered} -> {:cont, {:ok, [ordered | values]}}
-        {:error, reason} -> {:halt, {:error, reason}}
-      end
-    end)
-    |> case do
-      {:ok, values} -> {:ok, Enum.reverse(values)}
-      {:error, reason} -> {:error, reason}
-    end
-  end
+  defp order(value, path, valid_string?) when is_list(value),
+    do: order_list(value, path, valid_string?, 0, [])
 
   defp order(value, path, valid_string?) when is_binary(value) do
     if valid_string?.(value),
       do: {:ok, value},
-      else: {:error, {:invalid_json_value, path, kind(value)}}
+      else: {:error, {:invalid_json_value, format_path(path), kind(value)}}
   end
 
   defp order(value, _path, _valid_string?)
        when is_integer(value) or is_float(value) or is_boolean(value) or is_nil(value),
        do: {:ok, value}
 
-  defp order(value, path, _valid_string?), do: {:error, {:invalid_json_value, path, kind(value)}}
+  defp order(value, path, _valid_string?),
+    do: {:error, {:invalid_json_value, format_path(path), kind(value)}}
 
   # An error says what kind of value it refused, never the value: one carried
   # it, and the raised message printed it, so a secret with a NUL byte or
@@ -255,32 +253,48 @@ defmodule Ryker.CanonicalJSON do
   defp kind(value) when is_function(value), do: :function
   defp kind(_value), do: :unsupported
 
-  defp order_entries(entries, path, valid_string?) do
-    entries
-    |> Enum.sort_by(&elem(&1, 0))
-    |> Enum.reduce_while({:ok, []}, fn {normalized_key, original_key, nested}, {:ok, values} ->
-      case order_entry(normalized_key, original_key, nested, path, valid_string?) do
-        {:ok, ordered} -> {:cont, {:ok, [{normalized_key, ordered} | values]}}
-        {:error, reason} -> {:halt, {:error, reason}}
-      end
-    end)
-    |> case do
-      {:ok, values} -> {:ok, values |> Enum.reverse() |> Jason.OrderedObject.new()}
-      {:error, reason} -> {:error, reason}
+  defp order_list([], _path, _valid_string?, _index, values), do: {:ok, Enum.reverse(values)}
+
+  defp order_list([head | tail], path, valid_string?, index, values) do
+    with {:ok, item} <- order(head, [index | path], valid_string?) do
+      order_list(tail, path, valid_string?, index + 1, [item | values])
     end
   end
 
-  defp order_entry(_normalized_key, original_key, _nested, path, _valid_string?)
-       when not is_binary(original_key),
-       do: {:error, {:invalid_json_key, path, kind(original_key)}}
+  # A map already has unique keys. Only an atom can collide with a string
+  # in its JSON spelling. Report that collision before rejecting the atom.
+  defp sorted_keys(keys, path) do
+    if Enum.any?(keys, &is_atom/1) do
+      counts = Enum.frequencies_by(keys, &to_string/1)
+      duplicate = Enum.find(counts, fn {_key, count} -> count > 1 end)
 
-  defp order_entry(normalized_key, _original_key, nested, path, valid_string?),
-    do: order(nested, "#{path}.#{normalized_key}", valid_string?)
+      case duplicate do
+        nil -> {:ok, Enum.sort_by(keys, &to_string/1)}
+        {key, _count} -> {:error, {:duplicate_key, format_path(path), key}}
+      end
+    else
+      {:ok, Enum.sort(keys)}
+    end
+  end
 
-  defp duplicate_key(entries) do
-    entries
-    |> Enum.frequencies_by(&elem(&1, 0))
-    |> Enum.find_value(fn {key, count} -> if count > 1, do: key end)
+  defp order_entries([], _map, _path, _valid_string?, values),
+    do: {:ok, values |> Enum.reverse() |> Jason.OrderedObject.new()}
+
+  defp order_entries([key | rest], map, path, valid_string?, values) when is_binary(key) do
+    with {:ok, item} <- order(Map.fetch!(map, key), [key | path], valid_string?) do
+      order_entries(rest, map, path, valid_string?, [{key, item} | values])
+    end
+  end
+
+  defp order_entries([key | _rest], _map, path, _valid_string?, _values),
+    do: {:error, {:invalid_json_key, format_path(path), kind(key)}}
+
+  defp format_path(path) do
+    "$" <>
+      Enum.map_join(Enum.reverse(path), fn
+        index when is_integer(index) -> "[#{index}]"
+        key -> "." <> key
+      end)
   end
 
   defp invalid_object_key?(key, valid_string?) when is_binary(key), do: not valid_string?.(key)
@@ -292,8 +306,11 @@ defmodule Ryker.CanonicalJSON do
   end
 
   defp within_limit(_encoded, nil), do: :ok
-  defp within_limit(encoded, max_bytes) when byte_size(encoded) <= max_bytes, do: :ok
-  defp within_limit(encoded, max_bytes), do: {:error, {:too_large, byte_size(encoded), max_bytes}}
+
+  defp within_limit(encoded, max_bytes) do
+    bytes = IO.iodata_length(encoded)
+    if bytes <= max_bytes, do: :ok, else: {:error, {:too_large, bytes, max_bytes}}
+  end
 
   defp format_error({:duplicate_key, path, key}),
     do: "duplicate JSON key #{inspect(key)} at #{path}"

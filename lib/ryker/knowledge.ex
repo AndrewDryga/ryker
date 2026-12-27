@@ -482,7 +482,7 @@ defmodule Ryker.Knowledge do
       )
 
     with true <- Enum.all?(sources, &match?(%Learning.ConversationObservation{}, &1)),
-         true <- Learning.LearningSources.valid?(dependencies, scope),
+         {:ok, validated_roots} <- Learning.LearningSources.validated_roots(dependencies, scope),
          ^dependencies <- Learning.LearningSources.merge([dependencies, roots]) do
       primary =
         Enum.max_by(
@@ -493,6 +493,7 @@ defmodule Ryker.Knowledge do
       {:ok,
        Map.merge(Map.from_struct(primary), %{
          direct_sources: sources,
+         validated_roots: validated_roots,
          source_dependencies: dependencies,
          source_result_ref: result_ref
        })}
@@ -836,9 +837,15 @@ defmodule Ryker.Knowledge do
 
     version = if existing, do: existing.version + 1, else: 1
     previous = if existing && proposal["target_ref"], do: existing.source_dependencies, else: []
-    dependencies = Learning.LearningSources.merge([previous, source.source_dependencies])
 
-    if is_nil(dependencies) do
+    # A new topic already has the terminal receipts checked and locked by
+    # raw_sources. Only an update can add roots from an earlier version.
+    roots =
+      if previous == [],
+        do: source.validated_roots,
+        else: Learning.LearningSources.merge_roots([previous, source.source_dependencies])
+
+    if is_nil(roots) do
       {:error, :knowledge_capacity_exceeded}
     else
       {:ok,
@@ -854,7 +861,7 @@ defmodule Ryker.Knowledge do
              do: Enum.max([existing.latest_source_at, source.occurred_at], DateTime),
              else: source.occurred_at
            ),
-         dependencies: dependencies
+         roots: roots
        }}
     end
   end
@@ -866,11 +873,10 @@ defmodule Ryker.Knowledge do
       state: state,
       version: version,
       generation: generation,
-      dependencies: dependencies
+      roots: roots
     } = plan
 
     id = if existing, do: existing.id, else: Repo.generate_id()
-    roots = Learning.LearningSources.expand(dependencies)
     reference = [Learning.LearningSources.knowledge_reference(id, generation, version)]
     now = Repo.now!()
 

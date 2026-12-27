@@ -58,7 +58,7 @@ defmodule Ryker.Reference do
   """
   @spec text?(term(), pos_integer()) :: boolean()
   def text?(value, maximum) when is_binary(value),
-    do: text?(value) and Text.char_length(value) <= maximum
+    do: text?(value) and (byte_size(value) <= maximum or Text.char_length(value) <= maximum)
 
   def text?(_value, _maximum), do: false
 
@@ -68,7 +68,7 @@ defmodule Ryker.Reference do
   """
   @spec text?(term(), pos_integer(), pos_integer()) :: boolean()
   def text?(value, maximum, maximum_bytes) when is_binary(value),
-    do: text?(value, maximum) and byte_size(value) <= maximum_bytes
+    do: byte_size(value) <= maximum_bytes and text?(value, maximum)
 
   def text?(_value, _maximum, _maximum_bytes), do: false
 

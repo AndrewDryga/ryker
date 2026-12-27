@@ -2,6 +2,23 @@ defmodule Ryker.Slack.EmojiCatalogTest do
   use ExUnit.Case, async: true
   alias Ryker.Slack.EmojiCatalog
 
+  # Adding one emoji used to serialize every preceding name and alias again.
+  test "a catalog of short aliases fits without repeatedly encoding every prefix" do
+    emoji = Map.new(1..256, &{"e#{&1}", "alias:e0"})
+    sample = Map.take(emoji, Enum.take(Map.keys(emoji), 64))
+    EmojiCatalog.document(sample)
+    {:reductions, start} = Process.info(self(), :reductions)
+    EmojiCatalog.document(sample)
+    {:reductions, middle} = Process.info(self(), :reductions)
+    catalog = EmojiCatalog.document(emoji)
+    {:reductions, finish} = Process.info(self(), :reductions)
+
+    assert catalog["names"] == Enum.sort(Map.keys(emoji))
+    assert map_size(catalog["aliases"]) == 256
+    refute catalog["truncated"]
+    assert finish - middle < 9 * (middle - start)
+  end
+
   # A count alone allowed about 64 KB of names/aliases, larger than the whole
   # routing prompt once its required instructions were added. One workspace
   # catalog could therefore prevent every message from reaching admission.

@@ -6,6 +6,21 @@ defmodule Ryker.Admission.PromptTest do
   alias Ryker.Ingress.Input
   alias Ryker.Slack.Input, as: SlackInput
 
+  # Short previews used to run the entire binary search, rebuilding both
+  # the submitted prompt and its frozen snapshot at each midpoint.
+  test "a candidate already within the baseline needs no preview search" do
+    context = lean_context!()
+    assert Prompt.fits?(context)
+    {:reductions, start} = Process.info(self(), :reductions)
+    assert Prompt.fits?(context)
+    {:reductions, measured} = Process.info(self(), :reductions)
+    fitted = Prompt.fit(context)
+    {:reductions, finished} = Process.info(self(), :reductions)
+    assert fitted.candidates == context.candidates
+    assert fitted.fitted?
+    assert finished - measured < 6 * (measured - start)
+  end
+
   test "a reminder across configured repositories clarifies cadence without selecting a checkout" do
     context = lean_context!()
 

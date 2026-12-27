@@ -1255,8 +1255,9 @@ defmodule Ryker.Retention.DispatcherTest do
     Repo.now!()
     |> Ryker.Retention.Cleanup.Query.eligible()
     |> Session.Query.by_id(session_id)
-    |> Ryker.Retention.Cleanup.Query.select_oldest_eligible_at()
+    |> Ryker.Retention.Cleanup.Query.select_eligible_summary()
     |> Repo.one()
+    |> Map.fetch!(:oldest)
     |> Ryker.UTCDateTime.to_utc()
   end
 

@@ -21,8 +21,8 @@ defmodule Ryker.CanonicalJSON.Type do
 
   @impl true
   def dump(value) do
-    case CanonicalJSON.validate(value) do
-      :ok -> {:ok, CanonicalJSON.encode!(value)}
+    case CanonicalJSON.encode(value) do
+      {:ok, encoded} -> {:ok, encoded}
       {:error, _reason} -> :error
     end
   end

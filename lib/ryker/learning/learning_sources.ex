@@ -51,6 +51,14 @@ defmodule Ryker.Learning.LearningSources do
     end
   end
 
+  @doc "Merge source groups and keep their terminal receipts for storage."
+  def merge_roots(groups) do
+    case resolve(groups) do
+      {_sources, roots} -> roots
+      nil -> nil
+    end
+  end
+
   @doc "Terminal receipts of an already canonical source list, or nil for invalid history."
   def canonical_roots(sources) do
     case resolve([sources]) do
@@ -125,7 +133,7 @@ defmodule Ryker.Learning.LearningSources do
   defp bounded_roots(roots) do
     if length(roots) <= @maximum_sources and Enum.all?(roots, &valid_shape?/1) do
       roots = earliest_receipts(roots)
-      if byte_size(CanonicalJSON.encode!(roots)) <= @maximum_bytes, do: roots
+      if CanonicalJSON.encoded_size(roots) <= @maximum_bytes, do: roots
     end
   end
 

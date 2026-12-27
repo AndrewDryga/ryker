@@ -2,6 +2,36 @@ defmodule Ryker.TextTest do
   use ExUnit.Case, async: true
   alias Ryker.Text
 
+  # A preview used to build a list of every grapheme in the source, even
+  # when only a few bytes of a large tool result could be shown.
+  test "a small preview does bounded work and releases the source binary" do
+    prefix = String.duplicate("a", 100)
+    text = prefix <> "e\u0301" <> String.duplicate("後", 50_000)
+    {:reductions, before} = Process.info(self(), :reductions)
+    bytes = Text.bytes(text, 102)
+    characters = Text.characters(text, 101)
+    {:reductions, finished} = Process.info(self(), :reductions)
+
+    assert bytes == prefix
+    assert characters == prefix
+    assert :binary.referenced_byte_size(bytes) <= 2 * byte_size(bytes)
+    assert :binary.referenced_byte_size(characters) <= 2 * byte_size(characters)
+    assert finished - before < 30_000
+  end
+
+  test "prefix limits keep whole graphemes including at the end of a string" do
+    text = "a🇺🇦\r\n"
+    assert Text.bytes(text, 0) == ""
+    assert Text.bytes(text, 8) == "a"
+    assert Text.bytes(text, 9) == "a🇺🇦"
+    assert Text.characters(text, 4) == "a🇺🇦"
+    assert Text.characters(text, 5) == text
+    assert Text.shorten(text, 1) == "…"
+    assert Text.shorten(text, 3) == text
+    assert Text.shorten_to_word(text, 3) == text
+    assert Text.char_length(<<255, 65, 128>>) == 3
+  end
+
   test "a cut fits its byte budget, keeps whole characters and says it was cut" do
     assert Text.cut("short", 500) == "short"
 

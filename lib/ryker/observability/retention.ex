@@ -21,18 +21,16 @@ defmodule Ryker.Observability.Retention do
 
     with {:ok, last_reclaimed} <- Reads.one(Work.Session.Query.select_last_discarded()),
          {:ok, blocked} <- Reads.count(Work.Session.Query.by_cleanup_status(:blocked)),
-         {:ok, eligible_count} <- Reads.count(eligible),
-         {:ok, oldest_eligible} <-
-           Reads.one(Retention.Cleanup.Query.select_oldest_eligible_at(eligible)),
+         {:ok, summary} <- Reads.one(Retention.Cleanup.Query.select_eligible_summary(eligible)),
          {:ok, retained} <- Reads.all(Work.Session.Query.retained_by_reason()),
          {:ok, retrying} <- Reads.count(Work.Session.Query.cleanup_retrying_after(now)),
          {:ok, sessions} <- Reads.counts(Work.Session.Query.not_discarded(), :cleanup_status) do
       {:ok,
        %{
          blocked: blocked,
-         eligible: eligible_count,
+         eligible: summary.total,
          last_reclaimed_age_seconds: UTCDateTime.age_seconds(now, last_reclaimed),
-         oldest_eligible_age_seconds: UTCDateTime.age_seconds(now, oldest_eligible),
+         oldest_eligible_age_seconds: UTCDateTime.age_seconds(now, summary.oldest),
          retained: Map.new(retained),
          retrying: retrying,
          sessions: sessions
