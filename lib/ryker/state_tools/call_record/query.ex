@@ -21,6 +21,30 @@ defmodule Ryker.StateTools.CallRecord.Query do
     |> limit(^limit)
   end
 
+  @doc "Run identifiers for a new observation under the same pinned Emisar authority."
+  def prior_run_ids(session, limit) do
+    from(c in all(),
+      join: t in Work.Turn,
+      on: t.id == c.turn_id,
+      join: s in Work.Session,
+      on: s.id == t.session_id,
+      where: t.episode_id == ^session.episode_id and s.episode_id == ^session.episode_id,
+      where: t.status in [:settled, :superseded] and is_nil(t.operational_pruned_at),
+      where:
+        s.generation < ^session.generation and
+          s.emisar_connection_ref == ^session.emisar_connection_ref,
+      where:
+        s.emisar_account_ref == ^session.emisar_account_ref and
+          s.emisar_rpc_url == ^session.emisar_rpc_url,
+      where:
+        c.tool == "wait_for_run" and c.status == "completed" and not is_nil(c.answered_at) and
+          not is_nil(c.emisar_run),
+      order_by: [desc: c.answered_at, desc: c.id],
+      select: c.emisar_run,
+      limit: ^limit
+    )
+  end
+
   @doc "A source excerpt was returned to this turn before it recorded the observation."
   def matching_observation(turn_id, source, digest) do
     from(c in all(),

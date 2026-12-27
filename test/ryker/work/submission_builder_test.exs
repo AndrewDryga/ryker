@@ -1133,6 +1133,62 @@ defmodule Ryker.Work.SubmissionBuilderTest do
     refute Map.has_key?(submission["context"], "completion_review_feedback")
   end
 
+  # A fresh observer lost the prior investigation's run handles along with
+  # its worker conversation. It must read the result again on its own turn.
+  test "an alert recheck can find only recent terminal run IDs under its own Emisar pin" do
+    original = claim_episode!("prior-runs", "Check the outcome.")
+
+    pin = [
+      emisar_connection_ref: "production",
+      emisar_account_ref: "example",
+      emisar_rpc_url: "https://emisar.dev/mcp"
+    ]
+
+    session = Repo.update!(Ecto.Changeset.change(original.session, pin))
+    original = %{original | session: session}
+
+    for n <- 1..10 do
+      Repo.insert!(%Ryker.StateTools.CallRecord{
+        turn_id: original.turn.id,
+        status: "completed",
+        tool: "wait_for_run",
+        called_at: DateTime.add(@now, n, :second),
+        answered_at: DateTime.add(@now, n, :second),
+        emisar_run: %{
+          "status" => "success",
+          "run_id" => "run-#{min(n, 9)}",
+          "operation_id" => "hidden-operation"
+        }
+      })
+    end
+
+    next = next_claim!(original, ["Recheck the outcome."])
+
+    assert {:ok, rotated} =
+             Custody.rotate_session(
+               next.episode.id,
+               next.turn.turn_ref,
+               next.lease_ref,
+               next.session.generation
+             )
+
+    claim = %{next | session: rotated.session, turn: rotated.turn}
+    assert {:ok, normal} = Inspectors.submission(claim)
+    refute Map.has_key?(normal["context"], "prior_emisar_run_ids")
+
+    observer = %{claim | turn: %{claim.turn | turn_ref: "turn:recheck:#{original.turn.id}"}}
+    assert {:ok, check} = Inspectors.submission(observer)
+    assert check["context"]["prior_emisar_run_ids"] == Enum.map(9..2//-1, &"run-#{&1}")
+    refute check["prompt"] =~ "hidden-operation"
+    assert check["prompt"] =~ "run-9"
+
+    for {key, value} <- pin do
+      other = %{observer | session: Map.put(observer.session, key, value <> "-other")}
+      assert {:ok, unseen} = Inspectors.submission(other)
+      refute Map.has_key?(unseen["context"], "prior_emisar_run_ids")
+    end
+  end
+
   # Old alerts can describe a completed apply or a message already sent.
   # Do not let an interrupted check inherit the original action contract.
   test "a live alert recheck offers a silent decision and no action tools" do

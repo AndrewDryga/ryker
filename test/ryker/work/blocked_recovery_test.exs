@@ -14,6 +14,17 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     def run(_claim, _options), do: {:error, :work_wait_state_changed}
   end
 
+  # An observer gets one attempt. Without the tool gateway it cannot
+  # cite any live evidence and would only replace the original failure.
+  test "an offline gateway leaves the original owner available for a real observation" do
+    episode = alert!()
+    stopped = history_stop!(episode)
+    poll!([])
+    assert Repo.reload!(stopped).status == :blocked
+    poll!()
+    assert Repo.reload!(stopped).status == :superseded
+  end
+
   test "an observer cannot turn a stale answer into an unrestricted rerun" do
     episode = alert!()
     stopped = history_stop!(episode)
@@ -367,10 +378,22 @@ defmodule Ryker.Work.BlockedRecoveryTest do
   end
 
   defp poll! do
+    poll!(
+      state_tools_endpoint: "https://ryker.example/v1/state-tools/mcp",
+      state_tools_secret: String.duplicate("s", 32),
+      state_tool_capabilities: Ryker.StateTools.Capabilities.default()
+    )
+  end
+
+  defp poll!(executor_options) do
     {:ok, state} =
       Worker.setup(
         recover_blocked: true,
-        dispatcher_options: [worker_ref: "worker:recover", lease_seconds: 60]
+        dispatcher_options: [
+          worker_ref: "worker:recover",
+          lease_seconds: 60,
+          executor_options: executor_options
+        ]
       )
 
     Worker.poll(state)

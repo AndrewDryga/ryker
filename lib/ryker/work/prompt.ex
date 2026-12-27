@@ -1088,7 +1088,9 @@ defmodule Ryker.Work.Prompt do
   because a service is healthy now. Match the exact incident, service, revision or run and account
   for any earlier delivery. Verify that no outstanding investigation or promised follow-up remains.
 
-  Only if that is proved, use cite_source to record the confirming observation on this turn and
+  If prior_emisar_run_ids are provided, use wait_for_run to read the matching results again.
+  An ID alone proves nothing. Distinguish the success of a read from the outcome it reports.
+  Only if that outcome and all promised checks are verified, use cite_source to record the confirming observation on this turn and
   include only supporting evidence IDs in outcome.record_refs. For each, copy the exact source_ref
   and a complete single-line source_excerpt from a successful read on this turn. For wait_for_run
   use the run ID or run URL. Never use the alert text itself as confirmation. An existing read-only

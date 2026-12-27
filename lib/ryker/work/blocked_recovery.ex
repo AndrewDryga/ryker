@@ -17,7 +17,12 @@ defmodule Ryker.Work.BlockedRecovery do
         id
 
       {id, _, _, _, _} = owner ->
-        Custody.Cancellation.recheck(owner)
+        # cite_source is a fixed tool on every configured gateway.
+        executor = dispatcher_options[:executor_options]
+
+        if executor[:state_tools_endpoint] && executor[:state_tools_secret],
+          do: Custody.Cancellation.recheck(owner)
+
         id
     end
   end
