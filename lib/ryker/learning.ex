@@ -393,6 +393,10 @@ defmodule Ryker.Learning do
       unless confirmable_candidate?(run) and accepted_candidate?(run, turn),
         do: Repo.rollback(:learning_validation_unconfirmed)
 
+      # The exact completed turn proves both acceptance and remote stop. Store
+      # them together so a crash before local application needs no worker.
+      run = store_stop(run, terminal_receipt(turn))
+
       cond do
         run.validation_receipt == receipt -> run
         not is_nil(run.validation_receipt) -> Repo.rollback(:learning_validation_conflict)
@@ -484,16 +488,17 @@ defmodule Ryker.Learning do
       unless run.coop_turn_id == turn_id and owned_remote_session?(run, session_id),
         do: Repo.rollback(:learning_remote_identity_conflict)
 
-      receipt =
-        turn
-        |> Map.take(~w(id session_id state validation_attempt validation_candidate_sha256))
-        |> Map.put("kind", "terminal_turn")
-
-      store_stop(run, receipt)
+      store_stop(run, terminal_receipt(turn))
     end)
   end
 
   def record_stop(_, _, _), do: {:error, :learning_remote_not_stopped}
+
+  defp terminal_receipt(turn) do
+    turn
+    |> Map.take(~w(id session_id state validation_attempt validation_candidate_sha256))
+    |> Map.put("kind", "terminal_turn")
+  end
 
   @doc "A failed exact create/submit fence proves no turn can subsequently start under that key."
   def record_fenced_absence(id, phase, key, operation, claim \\ nil)
@@ -863,7 +868,7 @@ defmodule Ryker.Learning do
     settings
     |> Map.put(:retry_topic_keys, keys)
     |> Map.put(:retry_match_refs, retry_match_refs(existing))
-    |> Map.put(:retry_feedback, retry_feedback(retry_error_code(existing, settings)))
+    |> Map.put(:retry_error, retry_error_code(existing, settings))
   end
 
   defp retry_match_refs(nil), do: []
@@ -914,7 +919,18 @@ defmodule Ryker.Learning do
 
   # Feedback is static host text, not an echo of the rejected model body. A
   # previous attempt's now-withdrawn context must not leak into a fresh prompt.
-  defp retry_feedback(code) do
+  defp retry_feedback(code, failures)
+       when code in ["invalid_learning_result", "output_contract_failed"] and failures >= 2 do
+    %{
+      "code" => code,
+      "instruction" =>
+        @contract_feedback <>
+          " Write each update with exactly one action key. Start each summary over in one short sentence. " <>
+          "If that would lose a material qualification, defer that topic and keep the other supported updates."
+    }
+  end
+
+  defp retry_feedback(code, _failures) do
     case @retry_instructions[code] do
       nil -> nil
       instruction -> %{"code" => code, "instruction" => instruction}
@@ -954,7 +970,7 @@ defmodule Ryker.Learning do
         inputs,
         knowledge,
         raw,
-        settings.retry_feedback,
+        retry_feedback(settings.retry_error, failures),
         settings.rebuild,
         {custom_instructions, known, Enum.map(thread, &context_document/1)}
       )

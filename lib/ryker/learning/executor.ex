@@ -488,24 +488,18 @@ defmodule Ryker.Learning.Executor do
   defp transient(reason, _turn), do: reason
 
   defp complete(claim, run, turn) do
-    result =
-      with {:ok, _} <- Learning.confirm_candidate(run.id, turn, claim),
-           do: Learning.apply_result(run.id, claim)
+    with {:ok, _} <- Learning.confirm_candidate(run.id, turn, claim),
+         {:ok, applied} <- Learning.apply_result(run.id, claim) do
+      {:ok, {:applied, applied}}
+    else
+      {:error, :learning_context_busy} ->
+        {:error, :learning_context_busy}
 
-    # A competing update or withdrawn source can reject application after Coop
-    # finishes. That is not remote uncertainty: preserve the terminal proof now.
-    with {:ok, _} <- Learning.record_stop(run.id, turn, claim) do
-      case result do
-        {:ok, applied} ->
-          {:ok, {:applied, applied}}
-
-        {:error, :learning_context_busy} ->
-          {:error, :learning_context_busy}
-
-        {:error, reason} ->
-          Learning.end_attempt(run.id, reason, claim)
-          {:error, reason}
-      end
+      {:error, reason} ->
+        # Even when confirmation fails the terminal turn may prove a stop.
+        with {:ok, _} <- Learning.record_stop(run.id, turn, claim),
+             {:ok, _} <- Learning.end_attempt(run.id, reason, claim),
+             do: {:error, reason}
     end
   end
 

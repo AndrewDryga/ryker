@@ -1,5 +1,6 @@
 defmodule Ryker.Learning.RebuildsTest do
   use Ryker.DataCase, async: false
+  import Ryker.TestHelpers, only: [digest: 1]
   alias Ryker.CanonicalJSON
   alias Ryker.Config
   alias Ryker.Fixtures.DatabaseClock
@@ -158,8 +159,7 @@ defmodule Ryker.Learning.RebuildsTest do
     assert {:ok, first} = Batches.prepare(claim)
     assert {:ok, _} = Batches.begin_execution(claim, first.id)
     empty = Jason.encode!(%{"updates" => [], "reason" => "Insufficient evidence to rebuild."})
-    assert {:ok, _} = Fixtures.accept(first.id, empty, %{})
-    assert {:ok, _} = stop(first, claim)
+    accept_completed!(first, empty)
     assert {:ok, _} = Batches.finish(claim, :no_change)
     assert Repo.get!(ConversationKnowledge, topic.id) == topic
 
@@ -208,14 +208,7 @@ defmodule Ryker.Learning.RebuildsTest do
       |> File.read!()
       |> Jason.decode!()
 
-    assert {:ok, _} =
-             Fixtures.accept(
-               first.id,
-               captured["result"],
-               %{}
-             )
-
-    assert {:ok, _} = stop(first, claim)
+    accept_completed!(first, captured["result"])
     assert {:ok, _} = Batches.finish(claim, :no_change)
     previous = Repo.get!(LearningRun, first.id)
 
@@ -396,8 +389,7 @@ defmodule Ryker.Learning.RebuildsTest do
       |> Jason.decode!()
       |> Map.fetch!("result")
 
-    assert {:ok, _} = Fixtures.accept(second.id, empty, %{})
-    assert {:ok, _} = stop(second, again)
+    accept_completed!(second, empty)
     assert {:ok, _} = Batches.finish(again, :no_change)
     selected = reselect_and_claim!(topic, current, claim.batch.id, 1)
     assert {:ok, next} = Batches.prepare(selected)
@@ -780,15 +772,12 @@ defmodule Ryker.Learning.RebuildsTest do
     }
   end
 
-  defp stop(run, claim) do
-    Learning.record_stop(
-      run.id,
-      %{
-        "id" => "host-contract-turn:#{run.id}",
-        "session_id" => "host-contract-session:#{run.id}",
-        "state" => "completed"
-      },
-      claim
-    )
+  defp accept_completed!(run, body) do
+    assert {:ok, accepted} = Fixtures.accept(run.id, body, %{})
+    assert %DateTime{} = accepted.remote_stopped_at
+    assert accepted.stop_receipt["state"] == "completed"
+    assert accepted.stop_receipt["id"] == "host-contract-turn:#{run.id}"
+    assert accepted.stop_receipt["session_id"] == "host-contract-session:#{run.id}"
+    assert accepted.stop_receipt["validation_candidate_sha256"] == digest(body)
   end
 end

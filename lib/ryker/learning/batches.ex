@@ -117,14 +117,14 @@ defmodule Ryker.Learning.Batches do
     Repo.transaction(fn ->
       batch = owned!(claim)
 
-      {start_count, delay_seconds, conflicts_exhausted?} =
-        context_retry(batch, reason, delay_seconds)
+      {start_count, delay_seconds, retries_exhausted?} =
+        reservation_retry(batch, reason, delay_seconds)
 
       budget = %{batch | start_count: start_count}
       {reason, quota_retry} = release_reason(budget, reason)
 
       terminal =
-        is_nil(quota_retry) and (conflicts_exhausted? or terminal_release?(budget, reason))
+        is_nil(quota_retry) and (retries_exhausted? or terminal_release?(budget, reason))
 
       code = release_code(budget, reason)
 
@@ -155,13 +155,16 @@ defmodule Ryker.Learning.Batches do
 
   # Keep the exact rejected briefing for audit. A confirmed stop before the
   # submit fence reserved a start but could not spend it. Bound repeated
-  # conflicts separately so fast-changing topics cannot cause a tight loop.
-  defp context_retry(batch, :learning_context_stale, _delay_seconds) do
-    conflicts =
+  # setup timeouts and topic conflicts independently of the model budget.
+  defp reservation_retry(batch, reason, _delay_seconds)
+       when reason in [:learning_context_stale, :learning_preparation_timeout] do
+    code = Atom.to_string(reason)
+
+    failures =
       batch.id
       |> LearningRun.Query.by_batch_id()
       |> LearningRun.Query.by_batch_budget_version(batch.budget_version)
-      |> LearningRun.Query.by_error_code("learning_context_stale")
+      |> LearningRun.Query.by_error_code(code)
       |> Repo.aggregate(:count)
 
     start_count =
@@ -169,15 +172,18 @@ defmodule Ryker.Learning.Batches do
         {:ok,
          %LearningRun{
            batch_budget_version: version,
-           status: :stale,
-           error_code: "learning_context_stale",
+           status: status,
+           error_code: ^code,
+           stop_receipt: %{"kind" => kind},
            started_at: %DateTime{},
            submit_revision: nil,
            coop_turn_id: nil,
            remote_stopped_at: %DateTime{},
            start_refunded_at: nil
          } = run}
-        when version == batch.budget_version and batch.start_count > 0 ->
+        when version == batch.budget_version and batch.start_count > 0 and
+               status in [:stale, :rejected] and
+               kind in ["never_submitted", "never_created", "fenced_absence"] ->
           run |> Ecto.Changeset.change(start_refunded_at: Repo.now!()) |> Repo.update!()
           batch.start_count - 1
 
@@ -185,10 +191,11 @@ defmodule Ryker.Learning.Batches do
           batch.start_count
       end
 
-    {start_count, Backoff.delay(conflicts, 60, 300), conflicts >= 3}
+    {start_count, Backoff.delay(failures, 60, 300), failures >= 3}
   end
 
-  defp context_retry(batch, _reason, delay_seconds), do: {batch.start_count, delay_seconds, false}
+  defp reservation_retry(batch, _reason, delay_seconds),
+    do: {batch.start_count, delay_seconds, false}
 
   defp release_reason(batch, :learning_provider_failed) do
     case quota_retry_at(batch) do

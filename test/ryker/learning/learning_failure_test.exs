@@ -46,6 +46,13 @@ defmodule Ryker.Learning.LearningFailureTest do
     assert {:ok, _} = Learning.fail(second.id, :output_contract_failed, failure_receipt(second))
 
     assert {:ok, third} = prepare_with_custody(ids, @policy)
+    # Five batches exhausted all 15 starts. Six corrections flagged duplicate
+    # actions and every start exceeded the summary limit. Do not repeat a
+    # failed correction verbatim on the last available start.
+    repair = Jason.decode!(third.prompt)["previous_attempt_error"]
+    assert repair["instruction"] != feedback["instruction"]
+    assert repair["instruction"] =~ "one action key"
+    assert repair["instruction"] =~ "one short sentence"
     assert {:ok, _} = Learning.fail(third.id, :output_contract_failed, failure_receipt(third))
     assert prepare_with_custody(ids, @policy) == {:error, :learning_retry_exhausted}
     assert Repo.aggregate(LearningRun, :count) == 3

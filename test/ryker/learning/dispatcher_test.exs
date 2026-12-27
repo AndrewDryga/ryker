@@ -34,7 +34,10 @@ defmodule Ryker.Learning.DispatcherTest do
 
     def get_session(client, id) do
       record_call(client, :get_session)
-      Fake.get_session(client, id)
+
+      if Fake.state(client)[:unreachable],
+        do: {:error, :unreachable},
+        else: Fake.get_session(client, id)
     end
 
     def get_turn(client, sid, tid) do
@@ -798,6 +801,96 @@ defmodule Ryker.Learning.DispatcherTest do
 
     assert prompt == run.prompt
     assert FakeCoopAPI.state(fake).submit_count == 0
+  end
+
+  # Three start reservations across two exhausted batches had terminal
+  # never_submitted receipts. No worker had used the model for those starts.
+  test "a timed-out session proven unsubmitted returns its start and retries after backoff" do
+    entries = inputs!()
+    {:ok, fake} = FakeCoopAPI.start_link([result(entries)])
+    Agent.update(fake, &Map.put(&1, :lose_boundary, :create))
+    settings = Map.put(@settings, :client, fake)
+    drive_until_fault!(settings, fake, 3)
+    expired = DateTime.add(Repo.now!(), -settings.execution_timeout_seconds - 1)
+    Repo.update_all(LearningRun, set: [create_window_started_at: expired])
+
+    batch = drive_to_stopped!(settings, 5)
+    assert [%{stop_receipt: %{"kind" => "never_submitted"}}] = Repo.all(LearningRun)
+    assert batch.start_count == 0
+    assert batch.status == :queued
+    assert DateTime.diff(batch.next_attempt_at, Repo.now!()) >= 59
+    assert FakeCoopAPI.state(fake).submit_count == 0
+    assert Batches.claim("too-early", settings) == {:ok, :idle}
+
+    assert %{status: :applied, start_count: 1} = drive_to_applied!(settings, 5)
+    assert FakeCoopAPI.state(fake).submit_count == 1
+    assert Repo.aggregate(KnowledgeRevision, :count) == 1
+  end
+
+  test "repeated setup timeouts stop without creating an unlimited supply of starts" do
+    _entries = inputs!()
+    {:ok, fake} = FakeCoopAPI.start_link([])
+    settings = Map.put(@settings, :client, fake)
+
+    for status <- [:queued, :queued, :deferred] do
+      make_due!()
+      assert {:ok, claim} = Batches.claim("setup-timeout", settings)
+      assert {:ok, run} = Batches.prepare(claim)
+      assert {:ok, run} = Batches.begin_execution(claim, run.id)
+      assert {:ok, _session} = FleetSession.ensure(run)
+      assert Executor.stop(claim, run, :learning_preparation_timeout, settings) == {:ok, :stopped}
+      assert {:ok, batch} = Batches.release(claim, :learning_preparation_timeout, 0)
+      assert batch.status == status
+      assert batch.start_count == 0
+      assert batch.start_limit == 3
+      assert batch.error_code == "learning_preparation_timeout"
+
+      assert Batches.release(claim, :learning_preparation_timeout, 0) ==
+               {:error, :learning_lease_lost}
+    end
+
+    make_due!()
+    assert Batches.claim("exhausted", settings) == {:ok, :idle}
+    assert FakeCoopAPI.state(fake).submit_count == 0
+  end
+
+  # Expiry lets custody move on. It does not prove the operation never ran.
+  test "a timeout without a confirmed absence cannot return a start" do
+    _entries = inputs!()
+    assert {:ok, claim} = Batches.claim("expired-setup", @settings)
+    assert {:ok, run} = Batches.prepare(claim)
+    assert {:ok, run} = Batches.begin_execution(claim, run.id)
+    assert {:ok, _} = Learning.end_attempt(run.id, :learning_preparation_timeout, claim)
+    Repo.update_all(LearningRun, set: [started_at: DateTime.add(Repo.now!(), -90_000)])
+    assert {:ok, _} = Learning.record_expired_stop(run.id, 88_200, claim)
+
+    assert {:ok, %{status: :queued, start_count: 1}} =
+             Batches.release(claim, :learning_preparation_timeout, 0)
+
+    assert is_nil(Repo.get!(LearningRun, run.id).start_refunded_at)
+  end
+
+  # Two validated results hit a deadline before local application. A crash
+  # between receipt and application must not require the same worker again.
+  test "a confirmed terminal candidate survives loss of its worker before local application" do
+    entries = inputs!()
+    {:ok, fake} = FakeCoopAPI.start_link([result(entries)])
+    Agent.update(fake, &Map.put(&1, :lose_boundary, :accept))
+    settings = Map.put(@settings, :client, fake)
+    drive_until_fault!(settings, fake, 5)
+    [run] = Repo.all(LearningRun)
+    make_due!()
+    assert {:ok, claim} = Batches.claim("after-validation", settings)
+    remote = FakeCoopAPI.state(fake)
+    assert {:ok, _} = Learning.confirm_candidate(run.id, remote.turn, claim)
+
+    Repo.update_all(Batch, set: [lease_expires_at: DateTime.add(Repo.now!(), -1)])
+    Agent.update(fake, &Map.put(&1, :unreachable, true))
+    assert {:ok, %{status: :applied, start_count: 1}} = Dispatcher.run_once(settings)
+    assert FakeCoopAPI.state(fake).boundary_calls == remote.boundary_calls
+    assert Dispatcher.run_once(settings) == {:ok, :idle}
+    assert Repo.aggregate(KnowledgeRevision, :count) == 1
+    assert Repo.aggregate(LearningRun, :count) == 1
   end
 
   test "a saved candidate keeps the same validation deadline after a lost response" do
