@@ -10,7 +10,8 @@ defmodule Ryker.GitHub.RouterTest do
   alias Ryker.Episodes
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.Publication, as: PublicationFixture
-  alias Ryker.GitHub.{Auth, Binding, Client, RequestFeedback, ReviewRecovery, ReviewReply, Router}
+  alias Ryker.GitHub.{Auth, Binding, Client, DeliveryPoller, RequestFeedback}
+  alias Ryker.GitHub.{ReviewRecovery, ReviewReply, Router}
   alias Ryker.Ingress.Inbox
   alias Ryker.Inspectors
   alias Ryker.Knowledge.KnowledgeSnapshot
@@ -20,7 +21,7 @@ defmodule Ryker.GitHub.RouterTest do
   alias Ryker.Publication.{Followup, Followups, LifecycleEvent}
   alias Ryker.TestSupport.FakeCoopAPI, as: FakeAPI
   alias Ryker.TestSupport.GitHubRequester
-  alias Ryker.Work.{Cancellation, Custody, OperationKeys}
+  alias Ryker.Work.{Cancellation, Custody, OperationKeys, Turn}
 
   @secret String.duplicate("s", 32)
   @sealed Ryker.Secret.new(@secret)
@@ -941,6 +942,158 @@ defmodule Ryker.GitHub.RouterTest do
   # Both inline findings were fixed and acknowledged, but the old PR review still blocked merge.
   @tag isolation: "REPEATABLE READ"
   test "a new head with an outstanding Ryker change request starts a PR-level verdict" do
+    {blocked, head, verdict} = blocked_revision_review!()
+    review_lookup(head, fn -> {:ok, verdict} end)
+    key = blocked.episode.key
+
+    options = [
+      actor_ref: "control-plane:operator",
+      action_ref: "operator-action:retire-old-review",
+      expected_recovery: Custody.recovery_fingerprint(blocked.turn)
+    ]
+
+    assert {:ok, original_failure} =
+             Ryker.ControlPlane.FailureProjection.fetch("work", key)
+
+    assert {:ok, %{status: :recorded, outcome: outcome}} =
+             Failures.retry("work", key, options)
+
+    assert outcome["status"] == "cancelled"
+    assert outcome["superseding_review"] == verdict
+    assert {:ok, audit} = Repo.fetch(Action.Query.by_action_ref(options[:action_ref]))
+    assert audit.previous["detail"] == original_failure.detail
+    assert {:ok, %{status: :duplicate}} = Failures.retry("work", key, options)
+    assert Custody.claim_next("no-obsolete-review", 60, :work) == {:ok, nil}
+  end
+
+  # Older reviews stayed in Failures after a native verdict on the replacement head.
+  # A missing verdict must never fall through to the operator's ordinary Retry.
+  @tag isolation: "REPEATABLE READ"
+  test "the delivery poller closes only a proven obsolete review and never starts another turn" do
+    {blocked, head, verdict} = blocked_revision_review!()
+    key = blocked.episode.key
+    assert {:ok, failure} = Ryker.ControlPlane.FailureProjection.fetch("work", key)
+
+    for response <- [
+          {:error, :github_unavailable},
+          {:ok, nil},
+          {:ok, %{verdict | "head_sha" => head}}
+        ] do
+      review_lookup(head, fn ->
+        send(self(), :lookup)
+        response
+      end)
+
+      poller = DeliveryPoller.poll(review_poller())
+      assert_received :lookup
+      DeliveryPoller.poll(poller)
+      refute_received :lookup
+      assert Repo.get!(Turn, blocked.turn.id).status == :blocked
+      assert Repo.aggregate(Turn, :count) == 1
+    end
+
+    review_lookup(head, fn -> {:ok, verdict} end)
+    DeliveryPoller.poll(review_poller())
+
+    assert Repo.get!(Turn, blocked.turn.id).status == :superseded
+    assert Repo.get!(Episodes.Episode, blocked.episode.id).state == :cancelled
+    assert Repo.aggregate(Turn, :count) == 1
+    assert Custody.claim_next("no-obsolete-review", 60, :work) == {:ok, nil}
+    assert [audit] = Repo.all(Action)
+    assert audit.actor_ref == "system:github-review-recovery"
+    assert audit.previous["detail"] == failure.detail
+    assert audit.outcome["superseding_review"] == verdict
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "a human follow-up arriving during the GitHub read protects the stopped review" do
+    {blocked, head, verdict} = blocked_revision_review!()
+
+    review_lookup(head, fn ->
+      send(self(), :checked_review)
+
+      feedback =
+        EpisodeFixtures.admit_input(%{
+          episode_id: blocked.episode.id,
+          episode_key: blocked.episode.key,
+          native_input_id: "github:github-main:comment:9001",
+          destination: %{
+            conversation_ref: blocked.episode.destination_conversation_ref,
+            thread_ref: blocked.episode.destination_thread_ref,
+            transport: "github"
+          },
+          occurred_at: DateTime.add(blocked.turn.updated_at, 1, :second),
+          payload: payload()
+        })
+
+      assert {:ok, _} = Episodes.apply(feedback)
+
+      {:ok, verdict}
+    end)
+
+    DeliveryPoller.poll(review_poller())
+    assert_received :checked_review
+    assert Repo.get!(Turn, blocked.turn.id).status == :blocked
+
+    assert [_feedback] = Repo.get!(Episodes.Episode, blocked.episode.id).queued_input_refs
+
+    assert Repo.aggregate(Turn, :count) == 1
+    assert Repo.all(Action) == []
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "an operator taking over during the GitHub read keeps their new owner" do
+    {blocked, head, verdict} = blocked_revision_review!()
+
+    review_lookup(head, fn ->
+      assert {:ok, replacement} =
+               Custody.retry_blocked(
+                 blocked.episode.key,
+                 Custody.recovery_fingerprint(blocked.turn)
+               )
+
+      send(self(), {:replacement, replacement.owner_ref})
+      {:ok, verdict}
+    end)
+
+    DeliveryPoller.poll(review_poller())
+    assert_received {:replacement, new_owner}
+    refute new_owner == blocked.episode.owner_ref
+    assert Repo.get!(Episodes.Episode, blocked.episode.id).owner_ref == new_owner
+    assert Repo.all(Action) == []
+  end
+
+  defp review_poller do
+    {:ok, requester} =
+      GitHubRequester.start(List.duplicate({:ok, %{status: 200, body: [], headers: []}}, 2))
+
+    {:ok, state} =
+      DeliveryPoller.init(%{
+        app_id: 7_001,
+        app_http: requester,
+        requester: GitHubRequester,
+        first_poll_ms: :timer.hours(1),
+        router: [
+          bindings: %{"github-main" => binding!()},
+          bot_login: "ryker-test",
+          repository_access: fn _, _ -> :ok end,
+          secret: @sealed
+        ]
+      })
+
+    state
+  end
+
+  defp review_lookup(head, response) do
+    Config.put_override(:github, %{
+      server: %{
+        bindings: %{"github-main" => binding!(%{action_grants: ["review"]})},
+        superseding_review: fn %{repository_id: 99}, 42, ^head -> response.() end
+      }
+    })
+  end
+
+  defp blocked_revision_review! do
     head = String.duplicate("b", 40)
 
     payload =
@@ -1053,31 +1206,7 @@ defmodule Ryker.GitHub.RouterTest do
       "state" => "CHANGES_REQUESTED"
     }
 
-    Config.put_override(:github, %{
-      server: %{
-        bindings: %{"github-main" => binding!(%{action_grants: ["review"]})},
-        superseding_review: fn %{repository_id: 99}, 42, ^head -> {:ok, verdict} end
-      }
-    })
-
-    options = [
-      actor_ref: "control-plane:operator",
-      action_ref: "operator-action:retire-old-review",
-      expected_recovery: Custody.recovery_fingerprint(blocked.turn)
-    ]
-
-    assert {:ok, original_failure} =
-             Ryker.ControlPlane.FailureProjection.fetch("work", work.episode.key)
-
-    assert {:ok, %{status: :recorded, outcome: outcome}} =
-             Failures.retry("work", work.episode.key, options)
-
-    assert outcome["status"] == "cancelled"
-    assert outcome["superseding_review"] == verdict
-    assert {:ok, audit} = Repo.fetch(Action.Query.by_action_ref(options[:action_ref]))
-    assert audit.previous["detail"] == original_failure.detail
-    assert {:ok, %{status: :duplicate}} = Failures.retry("work", work.episode.key, options)
-    assert Custody.claim_next("no-obsolete-review", 60, :work) == {:ok, nil}
+    {blocked, head, verdict}
   end
 
   # On one PR, a push and re-applied review label led to two verdicts on the

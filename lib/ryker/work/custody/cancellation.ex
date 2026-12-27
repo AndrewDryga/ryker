@@ -421,8 +421,8 @@ defmodule Ryker.Work.Custody.Cancellation do
     retry_blocked_episode(episode, turn)
   end
 
-  defp recover_locked(episode, session, turn, %{target: target, verdict: verdict}) do
-    with {:ok, ^target} <- GitHub.ReviewRecovery.target(episode, session, turn),
+  defp recover_locked(episode, session, turn, %{verdict: verdict} = proof) do
+    with true <- GitHub.ReviewRecovery.confirmed?(episode, session, turn, proof),
          ref = "github-review-superseded:#{episode.id}:#{verdict["review_id"]}",
          reason =
            "GitHub review #{verdict["review_id"]} covers the current PR revision #{verdict["head_sha"]}.",

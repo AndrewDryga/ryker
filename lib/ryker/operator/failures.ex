@@ -16,6 +16,7 @@ defmodule Ryker.Operator.Failures do
   alias Ryker.Reference
   alias Ryker.Slack
   alias Ryker.Work
+  require Logger
 
   @kinds ~w(admission delivery emisar retention slack_incident slack_interaction slack_task_card slack_thread_status work)
   @spec list(map()) :: {:ok, [map()]} | {:error, term()}
@@ -54,6 +55,42 @@ defmodule Ryker.Operator.Failures do
         },
         fn -> retry_with_context(kind, ref, settings) end
       )
+    end
+  end
+
+  @doc "Retire a proven obsolete GitHub review. Missing proof cannot authorize Retry."
+  def reconcile_review(after_id) do
+    case GitHub.ReviewRecovery.next_review(after_id) do
+      {cursor, nil} ->
+        cursor
+
+      {cursor, %{owner: cursor, key: key, verdict: verdict, expected_recovery: expected} = proof} ->
+        audit = %{
+          action: :update,
+          action_ref: "github-review-superseded:#{cursor}:#{verdict["review_id"]}",
+          actor_ref: "system:github-review-recovery",
+          kind: "work",
+          request: %{"operation" => "supersede_review", "expected_recovery" => expected},
+          resource_ref: key
+        }
+
+        result =
+          Actions.run(audit, fn ->
+            retry_with_context("work", key, %{expected_recovery: expected, supersession: proof})
+          end)
+
+        case result do
+          {:ok, _receipt} ->
+            :ok
+
+          {:error, reason} when reason in [:work_recovery_changed, :operator_failure_not_found] ->
+            :ok
+
+          {:error, _reason} ->
+            Logger.warning("Could not record GitHub review supersession for turn #{cursor}")
+        end
+
+        cursor
     end
   end
 

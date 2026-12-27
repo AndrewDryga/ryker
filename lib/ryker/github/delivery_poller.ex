@@ -30,6 +30,7 @@ defmodule Ryker.GitHub.DeliveryPoller do
   alias Plug.Adapters.Test.Conn, as: RequestConn
   alias Ryker.Delivery
   alias Ryker.GitHub.{Auth, Events, Router}
+  alias Ryker.Operator
   alias Ryker.Secret
   require Logger
 
@@ -39,6 +40,7 @@ defmodule Ryker.GitHub.DeliveryPoller do
   @maximum_pages 10
   @oldest_seconds 24 * 60 * 60
   @remembered 5_000
+  @review_interval_seconds 300
 
   @doc false
   def child_spec(options),
@@ -69,6 +71,8 @@ defmodule Ryker.GitHub.DeliveryPoller do
       # the first read, nil while no read ever finished.
       through: nil,
       loaded?: false,
+      review_after: nil,
+      next_review_at: nil,
       failing: nil
     }
   end
@@ -92,8 +96,26 @@ defmodule Ryker.GitHub.DeliveryPoller do
     oldest = DateTime.add(state.clock.(), -@oldest_seconds, :second)
 
     case read(state, oldest, @first_page, [], @maximum_pages) do
-      {:ok, deliveries} -> state |> recovered() |> deliver_new(deliveries, oldest)
-      {:error, reason} -> failing(state, reason)
+      {:ok, deliveries} ->
+        state |> recovered() |> deliver_new(deliveries, oldest) |> reconcile_review()
+
+      {:error, reason} ->
+        failing(state, reason)
+    end
+  end
+
+  # One read of one PR at most every five minutes, after routing new inputs.
+  defp reconcile_review(state) do
+    now = state.clock.()
+
+    if is_nil(state.next_review_at) or DateTime.compare(now, state.next_review_at) != :lt do
+      %{
+        state
+        | review_after: Operator.Failures.reconcile_review(state.review_after),
+          next_review_at: DateTime.add(now, @review_interval_seconds, :second)
+      }
+    else
+      state
     end
   end
 

@@ -503,6 +503,24 @@ defmodule Ryker.Work.Turn.Query do
     )
   end
 
+  @doc "One blocked GitHub owner for the poller's review check, in turn ID order."
+  def blocked_github_review(queryable \\ all(), after_id) do
+    query =
+      from([episode_work_turns: t] in queryable,
+        join: e in Episodes.Episode,
+        as: :episode_kernel_episodes,
+        on: e.id == t.episode_id and e.owner_ref == t.turn_ref,
+        where: t.status == :blocked and is_nil(t.operator_stop) and is_nil(t.candidate_sha256),
+        where: e.execution_mode == :live and e.destination_transport == "github",
+        where: e.state == :working and e.owner_kind == :turn and e.queued_input_refs == [],
+        order_by: [asc: t.id],
+        limit: 1,
+        select: {t.id, e.key}
+      )
+
+    if after_id, do: where(query, [episode_work_turns: t], t.id > ^after_id), else: query
+  end
+
   @doc "The turn `owner_ref` that owns `episode_id` and stopped on a failure."
   def blocked_owner(episode_id, owner_ref) do
     from(t in all(),

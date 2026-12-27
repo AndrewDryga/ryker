@@ -9,22 +9,79 @@ defmodule Ryker.GitHub.ReviewRecovery do
   alias Ryker.Work
 
   @doc "Looks up proof before the operator action opens its transaction."
-  def superseding_review(episode_key) do
-    with %{server: %{bindings: bindings, superseding_review: lookup}}
-         when is_function(lookup, 3) <- Config.get_env(:github),
-         {:ok, %Episodes.Episode{owner_kind: :turn} = episode} <-
+  def superseding_review(episode_key), do: proof(episode_key, :operator)
+
+  @doc "Advance past one stop even when GitHub cannot prove its replacement."
+  def next_review(after_id) do
+    case Repo.fetch(Work.Turn.Query.blocked_github_review(after_id)) do
+      {:ok, {id, key}} -> {id, proof(key, id)}
+      {:error, :not_found} -> {nil, nil}
+    end
+  end
+
+  defp proof(episode_key, owner) do
+    with {:ok, %Episodes.Episode{owner_kind: :turn} = episode} <-
            Repo.fetch(Episodes.Episode.Query.by_key(episode_key)),
          {:ok, turn} <- Repo.fetch(turn_query(episode)),
          {:ok, session} <- Repo.fetch(Work.Session.Query.by_id(turn.session_id)),
-         {:ok, target} <- target(episode, session, turn),
-         %{repository_id: id, action_grants: grants} = binding <- bindings[target.binding],
-         true <- id == target.repository_id and "review" in grants,
-         {:ok, %{} = verdict} <- lookup.(binding, target.thread.number, target.head_sha) do
-      %{target: target, verdict: verdict}
+         {:ok, target, binding, lookup} <- authorized_target(episode, session, turn, owner),
+         {:ok, %{"review_id" => id, "state" => state, "head_sha" => head} = verdict}
+         when is_integer(id) and id > 0 and state in ["APPROVED", "CHANGES_REQUESTED"] <-
+           lookup.(binding, target.thread.number, target.head_sha),
+         true <- GitObject.id?(head) and head != target.head_sha do
+      %{
+        target: target,
+        verdict: verdict,
+        owner: owner,
+        key: episode.key,
+        expected_recovery: Work.Custody.recovery_fingerprint(turn)
+      }
     else
       _unproven -> nil
     end
   end
+
+  @doc "Check the same owner, review inputs and configured App again under lock."
+  def confirmed?(episode, session, turn, %{target: expected, owner: owner}) do
+    match?({:ok, ^expected, _, _}, authorized_target(episode, session, turn, owner))
+  end
+
+  defp authorized_target(episode, session, turn, owner) do
+    with %{server: %{bindings: bindings, superseding_review: lookup}}
+         when is_function(lookup, 3) <- Config.get_env(:github),
+         true <- owner == :operator or automatic?(owner, episode, turn),
+         {:ok, target} <- target(episode, session, turn),
+         %{repository_id: id, action_grants: grants} = binding <- bindings[target.binding],
+         true <- id == target.repository_id and "review" in grants do
+      scope =
+        Map.merge(target, %{
+          installation_id: binding.installation_id,
+          actor_id: binding.ryker_actor_id,
+          semantic_version: episode.semantic_version
+        })
+
+      {:ok, scope, binding, lookup}
+    else
+      _other -> :none
+    end
+  end
+
+  # Never displace a person's stop, an answer in custody or an unsettled run.
+  # Bound the number of saved inbox entries inspected on one background pass.
+  defp automatic?(id, %{active_input_refs: refs}, %Work.Turn{
+         id: id,
+         operator_stop: nil,
+         candidate: nil,
+         validation_intent: nil,
+         lease_ref: nil,
+         remote_operation_kind: nil,
+         accepted_at: nil,
+         cancellation_intent: %{"action" => "block", "cancel_ref" => nil},
+         cancellation_receipt: %{"kind" => "absent_turn"}
+       })
+       when length(refs) <= 16, do: true
+
+  defp automatic?(_id, _episode, _turn), do: false
 
   defp turn_query(episode) do
     episode.id

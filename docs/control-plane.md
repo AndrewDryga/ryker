@@ -625,6 +625,14 @@ could not do it itself. Every row and page now answers those questions.
   setup continue from their durable targets; Emisar resumes read-only
   monitoring of the same governed request; cleanup resumes its exact blocked
   phase
+- After a successful GitHub delivery poll, Ryker checks at most one stopped
+  GitHub turn every five minutes. A revision-only review can close automatically
+  when the worker confirmed that no run started and the same App has approved
+  or requested changes on the open pull request's current, different commit.
+  Ryker rechecks ownership, review authority and inputs before closing and
+  records the original failure and native verdict together. A human stop,
+  new input, saved answer or missing proof leaves the work alone. This check
+  never starts another turn or posts a review.
 - Publications have no generic retry: they retry on their own about once a
   minute, so the page names the cause and the fix, and the task card owns
   Retry, Review latest state and Discard. A publication whose worker session
