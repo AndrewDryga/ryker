@@ -54,6 +54,7 @@ defmodule Ryker.Work.Runtime do
     workers =
       for slot <- 1..options.concurrency do
         worker_options = [
+          recover_blocked: slot == 1,
           dispatcher_options: [
             executor_options: executor_options(options),
             lease_seconds: @lease_seconds,

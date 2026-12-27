@@ -48,7 +48,7 @@ defmodule Ryker.StateTools.FixedTools do
     |> capabilities()
     |> Catalog.tools()
     |> Enum.reject(fn tool ->
-      not Work.Contract.fixed_tool_allowed?(mode, tool["name"]) or
+      not Work.Recheck.fixed_tool?(options[:binding], mode, tool["name"]) or
         (tool["name"] == "render_chart" and not chart_surface?(options)) or
         (tool["name"] == "record_browser_test" and not browser_surface?(options)) or
         (tool["name"] in @confirmation_tools and not confirmation_surface?(options))
@@ -95,7 +95,7 @@ defmodule Ryker.StateTools.FixedTools do
   end
 
   defp contract_capability_available(name, options) do
-    if Work.Contract.fixed_tool_allowed?(execution_mode(options), name),
+    if Work.Recheck.fixed_tool?(options[:binding], execution_mode(options), name),
       do: :ok,
       else: {:error, :unknown_tool}
   end
@@ -278,9 +278,9 @@ defmodule Ryker.StateTools.FixedTools do
     if Keyword.keyword?(options), do: options |> Map.new() |> execution_mode(), else: :live
   end
 
-  def execution_mode(%{binding: %{episode: %{execution_mode: mode}}})
+  def execution_mode(%{binding: %{episode: %{execution_mode: mode}} = binding})
       when mode in [:live, :shadow],
-      do: mode
+      do: Work.Recheck.tool_mode(binding, mode)
 
   def execution_mode(_options), do: :live
 end

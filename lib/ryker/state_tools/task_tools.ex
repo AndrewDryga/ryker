@@ -56,7 +56,9 @@ defmodule Ryker.StateTools.TaskTools do
 
   @spec update_goal(map(), map()) :: {:ok, map()} | {:error, term()}
   def update_goal(arguments, binding) do
-    RecordWriter.create_record(binding, "update_goal", arguments, "goal_state", arguments)
+    with :ok <- Work.Recheck.check_goal(binding, arguments) do
+      RecordWriter.create_record(binding, "update_goal", arguments, "goal_state", arguments)
+    end
   end
 
   defp pr_implementation_scope(

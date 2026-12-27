@@ -15,7 +15,7 @@ defmodule Ryker.Work.Worker do
   alias Ryker.ErrorDetail
   alias Ryker.Observability
   alias Ryker.PollingWorker
-  alias Ryker.Work.{Custody, Dispatcher}
+  alias Ryker.Work.{BlockedRecovery, Custody, Dispatcher}
   require Logger
 
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -35,6 +35,7 @@ defmodule Ryker.Work.Worker do
       {:ok,
        %{
          dispatcher_options: dispatcher_options,
+         recovery: if(options[:recover_blocked], do: {nil, nil}),
          idle_interval_ms: idle_interval_ms,
          poll_interval_ms: poll_interval_ms
        }}
@@ -50,7 +51,22 @@ defmodule Ryker.Work.Worker do
   def poll(state) do
     delay = process_once(state)
     _ = Observability.Progress.beat(:work)
-    delay
+    {delay, recover(state)}
+  end
+
+  # One slot checks one stopped task per interval regardless of pool size or
+  # queue load. Resetting its cursor on restart never resets a task's budget.
+  defp recover(%{recovery: nil} = state), do: state
+
+  defp recover(%{recovery: {cursor, due}} = state) do
+    now = System.monotonic_time(:millisecond)
+
+    if is_nil(due) or now >= due do
+      next = BlockedRecovery.next(cursor, state.dispatcher_options)
+      %{state | recovery: {next, now + 15_000}}
+    else
+      state
+    end
   end
 
   defp process_once(state) do

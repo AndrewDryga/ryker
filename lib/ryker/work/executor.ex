@@ -19,7 +19,7 @@ defmodule Ryker.Work.Executor do
   alias Ryker.GitObject
   alias Ryker.Knowledge
   alias Ryker.StateTools
-  alias Ryker.Work.{Custody, OperationKeys, PlatformTools, StateBinding}
+  alias Ryker.Work.{Custody, OperationKeys, PlatformTools, Recheck, RecheckJob, StateBinding}
   alias Ryker.Work.Executor.{Cancellation, Remote, Sessions, Turns, Workspace}
   alias Ryker.Work.{SubmissionBuilder, ValidationContext}
   require Logger
@@ -78,8 +78,11 @@ defmodule Ryker.Work.Executor do
   # every check before the submit; the submit reads it again for the revision
   # it writes against.
   defp execute_turn(claim, settings) do
-    with :ok <- require_workspace_checkpoint_api(claim, settings),
+    with :ok <- check_session(claim),
+         :ok <- require_workspace_checkpoint_api(claim, settings),
          {:ok, claim, remote_session} <- Sessions.ensure_session(claim, settings),
+         :ok <- check_session(claim),
+         :ok <- Recheck.remote(claim.turn, remote_session),
          :ok <- Remote.exact_remote_session_state(claim.session, remote_session),
          :ok <- require_workspace_task_binding(claim, remote_session),
          :ok <- require_repository_read_only(remote_session, settings),
@@ -94,6 +97,12 @@ defmodule Ryker.Work.Executor do
 
       Turns.await_turn(claim, remote_turn, settings, settings.max_polls)
     end
+  end
+
+  defp check_session(claim) do
+    if Recheck.recheck?(claim.turn.turn_ref) and not RecheckJob.restricted?(claim.session),
+      do: {:error, :work_recheck_requires_isolation},
+      else: :ok
   end
 
   # Knowledge a frozen submission carries can be withdrawn before Coop sees the

@@ -94,6 +94,10 @@ defmodule Ryker.Delivery.PlatformAction.Query do
     )
   end
 
+  @doc "Actions which can still write, or whose external disposition is uncertain."
+  def unsettled(queryable),
+    do: where(queryable, [platform_actions: a], a.status not in [:delivered, :retired])
+
   def by_status(queryable, status),
     do: where(queryable, [platform_actions: a], a.status == ^status)
 

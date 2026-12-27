@@ -18,10 +18,11 @@ defmodule Ryker.Work.Custody.Cancellation do
   alias Ryker.GitHub
   alias Ryker.Repo
   alias Ryker.Settings
+  alias Ryker.Work.BlockedRecovery
   alias Ryker.Work.Cancellation, as: WorkCancellation
   alias Ryker.Work.Custody
   alias Ryker.Work.Custody.{CurrentAuthority, Delivery, Sessions, Turns}
-  alias Ryker.Work.{OperationKeys, Session, Turn}
+  alias Ryker.Work.{OperationKeys, Recheck, RecheckJob, Session, Turn}
 
   @doc "Cancel against this observed owner. Held remote work settles through its usual cancellation proof."
   def cancel_current(%Episodes.Episode{state: state} = episode, _cancel_ref, _reason)
@@ -227,6 +228,48 @@ defmodule Ryker.Work.Custody.Cancellation do
     end
   end
 
+  @doc "Recheck a failed briefing and its inputs under normal custody locks before a single transfer."
+  def recheck({id, episode_id, key, version, false} = owner) do
+    Repo.transaction(fn ->
+      with {:ok, %Episodes.Episode{id: ^episode_id, semantic_version: ^version} = episode} <-
+             Episodes.fetch_and_lock_current_in_transaction(key),
+           {:ok, session, %Turn{id: ^id} = turn} <- fetch_and_lock_retry_owner(episode),
+           true <- BlockedRecovery.eligible?(owner, episode, session, turn),
+           ref = "turn:recheck:#{id}",
+           true <- Recheck.recheck?(ref),
+           {:ok, intent} <-
+             WorkCancellation.new_transfer(
+               ref,
+               "transfer:recheck:#{id}",
+               nil,
+               turn.last_error_detail
+             ) do
+        transfer_recheck(episode, session, turn, intent, ref)
+      else
+        _changed -> :skip
+      end
+    end)
+  end
+
+  defp transfer_recheck(episode, session, turn, intent, ref) do
+    result =
+      request_cancellation_for_turn(
+        episode,
+        session,
+        turn,
+        intent,
+        WorkCancellation.fingerprint(intent),
+        nil
+      )
+
+    expected = episode.active_input_refs ++ episode.queued_input_refs
+
+    case result.episode do
+      %{owner_ref: ^ref, active_input_refs: ^expected, queued_input_refs: []} -> result
+      _ -> Repo.rollback(:work_recovery_changed)
+    end
+  end
+
   @doc false
   def recovery_fingerprint(%Turn{} = turn) do
     turn
@@ -342,6 +385,9 @@ defmodule Ryker.Work.Custody.Cancellation do
     fingerprint = WorkCancellation.fingerprint(intent)
 
     Repo.transaction(fn ->
+      if Recheck.recheck?(turn_ref) and intent["action"] == "transfer",
+        do: Repo.rollback(:recheck_transfer_forbidden)
+
       request_cancellation_locked(
         episode_id,
         episode_key,
@@ -393,7 +439,9 @@ defmodule Ryker.Work.Custody.Cancellation do
          cancellation_intent: %{"action" => "block"}
        } = identity}
       when status in [:cancel_pending, :blocked] ->
-        resume_blocked_identity(episode, identity, required_input_ref)
+        if Recheck.recheck?(identity.turn_ref) and not human_input?(episode, required_input_ref),
+          do: {:ok, episode},
+          else: resume_blocked_identity(episode, identity, required_input_ref)
 
       _other ->
         {:ok, episode}
@@ -402,6 +450,17 @@ defmodule Ryker.Work.Custody.Cancellation do
 
   defp resume_blocked_owner(%Episodes.Episode{} = episode, _required_input_ref),
     do: {:ok, episode}
+
+  defp human_input?(episode, ref) when is_binary(ref) do
+    source =
+      episode.id
+      |> Episodes.Event.Query.by_episode_id()
+      |> Episodes.Event.Query.admitted_inputs([ref])
+
+    match?(%{payload: %{"actor_ref" => "slack:user:" <> _}}, Repo.one(source))
+  end
+
+  defp human_input?(_, _), do: false
 
   defp retry_blocked_locked(episode_key, expected_recovery, supersession) do
     with {:ok, episode} <- Episodes.fetch_and_lock_current_in_transaction(episode_key),
@@ -1037,6 +1096,13 @@ defmodule Ryker.Work.Custody.Cancellation do
       {:error, reason} -> Repo.rollback(reason)
     end
   end
+
+  defp maybe_rotate_cancelled_session(
+         %{"action" => "transfer", "new_turn_ref" => "turn:recheck:" <> _},
+         _receipt,
+         session
+       ),
+       do: RecheckJob.rotate(session)
 
   defp maybe_rotate_cancelled_session(
          %{"action" => "transfer"},

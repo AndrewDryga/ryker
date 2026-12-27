@@ -154,21 +154,61 @@ defmodule Ryker.StateTools.RouterTest do
   end
 
   test "an observe-only binding exposes the shadow schema and refuses hidden effectful tools" do
-    claim = claim!("shadow-contract", %{execution_mode: :shadow})
+    assert_observational(claim!("shadow-contract", %{execution_mode: :shadow}))
+  end
+
+  # Ten automated stops included old deploys. A recovery must never be able
+  # to repeat the deploy or signal a second resolution in the original thread.
+  test "a live incident recheck can observe but cannot submit a message or an action" do
+    claim = claim!("recheck:#{Ecto.UUID.generate()}")
+    assert claim.episode.execution_mode == :live
+    assert_observational(claim)
+
+    assert {:error, _} =
+             Tools.call(
+               "update_goal",
+               %{
+                 "goal_id" => "unverified",
+                 "state" => "completed",
+                 "detail" => nil,
+                 "evidence_refs" => []
+               },
+               bound_options(claim)
+             )
+
+    remote = %{"project_mcp" => false, "project_env" => false, "repository_read_only" => true}
+    assert Ryker.Work.Recheck.remote(claim.turn, remote) == :ok
+
+    for {key, value} <- [
+          {"project_mcp", true},
+          {"project_env", true},
+          {"repository_read_only", false},
+          {"workspace_task", %{}}
+        ] do
+      assert Ryker.Work.Recheck.remote(claim.turn, Map.put(remote, key, value)) ==
+               {:error, :work_recheck_requires_isolation}
+    end
+  end
+
+  defp assert_observational(claim) do
     options = bound_options(claim)
     list = rpc("tools/list", %{}, options)
 
     assert %{"result" => %{"tools" => tools}} = Jason.decode!(list.resp_body)
 
-    assert Enum.map(tools, & &1["name"]) == [
-             "get_work_state",
-             "read_skill",
-             "cite_source",
-             "record_finding",
-             "list_automations",
-             "get_automation",
-             "search_memory"
-           ]
+    expected =
+      [
+        "get_work_state",
+        "read_skill",
+        "cite_source",
+        "record_finding",
+        "list_automations",
+        "get_automation"
+      ] ++
+        if(claim.episode.execution_mode == :live, do: ["update_goal"], else: []) ++
+        ["search_memory"]
+
+    assert Enum.map(tools, & &1["name"]) == expected
 
     refused =
       rpc(
@@ -229,6 +269,61 @@ defmodule Ryker.StateTools.RouterTest do
              "structuredContent",
              "error"
            ]) == "unknown_tool"
+  end
+
+  # Earlier reports and drafts exist on these incidents. Neither the old
+  # report nor a model's own summary establishes a new observation.
+  test "an automated recheck settles only from a host-observed supporting citation" do
+    claim = claim!("recheck:#{Ecto.UUID.generate()}")
+    assert Ryker.Knowledge.KnowledgeSnapshot.expose(claim, []) == :ok
+    excerpt = "connection attempt exhausted its deadline"
+    source = Ryker.Fixtures.Cases.read_log!(claim.turn, excerpt)
+    token = Records.token(claim.turn)
+
+    check = fn ref ->
+      final = %{
+        title: nil,
+        pull_request_body: nil,
+        settled_inputs: [],
+        artifact_refs: [],
+        record_refs: [ref]
+      }
+
+      result = %{delivery: :none, delivery_document: nil, continuation: %{"kind" => "complete"}}
+      Ryker.Work.Recheck.validate(claim, final, result)
+    end
+
+    for {suffix, text, relation} <- [
+          {"reported", "unconfirmed observation", "supports"},
+          {"conflict", excerpt, "contradicts"},
+          {"matched", excerpt, "supports"}
+        ] do
+      payload = %{
+        "claim_id" => suffix,
+        "source_type" => "emisar",
+        "source_name" => "Worker log",
+        "source_id" => source,
+        "source_excerpt" => text,
+        "relation" => relation,
+        "observation" => "The worker timed out."
+      }
+
+      assert {:ok, evidence} = Records.create(token, suffix, "evidence", payload)
+
+      assert check.(evidence.ref) ==
+               if(suffix == "matched", do: :ok, else: {:error, :work_recheck_unresolved})
+    end
+
+    for {episode, result} <- [
+          {claim.episode, %{delivery: :reply}},
+          {claim.episode,
+           %{delivery: :none, delivery_document: nil, continuation: %{"kind" => "wait"}}},
+          {%{claim.episode | queued_input_refs: ["new"]},
+           %{delivery: :none, delivery_document: nil, continuation: %{"kind" => "complete"}}}
+        ] do
+      assert Ryker.Work.Recheck.settlement(episode, claim.turn, result) ==
+               {:error, :work_recheck_unresolved}
+    end
   end
 
   test "source citations accept a short human-readable subject" do

@@ -303,12 +303,8 @@ defmodule Ryker.StateTools.Router do
     end
   end
 
-  # A shadow run only observes; a binding without an episode is not one.
-  defp shadow?(%{episode: %{execution_mode: :shadow}}), do: true
-  defp shadow?(_binding), do: false
-
   defp allowed_emisar_tools(catalog, options) do
-    if shadow?(options.binding),
+    if Ryker.StateTools.FixedTools.execution_mode(options) == :shadow,
       do: Enum.filter(catalog.tools, &Emisar.Tools.read_only?/1),
       else: catalog.tools
   end
@@ -404,7 +400,7 @@ defmodule Ryker.StateTools.Router do
       case options.binding do
         %{episode: %{destination_transport: value, execution_mode: mode} = episode}
         when is_binary(value) and mode in [:live, :shadow] ->
-          {value, mode, reaction_transports(episode)}
+          {value, Work.Recheck.tool_mode(options.binding, mode), reaction_transports(episode)}
 
         _unbound_or_synthetic ->
           {nil, :live, []}

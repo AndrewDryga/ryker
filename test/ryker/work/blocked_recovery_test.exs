@@ -1,0 +1,476 @@
+defmodule Ryker.Work.BlockedRecoveryTest do
+  use Ryker.DataCase, async: true
+  alias Ryker.CoopFleet.{JobAuthority, JobSpec}
+  alias Ryker.Episodes
+  alias Ryker.ErrorDetail
+  alias Ryker.Fixtures.{Answers, WorkerJob, WorkSessions}
+  alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
+  alias Ryker.Operator.FailureDismissals
+  alias Ryker.Work.{Cancellation, Custody, Dispatcher, OperationKeys}
+  alias Ryker.Work.{RecheckJob, Session, Submission, Worker}
+
+  defmodule StaleWait do
+    @moduledoc false
+    def run(_claim, _options), do: {:error, :work_wait_state_changed}
+  end
+
+  test "an observer cannot turn a stale answer into an unrestricted rerun" do
+    episode = alert!()
+    stopped = history_stop!(episode)
+    poll!()
+
+    assert Dispatcher.run_once(worker_ref: "worker:check", lease_seconds: 60, executor: StaleWait) ==
+             {:ok, {:deferred, {:work_stop_pending, :work_wait_state_changed}}}
+
+    assert {:ok, stop} = Custody.claim_next("worker:stop", 60, :work)
+    assert stop.turn.cancellation_intent["action"] == "block"
+    assert stop.turn.turn_ref == "turn:recheck:#{stopped.id}"
+  end
+
+  test "an automated message cannot rearm a failed observer" do
+    episode = alert!()
+    history_stop!(episode)
+    poll!()
+    second = history_stop!(Repo.reload!(episode))
+    current = queue!(episode)
+    [ref] = current.queued_input_refs
+
+    assert {:ok, {:ok, held}} =
+             Repo.transaction(fn -> Custody.resume_blocked_in_transaction(current, ref) end)
+
+    assert held.owner_ref == second.turn_ref
+    assert Repo.reload!(second).status == :blocked
+  end
+
+  test "a new message after a sent prompt cannot be consumed by a background transfer" do
+    episode = alert!()
+    stopped = terminal!(episode, "interrupted", :lost_placement)
+    current = queue!(episode)
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+    assert Repo.reload!(current).queued_input_refs == current.queued_input_refs
+  end
+
+  test "an explicit human follow-up can still resume a failed observer" do
+    episode = alert!()
+    history_stop!(episode)
+    poll!()
+    second = history_stop!(Repo.reload!(episode))
+    current = queue!(episode, :user)
+    [ref] = current.queued_input_refs
+
+    assert {:ok, {:ok, resumed}} =
+             Repo.transaction(fn -> Custody.resume_blocked_in_transaction(current, ref) end)
+
+    assert resumed.owner_ref != second.turn_ref
+    assert ref in resumed.active_input_refs
+  end
+
+  test "a pending post keeps the alert blocked" do
+    episode = alert!()
+    stopped = terminal!(episode, "interrupted", :lost_placement)
+
+    Repo.insert!(%Ryker.Delivery.PlatformAction{
+      id: Ecto.UUID.generate(),
+      episode_id: episode.id,
+      turn_id: stopped.id,
+      action_ref: "update:1",
+      host_slot: "update:1",
+      tool: :post_slack_message,
+      kind: :message,
+      transport: "slack",
+      conversation_ref: episode.destination_conversation_ref,
+      thread_ref: episode.destination_thread_ref,
+      document: %{"message" => "Run finished"},
+      intent_fingerprint: String.duplicate("e", 64),
+      status: :pending
+    })
+
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "a mismatched cancellation fingerprint cannot authorize a new job" do
+    episode = alert!()
+    stopped = terminal!(episode, "interrupted", :lost_placement)
+
+    Repo.update!(
+      Ecto.Changeset.change(stopped, cancellation_receipt_fingerprint: String.duplicate("a", 64))
+    )
+
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "a missing pinned job rolls back the entire transfer" do
+    episode = alert!(false)
+    stopped = history_stop!(episode)
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+    assert Repo.reload!(episode).owner_ref == stopped.turn_ref
+  end
+
+  # A database rollback stopped an alert before its follow-up reached a worker.
+  # The fixed reader was never invoked for tasks already stuck in that state.
+  test "an unsubmitted history read can restart once without losing the original stop" do
+    episode = alert!()
+    stopped = history_stop!(episode)
+    poll!()
+
+    resumed = Repo.reload!(episode)
+    assert resumed.owner_ref == "turn:recheck:#{stopped.id}"
+    assert resumed.active_input_refs == episode.active_input_refs
+    assert resumed.queued_input_refs == []
+    original = Repo.reload!(stopped)
+    assert original.status == :superseded
+    assert original.last_error_detail == stopped.last_error_detail
+    assert original.cancellation_receipt == stopped.cancellation_receipt
+
+    second = history_stop!(resumed)
+    poll!()
+    assert Repo.reload!(resumed).owner_ref == second.turn_ref
+    assert Repo.reload!(second).status == :blocked
+  end
+
+  # The recovery update arrived during the same alert, before Work submitted.
+  # The first run has to read both messages or it could act on an old firing.
+  test "the alert and its queued update reach the same fresh briefing" do
+    episode = alert!()
+    stopped = history_stop!(episode)
+    current = queue!(episode)
+    assert length(current.queued_input_refs) == 1
+
+    poll!()
+
+    resumed = Repo.reload!(current)
+    assert resumed.owner_ref == "turn:recheck:#{stopped.id}"
+    assert resumed.active_input_refs == current.active_input_refs ++ current.queued_input_refs
+    assert resumed.queued_input_refs == []
+  end
+
+  test "a new source revision holds a retry until it has been considered" do
+    episode = alert!()
+    stopped = history_stop!(episode)
+
+    Answers.slack_message!(
+      workspace: "T123",
+      channel: "C456",
+      text: "Run finished",
+      ts: "1787832000.000100",
+      actor_kind: :bot,
+      actor: "B1",
+      kind: :edit,
+      revision: 2,
+      slack_audience: :ambient,
+      slack_bot_user_ref: "U1"
+    )
+
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "an operator acknowledgement keeps a stopped history read out of recovery" do
+    episode = alert!()
+    stopped = history_stop!(episode)
+    [row] = Ryker.ControlPlane.Failure.Query.blocked_work() |> Repo.all()
+    {_, _, stop} = row
+    assert {:ok, _left} = FailureDismissals.leave("work", episode.key, stop <> ":stopped", "test")
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "a person joining a stopped alert prevents a background restart" do
+    episode = alert!()
+    stopped = history_stop!(episode)
+
+    Answers.slack_message!(
+      workspace: "T123",
+      channel: "C456",
+      text: "Please investigate",
+      ts: "1787832001.000100",
+      thread: "1787832000.000100"
+    )
+    |> Answers.decide!("continue_episode", episode.id)
+
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "another host exception does not release a stopped episode" do
+    episode = alert!()
+    stopped = history_stop!(episode, KeyError)
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  # Four distinct investigations reached their attempt limit while the two
+  # workers rebooted. A sent turn may have performed actions before it stopped.
+  test "a confirmed interruption gets a fresh isolated observer once, never a replay" do
+    episode = alert!()
+    stopped = terminal!(episode, "interrupted", :lost_placement)
+
+    previous =
+      Answers.post!(
+        %{episode: episode, turn: stopped},
+        "Run finished",
+        "1787832100.000100",
+        Repo.now!()
+      )
+
+    old = Repo.get!(Session, stopped.session_id)
+    poll!()
+    resumed = Repo.reload!(episode)
+    assert resumed.owner_ref == "turn:recheck:#{stopped.id}"
+    original = Repo.reload!(stopped)
+    assert original.status == :superseded
+    assert original.cancellation_receipt == stopped.cancellation_receipt
+    assert original.last_error_detail == stopped.last_error_detail
+    assert original.submission == stopped.submission
+    assert Repo.reload!(old).worker_job_document == old.worker_job_document
+
+    {:ok, recheck} = Custody.claim_next("worker:check", 60, :work)
+    session = recheck.session
+    assert session.id != old.id
+    assert session.generation == old.generation + 1
+    refute session.coop_session_id
+    refute session.workspace_task
+    refute session.publication_target
+    job = session.worker_job_document
+    assert job["job_ref"] == session.external_ref
+    assert job["repository_read_only"]
+    assert job["egress"] == %{"mode" => "filtered", "rules" => [], "export_destinations" => false}
+    assert job["environment"] == %{}
+    refute Map.has_key?(job, "runtime")
+    assert JobSpec.digest(job) == {:ok, session.worker_job_digest}
+    assert session.worker_job_digest != old.worker_job_digest
+    assert Repo.reload!(previous) == previous
+    assert RecheckJob.restricted?(session)
+    refute RecheckJob.restricted?(old)
+    refute RecheckJob.restricted?(%{session | worker_job_digest: old.worker_job_digest})
+    reopened = put_in(job, ["egress", "export_destinations"], true)
+    {:ok, digest} = JobSpec.digest(reopened)
+
+    refute RecheckJob.restricted?(%{
+             session
+             | worker_job_document: reopened,
+               worker_job_digest: digest
+           })
+
+    assert JobAuthority.ensure_pinned(session, nil, nil) == {:ok, session}
+
+    # An ordinary rerun would leave the restricted owner namespace.
+    assert {:error, _} =
+             Custody.request_transfer(
+               episode.id,
+               episode.key,
+               resumed.owner_ref,
+               "turn:unrestricted",
+               "transfer:unrestricted"
+             )
+
+    assert Repo.reload!(episode).owner_ref == resumed.owner_ref
+  end
+
+  test "the failed operation alone cannot reopen a worker that completed its turn" do
+    episode = alert!()
+    stopped = terminal!(episode, "completed", :lost_placement)
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+    assert Repo.reload!(episode).owner_ref == stopped.turn_ref
+  end
+
+  test "a policy refusal is terminal even with a matching worker receipt" do
+    episode = alert!()
+
+    stopped =
+      terminal!(
+        episode,
+        "failed",
+        {:work_turn_terminal, "failed", "acp_protocol_error", "refused"}
+      )
+
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  # Two follow-ups lost all three corrections to invalid references.
+  test "failed correction rounds are eligible for a read-only recheck" do
+    episode = alert!()
+
+    stopped =
+      terminal!(
+        episode,
+        "failed",
+        {:work_turn_terminal, "failed", "output_contract_failed",
+         "caller rejected semantic output after 3 attempts"}
+      )
+
+    poll!()
+    assert Repo.reload!(episode).owner_ref == "turn:recheck:#{stopped.id}"
+  end
+
+  defp terminal!(episode, outcome, reason) do
+    {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
+    id = episode.id
+    ref = episode.owner_ref
+    lease = claim.lease_ref
+
+    {:ok, submission} =
+      Submission.new(%{}, "Answer the person.", %{"type" => "object"}, "work-final-live-v3")
+
+    {:ok, _} =
+      Custody.freeze_submission(id, ref, lease, submission,
+        selected_input_refs: episode.active_input_refs
+      )
+
+    {:ok, session} =
+      Custody.bind_session(
+        id,
+        ref,
+        lease,
+        claim.session.generation,
+        claim.session.create_generation,
+        "coop-session:#{id}"
+      )
+
+    {:ok, turn} =
+      Custody.bind_turn(
+        id,
+        ref,
+        lease,
+        session.generation,
+        claim.turn.submit_generation,
+        "coop-turn:#{id}"
+      )
+
+    reason =
+      if reason == :lost_placement,
+        do: {:work_retry_exhausted, {:coop_session_replacement_required, session.id, 1}},
+        else: reason
+
+    {code, detail} = ErrorDetail.describe(reason, :work_execution_failed)
+    {:ok, _} = Custody.request_block(id, episode.key, ref, lease, "#{code}: #{detail}")
+    {:ok, stop} = Custody.claim_next("worker:stop", 60, :work)
+
+    {:ok, receipt} =
+      Cancellation.terminal_receipt(
+        session.coop_session_id,
+        turn.coop_turn_id,
+        outcome,
+        OperationKeys.cancel(turn.id, 1),
+        "closed",
+        OperationKeys.cancel_close(turn)
+      )
+
+    {:ok, blocked} = Custody.settle_cancellation(id, episode.key, ref, stop.lease_ref, receipt)
+    blocked.turn
+  end
+
+  defp poll! do
+    {:ok, state} =
+      Worker.setup(
+        recover_blocked: true,
+        dispatcher_options: [worker_ref: "worker:recover", lease_seconds: 60]
+      )
+
+    Worker.poll(state)
+  end
+
+  defp alert!(pin \\ true) do
+    entry =
+      Answers.slack_message!(
+        workspace: "T123",
+        channel: "C456",
+        text: "Run finished",
+        actor_kind: :bot,
+        actor: "B1",
+        slack_audience: :ambient,
+        slack_bot_user_ref: "U1",
+        ts: "1787832000.000100"
+      )
+
+    id = Ecto.UUID.generate()
+    episode = admit!(entry, id, "start_episode")
+
+    assert {:ok, session} =
+             WorkSessions.pin_episode(id, "work-read-only", String.duplicate("a", 64))
+
+    if pin, do: WorkerJob.pin!(session)
+    episode
+  end
+
+  defp queue!(episode, actor_kind \\ :bot) do
+    Answers.slack_message!(
+      workspace: "T123",
+      channel: "C456",
+      text: "Run finished",
+      actor_kind: actor_kind,
+      actor: "B1",
+      slack_audience: :ambient,
+      slack_bot_user_ref: "U1",
+      ts: "1787832001.000100",
+      thread: "1787832000.000100"
+    )
+    |> admit!(episode.id, "continue_episode")
+  end
+
+  defp admit!(entry, id, action) do
+    command =
+      EpisodeFixtures.admit_input(%{
+        episode_id: id,
+        episode_key: "alert:#{id}",
+        destination: %{
+          conversation_ref: entry.destination_conversation_ref,
+          thread_ref: entry.destination_thread_ref,
+          transport: entry.destination_transport
+        },
+        actor_ref: "slack:#{entry.actor_kind}:#{entry.actor_ref}",
+        revision: entry.revision,
+        native_input_id: entry.native_input_id,
+        occurred_at: entry.occurred_at,
+        payload: %{
+          "event_ref" => entry.event_ref,
+          "native_input_id" => entry.native_input_id,
+          "revision" => entry.revision,
+          "source" => %{"kind" => entry.source_kind, "ref" => entry.source_ref}
+        }
+      })
+
+    assert {:ok, %{episode: episode}} = Episodes.apply(command)
+    Answers.decide!(entry, action, id)
+    episode
+  end
+
+  defp history_stop!(episode, exception \\ MatchError) do
+    {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
+    site = "lib/ryker/records/derived_context.ex:71: Ryker.Records.DerivedContext.filter/4"
+
+    {code, detail} =
+      ErrorDetail.describe({:work_host_exception, exception, site}, :work_execution_failed)
+
+    {:ok, _} =
+      Custody.request_block(
+        episode.id,
+        episode.key,
+        episode.owner_ref,
+        claim.lease_ref,
+        "#{code}: #{detail}"
+      )
+
+    {:ok, stop} = Custody.claim_next("worker:stop", 60, :work)
+
+    {:ok, receipt} =
+      Cancellation.absent_receipt(OperationKeys.create(stop.session), nil, nil, nil, nil)
+
+    {:ok, blocked} =
+      Custody.settle_cancellation(
+        episode.id,
+        episode.key,
+        episode.owner_ref,
+        stop.lease_ref,
+        receipt
+      )
+
+    blocked.turn
+  end
+end

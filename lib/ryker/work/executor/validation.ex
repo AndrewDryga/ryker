@@ -18,7 +18,7 @@ defmodule Ryker.Work.Executor.Validation do
   alias Ryker.Repo
   alias Ryker.Work.{Custody, FailureCause, OperationKeys}
   alias Ryker.Work.Executor.{Remote, States}
-  alias Ryker.Work.{StateBinding, Validator}
+  alias Ryker.Work.{Recheck, StateBinding, Validator}
 
   @terminal_turn_states States.terminal()
   @turn_waiting_states States.waiting()
@@ -90,6 +90,7 @@ defmodule Ryker.Work.Executor.Validation do
     with {:ok, context} <- validation_context(claim, artifacts, workspace, settings),
          {:accept, %{final: final, result: result}} <-
            Validator.validate(message, context, Repo.now!()),
+         :ok <- Recheck.validate(claim, final, result),
          :ok <- GitHub.ReviewFollowup.before_complete(claim, final.state),
          selected = Enum.filter(artifacts, &(&1["id"] in final.artifact_refs)),
          {:ok, _metadata} <- Artifacts.Outputs.prepare_metadata(selected),

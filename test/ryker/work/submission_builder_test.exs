@@ -1133,6 +1133,23 @@ defmodule Ryker.Work.SubmissionBuilderTest do
     refute Map.has_key?(submission["context"], "completion_review_feedback")
   end
 
+  # Old alerts can describe a completed apply or a message already sent.
+  # Do not let an interrupted check inherit the original action contract.
+  test "a live alert recheck offers a silent decision and no action tools" do
+    claim = claim_episode!("recheck:alert", "Check the outcome.")
+    assert {:ok, submission} = Inspectors.submission(claim)
+    assert submission["output_schema"] == Final.json_schema(:shadow)
+    assert submission["prompt"] =~ "Review an interrupted automated alert"
+    refute submission["prompt"] =~ "This is live work."
+    tools = submission["context"]["controller_tools"]
+    assert "cite_source" in tools
+    assert "update_goal" in tools
+    refute "request_input" in tools
+    refute "wait_for" in tools
+    refute "record_emisar_approval" in tools
+    refute "post_slack_message" in submission["context"]["source_and_action_tools"]
+  end
+
   test "the host compiles live and shadow work into different contracts before generation" do
     shadow =
       claim_episode_payload!("shadow-contract", %{"text" => "Evaluate without replying."},

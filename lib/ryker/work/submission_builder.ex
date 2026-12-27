@@ -26,7 +26,7 @@ defmodule Ryker.Work.SubmissionBuilder do
   alias Ryker.Skills
   alias Ryker.Slack
   alias Ryker.StateTools
-  alias Ryker.Work.{Contract, Final, PlatformTools, Prompt, Session, Submission, Turn}
+  alias Ryker.Work.{Contract, Final, PlatformTools, Prompt, Recheck, Session, Submission, Turn}
 
   @maximum_inputs 40
   @retained_cases 3
@@ -69,8 +69,9 @@ defmodule Ryker.Work.SubmissionBuilder do
          {:ok, contract} <- Contract.select(episode.execution_mode),
          :ok <- Contract.authorize_continuation(contract, previous, session),
          records <- Records.model_records(episode, session),
+         mode = Recheck.tool_mode(claim, contract.mode),
          {:ok, metadata} <-
-           context_metadata(claim, snapshot.active, contract.mode, options),
+           context_metadata(claim, snapshot.active, mode, options),
          skills =
            if("read_skill" in metadata["controller_tools"],
              do: Settings.enabled_skills(session.environment_ref),
@@ -80,11 +81,13 @@ defmodule Ryker.Work.SubmissionBuilder do
          {:ok, context, eligible} <-
            submission_context(episode, session, snapshot, records, previous, metadata),
          {receipt, context} = Map.pop(context, "thread_receipt"),
-         contract = contract |> Final.for_slack_thread(receipt) |> Final.for_publication(session),
+         original = contract |> Final.for_slack_thread(receipt) |> Final.for_publication(session),
+         contract = Recheck.contract(turn, original),
+         prompt_mode = if(Recheck.recheck?(turn.turn_ref), do: :recheck, else: contract.mode),
          {:ok, submission} <-
            Submission.new(
              context,
-             Prompt.build(context, contract.mode, contract.output_schema),
+             Prompt.build(context, prompt_mode, contract.output_schema),
              contract.output_schema,
              contract.contract_version,
              Enum.map(model_artifacts(context), & &1["artifact_ref"]),
@@ -191,7 +194,7 @@ defmodule Ryker.Work.SubmissionBuilder do
         "conversation_feedback" =>
           Episodes.Reactions.model_context(episode.id, episode.next_sequence),
         "episode_title" => Episodes.RoutingDigests.titles([episode.id])[episode.id],
-        "controller_tools" => state_tools,
+        "controller_tools" => Enum.filter(state_tools, &Recheck.fixed_tool?(claim, mode, &1)),
         "source_and_action_tools" => platform_tools
       }
 

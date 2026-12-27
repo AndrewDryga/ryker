@@ -24,7 +24,7 @@ defmodule Ryker.Work.Custody.Turns do
   alias Ryker.Work.{CandidateResponse, Measurement, ValidationSnapshot}
   alias Ryker.Work.Custody
   alias Ryker.Work.Custody.{Claims, Delivery}
-  alias Ryker.Work.{OperationKeys, Result, Submission, Turn, ValidationIntent}
+  alias Ryker.Work.{OperationKeys, Recheck, Result, Submission, Turn, ValidationIntent}
 
   @spec freeze_submission(Ecto.UUID.t(), String.t(), String.t(), Submission.t(), keyword()) ::
           {:ok, Turn.t()} | {:error, term()}
@@ -1242,6 +1242,7 @@ defmodule Ryker.Work.Custody.Turns do
     else
       with :ok <- result_not_accepted(turn),
            :ok <- current_turn_owner(episode, turn),
+           :ok <- Recheck.settlement(episode, turn, result),
            :ok <- current_turn_lease(turn, lease_ref, now),
            :ok <- pending_turn(turn),
            :ok <- bound_turn(turn),

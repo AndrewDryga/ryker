@@ -409,6 +409,7 @@ defmodule Ryker.Work.Dispatcher do
            ErrorDetail.detail(rerun_reason(reason))
          ) do
       {:ok, _request} -> {:ok, {:deferred, {:work_rerun_pending, reason}}}
+      {:error, :recheck_transfer_forbidden} -> stop_and_block(claim, reason)
       {:error, rerun_reason} -> custody_failed(reason, rerun_reason)
     end
   end

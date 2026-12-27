@@ -40,6 +40,15 @@ defmodule Ryker.CoopFleet.Command.Query do
   def by_session_id(queryable \\ all(), session_id),
     do: where(queryable, [coop_worker_commands: c], c.session_id == ^session_id)
 
+  @doc "Commands from any Work session that has held this episode."
+  def by_episode_id(episode_id) do
+    from(c in all(),
+      join: s in Work.Session,
+      on: s.id == c.session_id,
+      where: s.episode_id == ^episode_id
+    )
+  end
+
   def by_session_ids(queryable \\ all(), session_ids),
     do: where(queryable, [coop_worker_commands: c], c.session_id in ^session_ids)
 

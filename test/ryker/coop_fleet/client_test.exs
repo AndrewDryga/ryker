@@ -1,5 +1,5 @@
 defmodule Ryker.CoopFleet.ClientTest do
-  use Ryker.DataCase, async: true
+  use Ryker.DataCase, async: false
   import Ryker.TestHelpers, only: [digest: 1]
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
@@ -9,12 +9,12 @@ defmodule Ryker.CoopFleet.ClientTest do
   alias Ryker.CoopFleet.WorkspaceCheckpointTransfer
   alias Ryker.Crypto
   alias Ryker.Episodes
-  alias Ryker.Fixtures.CoopWorkers
+  alias Ryker.Fixtures.{ChannelEnvironments, CoopWorkers, Corrections, TaskOffer}
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.WorkSessions
   alias Ryker.Fixtures.WorkspaceCheckpoint, as: WorkspaceCheckpointFixture
   alias Ryker.Inspectors
-  alias Ryker.Repo
+  alias Ryker.{Records, Repo, Settings, Slack}
   alias Ryker.Work.{Custody, Session}
 
   @authority_digest String.duplicate("d", 64)
@@ -106,7 +106,7 @@ defmodule Ryker.CoopFleet.ClientTest do
     end
   end
 
-  setup do
+  setup context do
     Process.put(:coop_fleet_client_test_pid, self())
 
     on_exit(fn ->
@@ -116,7 +116,7 @@ defmodule Ryker.CoopFleet.ClientTest do
       Process.delete(:coop_fleet_get_session_result)
     end)
 
-    session = session!()
+    session = unless context[:retained_task], do: session!()
 
     assert {:ok, client} =
              Client.new(
@@ -1005,6 +1005,309 @@ defmodule Ryker.CoopFleet.ClientTest do
              "repository_ref" => "ryker",
              "session_ref" => session.id
            }
+  end
+
+  # A reboot stranded an unmerged commit on the original worker for ten days.
+  # A replacement cannot run from the upstream tree and overwrite that work.
+  test "a missing checkpoint asks only the retained holder to save its exact revision", %{
+    client: client,
+    session: session
+  } do
+    {source, task} = submitted_source!(session, "stranded")
+    replacement = replacement!(source, task)
+    {prove, blocked, transfer} = save_retained!(client, source, replacement)
+    # A saved commit alone does not grant a new writable turn.
+    prove.()
+    assert Repo.get!(Ryker.Work.Turn, blocked.id).status == :blocked
+    assert Repo.get!(Session, source.id).cleanup_status == :retained
+    assert Repo.get!(WorkspaceCheckpointTransfer, transfer.id)
+    refute_received {:fleet_command, _, _, _, _, _}
+  end
+
+  # The original confirmation came from a channel grant, even though the
+  # timeline described the actor as a Slack user. Losing the grant must stop
+  # a writable retry without losing the bundle.
+  @tag :retained_task
+  test "only the original proactive channel can resume a retained task once", %{client: client} do
+    {source, configuration, _attributes} = proactive_source!()
+    authority = Custody.Sessions.session_authority(source)
+    assert {:ok, replacement} = Custody.Sessions.insert_session(source.episode_id, 2, authority)
+    {prove, blocked, transfer} = save_retained!(client, source, replacement)
+
+    paused = configuration |> Ecto.Changeset.change(participation: :mentions) |> Repo.update!()
+    prove.()
+    assert Repo.get!(Ryker.Work.Turn, blocked.id).status == :blocked
+    assert Repo.get!(WorkspaceCheckpointTransfer, transfer.id)
+    assert Repo.get!(Session, source.id).cleanup_status == :retained
+    refute_received {:fleet_command, _, _, _, _, _}
+
+    paused |> Ecto.Changeset.change(participation: :proactive) |> Repo.update!()
+
+    pending = command!(source, "outstanding")
+    prove.()
+    assert Repo.get!(Ryker.Work.Turn, blocked.id).status == :blocked
+    refute_received {:fleet_command, _, _, _, _, _}
+    complete_command!(pending, :succeeded, %{"state" => "closed"})
+
+    prove.()
+    assert Repo.get!(Ryker.Work.Turn, blocked.id).status == :superseded
+    assert Repo.get!(Session, source.id).cleanup_status == :retained
+    assert prove.() == :skip
+    assert {:ok, resumed} = Custody.claim_next("worker:resumed", 60, :work)
+    assert resumed.session.id == replacement.id
+    assert resumed.turn.id != blocked.id
+    refute_received {:fleet_command, _, _, _, _, _}
+  end
+
+  @tag :retained_task
+  test "an edit of the original instruction cannot revive its old writable task", %{
+    client: client
+  } do
+    {source, _, attributes} = proactive_source!()
+    authority = Custody.Sessions.session_authority(source)
+    assert {:ok, replacement} = Custody.Sessions.insert_session(source.episode_id, 2, authority)
+    {prove, blocked, transfer} = save_retained!(client, source, replacement)
+
+    assert {:ok, edit} =
+             Slack.Input.new(%{
+               attributes
+               | event_kind: :edit,
+                 event_ref: "edit:#{source.id}",
+                 revision: 2
+             })
+
+    assert {:ok, _} = Ryker.Ingress.Inbox.record(edit)
+    prove.()
+    prove.()
+    assert Repo.get!(Ryker.Work.Turn, blocked.id).status == :blocked
+    assert Repo.get!(Session, source.id).cleanup_status == :retained
+    assert Repo.get!(WorkspaceCheckpointTransfer, transfer.id)
+    refute_received {:fleet_command, _, _, _, _, _}
+  end
+
+  defp save_retained!(client, source, replacement) do
+    assert {:ok, claim} = Custody.claim_next("worker:stranded", 60, :work)
+    assert claim.session.id == replacement.id
+    reason = {:coop_workspace_checkpoint_required, source.id, source.generation}
+    {code, detail} = Ryker.ErrorDetail.describe(reason, :work_execution_failed)
+
+    assert {:ok, _} =
+             Custody.request_block(
+               source.episode_id,
+               claim.episode.key,
+               claim.turn.turn_ref,
+               claim.lease_ref,
+               "#{code}: #{detail}"
+             )
+
+    assert {:ok, cancel} = Custody.claim_next("worker:stop", 60, :work)
+
+    assert {:ok, receipt} =
+             Ryker.Work.Cancellation.absent_receipt(
+               Ryker.Work.OperationKeys.create(replacement),
+               nil,
+               nil,
+               nil,
+               nil
+             )
+
+    assert {:ok, %{turn: blocked}} =
+             Custody.settle_cancellation(
+               source.episode_id,
+               claim.episode.key,
+               claim.turn.turn_ref,
+               cancel.lease_ref,
+               receipt
+             )
+
+    assert blocked.status == :blocked
+    secret = Ryker.Secret.new(:binary.copy(<<7>>, 32))
+    root = Path.join(System.tmp_dir!(), "retained-checkpoint-#{Ecto.UUID.generate()}")
+    on_exit(fn -> File.rm_rf!(root) end)
+
+    client = %{
+      client
+      | bridge_options:
+          Keyword.merge(client.bridge_options, body_root: root, checkpoint_key: secret)
+    }
+
+    options = [executor_options: [api: Client, client: client]]
+    prove = fn -> Ryker.Work.RetainedCheckpoint.reconcile(source.episode_id, options) end
+    prove.()
+    refute_received {:fleet_command, _, _, _, _, _}
+    head = String.duplicate("2", 40)
+
+    retained =
+      source
+      |> Ecto.Changeset.change(
+        cleanup_status: :retained,
+        retained_reason: "unpublished_unmerged",
+        closed_at: Repo.now!(),
+        discard_plan_expected_revision: 3,
+        discard_plan_fingerprint: digest("plan"),
+        discard_plan: %{"workspace" => %{"dirty" => false, "unmerged" => true, "head" => head}}
+      )
+      |> Repo.update!()
+
+    prove.()
+
+    assert_received {:fleet_command, ^retained, "checkpoint_workspace",
+                     %{"expected_revision" => 3, "coop_session_id" => session_id}, key, _}
+
+    assert session_id == source.coop_session_id
+    assert Repo.get!(Ryker.Work.Turn, blocked.id).status == :blocked
+    prove.()
+    assert_received {:fleet_command, ^retained, "checkpoint_workspace", _, ^key, _}
+
+    # A command receipt without the verified bundle is not a recovery.
+    command =
+      command!(source, "retained-proof",
+        kind: "checkpoint_workspace",
+        key: key,
+        payload: %{
+          "expected_revision" => 3,
+          "coop_session_id" => source.coop_session_id,
+          "session_ref" => source.id,
+          "repository_ref" => source.repository_ref
+        }
+      )
+
+    command = complete_command!(command, :succeeded, %{"state" => "stored"})
+
+    {descriptor, bundle} =
+      WorkspaceCheckpointFixture.build(%{
+        session_ref: source.id,
+        placement_generation: command.placement_generation
+      })
+
+    transfer =
+      Repo.insert!(%WorkspaceCheckpointTransfer{
+        id: Ecto.UUID.generate(),
+        command_id: command.id,
+        worker_id: command.worker_id,
+        checkpoint_ref: descriptor["checkpoint_ref"],
+        session_ref: source.id,
+        placement_generation: command.placement_generation,
+        repository_ref: source.repository_ref,
+        descriptor: descriptor,
+        bundle_sha256: descriptor["bundle"]["sha256"],
+        bundle_byte_size: byte_size(bundle),
+        body_command_id: command.id,
+        encryption_key_sha256: digest(Ryker.Secret.reveal(secret))
+      })
+
+    prove.()
+    assert Repo.get!(Ryker.Work.Turn, blocked.id).status == :blocked
+    refute_received {:fleet_command, _, _, _, _, _}
+
+    reference = %{"sha256" => transfer.bundle_sha256, "byte_size" => byte_size(bundle)}
+    assert Bodies.put(root, command.id, :response, reference, [bundle], secret) == :ok
+
+    changed =
+      Ecto.Changeset.change(retained,
+        discard_plan:
+          put_in(retained.discard_plan, ["workspace", "head"], String.duplicate("3", 40))
+      )
+      |> Repo.update!()
+
+    prove.()
+    assert Repo.get!(Ryker.Work.Turn, blocked.id).status == :blocked
+    Ecto.Changeset.change(changed, discard_plan: retained.discard_plan) |> Repo.update!()
+
+    {prove, blocked, transfer}
+  end
+
+  defp proactive_source! do
+    fixture = Corrections.correction!(actor_kind: :bot)
+    workspace = fixture.entry.source_ref
+    actor = "control-plane:local"
+    environment = ChannelEnvironments.environment!("proactive", %{repositories: ["ryker"]})
+
+    assert {:ok, settings} =
+             Settings.save_slack(
+               %{
+                 enabled: true,
+                 workspace_ref: workspace,
+                 bot_ref: "A0123456789",
+                 bot_user_ref: "U0123456789",
+                 operators: ["UOPERATOR"],
+                 default_participation: :mentions
+               },
+               Settings.fetch!().installation.revision,
+               actor
+             )
+
+    configuration =
+      Repo.insert!(%Slack.ChannelConfiguration{
+        workspace_ref: workspace,
+        channel_ref: "C1",
+        participation: :proactive,
+        environment_ref: environment.ref,
+        alert_policy: :reply,
+        revision: 1,
+        actor_ref: actor,
+        saved_at: Repo.now!()
+      })
+
+    assert {:ok, settings} =
+             Settings.put_repository(
+               %{ref: "ryker", github_repository: "example/repository", base_branch: "main"},
+               settings.installation.revision,
+               actor
+             )
+
+    assert {:ok, _} =
+             Settings.put_github_binding(
+               %{
+                 name: "ryker",
+                 repository_ref: "ryker",
+                 installation_id: 41,
+                 repository_id: 17,
+                 ryker_actor_id: 30
+               },
+               settings.installation.revision,
+               actor
+             )
+
+    Repo.get_by!(Settings.Repository, ref: "ryker")
+    |> Ecto.Changeset.change(source_commit: String.duplicate("1", 40))
+    |> Repo.update!()
+
+    policy =
+      Enum.find(
+        Ryker.CoopFleet.JobTemplates.from_settings(Settings.fetch!()),
+        &(&1.purpose == :contributor)
+      )
+
+    authorize = fn {:proactive, _}, "ryker" ->
+      {:ok,
+       %{
+         name: policy.policy_name,
+         digest: policy.policy_digest,
+         environment_ref: environment.ref,
+         repository_ref: "ryker",
+         repository_context: %{
+           "context_ref" => environment.ref,
+           "parallel_goal_limit" => environment.parallel_goal_limit,
+           "primary_repository" => "ryker",
+           "read_only_repositories" => []
+         }
+       }}
+    end
+
+    payload = TaskOffer.payload(%{"instruction_ref" => fixture.arguments["source_event_ref"]})
+
+    assert {:ok, %{"record_ref" => ref}} =
+             Records.TaskOffers.start(fixture.binding, payload, authorize, nil)
+
+    record = Repo.get_by!(Records.Record, ref: ref)
+
+    source =
+      Repo.get_by!(Session, episode_id: record.confirmed_episode_id)
+      |> pin_job!(String.duplicate("1", 40))
+      |> bind_session!("coop-session-stranded")
+
+    {source, configuration, fixture.attributes}
   end
 
   test "a replacement engineering generation restores only the latest verified checkpoint", %{
@@ -3685,7 +3988,7 @@ defmodule Ryker.CoopFleet.ClientTest do
     pin_job!(session)
   end
 
-  defp pin_job!(session) do
+  defp pin_job!(session, base \\ String.duplicate("a", 40)) do
     job = %{
       "version" => 2,
       "job_ref" => session.external_ref,
@@ -3699,10 +4002,10 @@ defmodule Ryker.CoopFleet.ClientTest do
           "requested" => %{"kind" => "default"},
           "remote_identity" => "origin",
           "default_ref" => "refs/heads/main",
-          "default_commit" => String.duplicate("a", 40),
+          "default_commit" => base,
           "selected_ref" => "refs/heads/main",
-          "selected_commit" => String.duplicate("a", 40),
-          "base_commit" => String.duplicate("a", 40),
+          "selected_commit" => base,
+          "base_commit" => base,
           "admitted_tree" => String.duplicate("c", 40),
           "resolved_at" => "2026-09-26T12:00:00Z"
         },

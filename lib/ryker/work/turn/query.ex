@@ -503,6 +503,44 @@ defmodule Ryker.Work.Turn.Query do
     )
   end
 
+  @doc "Advance through unacknowledged live owners without loading every turn's briefing."
+  def next_blocked_recovery(queryable, cursor) do
+    query =
+      from([episode_work_turns: t, episode_kernel_episodes: e] in queryable,
+        where: e.execution_mode == :live and is_nil(e.history_pruned_at),
+        where: e.destination_transport == "slack" and not is_nil(t.last_error_detail),
+        where:
+          t.last_error_code == "work_execution_blocked" and not is_nil(t.cancellation_receipt),
+        where: is_nil(t.operator_stop) and is_nil(t.operational_pruned_at),
+        where: is_nil(t.delivery_ref) and is_nil(t.result_ref) and is_nil(t.lease_ref),
+        order_by: [asc: t.id],
+        limit: 1,
+        select:
+          {t.id, e.id, e.key, e.semantic_version,
+           fragment(
+             "starts_with(?, ?)",
+             t.last_error_detail,
+             "coop_workspace_checkpoint_required:"
+           )}
+      )
+
+    if cursor, do: where(query, [episode_work_turns: t], t.id > ^cursor), else: query
+  end
+
+  @doc "Never leave another turn in flight or grant a second recheck on the same request."
+  def prevents_recheck(episode_id, stopped_id) do
+    from(t in by_episode_id(episode_id),
+      where: t.id != ^stopped_id,
+      where:
+        fragment("starts_with(?, ?)", t.turn_ref, "turn:recheck:") or
+          t.status not in [:superseded, :settled] or not is_nil(t.remote_operation_kind) or
+          not is_nil(t.lease_ref) or
+          (t.status == :superseded and not is_nil(t.coop_turn_id) and
+             is_nil(t.cancellation_receipt)) or
+          (not is_nil(t.delivery_ref) and is_nil(t.external_receipt))
+    )
+  end
+
   @doc "One blocked GitHub owner for the poller's review check, in turn ID order."
   def blocked_github_review(queryable \\ all(), after_id) do
     query =

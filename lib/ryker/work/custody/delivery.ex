@@ -447,7 +447,9 @@ defmodule Ryker.Work.Custody.Delivery do
        ) do
     case Repo.fetch(Turn.Query.current(episode)) do
       {:ok, %Turn{cancellation_intent: %{"action" => "block", "reason" => ^reason}} = turn} ->
-        resume_destination_turn(episode, turn)
+        if Ryker.Work.Recheck.recheck?(turn.turn_ref),
+          do: %{episode: episode, status: :settled, turn: turn},
+          else: resume_destination_turn(episode, turn)
 
       _not_this_pause ->
         %{episode: episode, status: :settled, turn: nil}
