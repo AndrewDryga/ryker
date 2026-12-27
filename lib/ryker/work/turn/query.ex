@@ -506,13 +506,10 @@ defmodule Ryker.Work.Turn.Query do
   @doc "One blocked GitHub owner for the poller's review check, in turn ID order."
   def blocked_github_review(queryable \\ all(), after_id) do
     query =
-      from([episode_work_turns: t] in queryable,
-        join: e in Episodes.Episode,
-        as: :episode_kernel_episodes,
-        on: e.id == t.episode_id and e.owner_ref == t.turn_ref,
-        where: t.status == :blocked and is_nil(t.operator_stop) and is_nil(t.candidate_sha256),
+      from([episode_work_turns: t, episode_kernel_episodes: e] in blocked_owners(queryable),
+        where: is_nil(t.operator_stop) and is_nil(t.candidate_sha256),
         where: e.execution_mode == :live and e.destination_transport == "github",
-        where: e.state == :working and e.owner_kind == :turn and e.queued_input_refs == [],
+        where: e.queued_input_refs == [],
         order_by: [asc: t.id],
         limit: 1,
         select: {t.id, e.key}

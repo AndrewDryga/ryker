@@ -593,10 +593,17 @@ showed "Working-copy cleanup stopped" over a big "Resume cleanup" button, and
 nobody could tell what the button did, whether it would work, or why Ryker
 could not do it itself. Every row and page now answers those questions.
 
-- Rows are grouped by impact: **Affects people** (someone is missing a reply,
-  an update or a result) before **Housekeeping** (cleanup nobody waits on).
-  The counts lead with how many affect people, how many are housekeeping, how
-  many should work if retried, and how long the oldest has waited
+- **Affects people** lists requests that may need a reply, update or result.
+  **Automated notices** covers tasks whose recorded inputs are all ambient
+  Slack bot or app messages or GitHub system events. A human message keeps
+  a request in the first group. **Housekeeping** covers background work
+  such as cleanup. All three groups retain their details and recovery actions.
+- **Leave it** removes that exact stopped task from Failures and the attention
+  lists in Activity, operator status and Slack App Home. A different turn,
+  request version or recorded error brings it back. The raw blocked count
+  still includes it. During upgrade, an earlier acknowledgement carries over
+  only when the same owner and turn were already stopped at the time of the
+  decision and the saved cause matches. Ryker keeps the original decision.
 - A row names what stopped in plain words, says with a dot and a word whether
   a retry should work (Retry should work · Needs you · Fix needed first ·
   Retry won't help · Retrying on its own), says who is affected and why Ryker
