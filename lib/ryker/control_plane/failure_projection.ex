@@ -68,15 +68,15 @@ defmodule Ryker.ControlPlane.FailureProjection do
     # The newest items of every kind that the pages up to this one can hold,
     # and one more: enough to fill this page whatever the mix of kinds.
     fetch = page * @page_size + 1
-    # A failure someone left still comes back from its kind's query and is
-    # dropped below, so each kind reads that many more: a hundred left ones
-    # hid an older open one on every page.
+    # Kinds that filter acknowledgements after reading fetch enough extra
+    # rows to keep a hundred acknowledgements from hiding the next open one.
     left = Operator.FailureDismissals.counts()
     deep = &(fetch + Map.get(left, &1, 0))
 
     work =
-      Failure.Query.blocked_work()
-      |> Failure.Query.limit_to(deep.("work"))
+      Operator.FailureDismissal.Query.unacknowledged_work()
+      |> Failure.Query.blocked_work()
+      |> Failure.Query.limit_to(fetch)
       |> Repo.all()
       |> Enum.map(&work_item/1)
 

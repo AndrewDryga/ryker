@@ -39,9 +39,9 @@ defmodule Ryker.ControlPlane.Failure.Query do
   Blocked turns that hold their working episode, not delivering, as `{turn,
   episode, stop fingerprint}`, newest first.
   """
-  def blocked_work do
+  def blocked_work(queryable \\ Work.Turn.Query.blocked_owners()) do
     from(
-      [episode_work_turns: turn, episode_kernel_episodes: episode] in Work.Turn.Query.blocked_owners(),
+      [episode_work_turns: turn, episode_kernel_episodes: episode] in queryable,
       where: is_nil(turn.delivery_ref),
       order_by: [desc: turn.updated_at, desc: turn.id],
       select: {turn, episode, Operator.FailureDismissal.Query.work_stop(turn, episode)}

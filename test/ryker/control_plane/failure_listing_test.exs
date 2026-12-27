@@ -166,7 +166,19 @@ defmodule Ryker.ControlPlane.FailureListingTest do
     assert {:ok, _} =
              FailureDismissals.leave("work", row.ref, FailureDismissals.key(row), "operator")
 
-    assert FailureProjection.list(%{}) == {:ok, []}
+    # Each refresh still fetched all 24 acknowledged turns and their prompts.
+    handler = make_ref()
+    :ok = :telemetry.attach(handler, [:ryker, :repo, :query], &__MODULE__.work_rows/4, self())
+
+    try do
+      assert FailureProjection.list(%{}) == {:ok, []}
+      assert_received {:work_rows, n}
+      assert n == 0
+    after
+      :telemetry.detach(handler)
+    end
+
+    assert {:ok, %{left_at: %DateTime{}}} = FailureProjection.fetch("work", row.ref)
     assert Activity.list(%{}).views["attention"] == 0
     # An acknowledged stop could crowd a new one off both short attention lists.
     overview = OverviewProjection.overview()
@@ -184,7 +196,25 @@ defmodule Ryker.ControlPlane.FailureListingTest do
     assert [%{kind: :blocked_work}] = OverviewProjection.overview().needs_attention
     assert [{episode, _}] = slack_stops()
     assert episode.id == turn.episode_id
+
+    assert {:ok, [changed]} = FailureProjection.list(%{})
+
+    assert {:ok, _} =
+             FailureDismissals.leave("work", row.ref, FailureDismissals.key(changed), "operator")
+
+    assert FailureProjection.list(%{}) == {:ok, []}
+
+    episode
+    |> Ecto.Changeset.change(semantic_version: episode.semantic_version + 1)
+    |> Repo.update!()
+
+    assert {:ok, [%{left_at: nil}]} = FailureProjection.list(%{})
   end
+
+  def work_rows(_, _, %{source: "episode_work_turns", result: {:ok, %{num_rows: n}}}, owner)
+      when self() == owner, do: send(owner, {:work_rows, n})
+
+  def work_rows(_, _, _, _), do: :ok
 
   defp slack_stops do
     [EpisodeFixtures.conversation_ref()] |> AppHome.Query.listed_blocked_turns(1) |> Repo.all()
