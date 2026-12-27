@@ -19,6 +19,7 @@ defmodule Ryker.ControlPlane.Endpoint do
   )
 
   plug(Ryker.ControlPlane.BrowserGuard, access: :endpoint)
+  plug(Ryker.ControlPlane.OperatorAPI)
   plug(:session)
   plug(Ryker.ControlPlane.SignInGate)
   plug(Ryker.ControlPlane.WebRouter)

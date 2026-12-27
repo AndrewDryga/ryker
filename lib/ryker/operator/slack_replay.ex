@@ -71,6 +71,7 @@ defmodule Ryker.Operator.SlackReplay do
       {:ok,
        %{
          admission_status: entry.status,
+         episode_id: entry.episode_id,
          episode_ref: episode && episode.key,
          execution_mode: entry.execution_mode,
          outcome: replay_outcome(entry.episode_id),

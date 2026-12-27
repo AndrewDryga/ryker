@@ -1,5 +1,7 @@
 # Docker Compose operations
 
+For agent-assisted diagnosis, a Flywheel review or approved recovery, see the [operator API](operator-api.md).
+
 Docker Compose is the supported Ryker deployment. The canonical project contains PostgreSQL and
 the immutable Ryker image, stores their data in named volumes, and keeps installation roots in the
 owner-only `.ryker/compose.env` file. Do not copy Slack, GitHub, Emisar, or webhook credentials

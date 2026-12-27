@@ -86,6 +86,69 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
   def worker_available?(_session, _requirements), do: false
 
   @doc """
+  First current refusal for new placement, using the same checks as candidate
+  selection. A retained session may still belong to a specific worker.
+  """
+  def placement_blocker(worker, session, prepared, now) do
+    cond do
+      worker.workspace_ref != prepared.workspace_ref ->
+        :different_workspace
+
+      worker.revoked_at ->
+        :revoked
+
+      worker.admission_stopped_at ->
+        :admission_paused
+
+      worker.drain_requested_at ->
+        :draining
+
+      not heartbeat_current?(worker, now) ->
+        :stale_heartbeat
+
+      worker.state != :eligible ->
+        worker.state
+
+      true ->
+        workload_blocker(worker, session, prepared, now)
+    end
+  end
+
+  defp workload_blocker(worker, session, prepared, now) do
+    cond do
+      storage_refused?(worker, session) ->
+        :storage_refused
+
+      not capabilities_available?(
+        worker.capabilities,
+        prepared.capability_names,
+        prepared.capability_versions
+      ) ->
+        :missing_capabilities
+
+      not clock_current?(worker, now) ->
+        :clock_skew
+
+      worker.capacity["state"] != "eligible" ->
+        :capacity_unavailable
+
+      not worker_has_capacity?(worker, now, session) ->
+        :insufficient_capacity
+
+      true ->
+        nil
+    end
+  end
+
+  @spec heartbeat_current?(Worker.t(), DateTime.t()) :: boolean()
+  def heartbeat_current?(worker, now) do
+    cutoff = DateTime.add(now, -Worker.heartbeat_seconds(), :second)
+
+    match?(%DateTime{}, worker.last_seen_at) and
+      DateTime.compare(worker.last_seen_at, cutoff) != :lt
+  end
+
+  @doc """
   Whether the worker holding this session's placement has nothing else to do:
   the placement is current, the worker reported every runtime slot free, no
   session placed on it is being created, and no command waits for it.
@@ -499,12 +562,9 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
   defp holder_placement?(%Placement{}), do: false
 
   defp worker_current?(%Worker{} = worker, workspace_ref, now) do
-    cutoff = DateTime.add(now, -Worker.heartbeat_seconds(), :second)
-
     worker.workspace_ref == workspace_ref and worker.state == :eligible and
       is_nil(worker.drain_requested_at) and is_nil(worker.revoked_at) and
-      match?(%DateTime{}, worker.last_seen_at) and
-      DateTime.compare(worker.last_seen_at, cutoff) != :lt
+      heartbeat_current?(worker, now)
   end
 
   # A placement this poll took out of :active — its authority changed, or an
@@ -783,9 +843,12 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
       worker.capabilities,
       requirements.capability_names,
       requirements.capability_versions
-    ) and
-      match?(%DateTime{}, worker.clock_at) and
-      DateTime.diff(now, worker.clock_at, :second) |> abs() <= Shared.maximum_clock_skew_seconds()
+    ) and clock_current?(worker, now)
+  end
+
+  defp clock_current?(worker, now) do
+    match?(%DateTime{}, worker.clock_at) and
+      abs(DateTime.diff(now, worker.clock_at, :second)) <= Shared.maximum_clock_skew_seconds()
   end
 
   defp capabilities_available?(capabilities, required_names, required_versions) do

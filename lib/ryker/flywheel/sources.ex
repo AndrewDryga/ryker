@@ -114,20 +114,20 @@ defmodule Ryker.Flywheel.Sources do
     }
   end
 
-  def page(source, progress) do
+  def page(source, progress, size \\ 100) when size in 1..100 do
     case Map.fetch(@sources, source) do
-      {:ok, {schema, clock, fields}} -> local_page(schema, clock, fields, progress)
+      {:ok, {schema, clock, fields}} -> local_page(schema, clock, fields, progress, size)
       :error -> Repo.rollback(:flywheel_external_collection_required)
     end
   end
 
-  defp local_page(schema, clock, fields, progress) do
+  defp local_page(schema, clock, fields, progress, size) do
     {:ok, from} = Protocol.datetime(progress["from"])
     {:ok, until} = Protocol.datetime(progress["until"])
     cursor = decode_cursor(progress["cursor"])
-    rows = schema |> Sources.Query.page(fields, clock, from, until, cursor) |> Repo.all()
-    page = Enum.take(rows, 100)
-    complete = length(rows) <= 100
+    rows = schema |> Sources.Query.page(fields, clock, from, until, cursor, size) |> Repo.all()
+    page = Enum.take(rows, size)
+    complete = length(rows) <= size
     next_cursor = if complete, do: nil, else: encode_cursor(List.last(page), clock)
 
     records =

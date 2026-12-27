@@ -138,6 +138,11 @@ defmodule Ryker.CoopFleet.Bridge do
     end
   end
 
+  @doc "The capabilities and workspace the bridge requires for this session, without placing it."
+  def placement_requirements(session, options) do
+    with {:ok, settings} <- settings(options), do: {:ok, requirements(session, settings)}
+  end
+
   defp requirements(session, settings) do
     versions =
       Enum.reduce(
