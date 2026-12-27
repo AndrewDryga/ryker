@@ -96,52 +96,78 @@ sha256_hex() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1
 }
 
+lifecycle_busy() {
+  echo "Another Ryker lifecycle command is running or initializing at $lifecycle_lock. Wait for it to finish. Remove an abandoned lock only after checking its owner." >&2
+  exit 75
+}
+
 take_lifecycle_lock() {
   lifecycle_lock=$state_dir/lifecycle.lock
   mkdir -p "$state_dir"
 
+  # An empty owner may be a backup between mkdir and publication. Reclaim
+  # only a known dead owner, with one contender replacing it in place.
   if ! mkdir "$lifecycle_lock" 2>/dev/null; then
-    holder=$(cat "$lifecycle_lock/owner" 2>/dev/null || true)
+    holder=$(cat "$lifecycle_lock/owner" 2>/dev/null) || lifecycle_busy
     holder_pid=${holder%% *}
-
-    if [ -n "$holder_pid" ] && kill -0 "$holder_pid" 2>/dev/null; then
-      echo "Another Ryker lifecycle command is running (process $holder). Wait for it to finish; if nothing is running, remove $lifecycle_lock." >&2
-      exit 75
+    case $holder_pid in ''|*[!0-9]*) lifecycle_busy ;; esac
+    if kill -0 "$holder_pid" 2>/dev/null; then lifecycle_busy; fi
+    mkdir "$lifecycle_lock/reclaim" 2>/dev/null || lifecycle_busy
+    if [ "$(cat "$lifecycle_lock/owner" 2>/dev/null)" != "$holder" ]; then
+      rmdir "$lifecycle_lock/reclaim"
+      lifecycle_busy
     fi
-
-    rm -rf -- "$lifecycle_lock"
-    mkdir "$lifecycle_lock" 2>/dev/null || {
-      echo "Could not take the lifecycle lock at $lifecycle_lock." >&2
-      exit 1
-    }
   fi
 
-  echo "$$ $1" >"$lifecycle_lock/owner"
+  owner_file=$(mktemp "$lifecycle_lock/owner.XXXXXX")
+  lifecycle_owner="$$ $1 ${owner_file##*.}"
+  echo "$lifecycle_owner" >"$owner_file"
+  mv "$owner_file" "$lifecycle_lock/owner"
+  rmdir "$lifecycle_lock/reclaim" 2>/dev/null || :
   lifecycle_locked=1
 }
 
 release_lifecycle_lock() {
   if [ "${lifecycle_locked:-0}" = 1 ]; then
-    rm -rf -- "$lifecycle_lock"
+    if [ "$(cat "$lifecycle_lock/owner" 2>/dev/null)" = "$lifecycle_owner" ]; then
+      rm -f "$lifecycle_lock/owner"
+      rmdir "$lifecycle_lock" 2>/dev/null || :
+    fi
     lifecycle_locked=0
   fi
 }
 
-# Pins RYKER_VERSION and RYKER_IMAGE in the environment file and keeps every
-# other line. The new file is written beside it and moved over it, so nothing
-# ever reads half a file.
-pin_release() {
+# Update the effective assignments together. The reader and writer both
+# recognize indented and exported names. Keep unrelated lines untouched.
+pin_values() (
   pinned=$(mktemp "$state_dir/.compose.env.XXXXXX")
-  awk -v version="$1" -v image="$2" '
-    /^RYKER_VERSION=/ { print "RYKER_VERSION=" version; seen_version = 1; next }
-    /^RYKER_IMAGE=/ { print "RYKER_IMAGE=" image; seen_image = 1; next }
-    { print }
-    END {
-      if (!seen_version) print "RYKER_VERSION=" version
-      if (!seen_image) print "RYKER_IMAGE=" image
-    }' "$env_file" >"$pinned"
-  chmod 0600 "$pinned"
-  mv -f "$pinned" "$env_file"
+  trap 'rm -f "$pinned"' EXIT
+  awk '
+    BEGIN {
+      for (i = 1; i < ARGC - 1; i += 2) {
+        key = ARGV[i]
+        order[++n] = key
+        value[key] = ARGV[i+1]
+        delete ARGV[i]
+        delete ARGV[i+1]
+      }
+    }
+    {
+      name = $0
+      sub(/^[[:space:]]*(export[[:space:]]+)?/, "", name)
+      sub(/=.*/, "", name)
+      if (index($0, "=") && name in value) {
+        if (!seen[name]++) print name "=" value[name]
+        next
+      }
+      print
+    }
+    END { for (i = 1; i <= n; i++) if (!seen[order[i]]) print order[i] "=" value[order[i]] }' "$@" "$env_file" >"$pinned" || exit 1
+  chmod 0600 "$pinned" && mv -f "$pinned" "$env_file"
+)
+
+pin_release() {
+  pin_values RYKER_VERSION "$1" RYKER_IMAGE "$2"
 }
 
 # compose_env_value KEY FILE prints KEY's last assignment in FILE as Compose

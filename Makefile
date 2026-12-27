@@ -204,6 +204,10 @@ backup-schedule-check:
 runtime-releases-check:
 	scripts/runtime-releases_test.sh
 
+.PHONY: worker-vm-check
+worker-vm-check:
+	python3 -B deploy/worker-vm/test-launch.py
+
 gate-check:
 	scripts/gate_test.sh
 
@@ -235,7 +239,7 @@ eval-trend-check:
 flywheel-check:
 	scripts/flywheel_test.sh
 
-script-checks: flywheel-check watchdog-check worker-pool-check model-services-check live-acceptance-wrapper-check deploy-check backup-schedule-check runtime-releases-check gate-check quick-check-check elixir-test-check agent-guard-check land-check memory-lint-check doctor-check auto-upgrade-check eval-trend-check
+script-checks: worker-vm-check flywheel-check watchdog-check worker-pool-check model-services-check live-acceptance-wrapper-check deploy-check backup-schedule-check runtime-releases-check quick-check-check elixir-test-check agent-guard-check land-check memory-lint-check doctor-check auto-upgrade-check eval-trend-check
 
 # Hex checks the lock against its registry for advisories and retirements.
 deps-audit:

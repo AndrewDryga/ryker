@@ -1,6 +1,7 @@
 [Unit]
 Description=Docker for this Coop worker
-After=network-online.target
+Requires=coop-prepare.service
+After=network-online.target coop-prepare.service
 Wants=network-online.target
 [Service]
 ExecStart=/usr/local/bin/dockerd --host=unix:///run/docker.sock --group=docker --storage-driver=overlay2

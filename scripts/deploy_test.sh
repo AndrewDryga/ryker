@@ -90,6 +90,7 @@ cat >"$work/bin/docker" <<'SH'
 fake=$DEPLOY_TEST_FAKE
 printf '%s\n' "$*" >>"$fake/calls"
 case " $* " in
+  *" pull "*) [[ ! -f $fake/pull.fail ]] || exit 1 ;;
   *" compose version "*)
     if [[ -f $fake/advance-main ]]; then
       git -C "$DEPLOY_TEST_REPO" commit -q --allow-empty -m "concurrent landing" || exit 1
@@ -159,10 +160,14 @@ case " $* " in
     # deploy.sh names the version it starts; compose.sh starts the pinned one.
     [[ -f $fake/up.stale || -z ${RYKER_VERSION:-} ]] || printf '%s\n' "${RYKER_VERSION:-}" >"$fake/version"
     ;;
-  # compose.sh upgrade starts the release compose.env pins.
+  # An upgrade can start a candidate before it becomes the durable pin.
   *" up --detach --wait "*)
     env_file=$(sed -n 's/.*--env-file \([^ ]*\).*/\1/p' <<<"$*")
-    sed -n 's/^RYKER_VERSION=//p' "$env_file" | tail -n 1 >"$fake/version"
+    if [[ -n ${RYKER_VERSION:-} ]]; then
+      printf '%s\n' "$RYKER_VERSION" >"$fake/version"
+    else
+      sed -n 's/^RYKER_VERSION=//p' "$env_file" | tail -n 1 >"$fake/version"
+    fi
     ;;
   *" run --rm --no-deps -T --entrypoint sh ryker-coop -s "*)
     printf 'RYKER_COOP_IMAGE=%s\n' "${RYKER_COOP_IMAGE:-}" >>"$fake/prewarm.env"
@@ -676,6 +681,15 @@ check "a backup without its encrypted files fails" "exit=1" "$out"
 refute "a refused backup stops nothing" "stop ryker" "$(cat "$fake/calls")"
 refute "a refused backup drops nothing" "dropdb" "$(cat "$fake/calls")"
 
+# A readable outer archive hid corrupt controller state until after the swap.
+seed
+printf 'truncated\n' >"$work/split-archive/ryker-state.tar.gz"
+tar -czf "$work/corrupt.tar.gz" -C "$work/split-archive" .
+out=$(cd "$repo" && sh scripts/compose.sh restore "$work/corrupt.tar.gz" --controller-only 2>&1; echo "exit=$?")
+check "unreadable encrypted files fail preflight" "exit=1" "$out"
+refute "corrupt state never stops the controller" "stop ryker" "$(cat "$fake/calls")"
+refute "corrupt state never swaps databases" "ALTER DATABASE" "$(cat "$fake/calls")"
+
 seed
 touch "$fake/dump.unreadable"
 out=$(cd "$repo" && sh scripts/compose.sh restore "$backup" 2>&1; echo "exit=$?")
@@ -884,6 +898,14 @@ rm "$fake/controller.stopped"
 # store to a schema the pinned Coop refuses. Building ryker-coop there tags
 # the pin's image with the supplied name, and the restart that follows takes
 # the worker down with no way back but a restore.
+# A failed pull left the next start and every new backup pinned to an unbuilt image.
+seed
+touch "$fake/pull.fail"
+out=$(cd "$repo" && sh scripts/compose.sh upgrade 2>&1; echo "exit=$?")
+rm "$fake/pull.fail"
+check "an upgrade stops on a failed pull" "exit=1" "$out"
+check "a failed pull keeps the verified pin" "RYKER_VERSION=$old_version" "$(cat "$state/compose.env")"
+
 seed
 printf 'RYKER_COOP_IMAGE=ryker-coop:supplied\n' >>"$state/compose.env"
 out=$(cd "$repo" && sh scripts/compose.sh upgrade 2>&1; echo "exit=$?")
@@ -913,6 +935,7 @@ seed
 touch "$fake/migrate.fail"
 out=$(cd "$repo" && sh scripts/compose.sh upgrade 2>&1; echo "exit=$?")
 check "an upgrade whose migration fails says to restore" "The database did not migrate" "$out"
+check "an upgrade whose migration fails keeps its pin" "RYKER_VERSION=$old_version" "$(cat "$state/compose.env")"
 refute "an upgrade whose migration fails starts nothing new" "up --detach --wait" "$(cat "$fake/calls")"
 
 # compose.sh upgrade kept every image it built: an installation upgraded for two weeks held 50
@@ -1144,6 +1167,12 @@ out=$(cd "$repo" && sh scripts/compose.sh start 2>&1; echo "exit=$?")
 check "a running lifecycle command refuses start" "Another Ryker lifecycle command is running" "$out"
 check "a refused command leaves the holder's lock" "backup" "$(cat "$state/lifecycle.lock/owner")"
 
+# A concurrent backup can be interrupted between mkdir and writing its owner.
+: >"$state/lifecycle.lock/owner"
+out=$(run)
+check "a lock still being initialized stays busy" "exit=75" "$out"
+mkdir -p "$state/lifecycle.lock"
+
 # A lock whose process is gone is taken over, and a finished deploy lets go.
 sleep 0 &
 dead=$!
@@ -1162,6 +1191,16 @@ fi
 # writer must leave one archive, and failed writes must preserve valid recovery data.
 # shellcheck source=scripts/compose-lifecycle.sh
 . "$root/scripts/compose-lifecycle.sh"
+(
+  state_dir=$state
+  env_file=$state/compose.env
+  printf '  export RYKER_VERSION="old"\nexport RYKER_IMAGE=ryker:old\n' >>"$env_file"
+  pin_release new ryker:new
+  [[ $(compose_env_value RYKER_VERSION "$env_file") == new &&
+     $(compose_env_value RYKER_IMAGE "$env_file") == ryker:new &&
+     $(grep -c RYKER_VERSION= "$env_file") == 1 ]]
+) || { echo 'FAIL an exported override survived repinning'; failures=$((failures + 1)); }
+
 rolling="$work/rolling"
 rolling_input="$work/rolling-input"
 mkdir -p "$rolling" "$rolling_input"

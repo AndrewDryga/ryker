@@ -16,10 +16,11 @@ use_test_database_server() {
     # `up` is a no-op when the healthy container already matches compose.test.yml
     # and recreates it when the file changed, so a capacity change lands on the
     # next run instead of after someone remembers to down it.
-    "${compose[@]}" up --detach --wait episode-db >/dev/null
-    address=$("${compose[@]}" port episode-db 5432)
+    "${compose[@]}" up --detach --wait episode-db >/dev/null || return 1
+    address=$("${compose[@]}" port episode-db 5432) || return 1
+    [[ $address =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] && ((BASH_REMATCH[1] <= 65535)) || return 1
     export PGHOST=127.0.0.1
-    export PGPORT=${address##*:}
+    export PGPORT=${BASH_REMATCH[1]}
   elif [[ -z ${PGHOST:-} ]]; then
     return 1
   fi

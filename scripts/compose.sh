@@ -86,7 +86,7 @@ supplied_worker_image() {
 wait_ready() {
   control_port=$(compose_env_value RYKER_CONTROL_PORT "$env_file")
   origin=$(control_origin "$(compose_env_value RYKER_CONTROL_BIND "$env_file")" "${control_port:-4321}")
-  expected=$(compose_env_value RYKER_VERSION "$env_file")
+  expected=${2:-$(compose_env_value RYKER_VERSION "$env_file")}
   # As long as a deploy waits: a release runs its migrations as it boots.
   deadline=$(($(date +%s) + ${RYKER_READY_TIMEOUT:-180}))
 
@@ -127,17 +127,6 @@ running_worker_image() {
   container=$(compose ps --all --quiet ryker-coop 2>/dev/null | head -n 1)
   [ -n "$container" ] || return 0
   docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null || true
-}
-
-# Sets KEY to VALUE in compose.env, as pin_release does the release.
-pin_value() {
-  pinned=$(mktemp "$state_dir/.compose.env.XXXXXX")
-  awk -v key="$1" -v value="$2" '
-    index($0, key "=") == 1 { print key "=" value; seen = 1; next }
-    { print }
-    END { if (!seen) print key "=" value }' "$env_file" >"$pinned"
-  chmod 0600 "$pinned"
-  mv -f "$pinned" "$env_file"
 }
 
 # The release HEAD builds: an annotated tag's version, else
@@ -474,6 +463,11 @@ case "$command" in
       exit 1
     fi
 
+    tar -tzf "$scratch/ryker-state.tar.gz" >/dev/null || {
+      echo "The controller archive cannot be read. Nothing was changed." >&2
+      exit 1
+    }
+
     restore_worker=0
     if [ "$controller_only" = 0 ] && [ -r "$scratch/worker-state.tar.gz" ]; then
       if [ "$(cat "$scratch/worker-custody" 2>/dev/null || true)" != complete-v1 ]; then
@@ -661,14 +655,14 @@ RESTORE_FLEET_SQL
     require_database_major
     replaced=$(running_image)
     release=$(head_release)
-    pin_release "$release" "ryker:$release"
+    export RYKER_VERSION="$release" RYKER_IMAGE="ryker:$release"
     echo "Upgrading to $release."
     # The worker moves only with worker-upgrade, which prepares its box first;
     # an upgrade that rebuilt or repinned it restarted it unprepared, or put
     # back an older image a script still named (2026-10-14).
     worker=$(running_worker_image)
     if [ -n "$worker" ] && [ "$worker" != "$(compose_env_value RYKER_COOP_IMAGE "$env_file")" ]; then
-      pin_value RYKER_COOP_IMAGE "$worker"
+      pin_values RYKER_COOP_IMAGE "$worker"
       echo "Kept the running worker image $worker."
     fi
     # Each image names its digest, so one the install has is the one it would fetch: the
@@ -691,8 +685,9 @@ RESTORE_FLEET_SQL
     }
     compose up --detach --wait ryker ryker-coop
     start_models
-    wait_ready
-    remove_older_releases "$(compose_env_value RYKER_IMAGE "$env_file")" "$replaced"
+    wait_ready upgrade "$release"
+    pin_release "$release" "ryker:$release"
+    remove_older_releases "ryker:$release" "$replaced"
     ;;
   worker-upgrade)
     # The bundled worker moves to the Coop the worker Dockerfile pins: build
@@ -710,7 +705,7 @@ RESTORE_FLEET_SQL
     replaced=$(running_worker_image)
     if [ "$replaced" = "$image" ]; then
       wait_ready
-      pin_value RYKER_COOP_IMAGE "$image"
+      pin_values RYKER_COOP_IMAGE "$image"
       echo "The worker already runs $image."
       exit 0
     fi
@@ -773,7 +768,7 @@ RESTORE_FLEET_SQL
       echo "The replacement worker runs $image, but controller readiness failed; the old pin is retained. Inspect it before another upgrade." >&2
       exit 1
     fi
-    pin_value RYKER_COOP_IMAGE "$image"
+    pin_values RYKER_COOP_IMAGE "$image"
     remove_older_worker_images "$image" "$replaced"
     echo "The worker runs $image; it ran ${replaced:-nothing}, which stays as the way back."
     ;;

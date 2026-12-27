@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 tools=/opt/coop-tools
+# A disk enrolled before the boot dependency existed may already have
+# started its old units. Stop those before replacing their executables.
+if [ -f /etc/systemd/system/docker.service ] &&
+    ! grep -q 'Requires=coop-prepare.service' /etc/systemd/system/docker.service; then
+  if [ -f /etc/systemd/system/coop-worker.service ]; then systemctl stop coop-worker; fi
+  systemctl stop docker
+fi
 # Refresh operator access from this allocation's read-only seed on every boot.
 install -d -o coop -g coop -m 0700 /var/lib/coop/.ssh
 install -o coop -g coop -m 0600 /opt/coop-seed/operator.pub /var/lib/coop/.ssh/authorized_keys
@@ -28,5 +35,6 @@ systemctl daemon-reload
 systemctl enable --now fstrim.timer
 systemctl start --no-block fstrim.service
 systemctl enable --now coop-egress.timer
-systemctl enable --now docker
-systemctl enable --now --no-block coop-worker
+# Only preparation is enabled on new disks. The connector pulls in Docker.
+# Both units wait for this oneshot to finish, so never wait on them here.
+systemctl start --no-block coop-worker

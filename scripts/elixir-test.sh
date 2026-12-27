@@ -154,7 +154,14 @@ test_partitions() {
   # after its test ended.
   local noise='^[[:space:]]*[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3} [[](warning|error)[]]'
   local pids=()
-  ((count >= 1)) || count=1
+  [[ $count == 0 && -z ${RYKER_TEST_PARTITIONS:-} ]] && count=1
+  if [[ ! $count =~ ^[1-9][0-9]*$ ]] ||
+     [[ -n ${RYKER_TEST_PARTITION:-} && ! $RYKER_TEST_PARTITION =~ ^(0|[1-9][0-9]*)$ ]] ||
+     (( ${RYKER_TEST_PARTITION:-0} > count )); then
+    echo "Invalid test partition ${RYKER_TEST_PARTITION:-all} of $count" >&2
+    return 1
+  fi
+  local started=0
   logs=$(mktemp -d "${TMPDIR:-/tmp}/ryker-test-partitions.XXXXXX")
 
   selected() {
@@ -200,7 +207,14 @@ test_partitions() {
     PGDATABASE="${PGDATABASE}_p$partition" \
       test_files "$logs/$partition.files" "$@" >"$logs/$partition.log" 2>&1 &
     pids[partition]=$!
+    started=$((started + 1))
   done
+
+  if ((started == 0)); then
+    echo "No test files selected for partition ${RYKER_TEST_PARTITION:-all} of $count" >&2
+    rm -rf "$logs"
+    return 1
+  fi
 
   for ((partition = 0; partition <= count; partition++)); do
     selected "$partition" || continue

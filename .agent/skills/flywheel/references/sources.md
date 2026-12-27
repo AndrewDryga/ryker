@@ -17,8 +17,8 @@ successful and unsuccessful records and excludes raw prompts, tool output and cr
 | Source | Inventory | Read next when relevant |
 |---|---|---|
 | episodes | State, semantic version, retained-history marker, live/shadow mode | `/timeline/<key>`: request, context, complete trajectory and delivered answer |
-| feedback | Reaction/rating/sentiment category and request identity | `/memory/feedback`, the request timeline, and the person's actual follow-up |
-| diagnoses | Host/prompt/model classification, confidence and signal count | `/memory/feedback/fix`; inspect the exact prompt/result before trusting a diagnosis |
+| feedback | Reaction/rating/sentiment category and request identity | `/feedback`, the request timeline, and the person's actual follow-up |
+| diagnoses | Host/prompt/model classification, confidence and signal count | `/feedback/fix`; inspect the exact prompt/result before trusting a diagnosis |
 | usage | Per-execution cost, token/timing measurements, model and work kind | `/usage`; compare live with live, keep shadow/evals separate; missing measurement is not zero |
 | work | Attempts, delivery, failure code, pruning and timing | Timeline's response checks, omitted context, tool attempts and resulting delivery |
 | routing | Attempt phase, target, generation and pruning | Timeline's routing context, returned decision and rejected candidates |

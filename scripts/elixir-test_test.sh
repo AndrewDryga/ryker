@@ -73,6 +73,43 @@ check "a directory holding an unboxed run gets a database of its own" own "$(own
 run --stale
 check "a run naming no file, which may reach any test, gets a database of its own" own "$(own_database)"
 
+# A typo in one CI job can run zero tests yet report a green partition.
+for partition in 5 4 invalid; do
+  (cd "$repo" && PATH="$work/bin:$PATH" RUNNER_TEST_STATE="$work" \
+    RYKER_TEST_PARTITIONS=4 RYKER_TEST_PARTITION="$partition" \
+    scripts/elixir-test.sh --partitions >/dev/null 2>&1)
+  check "an invalid or empty partition ($partition) fails" 1 "$?"
+done
+
+# Conditional callers disable errexit inside this helper.
+for failure in up port empty; do
+  (
+    . "$root/scripts/test-database.sh"
+    # shellcheck disable=SC2329 # Called by the sourced helper.
+    docker() {
+      [[ " $* " != *" $failure "* ]] || return 1
+      [[ $failure == empty ]] || echo "127.0.0.1:55432"
+    }
+    if use_test_database_server; then exit 0; else exit 1; fi
+  )
+  check "test database refuses $failure failure" 1 "$?"
+done
+
+# A prior green push on this SHA must not mask the latest failed push.
+filter=$(sed -n "/--jq '/, /end')/p" "$root/.github/workflows/release.yml" |
+  sed "1s/.*--jq '//;\$s/end').*/end/")
+for answer in failure success waiting unverified; do
+  status=completed
+  result=$answer
+  case $answer in
+    waiting) status=in_progress; result=null ;;
+    unverified) result=cancelled ;;
+  esac
+  actual=$(printf '{"workflow_runs":[{"id":2,"status":"%s","conclusion":"%s"},{"id":1,"status":"completed","conclusion":"success"}]}' \
+    "$status" "$result" | jq -r "$filter")
+  check "the newest push decides release CI ($answer)" "$answer" "$actual"
+done
+
 if ((failures > 0)); then
   echo "elixir-test: $failures check(s) failed"
   exit 1

@@ -1,7 +1,7 @@
 [Unit]
 Description=Coop outbound worker for Ryker
-Requires=docker.service coop-egress.service
-After=docker.service network-online.target coop-egress.service
+Requires=coop-prepare.service docker.service coop-egress.service
+After=coop-prepare.service docker.service network-online.target coop-egress.service
 StartLimitIntervalSec=0
 RequiresMountsFor=/opt/coop-seed
 

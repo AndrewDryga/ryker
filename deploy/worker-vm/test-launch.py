@@ -10,6 +10,21 @@ import launch
 from launch import controller_environment
 
 
+class BootOrderTest(unittest.TestCase):
+    # A reused disk enabled both services before refreshing their binaries.
+    def test_connect_and_docker_wait_for_the_current_boots_tools(self):
+        guest = Path(__file__).parent / "guest"
+        for name in ("docker.service", "coop-worker.service"):
+            unit = (guest / name).read_text().splitlines()
+            for key in ("After=", "Requires="):
+                dependencies = [dep for line in unit if line.startswith(key)
+                                for dep in line[len(key):].split()]
+                self.assertIn("coop-prepare.service", dependencies, name)
+        prepare = (guest / "prepare.sh").read_text()
+        self.assertIn("systemctl start --no-block coop-worker", prepare)
+        self.assertNotIn("enable --now docker", prepare)
+
+
 class ControllerSettingsTest(unittest.TestCase):
     def test_private_gateway_uses_the_deployed_host_and_port(self):
         self.assertEqual(

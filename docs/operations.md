@@ -573,17 +573,18 @@ the cutover is verified.
 
 ## Upgrade
 
-Upgrades build from the checkout: no Ryker container image is published, and a GitHub Release
-carries the verified release archive ([releasing.md](releasing.md)). Move the checkout to the
-release you intend to run (for example `git checkout vX.Y.Z`, or `git pull` for main), then:
+The local upgrade builds from this checkout. Tagged releases also publish the controller
+and worker images and a verified archive ([releasing.md](releasing.md)). Check out the
+intended release with `git checkout vX.Y.Z` or update main, then run the following commands.
 
 ```bash
 scripts/compose.sh backup
 scripts/compose.sh upgrade
 ```
 
-Upgrade pins the release HEAD builds in `.ryker/compose.env`: an annotated `vX.Y.Z` tag's version,
-else `0.1.0-source.g` and twelve digits of the commit, with the image `ryker:` and that version.
+After verifying readiness and the exact served version, upgrade pins the release in
+`.ryker/compose.env`. It uses an annotated `vX.Y.Z` tag's version or `0.1.0-source.g`
+and twelve digits of the commit, with the image `ryker:` and that version.
 Upgrade, like install, builds the checkout as it is, so it refuses a checkout with uncommitted
 changes, and when the checkout has an `origin` it refuses a HEAD that origin's `main` does not hold.
 `start`, `restart` and `restore` never build: they run the pinned image, and fail if it is missing.
@@ -947,10 +948,7 @@ they are outside active custody and excluded from subsequent backups. Do not del
 the restored work and any newer uncommitted changes have been reconciled. Controller-only restore
 leaves worker volumes untouched.
 
-A successful manual snapshot atomically replaces `.ryker/backups/ryker-latest.tar.gz`.
-Only one completed archive stays, shared by every producer. Older manual, scheduled and upgrade
-archives are removed only after the replacement is complete. A failed capture or atomic rename
-preserves the previous valid archive. Copy it to another disk before replacing it if needed.
+Copy the current archive to another disk before replacing it if you need to keep it.
 
 To schedule backups, run `scripts/scheduled-backup.sh` from your scheduler with the checkout's
 Docker context and CLI on its PATH. It captures controller custody and replaces the rolling archive.

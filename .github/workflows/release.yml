@@ -34,10 +34,10 @@ jobs:
           set -eu
           while :; do
             result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push" \
-              --jq '.workflow_runs |
-                if any(.status != "completed") then "waiting"
-                elif any(.conclusion == "success") then "success"
-                elif any(.conclusion == "failure") then "failure"
+              --jq '.workflow_runs | max_by(.id) |
+                if . == null then "unverified"
+                elif .status != "completed" then "waiting"
+                elif .conclusion == "success" or .conclusion == "failure" then .conclusion
                 else "unverified" end')
             [ "$result" = waiting ] || break
             sleep 30
@@ -139,7 +139,6 @@ jobs:
           set -euo pipefail
           export RYKER_VERSION=${GITHUB_REF_NAME#v}
           export RYKER_IMAGE_REPOSITORY="ghcr.io/${GITHUB_REPOSITORY,,}"
-          python3 -B deploy/worker-vm/test-launch.py
           docker buildx bake -f deploy/worker-vm/docker-bake.hcl --load
           controller="$RYKER_IMAGE_REPOSITORY:$RYKER_VERSION"
           worker="$RYKER_IMAGE_REPOSITORY-worker-vm:$RYKER_VERSION"
@@ -158,7 +157,7 @@ jobs:
             ')
           test "$output" = ok
           docker run --rm --network none --entrypoint isoinfo "$worker" -i /opt/worker/tools.iso -R -f > worker-files.txt
-          for tool in /coop /connect.sh /egress.sh /engine/dockerd; do
+          for tool in /coop /connect.sh /egress.sh /engine/dockerd /engine/containerd-shim-runc-v2 /engine/runc /prepare.sh /docker.service /coop-worker.service; do
             grep -Fx "$tool" worker-files.txt
           done
           docker image save "$controller" "$worker" | gzip -1 > container-images.tar.gz

@@ -75,8 +75,8 @@ if ! git fetch --quiet origin "$ref"; then
   record "could not fetch origin's $ref"
   exit 1
 fi
-target=$(git rev-parse FETCH_HEAD)
-current=$(git rev-parse HEAD)
+target=$(git rev-parse --verify FETCH_HEAD) || exit 1
+current=$(git rev-parse --verify HEAD) || exit 1
 
 if [[ $target == "$current" ]]; then
   retry_worker_upgrade
@@ -85,7 +85,7 @@ fi
 # The failed marker names a commit, and when its upgrade failed with nothing
 # changed, the time it did: that one is tried again once retry_seconds have
 # passed since.
-if read -r failed failed_at <"$upgrade_state/failed" 2>/dev/null && [[ $failed == "$target" ]]; then
+if read -r failed failed_at 2>/dev/null <"$upgrade_state/failed" && [[ $failed == "$target" ]]; then
   [[ -n $failed_at ]] && (($(date +%s) - failed_at >= retry_seconds)) || exit 0
 fi
 busy && exit 0
@@ -94,7 +94,7 @@ if ! git merge-base --is-ancestor "$current" "$target"; then
   echo "$target" >"$upgrade_state/failed"
   exit 1
 fi
-if [[ -n $(git status --porcelain) ]]; then
+if ! changes=$(git status --porcelain) || [[ -n $changes ]]; then
   record "refused ${target:0:12}: this checkout has uncommitted changes"
   exit 1
 fi
@@ -102,7 +102,10 @@ fi
 record "upgrading ${current:0:12} -> ${target:0:12}"
 previous_version=$(compose_env_value RYKER_VERSION "$env_file")
 previous_image=$(compose_env_value RYKER_IMAGE "$env_file")
-git merge --ff-only --quiet "$target"
+if ! git merge --ff-only --quiet "$target" || [[ $(git rev-parse HEAD) != "$target" ]]; then
+  record "refused ${target:0:12}: checkout did not advance to the requested commit"
+  exit 1
+fi
 
 # The configured ref already authorizes this forward-only target, including
 # installs checked out on a tenant branch instead of local main.
@@ -128,7 +131,11 @@ if ! scripts/deploy.sh --allow-not-main </dev/null; then
     record "FAILED ${target:0:12}: the release is not ready; deploy a fixed release or restore a manual backup"
   fi
   # Moving source back does not undo migrations or replace worker custody.
-  git reset --quiet --hard "$current"
+  if [[ $(git rev-parse HEAD) == "$target" ]] && changes=$(git status --porcelain) && [[ -z $changes ]]; then
+    git reset --quiet --keep "$current" || record "source rollback failed, inspect the checkout"
+  else
+    record "checkout changed during deployment, leaving it untouched"
+  fi
   exit 1
 fi
 

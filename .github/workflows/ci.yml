@@ -28,23 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Erlang and Elixir
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-          install-hex: false
-          install-rebar: false
-      - name: restore the compiled dependencies and build
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            deps
-            _build/test
-            .elixir
-          key: mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-${{ github.sha }}
-          restore-keys: |
-            mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-
+      - uses: ./.github/actions/test-build
       - name: format, compile warnings, cycles, Credo, Sobelow, JavaScript and ShellCheck
         run: make static-check
       # The test jobs compile from this; main's newest build is the one each run starts from.
@@ -72,23 +56,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Erlang and Elixir
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-          install-hex: false
-          install-rebar: false
-      - name: restore the compiled dependencies and build
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            deps
-            _build/test
-            .elixir
-          key: mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-${{ github.sha }}
-          restore-keys: |
-            mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-
+      - uses: ./.github/actions/test-build
       # Partition 0 is the async files; the serial files are dealt across 1 to 4.
       - name: the suite's partition ${{ matrix.partition }}
         run: make elixir-partitions
@@ -104,23 +72,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Erlang and Elixir
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-          install-hex: false
-          install-rebar: false
-      - name: restore the compiled dependencies and build
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            deps
-            _build/test
-            .elixir
-          key: mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-${{ github.sha }}
-          restore-keys: |
-            mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-
+      - uses: ./.github/actions/test-build
       - name: the capacity tests the partitions leave out
         run: make slow-tests
 
@@ -132,23 +84,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Erlang and Elixir
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-          install-hex: false
-          install-rebar: false
-      - name: restore the compiled dependencies and build
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            deps
-            _build/test
-            .elixir
-          key: mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-${{ github.sha }}
-          restore-keys: |
-            mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-
+      - uses: ./.github/actions/test-build
       - name: the scenario bundles' deterministic host replay
         run: make eval-replay
 
@@ -161,23 +97,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Erlang and Elixir
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-          install-hex: false
-          install-rebar: false
-      - name: restore the compiled dependencies and build
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            deps
-            _build/test
-            .elixir
-          key: mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-${{ github.sha }}
-          restore-keys: |
-            mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}-
+      - uses: ./.github/actions/test-build
       - name: thirty accelerated days of workspace cleanup
         run: make retention-simulation
 

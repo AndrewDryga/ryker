@@ -131,6 +131,21 @@ check "and succeeds" "exit=0" "$(cat "$work/out")"
 
 push second
 second=$(s rev-parse HEAD)
+# A failed fast-forward used to deploy the old checkout and announce success.
+mkdir -p "$work/bin"
+export TEST_GIT
+TEST_GIT=$(command -v git)
+cat >"$work/bin/git" <<'SH'
+#!/bin/sh
+[ "$1" != merge ] || exit 1
+exec "$TEST_GIT" "$@"
+SH
+chmod +x "$work/bin/git"
+PATH="$work/bin:$PATH" upgrade
+check "a refused fast-forward fails the upgrade" "exit=1" "$(cat "$work/out")"
+refute "a refused fast-forward never deploys" "deploy.sh" "$(cat "$work/calls")"
+refute "a refused fast-forward never touches workers" "worker-upgrade" "$(cat "$work/calls")"
+pin_old
 upgrade
 check "a moved branch is upgraded to" "$second" "$(head_of)"
 check "a configured branch can use the canonical deploy" "deploy.sh --allow-not-main" "$(cat "$work/calls")"
