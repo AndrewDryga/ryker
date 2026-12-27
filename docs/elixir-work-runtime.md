@@ -430,6 +430,21 @@ the lifetime starts already spent plus one. Duplicate or stale requests cannot i
 Missing source authority, another active batch, or unresolved older remote work blocks retry.
 Owned sessions use the existing close/plan/discard retention custody, including after failure.
 
+When the queue would otherwise be idle, a worker checks one exhausted original batch after its
+hourly hold. All three starts must have exact stop receipts, all original messages must still be
+eligible with the same revisions, and the conversation must be free. A drop, acknowledgement,
+prior grant, rebuild, missing receipt or ambiguous result prevents automatic recovery. The batch
+records the decision in `recovery`. A recovery advances the budget version once and keeps the
+original stops, charges and worker records.
+
+- For a single timed-out judgment with matching completion and validation receipts, Ryker
+  checks the original sources, thread, people, topic versions and result again. Local application
+  and batch completion commit together. A changed topic can require one fresh judgment.
+- Three confirmed output contract failures predating the shorter summary guidance, or a terminal
+  timeout after interrupted attempts, allow at most one new start. It uses the ordinary worker
+  and current policy. Another failure, including a throttle, cannot renew this automatic grant.
+  A host start can still include multiple provider attempts.
+
 Explicit operator retry and rebuild reselection use the current trusted learning settings for the
 next attempt, recording old and new configuration identities in the audit. Prior attempts and spent
 starts are immutable. Automatic worker recovery reconciles an outstanding attempt under its own

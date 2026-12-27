@@ -34,6 +34,15 @@ defmodule Ryker.Learning.InputMembership.Query do
     )
   end
 
+  @doc "Only messages stopped because the batch spent its original starts."
+  def exhausted(queryable) do
+    where(
+      queryable,
+      [conversation_learning_inputs: m],
+      m.terminal_reason == "learning_retry_exhausted"
+    )
+  end
+
   def select_input_ids(queryable),
     do: select(queryable, [conversation_learning_inputs: m], m.input_id)
 end

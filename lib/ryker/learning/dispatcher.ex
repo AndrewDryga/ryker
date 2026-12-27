@@ -31,6 +31,17 @@ defmodule Ryker.Learning.Dispatcher do
     end
   end
 
+  defp resume(%{batch: %{budget_version: 1, recovery: %{"action" => "apply"}}} = claim, settings) do
+    case Learning.recover_result(claim) do
+      {:ok, saved} -> {:ok, saved}
+      {:error, :learning_context_busy} -> busy_sources(claim, settings)
+      {:error, :learning_lease_lost} -> {:error, :learning_lease_lost}
+      {:error, :learning_context_stale} -> Batches.refresh_judgment(claim)
+      {:error, {:learning_match_required, _}} -> Batches.refresh_judgment(claim)
+      {:error, reason} -> Batches.finish(claim, :deferred, code(reason))
+    end
+  end
+
   # The run still out, or else the latest; a batch with neither starts one.
   defp resume(claim, settings) do
     with {:error, :not_found} <- Batches.fetch_outstanding(claim.batch.id),

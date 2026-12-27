@@ -2,6 +2,7 @@ defmodule Ryker.Learning.Batch.Query do
   @moduledoc "Batches of messages learned from together, for every read of `conversation_learning_batches`."
   use Ryker, :query
   alias Ryker.Learning.{Batch, LearningRun}
+  alias Ryker.Operator
 
   def all, do: from(batches in Batch, as: :conversation_learning_batches)
 
@@ -137,6 +138,32 @@ defmodule Ryker.Learning.Batch.Query do
     |> where(
       [conversation_learning_runs: r],
       r.batch_id == parent_as(:conversation_learning_batches).id
+    )
+  end
+
+  @doc "An exhausted original batch after its hold, with no competing work or operator decision."
+  def next_recovery(now) do
+    busy =
+      from(other in all(),
+        where: other.scope_key == parent_as(:conversation_learning_batches).scope_key,
+        where: other.status in [:queued, :running] or exists(subquery(unstopped_run()))
+      )
+
+    left =
+      from(d in Operator.FailureDismissal,
+        where:
+          d.kind == "learning" and
+            d.ref == fragment("?::text", parent_as(:conversation_learning_batches).id)
+      )
+
+    from(b in all(),
+      where: b.status == :deferred and b.error_code == "learning_retry_exhausted",
+      where: b.start_count == 3 and b.start_limit == 3 and b.budget_version == 0,
+      where: is_nil(b.rebuild_target_id) and is_nil(b.recovery) and b.next_attempt_at <= ^now,
+      where: not exists(subquery(busy)) and not exists(subquery(left)),
+      order_by: [asc: b.next_attempt_at, asc: b.inserted_at, asc: b.id],
+      limit: 1,
+      lock: "FOR UPDATE SKIP LOCKED"
     )
   end
 

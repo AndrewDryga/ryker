@@ -407,14 +407,29 @@ defmodule Ryker.Learning do
 
   def confirm_candidate(_, _, _), do: {:error, :learning_validation_unconfirmed}
 
+  @doc false
+  def confirmed_result?(%{validation_receipt: receipt, result: result} = run)
+      when is_map(receipt) and is_binary(result) do
+    is_integer(run.candidate_attempt) and run.candidate_attempt > 0 and
+      CanonicalJSON.digest(result) == run.result_sha256 and
+      run.stop_receipt == terminal_receipt(Map.put(receipt, "state", "completed")) and
+      validated_identity?(run, receipt)
+  end
+
+  def confirmed_result?(_run), do: false
+
   defp confirmable_candidate?(run) do
     run.status in [:responded, :applied] and is_nil(run.pruned_at) and is_binary(run.result) and
       is_integer(run.candidate_attempt) and run.candidate_attempt > 0
   end
 
   defp accepted_candidate?(run, turn) do
-    turn["state"] == "completed" and turn["id"] == run.coop_turn_id and
-      owned_remote_session?(run, turn["session_id"]) and turn["assistant_message"] == run.result and
+    turn["state"] == "completed" and turn["assistant_message"] == run.result and
+      validated_identity?(run, turn)
+  end
+
+  defp validated_identity?(run, turn) do
+    turn["id"] == run.coop_turn_id and owned_remote_session?(run, turn["session_id"]) and
       turn["validation_attempt"] == run.candidate_attempt and
       turn["validation_candidate_sha256"] == Crypto.sha256_hex(run.result) and
       Reference.valid?(turn["validation_receipt"])
@@ -937,6 +952,32 @@ defmodule Ryker.Learning do
     end
   end
 
+  @doc false
+  def correction_changed?(%{prompt: prompt, error_code: code}) do
+    case Jason.decode(prompt) do
+      {:ok, %{"instructions" => instructions} = document} when is_binary(instructions) ->
+        not String.contains?(instructions, @summary_guidance) and
+          document["previous_attempt_error"] != retry_feedback(code, 2)
+
+      _ ->
+        false
+    end
+  end
+
+  # A different prompt contract changes the batch key. Carry the proven
+  # number of failures into the guidance only, never into the budget check.
+  defp feedback_count(
+         %{
+           batch_claim: %{
+             batch: %{budget_version: 1, recovery: %{"reason" => "changed_correction"}}
+           }
+         },
+         _failures
+       ),
+       do: 3
+
+  defp feedback_count(_, failures), do: failures
+
   defp new_attempt(entries, manifest, key, generation, settings) do
     failures =
       key
@@ -970,7 +1011,7 @@ defmodule Ryker.Learning do
         inputs,
         knowledge,
         raw,
-        retry_feedback(settings.retry_error, failures),
+        retry_feedback(settings.retry_error, feedback_count(settings, failures)),
         settings.rebuild,
         {custom_instructions, known, Enum.map(thread, &context_document/1)}
       )
@@ -1238,7 +1279,8 @@ defmodule Ryker.Learning do
 
   defp valid_entries?(_), do: false
 
-  defp manifest(entry) do
+  @doc false
+  def manifest(entry) do
     %{
       "source_input_id" => entry.id,
       "environment_ref" => Work.EnvironmentContext.ref(entry),
@@ -1288,11 +1330,15 @@ defmodule Ryker.Learning do
   # up front to avoid deadlocks when upgrading shared locks.
   defp authorize_run(run), do: authorize_run(run, &Knowledge.still_current_for_update/3)
 
-  defp authorize_run(%{pruned_at: nil, prompt: prompt} = run, check_topics)
-       when is_binary(prompt) do
-    unless run.status in [:prepared, :responded],
+  defp authorize_run(run, check_topics) do
+    unless run.status in [:prepared, :responded] or not is_nil(run.pruned_at),
       do: Repo.rollback(:learning_attempt_finished)
 
+    authorize_evidence(run, check_topics)
+  end
+
+  defp authorize_evidence(%{pruned_at: nil, prompt: prompt} = run, check_topics)
+       when is_binary(prompt) do
     entries = load_inputs!(Enum.map(run.inputs, & &1["source_input_id"]))
     thread = load_thread!(run.context_inputs || [])
     first = hd(entries)
@@ -1345,7 +1391,7 @@ defmodule Ryker.Learning do
     end
   end
 
-  defp authorize_run(run, _check_topics) do
+  defp authorize_evidence(run, _check_topics) do
     learning_stale(
       run,
       :learning_source_stale,
@@ -1427,6 +1473,35 @@ defmodule Ryker.Learning do
     end
   end
 
+  @doc "Apply a verified earlier judgment locally. Keep its original timeout and stop intact."
+  def recover_result(claim) do
+    Repo.transaction(fn ->
+      batch = Batches.fetch_and_lock_owned_in_transaction!(claim)
+
+      with %{
+             budget_version: 1,
+             start_count: 3,
+             start_limit: 3,
+             recovery: %{"action" => "apply", "run_id" => id, "result_sha256" => digest}
+           } <- batch,
+           %{status: :rejected, batch_id: owner, result_sha256: ^digest} = run <- fetch_run!(id),
+           true <- owner == batch.id and confirmed_result?(run) do
+        finish_recovery!(run, claim)
+      else
+        _ -> Repo.rollback(:learning_validation_unconfirmed)
+      end
+    end)
+  end
+
+  # The original judgment timed out after validation. Check the same
+  # authority and topic versions without reopening that historical run.
+  defp finish_recovery!(run, claim) do
+    check_topics = &Knowledge.still_current_for_update/3
+    updates = record_updates!(run, &authorize_evidence(&1, check_topics))
+    status = if Enum.any?(updates, &(&1["action"] != "defer")), do: :applied, else: :no_change
+    Batches.finish(claim, status) |> Repo.unwrap_or_rollback()
+  end
+
   defp apply_locked(run) do
     unless run.status in [:responded, :applied], do: Repo.rollback(:learning_attempt_finished)
     unless is_map(run.validation_receipt), do: Repo.rollback(:learning_validation_unconfirmed)
@@ -1434,29 +1509,35 @@ defmodule Ryker.Learning do
     if run.status == :applied do
       run
     else
-      with {:ok, entries, readable, updates} <- checked_updates(run),
-           :ok <- apply_updates(updates, readable, run, :record),
-           :ok <- learn_people(run, entries) do
-        Repo.update!(
-          Ecto.Changeset.change(run,
-            status: :applied,
-            applied_topic_count: Enum.count(updates, &(&1["action"] != "defer")),
-            applied_at: Repo.now!(),
-            error_code: nil
-          )
+      updates = record_updates!(run, &authorize_run/1)
+
+      Repo.update!(
+        Ecto.Changeset.change(run,
+          status: :applied,
+          applied_topic_count: Enum.count(updates, &(&1["action"] != "defer")),
+          applied_at: Repo.now!(),
+          error_code: nil
         )
-      else
-        {:error, reason} -> Repo.rollback(reason)
-      end
+      )
     end
   end
 
-  defp checked_updates(run) do
+  defp record_updates!(run, check) do
+    with {:ok, entries, readable, updates} <- checked_updates(run, check),
+         :ok <- apply_updates(updates, readable, run, :record),
+         :ok <- learn_people(run, entries) do
+      updates
+    else
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp checked_updates(run, check \\ &authorize_run/1) do
     first = Repo.peek(Ingress.Inbox.Entry.Query.by_id(hd(run.inputs)["source_input_id"]))
     unless first && is_binary(run.result), do: Repo.rollback(:learning_source_stale)
 
     with :ok <- lock_scope(first),
-         {:ok, entries, thread} <- authorize_run(run),
+         {:ok, entries, thread} <- check.(run),
          readable = entries ++ thread,
          {:ok, updates} <- parse_updates(run.result, readable),
          updates = supported_updates(updates, readable),

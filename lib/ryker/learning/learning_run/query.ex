@@ -163,6 +163,40 @@ defmodule Ryker.Learning.LearningRun.Query do
     )
   end
 
+  @doc "Stop and identity checks for one exhausted batch, without old topic or dependency bodies."
+  def recovery_attempts(batch_id) do
+    from(r in by_batch_id(batch_id),
+      order_by: [asc: r.inserted_at, asc: r.id],
+      limit: 4,
+      lock: "FOR UPDATE",
+      select:
+        struct(r, [
+          :id,
+          :batch_budget_version,
+          :rebuild,
+          :pruned_at,
+          :start_refunded_at,
+          :applied_at,
+          :started_at,
+          :remote_stopped_at,
+          :prompt,
+          :prompt_sha256,
+          :inputs,
+          :policy,
+          :policy_digest,
+          :result,
+          :result_sha256,
+          :status,
+          :error_code,
+          :validation_receipt,
+          :stop_receipt,
+          :coop_turn_id,
+          :candidate_attempt,
+          :submit_revision
+        ])
+    )
+  end
+
   def select_attempts(queryable) do
     select(queryable, [conversation_learning_runs: r], %{
       id: r.id,

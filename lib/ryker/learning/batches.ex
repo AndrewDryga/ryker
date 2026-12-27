@@ -14,7 +14,7 @@ defmodule Ryker.Learning.Batches do
   alias Ryker.Learning
   alias Ryker.Learning.{Batch, InputMembership}
   alias Ryker.Learning.{LearningInput, LearningRun, LearningSources}
-  alias Ryker.Learning.{Observations, Rebuilds, Runtime}
+  alias Ryker.Learning.{Observations, Rebuilds, Recovery, Runtime}
   alias Ryker.Lease
   alias Ryker.Repo
   alias Ryker.UTCDateTime
@@ -46,7 +46,7 @@ defmodule Ryker.Learning.Batches do
     Repo.transaction(fn ->
       now = Repo.now!()
       lock_queue!()
-      batch = next_batch(now) || create_batch(settings, now)
+      batch = next_batch(now) || create_batch(settings, now) || recover_batch(settings, now)
       if batch, do: lease(batch, worker, settings.lease_seconds, now), else: :idle
     end)
   end
@@ -196,6 +196,13 @@ defmodule Ryker.Learning.Batches do
 
   defp reservation_retry(batch, _reason, delay_seconds),
     do: {batch.start_count, delay_seconds, false}
+
+  # A rate limit must not turn a one-start automatic repair into an open-ended grant.
+  defp release_reason(
+         %{recovery: %{"action" => "retry"}, budget_version: 1},
+         :learning_provider_failed
+       ),
+       do: {:learning_provider_failed, nil}
 
   defp release_reason(batch, :learning_provider_failed) do
     case quota_retry_at(batch) do
@@ -528,20 +535,22 @@ defmodule Ryker.Learning.Batches do
   defp retire_unavailable_members!(batch, members) do
     ids = members |> InputMembership.Query.select_input_ids() |> Repo.all()
 
-    entries =
-      ids
-      |> Ingress.Inbox.Entry.Query.by_ids()
-      |> Ingress.Inbox.Entry.Query.ordered_by_id()
-      |> Ingress.Inbox.Entry.Query.lock_for_share()
-      |> Repo.all()
-
-    valid_ids = entries |> Enum.filter(&learnable_entry?(&1, batch)) |> Enum.map(& &1.id)
+    valid_ids = ids |> learnable_entries(batch) |> Enum.map(& &1.id)
 
     members
     |> InputMembership.Query.excluding_input_ids(valid_ids)
     |> Repo.update_all(set: [terminal_reason: "source_unavailable", updated_at: Repo.now!()])
 
     valid_ids
+  end
+
+  defp learnable_entries(ids, batch) do
+    ids
+    |> Ingress.Inbox.Entry.Query.by_ids()
+    |> Ingress.Inbox.Entry.Query.ordered_by_id()
+    |> Ingress.Inbox.Entry.Query.lock_for_share()
+    |> Repo.all()
+    |> Enum.filter(&learnable_entry?(&1, batch))
   end
 
   defp learnable_entry?(entry, batch) do
@@ -602,17 +611,21 @@ defmodule Ryker.Learning.Batches do
   end
 
   def yield(claim, delay_seconds) when is_integer(delay_seconds) and delay_seconds in 0..300 do
-    Repo.transaction(fn ->
-      batch = owned!(claim)
+    Repo.transaction(fn -> requeue(owned!(claim), delay_seconds, []) end)
+  end
 
-      save(batch,
-        status: :queued,
-        lease_ref: nil,
-        lease_owner: nil,
-        lease_expires_at: nil,
-        next_attempt_at: DateTime.add(Repo.now!(), delay_seconds)
-      )
-    end)
+  defp requeue(batch, delay_seconds, changes) do
+    save(
+      batch,
+      changes ++
+        [
+          status: :queued,
+          lease_ref: nil,
+          lease_owner: nil,
+          lease_expires_at: nil,
+          next_attempt_at: DateTime.add(Repo.now!(), delay_seconds)
+        ]
+    )
   end
 
   @doc "Fence local state changes with batch ownership. Never call a provider inside this callback."
@@ -667,6 +680,55 @@ defmodule Ryker.Learning.Batches do
   end
 
   defp next_batch(now), do: Repo.peek(Batch.Query.next_claimable(now))
+
+  # Ordinary work always comes first. Inspect one stopped batch per idle
+  # claim, under the same queue lock as an operator retry or drop. Remember
+  # a refusal too, so a pruned batch cannot hide the next candidate forever.
+  defp recover_batch(settings, now) do
+    if batch = Repo.peek(Batch.Query.next_recovery(now)) do
+      runs = Repo.all(LearningRun.Query.recovery_attempts(batch.id))
+
+      entries =
+        batch.id
+        |> InputMembership.Query.by_batch_id()
+        |> InputMembership.Query.exhausted()
+        |> InputMembership.Query.select_input_ids()
+        |> Repo.all()
+        |> learnable_entries(batch)
+
+      review = Recovery.review(batch, runs, entries, settings, now)
+
+      if review["action"] == "hold" do
+        Repo.update_all(Batch.Query.by_id(batch.id), set: [recovery: review])
+        nil
+      else
+        save(batch,
+          recovery: review,
+          budget_version: 1,
+          start_limit: if(review["action"] == "retry", do: 4, else: 3),
+          policy: settings.policy,
+          policy_digest: settings.policy_digest,
+          completed_at: nil,
+          error_code: nil,
+          next_attempt_at: nil
+        )
+      end
+    end
+  end
+
+  @doc "A once-valid result met a changed topic. Prepare afresh under the same single recovery."
+  def refresh_judgment(claim) do
+    Repo.transaction(fn ->
+      case owned!(claim) do
+        %{budget_version: 1, start_limit: 3, recovery: %{"action" => "apply"} = review} = batch ->
+          retry = Map.merge(review, %{"action" => "retry", "reason" => "changed_topic"})
+          requeue(batch, 0, recovery: retry, start_limit: 4)
+
+        _ ->
+          Repo.rollback(:learning_retry_conflict)
+      end
+    end)
+  end
 
   defp create_batch(settings, now) do
     pending = LearningInput.Query.pending()

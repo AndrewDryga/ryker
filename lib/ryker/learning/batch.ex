@@ -23,6 +23,7 @@ defmodule Ryker.Learning.Batch do
     field(:start_count, :integer, default: 0)
     field(:start_limit, :integer, default: 3)
     field(:budget_version, :integer, default: 0)
+    field(:recovery, Ryker.CanonicalJSON.Type)
     field(:input_count, :integer)
     field(:lease_ref, Ecto.UUID)
     field(:lease_owner, :string)
