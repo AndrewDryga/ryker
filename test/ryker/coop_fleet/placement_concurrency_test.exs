@@ -339,6 +339,54 @@ defmodule Ryker.CoopFleet.PlacementConcurrencyTest do
     end)
   end
 
+  # Two placements could each reject one full worker and then wait on the
+  # other's lock. A held second row reproduces one side of that deadlock.
+  test "a placement that has locked a full worker never waits on a second worker" do
+    Sandbox.unboxed_run(Repo, fn ->
+      suffix = Ecto.UUID.generate()
+      workspace = "workspace-full-#{suffix}"
+      first = "worker-full-#{suffix}"
+      second = "worker-locked-#{suffix}"
+      occupied = session!("occupied-#{suffix}") |> pin_job!()
+      session = session!("waiting-#{suffix}") |> pin_job!()
+
+      requirements = %{
+        capability_names: ["controller-tools"],
+        repository_ref: "ryker",
+        workspace_ref: workspace
+      }
+
+      authorize_and_poll!(first, workspace)
+
+      assert {:ok, %Placement{worker_id: ^first}} =
+               ControlPlane.place_session(occupied.id, requirements, 60)
+
+      authorize_and_poll!(second, workspace)
+      poller = hold_worker(second)
+
+      try do
+        assert_receive {:holding, _}, 5_000
+
+        result =
+          outcome(fn ->
+            Repo.transaction(fn ->
+              Repo.lock_timeout!(250)
+
+              case ControlPlane.place_session(session.id, requirements, 60) do
+                {:error, reason} -> Repo.rollback(reason)
+                {:ok, placement} -> placement
+              end
+            end)
+          end)
+
+        assert result == {:error, {:coop_worker_capacity_unavailable, session.id}}
+      after
+        finish!([poller])
+        cleanup!([occupied, session], [first, second])
+      end
+    end)
+  end
+
   # A poll holds its worker's row while it runs, and placement skipped any
   # worker locked that way: a task that arrived during a poll found no worker
   # at all and stopped for a person (2026-10-04 review).

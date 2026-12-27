@@ -776,7 +776,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
   end
 
   defp choose_worker_candidate(session, requirements, now, cutoff, excluded_ids, refusal) do
-    worker = worker_candidate(requirements, cutoff, excluded_ids)
+    worker = worker_candidate(session.id, requirements, cutoff, excluded_ids)
 
     cond do
       is_nil(worker) ->
@@ -822,16 +822,21 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
   defp fork_required?(%Work.Session{repository_ref: repository_ref}),
     do: is_binary(repository_ref)
 
-  # A worker another placement has locked keeps that placement's choice and
-  # is skipped, since several placements may arrive at once. Only when every
-  # candidate is locked does the choice wait: a poll holds its worker's row
-  # while it runs, and skipping it left a task that arrived mid-poll with no
-  # worker at all, stopped for a person (2026-10-04 review).
-  defp worker_candidate(requirements, cutoff, excluded_ids) do
+  # Wait out a poll for the first worker of a new session. Rejected candidates
+  # and previous holders stay locked until commit. Waiting for another worker
+  # then lets two placements deadlock, so report temporary capacity instead.
+  defp worker_candidate(session_id, requirements, cutoff, excluded_ids) do
     query = Worker.Query.placement_candidate(requirements, cutoff, excluded_ids)
 
-    Repo.peek(Worker.Query.lock_next_free(query)) ||
-      Repo.peek(Worker.Query.lock_for_update(query))
+    case Repo.peek(Worker.Query.lock_next_free(query)) do
+      nil when excluded_ids == [] ->
+        unless Repo.exists?(Placement.Query.by_session_id(session_id)) do
+          Repo.peek(Worker.Query.lock_for_update(query))
+        end
+
+      worker ->
+        worker
+    end
   end
 
   defp worker_has_capacity?(worker, now, session) do
