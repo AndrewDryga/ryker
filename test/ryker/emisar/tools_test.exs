@@ -4,7 +4,7 @@ defmodule Ryker.Emisar.ToolsTest do
   use Ryker.DataCase, async: true
   alias Ryker.Credentials
   alias Ryker.Crypto
-  alias Ryker.Emisar.{ToolCache, Tools}
+  alias Ryker.Emisar.Tools
   alias Ryker.TestSupport.EmisarMCP
 
   @actor "control-plane:local"
@@ -87,7 +87,7 @@ defmodule Ryker.Emisar.ToolsTest do
     assert {:ok, catalog} = Tools.catalog(pin)
 
     # The listing grows old, and Emisar stops answering.
-    :ets.delete(ToolCache, {pin.connection_ref, pin.rpc_url, Crypto.sha256_hex(key)})
+    :ets.delete(Tools, {pin.connection_ref, pin.rpc_url, Crypto.sha256_hex(key)})
     EmisarMCP.down!()
     drain_requests()
 

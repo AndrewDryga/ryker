@@ -52,8 +52,8 @@ defmodule Ryker.Work.Dispatcher do
 
   defp execute_claim(nil, _settings), do: {:ok, :idle}
 
-  # A claim spends an attempt before anything runs, so an executor that keeps
-  # killing its worker would otherwise be claimed every lease period forever.
+  # A new attempt is charged before execution. Custody can resume an expired
+  # lease within a bounded window. Beyond it, repeated crashes must stop.
   defp execute_claim(claim, settings) do
     if claim.turn.status == :pending and attempt_count(claim.turn) > settings.max_attempts,
       do: exhausted(claim, :attempts),

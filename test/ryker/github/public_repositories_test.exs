@@ -3,10 +3,18 @@ defmodule Ryker.GitHub.PublicRepositoriesTest do
   # reaches (2026-10-03): whether such a repository is public decides whether its code is
   # fetched without credentials, and only GitHub not answering is worth another attempt.
   use ExUnit.Case, async: true
+  alias Ryker.Crypto
   alias Ryker.GitHub.PublicRepositories
 
   defmodule Answers do
+    def request(_client, :get, "/repos/acme/down", nil, _headers) do
+      send(self(), {:public_lookup, "acme/down"})
+      {:error, {:delivery_transport_unavailable, :timeout}}
+    end
+
     def request(_client, :get, "/repos/" <> slug, nil, _headers) do
+      send(self(), {:public_lookup, slug})
+
       case slug do
         "former/compressor" ->
           moved("https://api.github.invalid/repositories/29759715")
@@ -56,6 +64,59 @@ defmodule Ryker.GitHub.PublicRepositoriesTest do
 
     defp repository(name, id, private?),
       do: %{"full_name" => name, "id" => id, "private" => private?}
+  end
+
+  # Twenty-one unrelated turns spent 168 claims resolving the same unavailable
+  # companion. A failed lookup can cool down, a public grant cannot be reused.
+  test "only a failed public lookup holds off matching probes for the same credential" do
+    api = "https://api.github.invalid"
+    token = Ecto.UUID.generate()
+    limited = {:error, {:github_api_error, 403}}
+
+    for _ <- 1..21 do
+      assert PublicRepositories.lookup(api, "acme/limited", token, Answers) == limited
+    end
+
+    assert_received {:public_lookup, "acme/limited"}
+    refute_received {:public_lookup, "acme/limited"}
+
+    assert PublicRepositories.lookup(api, "acme/limited", Ecto.UUID.generate(), Answers) ==
+             limited
+
+    assert_received {:public_lookup, "acme/limited"}
+
+    assert PublicRepositories.lookup("https://other.invalid", "acme/limited", token, Answers) ==
+             limited
+
+    assert_received {:public_lookup, "acme/limited"}
+
+    for _ <- 1..2 do
+      assert {:ok, %{id: 29_759_715}} =
+               PublicRepositories.lookup(api, "former/compressor", token, Answers)
+
+      assert_received {:public_lookup, "former/compressor"}
+
+      assert PublicRepositories.lookup(api, "acme/hidden", token, Answers) ==
+               {:error, :not_public}
+
+      assert_received {:public_lookup, "acme/hidden"}
+    end
+  end
+
+  test "an interrupted lookup holds no transport detail and retries after its deadline" do
+    api = "https://api.github.invalid"
+    token = Ecto.UUID.generate()
+    key = {api, "acme/down", Crypto.sha256_hex(token)}
+    lookup = fn -> PublicRepositories.lookup(api, "acme/down", token, Answers) end
+
+    assert lookup.() == {:error, {:delivery_transport_unavailable, :timeout}}
+    assert_received {:public_lookup, "acme/down"}
+    assert lookup.() == {:error, {:delivery_transport_unavailable, :backoff}}
+    refute_received {:public_lookup, "acme/down"}
+
+    assert :ets.update_element(PublicRepositories, key, {3, System.monotonic_time(:millisecond)})
+    assert lookup.() == {:error, {:delivery_transport_unavailable, :timeout}}
+    assert_received {:public_lookup, "acme/down"}
   end
 
   # A moved nested dependency stopped 96 unrelated turns that needed the same companion.

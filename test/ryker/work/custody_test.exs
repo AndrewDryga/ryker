@@ -190,6 +190,46 @@ defmodule Ryker.Work.CustodyTest do
     assert Custody.claim_next("worker:unrunnable", 60) == {:ok, nil}
   end
 
+  # A source outage spent eight attempts before a worker saw anything. A
+  # lost lease before briefing must still be bounded if the host keeps dying.
+  test "an unopened turn can recover a lost lease only within its original recovery window" do
+    create_episode!("lost-before-submission")
+    assert {:ok, first} = Custody.claim_next("worker:first", 300)
+    expire_lease!(first.turn.id)
+
+    {result, log} =
+      ExUnit.CaptureLog.with_log(fn -> Custody.claim_next("worker:replacement", 300) end)
+
+    assert {:ok, recovered} = result
+    assert log =~ "work turn #{first.turn.id} resumed after lease expiry before submission"
+    assert recovered.turn.work_attempt_count == 1
+    refute recovered.lease_ref == first.lease_ref
+
+    due!(first.turn.id, inserted_at: DateTime.add(Repo.now!(), -7201, :second))
+    expire_lease!(first.turn.id)
+    assert {:ok, later} = Custody.claim_next("worker:later", 300)
+    assert later.turn.work_attempt_count == 2
+  end
+
+  # Two saved answers stopped on claim nine without a validation verdict.
+  # If the database cannot record a deferral, recover the exact draft.
+  test "lease recovery preserves the original candidate without spending another submission" do
+    original = staged_candidate!("lost-before-validation").turn
+
+    for _ <- 1..8 do
+      expire_lease!(original.id)
+      assert {:ok, claim} = Custody.claim_next("worker:recover-validation", 300)
+      assert claim.turn.work_attempt_count == 1
+      assert claim.turn.coop_turn_id == original.coop_turn_id
+      assert claim.turn.candidate_sha256 == original.candidate_sha256
+      assert claim.turn.validation_generation == original.validation_generation
+      assert is_nil(claim.turn.validation_intent)
+    end
+
+    assert Custody.renew(original.episode_id, original.turn_ref, original.lease_ref, 60) ==
+             {:error, :work_lease_lost}
+  end
+
   test "a frozen turn context and Coop session survive lease expiry" do
     create_episode!("crash-recovery")
     assert {:ok, first} = Custody.claim_next("worker:a", 30)
@@ -240,6 +280,7 @@ defmodule Ryker.Work.CustodyTest do
     {result, claim_reads} = QueryWork.statements(fn -> Custody.claim_next("worker:b", 30) end)
     assert {:ok, recovered} = result
     assert recovered.turn.id == first.turn.id
+    assert recovered.turn.work_attempt_count == 2
     assert recovered.turn.submission == submission
     assert recovered.turn.submission_fingerprint == frozen.submission_fingerprint
     assert recovered.session.id == first.session.id
@@ -1819,8 +1860,7 @@ defmodule Ryker.Work.CustodyTest do
   defp due!(turn_id, fields),
     do: {1, nil} = Repo.update_all(from(turn in Turn, where: turn.id == ^turn_id), set: fields)
 
-  # A turn whose answer was accepted, waiting for its delivery.
-  defp delivery_pending!(suffix) do
+  defp staged_candidate!(suffix) do
     create_episode!(suffix)
     assert {:ok, claim} = Custody.claim_next("worker:#{suffix}", 60, :work)
 
@@ -1855,7 +1895,7 @@ defmodule Ryker.Work.CustodyTest do
     candidate = ~s({"delivery":"reply","message":"Ready."})
     candidate_sha256 = digest(candidate)
 
-    assert {:ok, _turn} =
+    assert {:ok, staged} =
              Custody.stage_candidate(
                claim.episode.id,
                turn.turn_ref,
@@ -1867,14 +1907,21 @@ defmodule Ryker.Work.CustodyTest do
                1
              )
 
+    %{claim | turn: staged}
+  end
+
+  # A turn whose answer was accepted, waiting for its delivery.
+  defp delivery_pending!(suffix) do
+    claim = staged_candidate!(suffix)
+    turn = claim.turn
     assert {:ok, result} = Result.new(:reply, %{"message" => "Ready."})
 
     assert {:ok, _turn} =
              Custody.prepare_validation(
-               claim.episode.id,
+               turn.episode_id,
                turn.turn_ref,
-               claim.lease_ref,
-               candidate_sha256,
+               turn.lease_ref,
+               turn.candidate_sha256,
                1,
                :accept,
                result
@@ -1882,11 +1929,11 @@ defmodule Ryker.Work.CustodyTest do
 
     assert {:ok, accepted} =
              Custody.accept_result(
-               claim.episode.id,
+               turn.episode_id,
                claim.episode.key,
                turn.turn_ref,
-               claim.lease_ref,
-               candidate_sha256,
+               turn.lease_ref,
+               turn.candidate_sha256,
                1,
                "validation:#{suffix}"
              )

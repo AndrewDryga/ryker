@@ -11,7 +11,11 @@ defmodule Ryker.GitHub.PublicRepositories do
   """
   alias Ryker.Config
   alias Ryker.CoopFleet
+  alias Ryker.Crypto
   alias Ryker.Delivery
+  alias Ryker.LookupCache
+
+  @failure_ttl_ms 30_000
 
   @headers [
     {"accept", "application/vnd.github+json"},
@@ -36,13 +40,37 @@ defmodule Ryker.GitHub.PublicRepositories do
              finch: Ryker.CoopFinch,
              receive_timeout: 30_000,
              token_provider: fn -> {:ok, token} end
-           }),
-         {:ok, response} <-
-           requester.request(client, :get, "/repos/" <> slug, nil, @headers) do
-      resolve(client, response, requester)
+           }) do
+      key = {client.base_url, slug, Crypto.sha256_hex(token)}
+
+      case LookupCache.get(__MODULE__, key) do
+        {:ok, reason} -> {:error, reason}
+        :miss -> check_public(client, slug, key, requester)
+      end
     else
       false -> {:error, :not_public}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # A broken companion can be looked up by every task using its parent.
+  # Only back off failures. Never cache a grant, token, redirect or response body.
+  defp check_public(client, slug, key, requester) do
+    with {:ok, response} <- requester.request(client, :get, "/repos/" <> slug, nil, @headers),
+         {:ok, repository} <- resolve(client, response, requester) do
+      {:ok, repository}
+    else
+      {:error, {:github_api_error, status} = reason} when is_integer(status) ->
+        :ok = LookupCache.put(__MODULE__, key, reason, @failure_ttl_ms)
+        {:error, reason}
+
+      {:error, {:delivery_transport_unavailable, _} = reason} ->
+        backoff = {:delivery_transport_unavailable, :backoff}
+        :ok = LookupCache.put(__MODULE__, key, backoff, @failure_ttl_ms)
+        {:error, reason}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

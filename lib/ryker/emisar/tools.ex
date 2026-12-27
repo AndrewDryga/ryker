@@ -25,8 +25,8 @@ defmodule Ryker.Emisar.Tools do
   alias Ryker.{Credentials, Rescued}
   alias Ryker.Crypto
   alias Ryker.Delivery
-  alias Ryker.Emisar.ToolCache
   alias Ryker.InspectionRedactor
+  alias Ryker.LookupCache
 
   @protocol_version "2025-11-25"
   @headers [
@@ -85,7 +85,7 @@ defmodule Ryker.Emisar.Tools do
 
   defp cached_catalog(cache_key, client, key) do
     answer =
-      case ToolCache.get(cache_key) do
+      case LookupCache.get(__MODULE__, cache_key) do
         {:ok, answer} -> answer
         :miss -> remember(cache_key, bounded_read(client, key))
       end
@@ -98,7 +98,7 @@ defmodule Ryker.Emisar.Tools do
   # Emisar last listed for the same key still name what the key may call; Emisar decides each
   # call when it is made. A refused key lists nothing.
   defp last_listed({:error, :unavailable} = answer, cache_key) do
-    case ToolCache.get({:listed, cache_key}) do
+    case LookupCache.get(__MODULE__, {:listed, cache_key}) do
       {:ok, listed} -> listed
       :miss -> answer
     end
@@ -127,13 +127,13 @@ defmodule Ryker.Emisar.Tools do
   end
 
   defp remember(cache_key, {:ok, _catalog} = answer) do
-    :ok = ToolCache.put(cache_key, answer, @catalog_ttl_ms)
-    :ok = ToolCache.put({:listed, cache_key}, answer, @listed_ttl_ms)
+    :ok = LookupCache.put(__MODULE__, cache_key, answer, @catalog_ttl_ms)
+    :ok = LookupCache.put(__MODULE__, {:listed, cache_key}, answer, @listed_ttl_ms)
     answer
   end
 
   defp remember(cache_key, answer) do
-    :ok = ToolCache.put(cache_key, answer, @failure_ttl_ms)
+    :ok = LookupCache.put(__MODULE__, cache_key, answer, @failure_ttl_ms)
     answer
   end
 

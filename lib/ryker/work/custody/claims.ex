@@ -4,7 +4,7 @@ defmodule Ryker.Work.Custody.Claims do
 
   A worker claims the least recently updated eligible episode under
   `FOR UPDATE SKIP LOCKED`, checks its owning turn again under the turn's own
-  lock, spends one attempt on it, and holds an opaque lease that it renews
+  lock, starts or resumes one attempt, and holds an opaque lease that it renews
   while healthy, yields at the end of a polling window, or defers after a
   failed attempt. Leased custody mutations elsewhere prove this lease before
   they write.
@@ -27,6 +27,7 @@ defmodule Ryker.Work.Custody.Claims do
   # How many episodes one claim tries past ones that could not be claimed.
   @claim_candidates 8
   @claim_failure_retry_seconds 60
+  @recovery_window_seconds 2 * 60 * 60
 
   @spec claim_next(String.t(), pos_integer()) ::
           {:ok, Custody.claim() | nil} | {:error, term()}
@@ -273,6 +274,8 @@ defmodule Ryker.Work.Custody.Claims do
 
   defp claim_turn(%Turn{status: status} = turn, worker_ref, now, lease_seconds)
        when status in [:pending, :cancel_pending, :delivery_pending] do
+    attempt = next_attempt(turn, now)
+
     attributes =
       %{
         last_error_code: nil,
@@ -282,7 +285,7 @@ defmodule Ryker.Work.Custody.Claims do
         lease_ref: "work-lease:#{Ecto.UUID.generate()}",
         next_attempt_at: nil
       }
-      |> Map.put(attempt_field(status), attempt_count(turn, status) + 1)
+      |> Map.put(attempt_field(status), attempt)
 
     turn
     |> Turn.Changeset.claim(attributes)
@@ -297,9 +300,58 @@ defmodule Ryker.Work.Custody.Claims do
   defp attempt_field(:cancel_pending), do: :cancel_attempt_count
   defp attempt_field(:delivery_pending), do: :delivery_attempt_count
 
-  defp attempt_count(turn, :pending), do: turn.work_attempt_count
-  defp attempt_count(turn, :cancel_pending), do: turn.cancel_attempt_count
-  defp attempt_count(turn, :delivery_pending), do: turn.delivery_attempt_count
+  # still_free/2 proved the prior lease expired. If an outage prevented the
+  # holder from recording a deferral, resume its attempt under a new fence.
+  # The original turn clock bounds even a host that crashes on every claim.
+  defp next_attempt(%Turn{status: :pending} = turn, now) do
+    stage = recovery_stage(turn)
+
+    if stage && DateTime.diff(now, turn.inserted_at) < @recovery_window_seconds do
+      id = turn.id
+
+      Repo.after_commit(fn ->
+        Logger.warning("work turn #{id} resumed after lease expiry #{stage}")
+      end)
+
+      turn.work_attempt_count
+    else
+      turn.work_attempt_count + 1
+    end
+  end
+
+  defp next_attempt(%Turn{status: :cancel_pending} = turn, _now),
+    do: turn.cancel_attempt_count + 1
+
+  defp next_attempt(%Turn{status: :delivery_pending} = turn, _now),
+    do: turn.delivery_attempt_count + 1
+
+  # A frozen submission alone might already be in flight. A bound draft
+  # instead resumes by reading that exact remote turn before validation.
+  defp recovery_stage(
+         %Turn{
+           lease_ref: lease,
+           work_attempt_count: attempts,
+           remote_operation_kind: nil,
+           validation_intent: nil,
+           completion_receipt: nil,
+           cancellation_intent: nil,
+           operator_stop: nil
+         } = turn
+       )
+       when is_binary(lease) and attempts > 0 do
+    case {turn.submission, turn.coop_turn_id, turn.candidate} do
+      {nil, nil, nil} ->
+        "before submission"
+
+      {brief, remote, draft} when is_map(brief) and is_binary(remote) and is_binary(draft) ->
+        "before validation"
+
+      _other ->
+        nil
+    end
+  end
+
+  defp recovery_stage(%Turn{}), do: nil
 
   @doc false
   def renew_locked(episode_id, turn_ref, lease_ref, lease_seconds) do
