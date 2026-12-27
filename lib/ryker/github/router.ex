@@ -170,12 +170,14 @@ defmodule Ryker.GitHub.Router do
           Ingress.InboundHTTP.respond(conn, 202, %{"status" => "duplicate"})
 
         {:ok, receipt} ->
+          # The poller re-encodes the payload. Its receipt owns the original
+          # input identity even if the listener died after recording that input.
           response =
             admit_event(
               conn,
               binding,
               delivery_ref,
-              event_ref,
+              receipt.event_ref,
               event_name,
               payload,
               Map.put(options, :receipt, receipt)

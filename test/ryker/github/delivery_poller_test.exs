@@ -8,7 +8,7 @@ defmodule Ryker.GitHub.DeliveryPollerTest do
   """
   use Ryker.DataCase, async: false
   import ExUnit.CaptureLog
-  alias Ryker.GitHub.{Binding, DeliveryPoller, Event, Events}
+  alias Ryker.GitHub.{Auth, Binding, DeliveryPoller, Event, Events, Router}
   alias Ryker.Ingress.Inbox.Entry
 
   @secret String.duplicate("s", 32)
@@ -136,6 +136,44 @@ defmodule Ryker.GitHub.DeliveryPollerTest do
     assert Repo.aggregate(Entry, :count) == 1
     assert Events.delivery_cursor(@app_id) == 2
     refute_received {:github, "/app/hook/deliveries/2"}
+  end
+
+  # A crash after Inbox committed let the poller's JSON encoding create a second request.
+  test "taking over an admitted comment reuses the original delivery's input identity" do
+    comment = delivery(1, "delivery-comment", "issue_comment", ~U[2026-09-28 20:50:00Z])
+    payload = comment_payload()
+    state = state([comment], %{1 => payload})
+    body = Jason.encode!(payload, pretty: true)
+    refute body == Jason.encode!(payload)
+
+    received =
+      Plug.Test.conn(:post, "/v1/github", body)
+      |> Plug.Conn.put_req_header("content-type", "application/json")
+      |> Plug.Conn.put_req_header("x-github-event", comment["event"])
+      |> Plug.Conn.put_req_header("x-github-delivery", comment["guid"])
+      |> Plug.Conn.put_req_header("x-hub-signature-256", Auth.signature(@secret, body))
+      |> Router.call(state.router)
+
+    assert received.status == 202
+    original = Repo.one!(Entry)
+
+    # Leave the committed input intact but interrupt the listener before settlement.
+    Repo.update_all(Event,
+      set: [
+        disposition: "received",
+        processed_at: nil,
+        inserted_at: DateTime.add(Repo.now!(), -660)
+      ]
+    )
+
+    state = DeliveryPoller.poll(state)
+    assert_received {:github, "/app/hook/deliveries/1"}
+    assert Repo.aggregate(Entry, :count) == 1
+    assert Repo.one!(Entry).event_ref == original.event_ref
+    assert Repo.one!(Event).disposition == "routed"
+    DeliveryPoller.poll(state)
+    assert Events.delivery_cursor(@app_id) == 1
+    refute_received {:github, "/app/hook/deliveries/1"}
   end
 
   test "a delivery older than a day and a ping are not replayed" do
