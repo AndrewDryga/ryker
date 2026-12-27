@@ -3,7 +3,8 @@ defmodule Ryker.Work.BlockedRecovery do
   Revisit one blocked owner. Only settled automated investigations can get
   one isolated observation. A later alert by itself never closes an incident.
   """
-  alias Ryker.{CoopFleet, Delivery, Emisar, Episodes, Ingress, Operator, Publication, Repo}
+  alias Ryker.{Admission, CoopFleet, Delivery, Emisar, Episodes}
+  alias Ryker.{Ingress, Operator, Publication, Repo}
   alias Ryker.Work.{Cancellation, Custody, Recheck, RetainedCheckpoint, Session, Submission, Turn}
 
   @doc "Check one owner, moving past it even when evidence is incomplete."
@@ -132,28 +133,24 @@ defmodule Ryker.Work.BlockedRecovery do
 
   defp stopped?(_, _), do: false
 
-  # A sent prompt was bound to its own inputs. Only an absent pre-submit
-  # read may take an automated update into its first briefing.
+  # Do not widen an investigation across actors, conversations or work policies.
+  @scope ~w(source_ref actor_kind actor_ref destination_transport destination_conversation_ref
+            work_profile repository_ref work_policy work_policy_digest slack_bot_user_ref source_capabilities)a
+
   defp current_alert?(episode, turn) do
     refs = episode.active_input_refs ++ episode.queued_input_refs
 
     length(refs) <= 16 and
-      same_inputs?(episode, turn) and
-      sources_match?(episode, refs)
+      (is_nil(turn.submission) or episode.active_input_refs == (turn.selected_input_refs || [])) and
+      sources_match?(episode, turn, refs)
   end
 
-  defp same_inputs?(episode, %Turn{submission: nil}), do: length(episode.queued_input_refs) <= 1
-
-  defp same_inputs?(episode, turn) do
-    episode.queued_input_refs == [] and
-      episode.active_input_refs == (turn.selected_input_refs || [])
-  end
-
-  defp sources_match?(episode, refs) do
+  defp sources_match?(episode, turn, refs) do
     events =
       episode.id
       |> Episodes.Event.Query.by_episode_id()
       |> Episodes.Event.Query.by_kind(:input_admitted)
+      |> Episodes.Event.Query.ordered_by_sequence()
       |> Episodes.Event.Query.limit_to(17)
       |> Repo.all()
 
@@ -163,18 +160,26 @@ defmodule Ryker.Work.BlockedRecovery do
       |> Ingress.Inbox.Entry.Query.limit_to(17)
       |> Repo.all()
 
-    length(entries) in 1..16 and length(events) == length(entries) and
-      refs -- Enum.map(events, & &1.dedupe_key) == [] and
-      Enum.all?(entries, &automated?/1) and
-      Enum.all?(events, &verified?(episode, &1, entries))
-  end
-
-  defp verified?(episode, event, entries) do
-    with {:ok, source} <- Ingress.Inbox.fetch_admitted_source(episode, event),
-         true <- source in entries do
-      event.payload["actor_ref"] == "slack:#{source.actor_kind}:#{source.actor_ref}"
+    with true <- length(entries) in 1..16 and length(events) == length(entries),
+         true <- refs -- Enum.map(events, & &1.dedupe_key) == [],
+         true <- Enum.all?(entries, &automated?/1),
+         [_] <- Enum.uniq_by(entries, &Map.take(&1, @scope)),
+         sources = Enum.map(events, &verified_source(episode, &1)),
+         [] <- entries -- sources do
+      current_inputs?(episode, turn, events, sources)
     else
       _ -> false
+    end
+  end
+
+  defp verified_source(episode, event) do
+    with {:ok, source} <- Ingress.Inbox.fetch_admitted_source(episode, event),
+         true <- event.payload["actor_ref"] == "slack:#{source.actor_kind}:#{source.actor_ref}",
+         true <- event.payload["native_input_id"] == source.native_input_id,
+         true <- event.payload["revision"] == source.revision do
+      source
+    else
+      _ -> nil
     end
   end
 
@@ -182,7 +187,65 @@ defmodule Ryker.Work.BlockedRecovery do
     entry.source_kind == "slack" and entry.execution_mode == :live and
       entry.actor_kind in [:bot, :app] and entry.slack_audience == :ambient and
       entry.event_kind in [:message, :edit] and entry.status == :decided and
-      is_nil(entry.operational_pruned_at) and
+      is_nil(entry.operational_pruned_at)
+  end
+
+  defp current_inputs?(%{queued_input_refs: []} = episode, _turn, _events, sources),
+    do: Enum.all?(sources, &latest?(episode, &1))
+
+  # TransferOwner must carry the whole pair into the fresh briefing. For a
+  # prompt already sent, use the host admission time, never the sender's clock.
+  defp current_inputs?(
+         %{active_input_refs: [first], queued_input_refs: [second]} = episode,
+         turn,
+         [%{dedupe_key: first}, %{dedupe_key: second} = admitted],
+         [%{event_kind: :message} = opening, update]
+       ) do
+    admitted_before_stop?(turn, admitted) and continued?(update) and
+      latest?(episode, update) and paired?(episode, opening, update)
+  end
+
+  defp current_inputs?(_, _, _, _), do: false
+
+  defp admitted_before_stop?(%Turn{submission: nil}, _event), do: true
+
+  defp admitted_before_stop?(%Turn{cancelled_at: %DateTime{} = stopped}, event),
+    do: DateTime.before?(event.inserted_at, stopped)
+
+  defp admitted_before_stop?(_turn, _event), do: false
+
+  defp continued?(%{decision_action: :continue_episode} = update) do
+    case Admission.Decision.parse(update.decision_document) do
+      {:ok,
+       %{action: :continue_episode, relation: :same_work, separate_question: false} = decision} ->
+        Admission.Decision.fingerprint(decision) == update.decision_fingerprint
+
+      _ ->
+        false
+    end
+  end
+
+  defp continued?(_), do: false
+
+  defp latest?(episode, entry) do
+    episode.input_revisions[entry.native_input_id] == entry.revision and
       not Repo.exists?(Ingress.Inbox.Entry.Query.later_revisions_of(entry))
+  end
+
+  defp paired?(episode, opening, %{event_kind: :message} = update) do
+    latest?(episode, opening) and opening.native_input_id != update.native_input_id and
+      DateTime.before?(opening.occurred_at, update.occurred_at) and
+      update.destination_thread_ref in [opening.destination_thread_ref, update.source_item_ref]
+  end
+
+  defp paired?(_episode, opening, %{event_kind: :edit} = update) do
+    revisions =
+      opening
+      |> Ingress.Inbox.Entry.Query.later_revisions_of()
+      |> Ingress.Inbox.Entry.Query.limit_to(2)
+
+    opening.source_item_ref == update.source_item_ref and
+      opening.destination_thread_ref == update.destination_thread_ref and
+      Repo.all(revisions) == [update]
   end
 end

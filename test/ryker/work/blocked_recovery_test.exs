@@ -53,13 +53,124 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     assert Repo.reload!(second).status == :blocked
   end
 
-  test "a new message after a sent prompt cannot be consumed by a background transfer" do
+  test "a message admitted after the stop cannot be consumed by a background transfer" do
     episode = alert!()
     stopped = terminal!(episode, "interrupted", :lost_placement)
     current = queue!(episode)
     poll!()
     assert Repo.reload!(stopped).status == :blocked
     assert Repo.reload!(current).queued_input_refs == current.queued_input_refs
+  end
+
+  # A reboot alert cleared during the investigation. The adapter later
+  # exited before returning an answer, stranding both notices.
+  test "a terminal alert and its already admitted recovery are observed together exactly once" do
+    episode = alert!()
+
+    stopped =
+      terminal!(
+        episode,
+        "failed",
+        {:work_turn_terminal, "failed", "acp_process_error",
+         "ACP child closed before its response (exit status 2; stderr 1 lines, 36 bytes, shape 9965618345e4)"},
+        fn -> queue!(episode) end
+      )
+
+    [update] = Repo.reload!(episode).queued_input_refs
+    poll!()
+    current = Repo.reload!(episode)
+    assert current.owner_ref == "turn:recheck:#{stopped.id}"
+    assert current.active_input_refs == episode.active_input_refs ++ [update]
+    assert current.queued_input_refs == []
+    original = Repo.reload!(stopped)
+    assert original.cancellation_receipt == stopped.cancellation_receipt
+    assert original.submission == stopped.submission
+    assert original.selected_input_refs == episode.active_input_refs
+    second = history_stop!(current)
+    poll!()
+    assert Repo.reload!(second).status == :blocked
+  end
+
+  # An app acknowledged an incident by editing its message. The edit was
+  # already admitted to the same investigation when the worker restarted.
+  test "only the original automated alert and its precisely admitted current edit can transfer" do
+    episode = alert!(true, :app)
+
+    stopped =
+      terminal!(episode, "interrupted", :lost_placement, fn ->
+        queue!(episode, :app, kind: :edit, revision: 2, ts: "1787832000.000100")
+      end)
+
+    [edit] = Repo.reload!(episode).queued_input_refs
+    poll!()
+    resumed = Repo.reload!(episode)
+    assert resumed.owner_ref == "turn:recheck:#{stopped.id}"
+    assert resumed.active_input_refs == episode.active_input_refs ++ [edit]
+    assert resumed.queued_input_refs == []
+
+    assert {:ok, observer} = Custody.claim_next("worker:check", 60, :work)
+    assert {:ok, submission} = Ryker.Inspectors.submission(observer)
+    current = Enum.filter(submission["context"]["inputs"]["items"], & &1["current"])
+    assert [%{"revision" => 2}] = current
+  end
+
+  test "an admitted edit cannot skip an unaccounted intermediate revision" do
+    episode = alert!()
+
+    stopped =
+      terminal!(episode, "interrupted", :lost_placement, fn ->
+        notice!(:bot, kind: :edit, revision: 2, ts: "1787832000.000100")
+        queue!(episode, :bot, kind: :edit, revision: 3, ts: "1787832000.000100")
+      end)
+
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "an unmatched source revision prevents observation even after an admitted edit" do
+    episode = alert!()
+
+    stopped =
+      terminal!(episode, "interrupted", :lost_placement, fn ->
+        queue!(episode, :bot, kind: :edit, revision: 2, ts: "1787832000.000100")
+      end)
+
+    notice!(:bot, kind: :edit, revision: 3, ts: "1787832000.000100")
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  for {name, actor, attrs} <- [
+        {"a person", :user, []},
+        {"a different bot", :bot, [actor: "B2"]},
+        {"another installation", :bot, [slack_bot_user_ref: "U2"]},
+        {"an edit of a different message", :bot, [kind: :edit, revision: 2]}
+      ] do
+    test "an update from #{name} cannot join a terminal observation" do
+      episode = alert!()
+
+      stopped =
+        terminal!(episode, "interrupted", :lost_placement, fn ->
+          queue!(episode, unquote(actor), unquote(attrs))
+        end)
+
+      poll!()
+      assert Repo.reload!(stopped).status == :blocked
+    end
+  end
+
+  test "an observer cannot settle only part of a queue" do
+    episode = alert!()
+
+    stopped =
+      terminal!(episode, "interrupted", :lost_placement, fn ->
+        queue!(episode)
+        queue!(episode, :bot, ts: "1787832002.000100")
+      end)
+
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+    assert length(Repo.reload!(episode).queued_input_refs) == 2
   end
 
   test "an explicit human follow-up can still resume a failed observer" do
@@ -320,7 +431,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     assert Repo.reload!(episode).owner_ref == "turn:recheck:#{stopped.id}"
   end
 
-  defp terminal!(episode, outcome, reason) do
+  defp terminal!(episode, outcome, reason, before_stop \\ fn -> :ok end) do
     {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
     id = episode.id
     ref = episode.owner_ref
@@ -353,6 +464,8 @@ defmodule Ryker.Work.BlockedRecoveryTest do
         claim.turn.submit_generation,
         "coop-turn:#{id}"
       )
+
+    before_stop.()
 
     reason =
       if reason == :lost_placement,
@@ -399,13 +512,13 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     Worker.poll(state)
   end
 
-  defp alert!(pin \\ true) do
+  defp alert!(pin \\ true, actor_kind \\ :bot) do
     entry =
       Answers.slack_message!(
         workspace: "T123",
         channel: "C456",
         text: "Run finished",
-        actor_kind: :bot,
+        actor_kind: actor_kind,
         actor: "B1",
         slack_audience: :ambient,
         slack_bot_user_ref: "U1",
@@ -422,8 +535,12 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     episode
   end
 
-  defp queue!(episode, actor_kind \\ :bot) do
-    Answers.slack_message!(
+  defp queue!(episode, actor_kind \\ :bot, options \\ []) do
+    actor_kind |> notice!(options) |> admit!(episode.id, "continue_episode")
+  end
+
+  defp notice!(actor_kind, options) do
+    defaults = [
       workspace: "T123",
       channel: "C456",
       text: "Run finished",
@@ -433,8 +550,9 @@ defmodule Ryker.Work.BlockedRecoveryTest do
       slack_bot_user_ref: "U1",
       ts: "1787832001.000100",
       thread: "1787832000.000100"
-    )
-    |> admit!(episode.id, "continue_episode")
+    ]
+
+    Answers.slack_message!(Keyword.merge(defaults, options))
   end
 
   defp admit!(entry, id, action) do
