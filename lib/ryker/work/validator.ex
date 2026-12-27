@@ -34,12 +34,20 @@ defmodule Ryker.Work.Validator do
     "The final response cannot be rendered safely for this destination: #{inspect(reason, limit: 8, printable_limit: 256)}"
   end
 
-  @doc "The correction for a working copy above the worker's untracked file limit."
-  @spec checkpoint_file_violation() :: String.t()
-  def checkpoint_file_violation do
-    limit = CoopFleet.WorkspaceCheckpoint.untracked_file_limit()
+  @doc "A staged answer can still be corrected before the worker saves the workspace."
+  @spec checkpoint_file_violation(:paths | :files) :: String.t()
+  def checkpoint_file_violation(limit) do
+    cause =
+      case limit do
+        :paths ->
+          "The list of untracked paths is too large to save."
 
-    "The working copy exceeds the limit of #{limit} untracked files. Move only scratch files you created outside the copy. Preserve the submitted inputs and intended changes, then return the corrected answer in this turn."
+        :files ->
+          "The working copy exceeds the limit of #{CoopFleet.WorkspaceCheckpoint.untracked_file_limit()} untracked files."
+      end
+
+    cause <>
+      " Move only scratch files you created outside the copy. Preserve the submitted inputs and intended changes, then return the corrected answer in this turn."
   end
 
   @spec validate(String.t(), map(), DateTime.t()) :: outcome()
@@ -98,7 +106,7 @@ defmodule Ryker.Work.Validator do
     |> visibility_violations(final, context)
     |> question_delivery_violations(final, context)
     |> platform_action_violations(final, context)
-    |> missing_record_violations(final, context)
+    |> missing_record_violations(final, context, now)
     |> missing_artifact_violations(final, context)
     |> unselected_artifact_violations(final, context)
     |> artifact_claim_violations(final)
@@ -175,7 +183,7 @@ defmodule Ryker.Work.Validator do
 
   defp checkpoint_violations(violations, %{workspace: %{"checkpoint_untracked_count" => count}}) do
     if count > CoopFleet.WorkspaceCheckpoint.untracked_file_limit(),
-      do: [checkpoint_file_violation() | violations],
+      do: [checkpoint_file_violation(:files) | violations],
       else: violations
   end
 
@@ -377,37 +385,60 @@ defmodule Ryker.Work.Validator do
     end)
   end
 
-  defp missing_record_violations(violations, final, context) do
-    Enum.reduce(final.record_refs, violations, fn ref, accumulated ->
-      if Map.has_key?(context.records, ref) do
-        accumulated
-      else
+  defp missing_record_violations(violations, final, context, now) do
+    case Enum.reject(final.record_refs, &Map.has_key?(context.records, &1)) do
+      [] ->
+        violations
+
+      missing ->
+        # Fit one correction beside any state or wait errors. Never infer the
+        # intended record, even when only one alternative is available.
+        choices = missing_record_choices(missing, final, context, now)
+
         [
-          "outcome.record_refs has unknown ref #{inspect(ref)} for this episode. " <>
-            missing_record_hint(ref, context.records)
-          | accumulated
+          missing_record_notice(missing) <>
+            " Read get_work_state for exact saved record_ref values. Keep valid refs and open waits." <>
+            choices
+          | violations
         ]
-      end
-    end)
+    end
   end
 
-  defp missing_record_hint(ref, records) do
-    case String.split(ref, ":", parts: 3) do
-      ["record", kind, _id] when kind in ~w(goal_state event_wait input_request) ->
-        choices = for {key, %{kind: ^kind}} <- records, do: key
+  defp missing_record_notice([ref]) do
+    "outcome.record_refs has unknown ref #{inspect(ref)} for this episode. Remove it if optional."
+  end
 
-        hint =
-          case Enum.sort(choices) do
-            [] -> ""
-            list when length(list) <= 5 -> " Saved #{kind} refs: #{Enum.join(list, ", ")}."
-            _many -> ""
-          end
+  defp missing_record_notice(refs) do
+    listed = refs |> Enum.take(5) |> Enum.map_join(", ", &inspect/1)
+    more = if length(refs) > 5, do: " and #{length(refs) - 5} more", else: ""
 
-        "Read get_work_state for the exact current #{kind} record_ref. " <>
-          "Keep only the applicable saved refs and preserve open waits." <> hint
+    "outcome.record_refs has unknown refs for this episode: #{listed}#{more}. Remove only optional refs."
+  end
 
-      _other ->
-        "Remove it if optional. Keep valid refs and open waits. For needed evidence, reuse a supporting ref or call cite_source if offered and use its returned record_ref. Qualify or remove unsupported claims."
+  defp missing_record_choices(missing, final, context, now) do
+    kinds =
+      for kind <- ~w(goal_state event_wait input_request),
+          Enum.any?(missing, &String.starts_with?(&1, "record:#{kind}:")),
+          do: kind
+
+    choices =
+      for {ref, %{kind: kind} = record} <- context.records,
+          kind in kinds,
+          kind != "goal_state" or final.state != :blocked,
+          ref not in final.record_refs,
+          not due?(record, now),
+          do: ref
+
+    hint =
+      if length(choices) in 1..5,
+        do: " Saved choices: #{Enum.join(Enum.sort(choices), ", ")}.",
+        else: ""
+
+    if kinds == [] or Enum.any?(missing, &String.starts_with?(&1, "record:evidence:")) do
+      hint <>
+        " For needed evidence, reuse a supporting ref or call cite_source if offered and use its returned record_ref. Qualify or remove unsupported claims."
+    else
+      hint
     end
   end
 
@@ -541,18 +572,20 @@ defmodule Ryker.Work.Validator do
 
   defp continuation_violations(violations, %{state: :blocked} = final, context, _now) do
     supported_scope = context.workspace["bound_task"] == true or context.read_only_checks_open
+    current = current_blockers(context)
 
     if context.execution_mode == :live and supported_scope and
          Enum.all?(
            context.open_required_goals,
            &(&1.state == "blocked" or Map.get(&1, :blocked_by_dependency, false))
          ) and
-         blocked_goal_refs(final, context) != [] and
+         Enum.any?(current, &(&1 in final.record_refs)) and
          referenced_waits(final, context) == [] do
       violations
     else
       [
-        "Use blocked for a bound repository task or when every remaining required goal is a read-only check. Include at least one current required blocked goal_state in outcome.record_refs after finishing all independent required checks. Keep a real question, approval or event on its own waiting outcome."
+        "Use blocked for a bound repository task or when every remaining required goal is a read-only check. Include at least one current required blocked goal_state in outcome.record_refs after finishing all independent required checks. Keep a real question, approval or event on its own waiting outcome." <>
+          blocker_hint(current)
         | violations
       ]
     end
@@ -778,7 +811,7 @@ defmodule Ryker.Work.Validator do
       %{"kind" => "complete"}
     else
       # A saved implementation can resume on its review or a later input.
-      [ref | _other_blockers] = blocked_goal_refs(final, context)
+      ref = Enum.find(current_blockers(context), &(&1 in final.record_refs))
       %{"kind" => "wait", "wait_kind" => "event", "deadline_at" => nil, "wait_ref" => ref}
     end
   end
@@ -812,9 +845,15 @@ defmodule Ryker.Work.Validator do
 
   defp disposable_check?(_workspace), do: false
 
-  defp blocked_goal_refs(final, context) do
+  defp blocker_hint([]) do
+    " No current blocked goal_state is available. Finish any independent checks first."
+  end
+
+  defp blocker_hint(refs),
+    do: " Current blocked goal_state refs: #{Enum.join(Enum.take(refs, 5), ", ")}."
+
+  defp current_blockers(context) do
     for %{blocked_ref: ref} <- context.open_required_goals,
-        ref in final.record_refs,
         get_in(context.records, [ref, :kind]) == "goal_state",
         do: ref
   end

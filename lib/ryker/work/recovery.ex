@@ -294,20 +294,17 @@ defmodule Ryker.Work.Recovery do
      "Remove the credential from the retained working copy, including the commits being saved."}
   end
 
-  defp completion_failure(
-         "coop_error",
-         ~s({:coop_error, 409, "invalid_session_state", "checkpoint contains too many untracked files"})
-       ) do
-    {"The working copy contains too many untracked files to save.",
-     "Move generated files outside the retained working copy and preserve its source changes."}
-  end
-
   defp completion_failure(code, detail) do
-    if FailureCause.default_branch_unchecked?(detail) do
-      {FailureCause.explain(detail).cause,
-       "Wait a few minutes, and check that the worker can reach GitHub and that the GitHub App can still read the repository."}
-    else
-      completion_failure(code)
+    cond do
+      repair = FailureCause.checkpoint_repair(detail) ->
+        {repair.cause, repair.next_step}
+
+      FailureCause.default_branch_unchecked?(detail) ->
+        {FailureCause.explain(detail).cause,
+         "Wait a few minutes, and check that the worker can reach GitHub and that the GitHub App can still read the repository."}
+
+      true ->
+        completion_failure(code)
     end
   end
 

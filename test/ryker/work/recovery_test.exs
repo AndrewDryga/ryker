@@ -77,6 +77,39 @@ defmodule Ryker.Work.RecoveryTest do
     assert brief.action_label == "Finish saving the result"
   end
 
+  # The worker rejected the raw path listing before counting files. A
+  # generic retry would repeat the same export or lose a completed answer.
+  test "path listing overflow identifies the repair and preserves a held result" do
+    detail =
+      ~s({:coop_error, 409, "invalid_session_state", "checkpoint untracked path list exceeds its bound"})
+
+    turn = %Turn{
+      status: :blocked,
+      last_error_code: "work_execution_blocked",
+      last_error_detail: "coop_error: " <> detail
+    }
+
+    execution = Recovery.project(turn, :ok, true)
+    assert execution.next_step =~ "scratch"
+    assert execution.cause =~ "untracked paths"
+
+    held =
+      Recovery.project(
+        %{
+          turn
+          | completion_receipt: %{"candidate_sha256" => "saved"},
+            last_error_code: "coop_error",
+            last_error_detail: detail
+        },
+        :ok,
+        true
+      )
+
+    assert held.cause == execution.cause
+    assert held.action_label == "Finish saving the result"
+    assert held.next_step =~ "do not rerun"
+  end
+
   test "missing or expired evidence never proves that code work did not start" do
     turn = not_started_turn()
 

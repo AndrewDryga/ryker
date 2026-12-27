@@ -225,7 +225,7 @@ defmodule Ryker.Work.Executor.Turns do
       FailureCause.rate_limited?(code, detail) ->
         {:work_provider_limited, finished_at(turn) || created_at, code, detail}
 
-      FailureCause.transient?(detail) or pre_send_exit?(turn) ->
+      FailureCause.transient?(detail) or pre_send_interruption?(turn) ->
         {:work_provider_unavailable, finished_at(turn), code, detail}
 
       true ->
@@ -238,7 +238,7 @@ defmodule Ryker.Work.Executor.Turns do
 
   # The send receipt, not a keyword in stderr, tells us whether a fresh
   # adapter can safely try the prompt under the bounded outage budget.
-  defp pre_send_exit?(%{
+  defp pre_send_interruption?(%{
          "error_code" => "acp_process_error",
          "send_state" => "none",
          "error_detail" => detail
@@ -247,7 +247,14 @@ defmodule Ryker.Work.Executor.Turns do
     String.starts_with?(detail, "ACP child closed before its response (")
   end
 
-  defp pre_send_exit?(_turn), do: false
+  defp pre_send_interruption?(%{
+         "error_code" => "acp_timeout",
+         "send_state" => "none",
+         "error_detail" => "turn deadline exceeded" <> _
+       }),
+       do: true
+
+  defp pre_send_interruption?(_turn), do: false
 
   defp finished_at(%{"finished_at" => finished_at}) when is_binary(finished_at) do
     case DateTime.from_iso8601(finished_at) do

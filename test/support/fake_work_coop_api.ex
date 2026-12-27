@@ -312,6 +312,9 @@ defmodule Ryker.TestSupport.FakeWorkCoopAPI do
   def checkpoint_preflight(agent, _session_id, _turn_id, _candidate_sha256) do
     Agent.get_and_update(agent, fn state ->
       case state.checkpoint_preflights do
+        [{:error, _} = refusal | rest] ->
+          {refusal, %{state | checkpoint_preflights: rest}}
+
         [verdict | rest] ->
           {{:ok, %{"checkpoint_preflight" => verdict}}, %{state | checkpoint_preflights: rest}}
 

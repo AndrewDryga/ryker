@@ -75,6 +75,13 @@ defmodule Ryker.Work.FailureCause do
        next_step: "Review the request and the provider decision before retrying.",
        depends: "The provider may decline the same request again."
      }},
+    {~s("acp_timeout", "turn deadline exceeded),
+     %{
+       cause: "The worker reported a deadline before it returned an answer.",
+       next_step:
+         "Check the last confirmed actions and any delivered reply before resuming the missing work.",
+       depends: "Only repeat work that has not already taken effect."
+     }},
     {"ACP child closed before its response",
      %{
        cause: "The worker's model process exited before returning an answer.",
@@ -414,6 +421,44 @@ defmodule Ryker.Work.FailureCause do
   def default_branch_unchecked?(detail),
     do: is_binary(detail) and String.contains?(detail, @default_branch_unchecked)
 
+  @doc "Coop can reject the raw path listing before it counts the files to export."
+  @spec checkpoint_limit(term()) :: :paths | :files | nil
+  def checkpoint_limit("checkpoint untracked path list exceeds its bound"), do: :paths
+  def checkpoint_limit("checkpoint contains too many untracked files"), do: :files
+  def checkpoint_limit(_other), do: nil
+
+  @doc "The same workspace repair applies before validation and during a held save."
+  @spec checkpoint_repair(String.t() | nil) :: map() | nil
+  def checkpoint_repair(detail) when is_binary(detail) do
+    detail |> workspace_refusal() |> checkpoint_repair_for()
+  end
+
+  def checkpoint_repair(_detail), do: nil
+
+  defp workspace_refusal(detail),
+    do: coop_refusal(detail) || provider_sentence(@coop_workspace_refusal, detail)
+
+  defp checkpoint_repair_for(refusal) do
+    case checkpoint_limit(refusal) do
+      :paths ->
+        %{
+          cause: "The list of untracked paths is too large to save.",
+          next_step:
+            "Move only generated scratch files outside the working copy. Keep the original inputs and intended changes."
+        }
+
+      :files ->
+        %{
+          cause: "The working copy contains too many untracked files to save.",
+          next_step:
+            "Move generated files outside the retained working copy and preserve its source changes."
+        }
+
+      nil ->
+        nil
+    end
+  end
+
   defp coop_failure(detail) do
     cond do
       internal = provider_sentence(@coop_internal, detail) ->
@@ -424,11 +469,12 @@ defmodule Ryker.Work.FailureCause do
               "retry this task."
         }
 
-      refusal = coop_refusal(detail) || provider_sentence(@coop_workspace_refusal, detail) ->
-        %{
-          cause: "The worker rejected the operation: " <> refusal,
-          next_step: "Correct the condition the worker named, then retry this task."
-        }
+      refusal = workspace_refusal(detail) ->
+        checkpoint_repair_for(refusal) ||
+          %{
+            cause: "The worker rejected the operation: " <> refusal,
+            next_step: "Correct the condition the worker named, then retry this task."
+          }
 
       true ->
         nil

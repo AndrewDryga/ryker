@@ -14,6 +14,7 @@ defmodule Ryker.Work.FailureCauseTest do
           {{:work_turn_terminal, "failed", "acp_process_error",
             "ACP child closed before its response (exit status 2; stderr 1 lines, 36 bytes, shape 9965618345e4)"},
            "process exited"},
+          {{:work_turn_terminal, "failed", "acp_timeout", "turn deadline exceeded"}, "deadline"},
           {:work_state_tools_binding_conflict, "worker assignment"},
           {{:work_retry_exhausted, :attempts}, "attempt limit"}
         ] do

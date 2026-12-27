@@ -1220,6 +1220,21 @@ defmodule Ryker.Work.ExecutorTest do
   test "a credential refusal corrects the staged answer before checkpoint or delivery" do
     # A production answer completed successfully and then spent every retry trying to save
     # a checkpoint containing a credential. Keep the candidate and correction in one turn.
+    assert_preflight_correction("credential_refused", "contains a credential")
+  end
+
+  # A finished comparison was stranded after one try. The byte limit can
+  # trip before Coop counts the files or returns changes to the caller.
+  test "a path list overflow is corrected before the answer leaves the worker" do
+    detail = "checkpoint untracked path list exceeds its bound"
+
+    assert_preflight_correction(
+      {:error, {:coop_error, 409, "invalid_session_state", detail}},
+      "untracked paths"
+    )
+  end
+
+  defp assert_preflight_correction(refusal, expected) do
     claim = claim_episode!("credential-preflight")
     ref = "record:task_offer:credential-preflight"
     session = task_session!(claim.session, "ryker", %{"offer_ref" => ref, "title" => "Save work"})
@@ -1234,7 +1249,7 @@ defmodule Ryker.Work.ExecutorTest do
           "task_id" => "task:preflight",
           "draft_sha256" => String.duplicate("d", 64)
         },
-        checkpoint_preflights: ["credential_refused", "clean"],
+        checkpoint_preflights: [refusal, "clean"],
         changes: [
           FakeAPI.initial_changes(),
           workspace_changes(committed: [%{"path" => "lib/parser.ex", "status" => "modified"}])
@@ -1246,7 +1261,7 @@ defmodule Ryker.Work.ExecutorTest do
     state = FakeAPI.state(fake)
     assert state.submit_count == 1
     assert [%{violations: [correction]}, %{violations: []}] = state.validations
-    assert correction =~ "contains a credential"
+    assert correction =~ expected
     assert [_key] = state.checkpoint_keys
     assert turn.delivery_document["message"] == "Workspace corrected and work saved."
   end
@@ -2966,6 +2981,17 @@ defmodule Ryker.Work.ExecutorTest do
   test "verification recovers from a file-limit refusal without waiving its source check" do
     # Coop's fenced verification digest also uses the file-count limit. It can
     # refuse before it has returned any changes for Ryker to count.
+    assert_verified_overflow("checkpoint contains too many untracked files", "untracked files")
+  end
+
+  test "correcting an oversized path list still requires the exact submitted source" do
+    assert_verified_overflow(
+      "checkpoint untracked path list exceeds its bound",
+      "untracked paths"
+    )
+  end
+
+  defp assert_verified_overflow(detail, expected) do
     claim = claim_episode!("fenced-verification-checkpoint-file-limit")
     offer_ref = "operator-fleet-job:checkpoint-verification"
     source_digest = digest("submitted source")
@@ -2980,9 +3006,7 @@ defmodule Ryker.Work.ExecutorTest do
     claim = %{claim | session: task_session!(claim.session, "ryker", task)}
     candidate = captured_complete_reply()
 
-    refusal =
-      {:error,
-       {:coop_error, 409, "invalid_session_state", "checkpoint contains too many untracked files"}}
+    refusal = {:error, {:coop_error, 409, "invalid_session_state", detail}}
 
     changed_source =
       Map.put(workspace_changes([]), "working_source_digest", digest("changed source"))
@@ -3012,7 +3036,7 @@ defmodule Ryker.Work.ExecutorTest do
 
     assert [overflow, changed, %{verdict: :accept}] = state.validations
     assert overflow.verdict == :reject
-    assert Enum.any?(overflow.violations, &String.contains?(&1, "untracked files"))
+    assert Enum.any?(overflow.violations, &String.contains?(&1, expected))
     assert changed.verdict == :reject
 
     assert Enum.any?(
@@ -5538,28 +5562,39 @@ defmodule Ryker.Work.ExecutorTest do
 
   # Two watches lost their answers when the adapter exited without a network hint.
   test "an adapter crash can retry only when the worker confirms no prompt was sent" do
+    assert_pre_send_retry(
+      "acp_process_error",
+      "ACP child closed before its response (exit status 2; stderr 1 lines, 36 bytes, shape 9965618345e4)"
+    )
+  end
+
+  # A rollout follow-up was left open after an adapter deadline. A fresh
+  # turn is safe only when the prior prompt provably never left the worker.
+  test "an adapter deadline can retry only with explicit proof of no send" do
+    assert_pre_send_retry("acp_timeout", "turn deadline exceeded")
+  end
+
+  defp assert_pre_send_retry(code, detail) do
     work = bound_turn!("adapter-exit")
     {:ok, fake} = fake_for(work, [])
 
-    detail =
-      "ACP child closed before its response (exit status 2; stderr 1 lines, 36 bytes, shape 9965618345e4)"
-
-    for state <- ["none", "intent", "sent", nil] do
+    for state <- ["intent", "sent", nil, "none"] do
       FakeAPI.seed_turn(fake, work.session.coop_session_id, work.turn.coop_turn_id, "failed", %{
-        "error_code" => "acp_process_error",
+        "error_code" => code,
         "error_detail" => detail,
         "send_state" => state,
         "finished_at" => "2026-12-15T20:05:07Z"
       })
 
       if state == "none" do
-        assert {:error,
-                {:work_provider_unavailable, ~U[2026-12-15 20:05:07Z], "acp_process_error",
-                 ^detail}} = Executor.run(work, options(fake))
+        assert {:error, {:work_provider_unavailable, ~U[2026-12-15 20:05:07Z], ^code, ^detail}} =
+                 Executor.run(work, options(fake))
       else
-        assert {:error, {:work_turn_terminal, "failed", "acp_process_error", ^detail}} =
+        assert {:error, {:work_turn_terminal, "failed", ^code, ^detail}} =
                  Executor.run(work, options(fake))
       end
+
+      assert FakeAPI.state(fake).submit_count == 0
     end
   end
 

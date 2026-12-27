@@ -601,6 +601,50 @@ defmodule Ryker.Work.ValidatorTest do
     assert {:reject, [_ | _]} = Validator.validate(Jason.encode!(without_wait), context, @now)
   end
 
+  # Two rollout reports exhausted all three corrections on copied receipt
+  # IDs. Name each bad ref and the usable alternatives on the same correction.
+  test "a correction groups missing receipts and preserves the one open wait" do
+    document =
+      "testdata/work/rollout-unknown-evidence-reference.json" |> File.read!() |> Jason.decode!()
+
+    [wait, first, second, third, finding, bad_evidence] = document["outcome"]["record_refs"]
+
+    continuation = %{
+      "deadline_at" => nil,
+      "kind" => "wait",
+      "wait_kind" => "event",
+      "wait_ref" => wait
+    }
+
+    records = %{
+      wait => record("event_wait", continuation),
+      first => record("goal_state"),
+      second => record("goal_state"),
+      third => record("goal_state"),
+      finding => record("finding")
+    }
+
+    validation = context(records: records)
+    # Two malformed goal IDs and one missing wait ID in a single draft.
+    invalid = [wait <> "0", first <> "0", second <> "0", third, finding, bad_evidence]
+    bad = put_in(document["outcome"]["record_refs"], invalid)
+    assert {:reject, errors} = Validator.validate(Jason.encode!(bad), validation, @now)
+    assert [repair] = Enum.filter(errors, &String.contains?(&1, "unknown ref"))
+    for ref <- invalid -- [third, finding], do: assert(repair =~ ref)
+    assert repair =~ "get_work_state"
+    assert repair =~ ~r/\b#{Regex.escape(first)}\b/
+    assert repair =~ ~r/\b#{Regex.escape(second)}\b/
+    assert repair =~ ~r/\b#{Regex.escape(wait)}\b/
+    refute repair =~ third
+
+    corrected = put_in(document["outcome"]["record_refs"], [wait, first, second, third, finding])
+
+    assert {:accept, %{result: result}} =
+             Validator.validate(Jason.encode!(corrected), validation, @now)
+
+    assert result.continuation == continuation
+  end
+
   test "an Emisar approval record is the exact event wait for a pending approval" do
     continuation = %{
       "deadline_at" => "2099-08-29T12:00:00.000000Z",
@@ -1554,6 +1598,43 @@ defmodule Ryker.Work.ValidatorTest do
                },
                @now
              )
+  end
+
+  # A stale goal and an evidence typo cost an entire follow-up. A valid
+  # historical goal ID still cannot stand in for today's required blocker.
+  test "a blocked report names the exact current blocker with any missing evidence" do
+    current = "record:goal_state:newer"
+    stale = "record:goal_state:verification"
+
+    goal = %{
+      "id" => "checks",
+      "requested_outcome" => "Verify the candidate",
+      "state" => "blocked",
+      "blocked_ref" => current
+    }
+
+    validation =
+      context(
+        open_required_goals: [goal],
+        records: %{current => record("goal_state"), stale => record("goal_state")}
+      )
+      |> Map.put("read_only_checks_open", true)
+
+    report = fn refs ->
+      candidate(
+        empty_outcome(%{"state" => "blocked", "record_refs" => refs}),
+        "The required check cannot run on this worker."
+      )
+    end
+
+    assert {:reject, errors} =
+             Validator.validate(report.([stale, "record:evidence:0e4dummy"]), validation, @now)
+
+    assert Enum.any?(errors, &String.contains?(&1, "get_work_state"))
+    assert Enum.any?(errors, &String.contains?(&1, current))
+    assert {:reject, _} = Validator.validate(report.([stale]), validation, @now)
+    assert {:accept, %{result: result}} = Validator.validate(report.([current]), validation, @now)
+    assert result.continuation["wait_ref"] == current
   end
 
   test "a disposable check ends after reporting its blocker without waiting for an event" do

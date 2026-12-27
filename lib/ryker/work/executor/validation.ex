@@ -16,7 +16,7 @@ defmodule Ryker.Work.Executor.Validation do
   alias Ryker.GitHub
   alias Ryker.Records
   alias Ryker.Repo
-  alias Ryker.Work.{Custody, OperationKeys}
+  alias Ryker.Work.{Custody, FailureCause, OperationKeys}
   alias Ryker.Work.Executor.{Remote, States}
   alias Ryker.Work.{StateBinding, Validator}
 
@@ -341,10 +341,23 @@ defmodule Ryker.Work.Executor.Validation do
   end
 
   defp workspace_validation_context(claim, goals, settings, sha256) do
-    case checkpoint_preflight(claim, settings, sha256) do
-      :ok -> inspect_workspace(claim, goals, settings, sha256)
-      {:reject, violations} -> {:ok, {:reject, violations}}
-      {:error, reason} -> {:error, reason}
+    # Preflight and the fenced verification read use the same export scan.
+    # Both may refuse the path list before any files are available to count.
+    with :ok <- checkpoint_preflight(claim, settings, sha256),
+         {:ok, workspace} <- inspect_workspace(claim, goals, settings, sha256) do
+      {:ok, workspace}
+    else
+      {:reject, violations} ->
+        {:ok, {:reject, violations}}
+
+      {:error, {:coop_error, 409, "invalid_session_state", detail}} = error ->
+        case FailureCause.checkpoint_limit(detail) do
+          nil -> error
+          limit -> {:ok, {:reject, [Validator.checkpoint_file_violation(limit)]}}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -379,13 +392,6 @@ defmodule Ryker.Work.Executor.Validation do
        "The saved workspace contains a credential. Remove it from the changes being saved without exposing it. Preserve the requested changes and the work already done, then return your corrected answer in this turn."
      ]}
   end
-
-  defp checkpoint_preflight_verdict(
-         {:error,
-          {:coop_error, 409, "invalid_session_state",
-           "checkpoint contains too many untracked files"}}
-       ),
-       do: {:reject, [Validator.checkpoint_file_violation()]}
 
   defp checkpoint_preflight_verdict({:ok, _other}),
     do: {:error, {:coop_protocol_error, :checkpoint_preflight}}
@@ -425,12 +431,6 @@ defmodule Ryker.Work.Executor.Validation do
     else
       false ->
         {:error, {:invalid_work_executor, :workspace_changes_api}}
-
-      # The fenced verification read can hit the checkpoint limit while
-      # computing the source digest, before it returns any files to count.
-      {:error,
-       {:coop_error, 409, "invalid_session_state", "checkpoint contains too many untracked files"}} ->
-        {:ok, {:reject, [Validator.checkpoint_file_violation()]}}
 
       {:error, reason} ->
         {:error, reason}
