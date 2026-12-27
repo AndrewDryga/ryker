@@ -1,6 +1,7 @@
 defmodule Ryker.Work.RecoveryTest do
   use ExUnit.Case, async: true
   alias Ryker.ControlPlane.{FailureExplanation, FailuresPage}
+  alias Ryker.Crypto
   alias Ryker.Work.Recovery
   alias Ryker.Work.Turn
 
@@ -72,9 +73,76 @@ defmodule Ryker.Work.RecoveryTest do
 
     brief = Recovery.project(turn, :ok, true)
     assert brief.kind == :completion
+    assert brief.workspace_repair_required
     assert brief.cause =~ "too many untracked files"
     assert brief.next_step =~ "Move generated files"
     assert brief.action_label == "Finish saving the result"
+  end
+
+  # A verification ran 24 trials, then hit the path-list limit before validation.
+  # The page offered another run without saying the draft was already on file.
+  test "a blocked checkpoint distinguishes an intact draft from an accepted answer" do
+    source = incident_turn()
+
+    turn = %{
+      source
+      | last_error_detail:
+          ~s(coop_error: {:coop_error, 409, "invalid_session_state", "checkpoint untracked path list exceeds its bound"}),
+        candidate_sha256: Crypto.sha256_hex(source.candidate),
+        candidate_attempt: 1,
+        validation_intent: nil
+    }
+
+    brief = Recovery.project(turn, :ok, true)
+    assert brief.headline =~ "draft"
+    assert brief.headline =~ "validation"
+    assert brief.kind == :execution
+    assert brief.workspace_repair_required
+    assert brief.next_step =~ "timeline"
+    assert brief.next_step =~ "scratch"
+    assert brief.model_output == nil
+    assert Recovery.workspace_hold(turn) == nil
+
+    row = %{
+      kind: "work",
+      ref: "episode:checkpoint",
+      episode_id: Ecto.UUID.generate(),
+      action: brief.action,
+      attempt_count: 1,
+      summary: turn.last_error_code,
+      status: :blocked,
+      updated_at: nil,
+      work_recovery: brief
+    }
+
+    html = row |> FailuresPage.detail() |> IO.iodata_to_binary()
+    assert html =~ brief.headline
+    assert html =~ "Fails until fixed"
+    assert html =~ "Run the task again"
+    refute html =~ "Finish saving the result"
+    refute html =~ "credential"
+    refute html =~ "lacks Docker"
+
+    for changed <- [
+          %{turn | operational_pruned_at: DateTime.utc_now()},
+          %{turn | candidate_sha256: Crypto.sha256_hex("other")},
+          %{turn | candidate: nil},
+          %{turn | candidate: "{}", candidate_sha256: Crypto.sha256_hex("{}")},
+          %{turn | external_receipt: %{}},
+          %{turn | validation_intent: %{"verdict" => "reject"}},
+          %{turn | last_error_detail: "{:coop_protocol_error, :turn}"}
+        ] do
+      other = Recovery.project(changed, :ok, true)
+      refute other.headline =~ "draft"
+      assert other.model_output == nil
+    end
+
+    accepted = %{turn | completion_receipt: %{}, validation_intent: source.validation_intent}
+    held = Recovery.project(accepted, :ok, true)
+    refute held.headline =~ "draft"
+    assert held.model_output =~ "lacks Docker"
+    assert held.action_label == "Finish saving the result"
+    assert held.workspace_repair_required
   end
 
   # The worker rejected the raw path listing before counting files. A

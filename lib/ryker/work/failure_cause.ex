@@ -444,14 +444,17 @@ defmodule Ryker.Work.FailureCause do
         %{
           cause: "The list of untracked paths is too large to save.",
           next_step:
-            "Move only generated scratch files outside the working copy. Keep the original inputs and intended changes."
+            "Move only generated scratch files outside the working copy. Keep the original inputs and intended changes.",
+          depends:
+            "The same working copy cannot be saved until the list of untracked paths is smaller."
         }
 
       :files ->
         %{
           cause: "The working copy contains too many untracked files to save.",
           next_step:
-            "Move generated files outside the retained working copy and preserve its source changes."
+            "Move generated files outside the working copy only after checking they are scratch files. Keep the original inputs and intended changes.",
+          depends: "The same working copy cannot be saved until it has fewer untracked files."
         }
 
       nil ->

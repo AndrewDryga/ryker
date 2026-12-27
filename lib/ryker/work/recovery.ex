@@ -1,8 +1,9 @@
 defmodule Ryker.Work.Recovery do
   @moduledoc "A shared recovery brief: host facts and attributed final output, never raw diagnostics or thoughts."
+  alias Ryker.Crypto
   alias Ryker.InspectionRedactor
   alias Ryker.Settings
-  alias Ryker.Work.{CodeEditingSetup, Custody, FailureCause, Turn}
+  alias Ryker.Work.{CodeEditingSetup, Custody, FailureCause, Final, Turn}
 
   # What a brief says when the saved error names no cause. A surface with its
   # own sentence for that case reads `explained` instead of comparing text.
@@ -48,11 +49,14 @@ defmodule Ryker.Work.Recovery do
     unsupported = FailureCause.checkpoint_unsupported?(turn.last_error_detail)
 
     finalizing = completion_pending?(turn)
+    repair = workspace_repair(turn, finalizing)
 
     stranded = workspace_recovery == {:error, :work_completed_workspace_recovery_required}
 
     {headline, cause, next_step, depends} =
-      explanation(turn, unsupported, finalizing, closed, saved)
+      if repair,
+        do: repair_explanation(turn, finalizing, repair),
+        else: explanation(turn, unsupported, finalizing, closed, saved)
 
     action =
       if unrunnable?(turn),
@@ -81,7 +85,7 @@ defmodule Ryker.Work.Recovery do
       action: action,
       action_label: action_label(finalizing, resumable),
       resume: resumable,
-      workspace_repair_required: workspace_repair_required?(turn, finalizing),
+      workspace_repair_required: not is_nil(repair),
       retry_effect: retry_effect(finalizing, resumable)
     }
 
@@ -99,13 +103,64 @@ defmodule Ryker.Work.Recovery do
 
   defp completion_pending?(_), do: false
 
-  defp workspace_repair_required?(
+  defp workspace_repair(
          %Turn{last_error_code: "coop_error", last_error_detail: @checkpoint_credential_refusal},
          true
-       ),
-       do: true
+       ) do
+    %{
+      cause: "The worker detected a credential in the changes it was asked to save.",
+      next_step:
+        "Remove the credential from the retained working copy, including the commits being saved.",
+      depends:
+        "The save will fail until the credential is removed from the retained working copy."
+    }
+  end
 
-  defp workspace_repair_required?(_turn, _finalizing), do: false
+  defp workspace_repair(turn, _finalizing),
+    do: FailureCause.checkpoint_repair(turn.last_error_detail)
+
+  defp repair_explanation(_turn, true, repair),
+    do: completion_explanation(repair.cause, repair.next_step, repair.depends)
+
+  defp repair_explanation(turn, false, repair) do
+    headline =
+      if retained_draft?(turn),
+        do: "Ryker kept the draft, but validation did not finish",
+        else: "Ryker could not save the working copy"
+
+    {headline, repair.cause,
+     repair.next_step <>
+       " Check the timeline for earlier results and replies before repeating any work.",
+     repair.depends}
+  end
+
+  # Check only the bytes on this turn. A proposed reply can be retained before
+  # validation, but its text and claims never become a saved answer here.
+  defp retained_draft?(%Turn{
+         status: :blocked,
+         operational_pruned_at: nil,
+         validation_intent: nil,
+         validation_receipt: nil,
+         accepted_at: nil,
+         external_receipt: nil,
+         completion_receipt: nil,
+         result_ref: nil,
+         delivery_ref: nil,
+         candidate: body,
+         candidate_attempt: attempt,
+         candidate_sha256: digest
+       })
+       when is_integer(attempt) and attempt > 0 and is_binary(body) do
+    with true <- Crypto.sha256_hex(body) == digest,
+         {:ok, document} <- Jason.decode(body),
+         {:ok, %Final{delivery: :reply}} <- Final.parse(document) do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp retained_draft?(_turn), do: false
 
   @doc """
   What a finished worker left the host holding, or `nil` when nothing is held.
@@ -247,9 +302,7 @@ defmodule Ryker.Work.Recovery do
 
   defp explanation(turn, false, true, _closed, _saved) do
     {cause, step} = completion_failure(turn.last_error_code, turn.last_error_detail)
-
-    {"The worker finished, but saving its result stopped", cause,
-     step <> " Then resume saving this result; do not rerun the completed task.", nil}
+    completion_explanation(cause, step, nil)
   end
 
   defp explanation(turn, false, false, _closed, _saved) do
@@ -286,25 +339,20 @@ defmodule Ryker.Work.Recovery do
     end
   end
 
+  defp completion_explanation(cause, step, depends) do
+    {"The worker finished, but saving its result stopped", cause,
+     step <> " Then resume saving this result and do not rerun the completed task.", depends}
+  end
+
   # A save Coop refused because it could not check the default branch is
   # retried under a new key each time, and says so once those run out. Its code
   # is only `work_retry_exhausted`, which says nothing.
-  defp completion_failure("coop_error", @checkpoint_credential_refusal) do
-    {"The worker detected a credential in the changes it was asked to save.",
-     "Remove the credential from the retained working copy, including the commits being saved."}
-  end
-
   defp completion_failure(code, detail) do
-    cond do
-      repair = FailureCause.checkpoint_repair(detail) ->
-        {repair.cause, repair.next_step}
-
-      FailureCause.default_branch_unchecked?(detail) ->
-        {FailureCause.explain(detail).cause,
-         "Wait a few minutes, and check that the worker can reach GitHub and that the GitHub App can still read the repository."}
-
-      true ->
-        completion_failure(code)
+    if FailureCause.default_branch_unchecked?(detail) do
+      {FailureCause.explain(detail).cause,
+       "Wait a few minutes, and check that the worker can reach GitHub and that the GitHub App can still read the repository."}
+    else
+      completion_failure(code)
     end
   end
 

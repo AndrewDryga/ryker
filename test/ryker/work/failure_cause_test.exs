@@ -5,6 +5,22 @@ defmodule Ryker.Work.FailureCauseTest do
   alias Ryker.ErrorDetail
   alias Ryker.Work.FailureCause
 
+  # A retry was offered for an oversized path list without identifying what
+  # would have to change for the same workspace to fit.
+  test "checkpoint repair names the specific limit and protects intended changes" do
+    for {refusal, limit} <- [
+          {"checkpoint untracked path list exceeds its bound", "paths"},
+          {"checkpoint contains too many untracked files", "files"}
+        ] do
+      detail = inspect({:coop_error, 409, "invalid_session_state", refusal})
+      repair = FailureCause.checkpoint_repair(detail)
+      assert repair == FailureCause.explain(detail)
+      assert repair.next_step =~ "intended changes"
+      assert repair.depends =~ limit
+      assert FailureCause.checkpoint_repair(String.replace(detail, "409", "503")) == nil
+    end
+  end
+
   # Five stopped tasks all said the saved error did not say what happened.
   test "work stops name the recorded cause without quoting provider payloads" do
     for {reason, words} <- [
