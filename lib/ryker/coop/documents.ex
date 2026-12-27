@@ -7,6 +7,11 @@ defmodule Ryker.Coop.Documents do
   """
   alias Ryker.Crypto
 
+  @account_refusal "controller job network rules: native account is removed or needs host recovery"
+
+  @doc "The exact setup refusal shared by direct operations and saved worker documents."
+  def account_refusal, do: @account_refusal
+
   @doc "The worker setup that refused a restricted run before any call to the provider."
   @spec worker_refusal(map()) :: :account | :network | :other
   # Coop reports a revoked local account under the same error code as a
@@ -14,9 +19,9 @@ defmodule Ryker.Coop.Documents do
   # may contain private details and must not be copied into the explanation.
   def worker_refusal(%{
         "error_code" => "network_unavailable",
-        "error_detail" =>
-          "network_unavailable: controller job network rules: native account is removed or needs host recovery"
-      }),
+        "error_detail" => detail
+      })
+      when detail in [@account_refusal, "network_unavailable: " <> @account_refusal],
       do: :account
 
   def worker_refusal(%{"error_code" => "network_unavailable"}), do: :network

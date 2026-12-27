@@ -22,6 +22,22 @@ defmodule Ryker.Work.Turn.Query do
     )
   end
 
+  @doc "Share a recent filtered setup refusal only across the same pinned Work policy."
+  def recent_recheck_refusal(policy, digest, since) do
+    refusal = Ryker.Coop.Documents.account_refusal()
+
+    from(t in all(),
+      join: s in Session,
+      on: s.id == t.session_id,
+      where: t.status in [:blocked, :pending, :cancel_pending] and t.updated_at >= ^since,
+      where: s.policy == ^policy and s.policy_digest == ^digest,
+      where: fragment("starts_with(?, ?)", t.turn_ref, "turn:recheck:"),
+      where:
+        fragment("strpos(?, ?) > 0", t.last_error_detail, ^refusal) or
+          fragment("strpos(?, ?) > 0", t.cancellation_intent, ^refusal)
+    )
+  end
+
   @doc "A page of delivered Slack wait replies, excluding large prompts and tool output."
   def monitoring_replies(queryable \\ all(), after_id) do
     query =

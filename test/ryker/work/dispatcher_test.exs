@@ -162,6 +162,51 @@ defmodule Ryker.Work.DispatcherTest do
     assert Repo.get_by!(Turn, episode_id: command.episode_id).status == :cancel_pending
   end
 
+  # Repeated session creations failed against the same missing account.
+  # The worker had refused session creation before any prompt was sent.
+  test "a confirmed account refusal stops setup and protects other rechecks with the same policy" do
+    command = create_episode!("account", "turn:recheck:" <> Ecto.UUID.generate())
+    _ = WorkerJob.pin!(Repo.get_by!(Ryker.Work.Session, episode_id: command.episode_id))
+    message = "controller job network rules: native account is removed or needs host recovery"
+    refusal = {:coop_operation_failed, "network_unavailable", message}
+    failed = {:work_generation_spent, :session_create, refusal}
+
+    assert {:ok, {:deferred, {:work_stop_pending, ^refusal}}} =
+             Dispatcher.run_once(options({:error, failed}))
+
+    stopped = Repo.get_by!(Turn, episode_id: command.episode_id)
+    assert stopped.status == :cancel_pending
+    assert stopped.work_attempt_count == 1
+
+    next = create_episode!("next-alert")
+    WorkerJob.pin!(Repo.get_by!(Ryker.Work.Session, episode_id: next.episode_id))
+    session = Repo.get_by!(Ryker.Work.Session, episode_id: next.episode_id)
+
+    assert Repo.transaction(fn -> Ryker.Work.RecheckJob.rotate(session) end) ==
+             {:ok, {:error, :invalid_recheck_job}}
+
+    assert Repo.aggregate(
+             from(s in Ryker.Work.Session, where: s.episode_id == ^next.episode_id),
+             :count
+           ) == 1
+
+    old = DateTime.add(Repo.now!(), -3601)
+    Repo.update_all(from(t in Turn, where: t.id == ^stopped.id), set: [updated_at: old])
+    assert Repo.transaction(fn -> Ryker.Work.RecheckJob.rotate(session) end) == {:ok, :ok}
+  end
+
+  test "a transient network failure still gets its ordinary retry" do
+    command = create_episode!("network", "turn:recheck:" <> Ecto.UUID.generate())
+    reason = {:coop_operation_failed, "network_unavailable", "network unavailable"}
+
+    assert {:ok, {:deferred, ^reason}} =
+             Dispatcher.run_once(
+               options({:error, {:work_generation_spent, :session_create, reason}})
+             )
+
+    assert Repo.get_by!(Turn, episode_id: command.episode_id).status == :pending
+  end
+
   # On 2026-10-27 a storage-starved worker exhausted the queue's retry budget
   # without running a model. Waiting for a slot or disk must not spend it.
   test "capacity waits outlast the failure budget and resume when the worker can accept work" do

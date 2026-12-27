@@ -3,7 +3,7 @@ defmodule Ryker.Work.RecheckJob do
   alias Ryker.CoopFleet
   alias Ryker.Repo
   alias Ryker.Work.Custody.Sessions
-  alias Ryker.Work.Session
+  alias Ryker.Work.{Session, Turn}
 
   @egress %{"mode" => "filtered", "rules" => [], "export_destinations" => false}
 
@@ -12,6 +12,7 @@ defmodule Ryker.Work.RecheckJob do
     with ^session <- Repo.peek(Session.Query.latest_of_episode(session.episode_id)),
          {:ok, session} <- CoopFleet.JobAuthority.validate(session),
          :ok <- eligible(session),
+         false <- refused?(session),
          job = restrict(session.worker_job_document),
          {:ok, digest} <- CoopFleet.JobSpec.digest(job),
          authority = %{
@@ -37,6 +38,17 @@ defmodule Ryker.Work.RecheckJob do
   end
 
   def restricted?(_), do: false
+
+  # Leave the next owner intact while the worker cannot create a filtered
+  # session. A different policy is independent and the hold expires.
+  defp refused?(%Session{policy: policy, policy_digest: digest})
+       when is_binary(policy) and is_binary(digest) do
+    Repo.exists?(
+      Turn.Query.recent_recheck_refusal(policy, digest, DateTime.add(Repo.now!(), -3600))
+    )
+  end
+
+  defp refused?(_), do: true
 
   defp eligible(%Session{
          execution_kind: :work,

@@ -357,6 +357,23 @@ defmodule Ryker.Work.Dispatcher do
   defp execution_failure(claim, :work_derived_context_busy = reason, settings),
     do: yield_progress(claim, reason, settings)
 
+  # A missing account is a setup refusal before the prompt. Retrying
+  # session creation with the same authority cannot repair that refusal.
+  defp execution_failure(
+         %{turn: %{turn_ref: "turn:recheck:" <> _}} = claim,
+         {:work_generation_spent, :session_create,
+          {:coop_operation_failed, "network_unavailable", detail} = reason},
+         settings
+       ) do
+    case Ryker.Coop.Documents.worker_refusal(%{
+           "error_code" => "network_unavailable",
+           "error_detail" => detail
+         }) do
+      :account -> stop_or_defer(claim, reason, settings)
+      _ -> retry_or_block(claim, reason, settings)
+    end
+  end
+
   defp execution_failure(claim, reason, settings) do
     case retry_class(reason) do
       :transient -> retry_or_block(claim, reported_reason(reason), settings)
