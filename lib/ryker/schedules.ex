@@ -480,10 +480,8 @@ defmodule Ryker.Schedules do
   defp claim_due_locked(_worker_ref, _lease_seconds, _skipped), do: nil
 
   defp renew_locked(schedule_ref, lease_ref, lease_seconds) do
-    now = Repo.now!()
-
-    case live_schedule_lease(schedule_ref, lease_ref, now) do
-      {:ok, schedule} ->
+    case live_schedule_lease(schedule_ref, lease_ref) do
+      {:ok, schedule, now} ->
         update_schedule!(schedule, %{
           lease_expires_at: DateTime.add(now, lease_seconds, :second)
         })
@@ -494,10 +492,8 @@ defmodule Ryker.Schedules do
   end
 
   defp defer_locked(schedule_ref, lease_ref, delay_seconds, reason) do
-    now = Repo.now!()
-
-    case live_schedule_lease(schedule_ref, lease_ref, now) do
-      {:ok, schedule} ->
+    case live_schedule_lease(schedule_ref, lease_ref) do
+      {:ok, schedule, now} ->
         update_schedule!(schedule, %{
           failure_count: schedule.failure_count + 1,
           last_error: ErrorDetail.detail(reason),
@@ -513,10 +509,8 @@ defmodule Ryker.Schedules do
   end
 
   defp dispatch_locked(schedule_ref, lease_ref, policy_resolver, misfire_grace_seconds) do
-    now = Repo.now!()
-
-    case live_schedule_lease(schedule_ref, lease_ref, now) do
-      {:ok, schedule} ->
+    case live_schedule_lease(schedule_ref, lease_ref) do
+      {:ok, schedule, now} ->
         dispatch_live_schedule(schedule, now, policy_resolver, misfire_grace_seconds)
 
       {:error, reason} ->
@@ -526,6 +520,9 @@ defmodule Ryker.Schedules do
 
   defp dispatch_live_schedule(schedule, now, policy_resolver, misfire_grace_seconds) do
     cond do
+      expired?(schedule, now) ->
+        %{schedule: update_schedule!(schedule, terminal_attributes(:expired)), status: :expired}
+
       active_occurrence?(schedule.id) ->
         released = release_schedule(schedule, DateTime.add(now, 60, :second))
         %{schedule: released, status: :overlap}
@@ -778,14 +775,16 @@ defmodule Ryker.Schedules do
     end
   end
 
-  defp live_schedule_lease(schedule_ref, lease_ref, now) do
+  defp live_schedule_lease(schedule_ref, lease_ref) do
     case fetch_and_lock_schedule(schedule_ref) do
       {:error, :not_found} ->
         {:error, :schedule_not_found}
 
       {:ok, %Schedule{status: :active} = schedule} ->
+        now = Repo.now!()
+
         if Lease.held?(schedule, lease_ref, now),
-          do: {:ok, schedule},
+          do: {:ok, schedule, now},
           else: {:error, :schedule_lease_lost}
 
       {:ok, %Schedule{}} ->

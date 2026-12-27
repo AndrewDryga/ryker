@@ -8,6 +8,7 @@ defmodule Ryker.Work.OwningTurn.Query do
   """
   use Ryker, :query
   alias Ryker.Episodes
+  alias Ryker.Ingress
   alias Ryker.Publication
   alias Ryker.Slack
   alias Ryker.Work.{Session, Turn}
@@ -115,10 +116,27 @@ defmodule Ryker.Work.OwningTurn.Query do
     )
   end
 
+  defp parts_ready do
+    # A page of half-assembled requests exhausted the candidate budget on
+    # every poll. Skip them before LIMIT, then recheck under the episode lock.
+    pending =
+      from(head in Ingress.Inbox.Entry.Query.pending_selected_parts(),
+        where: head.episode_id == parent_as(:episode_kernel_episodes).id,
+        select: 1
+      )
+
+    dynamic(
+      [episode_work_turns: turn],
+      turn.status == :cancel_pending or not is_nil(turn.submission) or not exists(pending)
+    )
+  end
+
   defp phase_filter(:work, now) do
+    ready = parts_ready()
+
     dynamic(
       [episode_kernel_episodes: episode, episode_work_turns: turn],
-      episode.owner_kind == :turn and
+      episode.owner_kind == :turn and ^ready and
         (is_nil(turn.id) or
            (turn.status in [:pending, :cancel_pending] and
               (is_nil(turn.next_attempt_at) or turn.next_attempt_at <= ^now) and

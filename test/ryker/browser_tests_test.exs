@@ -409,6 +409,39 @@ defmodule Ryker.BrowserTestsTest do
     }
   end
 
+  # A schema-valid report could fail without telling the worker to shorten it.
+  test "an oversized report within the advertised case schema gives a useful size correction" do
+    binding = work!()
+    base = document()
+    sample = hd(base["cases"])
+
+    expanded = %{
+      sample
+      | "steps" => List.duplicate(String.duplicate(hd(sample["steps"]), 31), 12),
+        "observed" => String.duplicate(sample["observed"], 16) <> "…"
+    }
+
+    base = %{base | "cases" => List.duplicate(expanded, 8)}
+    remaining = 32_768 - byte_size(Ryker.CanonicalJSON.encode!(base))
+    observed = ["cases", Access.at(0), "observed"]
+    exact = update_in(base, observed, &(&1 <> String.duplicate(".", remaining)))
+    report = update_in(exact, observed, &(&1 <> "."))
+
+    assert :ok ==
+             StateTools.SchemaCheck.exact_schema("record_browser_test", report, [
+               StateTools.BrowserTools.tool()
+             ])
+
+    bytes = byte_size(Ryker.CanonicalJSON.encode!(report))
+    assert bytes == 32_769
+    {:error, reason} = BrowserTests.record(report, binding)
+    assert BrowserTests.reports(binding.turn.id) == []
+    assert StateTools.ErrorCode.code(reason) =~ "32768"
+    assert StateTools.BrowserTools.tool()["description"] =~ "32768"
+    assert {:ok, saved} = BrowserTests.record(exact, binding)
+    assert BrowserTests.record(exact, binding) == {:ok, saved}
+  end
+
   defp document do
     case_data = %{
       "name" => "Mobile menu <script>",

@@ -8,7 +8,7 @@ defmodule Ryker.StateTools.ErrorCode do
   `temporarily_unavailable`, which the model treats as retryable, so a new
   non-retryable reason must get a clause here before it can reach a tool.
   """
-  alias Ryker.StateTools.Catalog
+  alias Ryker.StateTools.{BrowserTools, Catalog}
 
   @spec code(term()) :: String.t()
   def code(:unauthorized), do: "unauthorized"
@@ -40,6 +40,10 @@ defmodule Ryker.StateTools.ErrorCode do
 
   def code(:invalid_browser_report) do
     "invalid_browser_report: use the advertised schema, actual UTC observation time, commit/tree IDs and plain screenshot filenames paired with their captured SHA-256. Nothing was saved."
+  end
+
+  def code(:browser_report_too_large) do
+    "browser_report_too_large: shorten steps and observations to fit #{BrowserTools.maximum_bytes()} bytes of UTF-8 JSON. Nothing was saved."
   end
 
   def code(:browser_report_limit) do

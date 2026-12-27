@@ -200,24 +200,16 @@ defmodule Ryker.WeeklyReport do
   end
 
   @doc "Internal — the due review interval for ReviewWorker, or :off outside its preparation window."
-  def review_period(environment_ref) do
-    now = Repo.now!()
+  def review_period(environment_ref, now) do
     database = Calendar.get_time_zone_database()
 
     with {:ok, configured} <- configured(environment_ref),
          {:ok, latest} <- Schedule.latest(configured.schedule, now, database),
          false <- Custody.recorded?(environment_ref, latest.week),
          true <- after_last_save?(latest.at, configured.saved_at),
-         {:ok, previous} <- Schedule.previous(latest, configured.schedule, database),
-         deadline = DateTime.add(latest.at, 300),
-         true <- DateTime.before?(now, deadline) do
-      {:ok,
-       %{
-         week: report_week(previous, latest, configured),
-         conversation_ref: configured.conversation_ref,
-         saved_at: configured.saved_at,
-         deadline_at: deadline
-       }}
+         {:ok, period} <- review_period(latest, configured, database),
+         true <- DateTime.before?(now, period.deadline_at) do
+      {:ok, period}
     else
       _not_due -> :off
     end
@@ -357,28 +349,27 @@ defmodule Ryker.WeeklyReport do
     end
   end
 
-  defp queue(latest, configured, now, database, options, next) do
+  defp review_period(latest, configured, database) do
     with {:ok, previous} <- Schedule.previous(latest, configured.schedule, database) do
-      week = report_week(previous, latest, configured)
+      {:ok,
+       %{
+         week: report_week(previous, latest, configured),
+         conversation_ref: configured.conversation_ref,
+         saved_at: configured.saved_at,
+         deadline_at: DateTime.add(latest.at, 300)
+       }}
+    end
+  end
 
-      deadline = DateTime.add(latest.at, 300)
-
-      period = %{
-        week: week,
-        conversation_ref: configured.conversation_ref,
-        saved_at: configured.saved_at,
-        deadline_at: deadline
-      }
-
+  defp queue(latest, configured, now, database, options, next) do
+    with {:ok, period} <- review_period(latest, configured, database) do
       review = scheduled_review(period, now, Keyword.get(options, :review_settings))
-
-      deadline = DateTime.add(latest.at, 300)
       waiting? = not is_nil(review) and is_nil(review.remote_stopped_at)
 
-      if waiting? and DateTime.before?(now, deadline) do
-        {:ok, {:waiting, deadline}}
+      if waiting? and DateTime.before?(now, period.deadline_at) do
+        {:ok, {:waiting, period.deadline_at}}
       else
-        queue_report(week, latest, configured, now, database, options, next, review)
+        queue_report(period.week, latest, configured, now, database, options, next, review)
       end
     end
   end

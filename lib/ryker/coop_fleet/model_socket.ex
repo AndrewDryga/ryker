@@ -123,9 +123,15 @@ defmodule Ryker.CoopFleet.ModelSocket do
         {:model_socket_frame, upstream, {:text, data} = frame},
         %{upstream: upstream} = state
       ) do
-    observe_limit(state.binding, data)
+    event =
+      case Jason.decode(data) do
+        {:ok, event} -> event
+        {:error, _reason} -> nil
+      end
 
-    case ModelSocketLedger.receive_event(state.ledger, data) do
+    observe_limit(state.binding, event)
+
+    case ModelSocketLedger.receive_event(state.ledger, event) do
       {:ok, ledger, nil} ->
         {:push, frame, %{state | ledger: ledger}}
 
@@ -162,10 +168,8 @@ defmodule Ryker.CoopFleet.ModelSocket do
     end
   end
 
-  defp observe_limit(binding, data) do
-    with {:ok, event} <- Jason.decode(data),
-         true <- is_map(event),
-         error when is_map(error) <- provider_error(event),
+  defp observe_limit(binding, event) do
+    with error when is_map(error) <- provider_error(event),
          true <- rate_limited?(event, error) do
       headers = retry_headers(error["headers"]) ++ retry_headers(event["headers"])
       ModelPermits.observe_limit(binding, headers)

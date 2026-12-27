@@ -126,13 +126,15 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
   def by_routing_batch(ref), do: from(e in all(), where: e.routing_batch_ref == ^ref)
 
   @doc "Unrouted parts explicitly grouped into an admitted request's first answer."
-  def pending_selected_parts(episode_id) do
+  def pending_selected_parts(episode_id), do: by_episode_id(pending_selected_parts(), episode_id)
+
+  def pending_selected_parts do
     from(head in all(),
       join: part in Entry,
       as: :batch_parts,
       on: part.routing_batch_ref == head.id and part.id != head.id,
       where:
-        head.episode_id == ^episode_id and head.status == :decided and part.status == :pending and
+        head.status == :decided and part.status == :pending and
           fragment(
             "jsonb_exists(?::jsonb -> 'same_request_inputs', ?::text)",
             head.decision_document,

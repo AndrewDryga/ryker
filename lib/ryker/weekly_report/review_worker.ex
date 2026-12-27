@@ -60,28 +60,20 @@ defmodule Ryker.WeeklyReport.ReviewWorker do
     end
   end
 
-  defp advance(%{review: %{started_at: nil}} = claim, settings) do
+  defp advance(claim, settings) do
     review = claim.review
-    empty? = evidence_empty?(review.manifest)
+    reason = stop_reason(review, settings, Repo.now!())
 
     cond do
-      not settings.enabled ->
-        skip(claim, :weekly_review_disabled)
+      reason && is_nil(review.started_at) ->
+        skip(claim, reason)
 
-      is_nil(review.prompt) ->
-        skip(claim, :weekly_review_forgotten)
+      reason ->
+        with {:ok, ended} <- ReviewCustody.end_attempt(claim, review.id, reason),
+             do: execute(claim, ended, settings)
 
-      empty? ->
-        skip(claim, :weekly_review_no_evidence)
-
-      not current_period?(review) ->
-        skip(claim, :weekly_review_schedule_changed)
-
-      DateTime.compare(Repo.now!(), review.deadline_at) != :lt ->
-        skip(claim, :weekly_review_deadline)
-
-      not ReviewEvidence.publishable?(review.manifest, review.conversation_ref) ->
-        skip(claim, :weekly_review_source_revoked)
+      not is_nil(review.started_at) ->
+        execute(claim, review, settings)
 
       not ReviewFleetSession.placeable?(settings) ->
         ReviewCustody.release(claim, 15)
@@ -92,37 +84,37 @@ defmodule Ryker.WeeklyReport.ReviewWorker do
     end
   end
 
-  defp advance(claim, settings) do
-    review = claim.review
+  defp stop_reason(review, settings, now) do
+    # Once the deadline passes even an unchanged schedule has no open period.
+    cond do
+      not settings.enabled ->
+        :weekly_review_disabled
 
-    reason =
-      cond do
-        not settings.enabled ->
-          :weekly_review_disabled
+      is_nil(review.prompt) ->
+        :weekly_review_forgotten
 
-        not current_period?(review) ->
-          :weekly_review_schedule_changed
+      evidence_empty?(review.manifest) ->
+        :weekly_review_no_evidence
 
-        not ReviewEvidence.publishable?(review.manifest, review.conversation_ref) ->
-          :weekly_review_source_revoked
+      not DateTime.before?(now, review.deadline_at) ->
+        :weekly_review_deadline
 
-        true ->
-          nil
-      end
+      not current_period?(review, now) ->
+        :weekly_review_schedule_changed
 
-    if reason do
-      with {:ok, ended} <- ReviewCustody.end_attempt(claim, review.id, reason),
-           do: execute(claim, ended, settings)
-    else
-      execute(claim, review, settings)
+      not ReviewEvidence.publishable?(review.manifest, review.conversation_ref) ->
+        :weekly_review_source_revoked
+
+      true ->
+        nil
     end
   end
 
   defp evidence_empty?(nil), do: true
   defp evidence_empty?(manifest), do: manifest["evidence"] == []
 
-  defp current_period?(review) do
-    case WeeklyReport.review_period(review.environment_ref) do
+  defp current_period?(review, now) do
+    case WeeklyReport.review_period(review.environment_ref, now) do
       {:ok, period} ->
         period.conversation_ref == review.conversation_ref and
           period.saved_at == review.settings_saved_at and

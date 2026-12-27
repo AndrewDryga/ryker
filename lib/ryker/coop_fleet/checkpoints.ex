@@ -20,13 +20,13 @@ defmodule Ryker.CoopFleet.Checkpoints do
          %{"checkpoint" => checkpoint, "operation" => %{"id" => operation_id}} <- response,
          :ok <- producer_authority(producer, checkpoint, operation_id),
          bundle_key = "ryker:checkpoint:bundle:#{producer.id}:#{operation_id}",
-         {:ok, placement_id} <- bundle_placement(producer, bundle_key, options),
+         {:ok, placement_id, read_key} <- bundle_placement(producer, bundle_key, options),
          {:ok, command} <-
            ControlPlane.enqueue_command(
              placement_id,
              "get_checkpoint_bundle",
              %{"operation_id" => operation_id},
-             bundle_key
+             read_key
            ),
          {:ok, result} <- Bridge.await_command(command.id, options),
          {:ok, transfer} <- store(producer, command, checkpoint, result, options) do
@@ -51,9 +51,19 @@ defmodule Ryker.CoopFleet.Checkpoints do
   # that lasts, then on the session's current placement on the same worker; a
   # placement on any other worker has no bundle to give.
   defp bundle_placement(producer, bundle_key, options) do
-    case Repo.peek(Command.Query.by_idempotency_key(bundle_key)) do
-      %Command{placement_id: placement_id} -> {:ok, placement_id}
-      nil -> fresh_bundle_placement(producer, options)
+    command = Repo.peek(Command.Query.latest_bundle_read(producer, bundle_key))
+
+    cond do
+      is_nil(command) ->
+        with {:ok, id} <- fresh_bundle_placement(producer, options), do: {:ok, id, bundle_key}
+
+      # Only a GET retired before delivery can be issued again on the same holder.
+      ControlPlane.Commands.never_sent?(command) ->
+        with {:ok, id} <- holder_placement(producer, options),
+             do: {:ok, id, "#{bundle_key}:#{id}"}
+
+      true ->
+        {:ok, command.placement_id, command.idempotency_key}
     end
   end
 

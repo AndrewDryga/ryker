@@ -123,6 +123,29 @@ defmodule Ryker.CoopFleet.FailoverEndToEndTest do
       end
     ]
 
+    # The first download never reached the worker. A replacement placement must still read the original checkpoint.
+    assert {:error, {:coop_worker_command_timeout, previous_read}} =
+             Checkpoints.capture(
+               source.id,
+               checkpoint_command.idempotency_key,
+               descriptor,
+               Keyword.merge(capture_options, wait: fn -> :ok end, max_waits: 1)
+             )
+
+    now = Repo.now!()
+
+    assert ControlPlane.retire_abandoned_placements(DateTime.add(now, 1_200, :second), now) ==
+             {:ok, 1}
+
+    assert Repo.get!(Command, previous_read).status == :failed
+
+    assert {:ok, _} =
+             ControlPlane.handle_poll_certificate(worker_a.certificate, poll(worker_a.id, "back"))
+
+    assert {:ok, recovered} = place(source)
+    assert recovered.worker_id == source_placement.worker_id
+    assert recovered.generation > source_placement.generation
+
     assert {:ok, receipt} =
              Checkpoints.capture(
                source.id,
@@ -138,7 +161,15 @@ defmodule Ryker.CoopFleet.FailoverEndToEndTest do
              )
 
     transfer = Repo.get!(WorkspaceCheckpointTransfer, receipt["transfer_id"])
-    assert transfer.body_command_id != nil
+    refute transfer.body_command_id in [nil, previous_read]
+
+    assert {:ok, ^receipt} =
+             Checkpoints.capture(
+               source.id,
+               checkpoint_command.idempotency_key,
+               descriptor,
+               capture_options
+             )
 
     assert {:ok, ^bundle} =
              Checkpoints.export(source, capture_options, fn saved, bytes ->
@@ -146,13 +177,13 @@ defmodule Ryker.CoopFleet.FailoverEndToEndTest do
                {:ok, bytes |> Enum.to_list() |> IO.iodata_to_binary()}
              end)
 
-    expire_and_drain!(source_placement, worker_a.id)
+    expire_and_drain!(recovered, worker_a.id)
 
     assert {:error, {:coop_session_replacement_required, source_id, generation}} =
              place(source)
 
     assert source_id == source.id
-    assert generation == source_placement.generation
+    assert generation == recovered.generation
     assert Repo.get!(Placement, source_placement.id).state == :replaced
 
     assert {:ok, rotated} =

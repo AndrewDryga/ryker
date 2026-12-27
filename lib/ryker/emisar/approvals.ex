@@ -281,84 +281,95 @@ defmodule Ryker.Emisar.Approvals do
   def error_code(_reason), do: "emisar_approval_monitoring_blocked"
 
   @doc """
-  Closes at most one approval watch of this account that nothing waits for any more.
-
-  A watch ends for good once its task is closed or its wait was answered. A
-  blocked one could only be refused on every retry and sat on the Failures
-  page for good, and a monitoring one was never claimed again. Each is closed
-  with the reason and kept as history, never deleted. A watch whose task has
-  not started waiting yet is left alone: its turn registers it before the
-  delivered result starts the wait. Returns the closed watches as they stood
-  before closing, so a run still waiting in Emisar can be withdrawn
-  (`Ryker.Emisar.ApprovalDispatcher`).
+  Close one ended watch, or recover its interrupted withdrawal. A closed
+  watch never resumes the task. Only a pending withdrawal has a next attempt.
+  Reserve that attempt before calling Emisar so a process death leaves work
+  for the next poll and concurrent workers cannot both take it.
   """
-  @spec close_ended(String.t()) :: {:ok, [Approval.t()]} | {:error, term()}
-  def close_ended(connection_ref) do
-    with :ok <- reference(connection_ref, 64, :connection_ref) do
-      Repo.transaction(fn -> close_locked(connection_ref) end)
+  def close_ended(connection_ref, lease_seconds) do
+    with :ok <- reference(connection_ref, 64, :connection_ref),
+         :ok <- positive(lease_seconds, :lease_seconds) do
+      Repo.transaction(fn ->
+        now = Repo.now!()
+
+        connection_ref
+        |> Approval.Query.next_ended(now)
+        |> Repo.all()
+        |> Enum.map(&close_locked(&1, now, lease_seconds))
+      end)
     end
   end
 
-  # Nothing to close touches nothing: every write here notifies the control
-  # plane, and this runs on each monitoring cycle.
-  defp close_locked(connection_ref) do
-    now = Repo.now!()
+  defp close_locked(approval, now, lease_seconds) do
+    pending =
+      approval.remote_status in ["pending", "pending_approval"] and
+        DateTime.before?(now, approval.expires_at)
 
-    connection_ref
-    |> Approval.Query.next_ended(now)
-    |> Repo.all()
-    |> Enum.map(fn approval ->
+    closed =
       update!(approval, %{
-        closed_at: now,
+        closed_at: approval.closed_at || now,
         closed_reason: :wait_ended,
         lease_expires_at: nil,
         lease_owner: nil,
         lease_ref: nil,
-        next_attempt_at: nil,
+        next_attempt_at: if(pending, do: DateTime.add(now, lease_seconds)),
         status: :closed
       })
 
-      approval
+    {closed, approval.status == :closed}
+  end
+
+  @doc "Record only the exact run. A retry must establish it is still pending before cancellation."
+  def record_withdrawal(%Approval{} = approval, %RunState{} = state) do
+    with_withdrawal(approval, fn current, now ->
+      case exact_run(current, state) do
+        :ok when state.status in ["pending", "pending_approval"] ->
+          :pending
+
+        :ok ->
+          update!(current, %{
+            last_observed_at: now,
+            next_attempt_at: nil,
+            remote_error: state.error_message,
+            remote_status: state.status,
+            review: state.review,
+            review_digest: Review.digest(state.review),
+            run_url: state.run_url
+          })
+
+        {:error, reason} ->
+          Repo.rollback(reason)
+      end
     end)
   end
 
-  @doc """
-  Keeps on a closed watch what Emisar answered when Ryker withdrew its run, so
-  the card says how the request ended instead of still waiting for a review.
-  """
-  @spec record_withdrawal(String.t(), String.t(), RunState.t()) ::
-          {:ok, Approval.t()} | {:error, term()}
-  def record_withdrawal(connection_ref, request_id, %RunState{} = state) do
-    with :ok <- reference(connection_ref, 64, :connection_ref),
-         :ok <- reference(request_id, 80, :request_id) do
-      Repo.transaction(fn -> record_withdrawal_locked(connection_ref, request_id, state) end)
-    end
-  end
-
-  def record_withdrawal(_connection_ref, _request_id, _state),
+  def record_withdrawal(_approval, _state),
     do: {:error, {:invalid_emisar_approval_observation, :state}}
 
-  defp record_withdrawal_locked(connection_ref, request_id, state) do
-    closed =
-      connection_ref
-      |> Approval.Query.by_request(request_id)
-      |> Approval.Query.lock_for_update()
-      |> fetch_approval_row()
-
-    with {:ok, %Approval{status: :closed} = approval} <- closed,
-         :ok <- exact_run(approval, state) do
-      update!(approval, %{
-        last_observed_at: Repo.now!(),
-        remote_error: state.error_message,
-        remote_status: state.status,
-        review: state.review,
-        review_digest: Review.digest(state.review),
-        run_url: state.run_url
+  @doc "Back off a failed withdrawal without losing the original reason its watch stopped."
+  def defer_withdrawal(%Approval{} = approval, reason, delay) do
+    with_withdrawal(approval, fn current, now ->
+      update!(current, %{
+        failure_count: current.failure_count + 1,
+        last_error: current.last_error || ErrorDetail.detail(reason),
+        last_error_code: current.last_error_code || error_code(reason),
+        next_attempt_at: if(delay, do: DateTime.add(now, delay))
       })
-    else
-      {:ok, %Approval{}} -> Repo.rollback(:emisar_approval_not_closed)
-      {:error, reason} -> Repo.rollback(reason)
-    end
+    end)
+  end
+
+  defp with_withdrawal(approval, callback) do
+    Repo.transaction(fn ->
+      with {:ok, %Approval{status: :closed, next_attempt_at: %DateTime{} = deadline} = current} <-
+             fetch_and_lock_approval(approval.id),
+           true <- deadline == approval.next_attempt_at,
+           now = Repo.now!(),
+           true <- DateTime.before?(now, deadline) do
+        callback.(current, now)
+      else
+        _lost -> Repo.rollback(:emisar_approval_lease_lost)
+      end
+    end)
   end
 
   @doc """

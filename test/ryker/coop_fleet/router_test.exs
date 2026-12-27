@@ -20,6 +20,20 @@ defmodule Ryker.CoopFleet.RouterTest do
 
   @policy_digest String.duplicate("b", 64)
 
+  @tag :tmp_dir
+  test "body maintenance is bounded by batches as the inventory grows", %{tmp_dir: root} do
+    for _ <- 1..64, do: File.mkdir!(Path.join(root, Ecto.UUID.generate()))
+    {:ok, recent} = Ryker.QueryWork.statements(fn -> Bodies.prune_orphans(root) end)
+    assert length(File.ls!(root)) == 64
+
+    for entry <- File.ls!(root),
+        do: File.touch!(Path.join(root, entry), System.os_time(:second) - 172_800)
+
+    {:ok, old} = Ryker.QueryWork.statements(fn -> Bodies.prune_orphans(root) end)
+    assert File.ls!(root) == []
+    assert {length(recent), length(old)} == {1, 1}
+  end
+
   defmodule SourceGrantRequester do
     def request(test_pid, method, path, document, _headers) do
       send(test_pid, {:source_token_request, self(), method, path, document})

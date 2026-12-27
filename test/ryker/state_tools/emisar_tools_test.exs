@@ -31,7 +31,7 @@ defmodule Ryker.StateTools.EmisarToolsTest do
     key = connect!("https://emisar.dev/api/mcp/rpc")
     options = bound_options(claim!("listed", "ops"))
 
-    tools = list(options)
+    {tools, listing} = Ryker.QueryWork.statements(fn -> list(options) end)
     names = Enum.map(tools, & &1["name"])
 
     # Exactly Emisar's own descriptors, under Emisar's names, after Ryker's own.
@@ -41,7 +41,13 @@ defmodule Ryker.StateTools.EmisarToolsTest do
     refute "validate_final" in names
 
     arguments = %{"limit" => 2, "query" => "disk usage"}
-    answer = call(options, "find_actions", arguments)
+
+    {answer, calling} =
+      Ryker.QueryWork.statements(fn -> call(options, "find_actions", arguments) end)
+
+    # Checking name collisions twice read every active message twice on each request.
+    for reads <- [listing, calling],
+        do: assert(Ryker.QueryWork.count(reads, "episode_kernel_events") <= 1)
 
     # Emisar's answer, unchanged.
     assert answer["isError"] == false

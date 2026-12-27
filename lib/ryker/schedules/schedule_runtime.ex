@@ -59,7 +59,10 @@ defmodule Ryker.Schedules.ScheduleRuntime do
         {:ok, governed}
 
       %{authority: :repository_write, repository: repository} ->
-        Map.fetch(repositories, repository)
+        case Map.fetch(repositories, repository) do
+          {:ok, policy} -> {:ok, policy}
+          :error -> {:error, :schedule_policy_unavailable}
+        end
 
       _schedule ->
         {:error, :schedule_policy_unavailable}

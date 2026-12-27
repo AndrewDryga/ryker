@@ -3,20 +3,18 @@ defmodule Ryker.CoopFleet.ModelRequest do
   alias Ryker.CoopFleet.ModelContracts
 
   def websocket(job, provider, account, body) do
-    with {:ok, %Jason.OrderedObject{values: values}} <-
-           Jason.decode(body, objects: :ordered_objects),
-         true <- unique?(values),
+    with {:ok, values} <- request_fields(body),
          {:ok, lane} <- stream_id(values) do
-      websocket_event(job, provider, account, body, values, lane)
+      websocket_event(job, provider, account, values, lane)
     else
       _invalid -> {:error, :model_target_refused}
     end
   end
 
-  defp websocket_event(job, provider, account, body, values, lane) do
+  defp websocket_event(job, provider, account, values, lane) do
     case List.keyfind(values, "type", 0) do
       {"type", "response.create"} ->
-        with :ok <- validate(job, provider, account, "/v1/responses", body),
+        with :ok <- validate_fields(job, provider, account, values),
              do: {:ok, %{kind: :create, lane: lane}}
 
       {"type", "response.interrupt"} ->
@@ -59,24 +57,36 @@ defmodule Ryker.CoopFleet.ModelRequest do
 
   def validate(job, provider, account, path, body) do
     if inference_path?(path) do
-      with {:ok, %Jason.OrderedObject{values: values}} <-
-             Jason.decode(body, objects: :ordered_objects),
-           true <- unique?(values),
-           true <-
-             List.keyfind(values, "background", 0) in [
-               nil,
-               {"background", false},
-               {"background", nil}
-             ],
-           {"model", model} when is_binary(model) <- List.keyfind(values, "model", 0),
-           true <-
-             ModelContracts.model_allowed?(model, ModelContracts.models(job, provider, account)) do
-        :ok
-      else
-        _refused -> {:error, :model_target_refused}
-      end
+      with {:ok, values} <- request_fields(body),
+           do: validate_fields(job, provider, account, values)
     else
       :ok
+    end
+  end
+
+  defp request_fields(body) do
+    with {:ok, %Jason.OrderedObject{values: values}} <-
+           Jason.decode(body, objects: :ordered_objects),
+         true <- unique?(values) do
+      {:ok, values}
+    else
+      _invalid -> {:error, :model_target_refused}
+    end
+  end
+
+  defp validate_fields(job, provider, account, values) do
+    with true <-
+           List.keyfind(values, "background", 0) in [
+             nil,
+             {"background", false},
+             {"background", nil}
+           ],
+         {"model", model} when is_binary(model) <- List.keyfind(values, "model", 0),
+         true <-
+           ModelContracts.model_allowed?(model, ModelContracts.models(job, provider, account)) do
+      :ok
+    else
+      _refused -> {:error, :model_target_refused}
     end
   end
 

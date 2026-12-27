@@ -152,6 +152,26 @@ defmodule Ryker.StateTools.MemorySearchTest do
              %{"anchor" => future, "messages" => []},
              []
            ) == {:error, "source_not_available"}
+
+    # Four Slack reads raised BadMapError on Dec 22. The source itself is
+    # excluded, but this valid Slack response has no separate anchor or root.
+    arguments = %{"source_ref" => future["source_ref"], "view" => "metadata"}
+
+    assert {:ok, source, :metadata, document} =
+             SlackCapabilityTools.Arguments.read_document(arguments, workspace)
+
+    assert {:ok, metadata} =
+             SlackCapabilityTools.SourceReader.read_source(
+               %{},
+               source,
+               :metadata,
+               document,
+               %{"id" => channel},
+               claim
+             )
+
+    assert LookupContext.enrich("read_slack_source", arguments, claim, metadata, []) ==
+             {:error, "source_not_available"}
   end
 
   test "source-linked lookup memory is exposed under the original caller and stops after source deletion",

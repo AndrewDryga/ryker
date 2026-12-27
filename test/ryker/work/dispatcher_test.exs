@@ -1634,8 +1634,8 @@ defmodule Ryker.Work.DispatcherTest do
     accepted
   end
 
-  # A create_session its worker took `seconds_ago` and is still running.
-  defp taken_command!(session, placement, seconds_ago) do
+  # A command its worker took `seconds_ago` and is still running.
+  defp taken_command!(session, placement, seconds_ago, kind \\ "create_session") do
     taken_at = DateTime.add(Ryker.Repo.now!(), -seconds_ago, :second)
 
     Ryker.Repo.insert!(%Command{
@@ -1643,7 +1643,7 @@ defmodule Ryker.Work.DispatcherTest do
       worker_id: placement.worker_id,
       session_id: session.id,
       placement_generation: placement.generation,
-      kind: "create_session",
+      kind: kind,
       payload: %{},
       payload_fingerprint: digest("payload:#{placement.id}"),
       idempotency_key: "worker-busy:#{placement.id}",
@@ -1737,6 +1737,54 @@ defmodule Ryker.Work.DispatcherTest do
     |> options()
     |> Keyword.update!(:executor_options, &Keyword.put(&1, :before_return, record))
     |> Keyword.merge(retry_base_seconds: 3_600, retry_max_seconds: 3_600)
+  end
+
+  # Revocation only asks us to wait. Treating it as permanent stopped the entire turn.
+  test "a future placement expiry allows later recovery and does not request a stop" do
+    {command, session, placement, req} = placed_episode!("worker-away")
+    placement |> Placement.Changeset.revoke() |> Ryker.Repo.update!()
+
+    assert {:error, {:coop_session_replacement_pending, _, _, _} = reason} =
+             ControlPlane.place_session(session.id, req, 60)
+
+    response = Dispatcher.run_once(options({:error, reason}))
+    assert {:ok, {:deferred, ^reason}} = response
+    turn = Ryker.Repo.get_by!(Turn, episode_id: command.episode_id)
+    assert turn.status == :pending
+    assert turn.work_attempt_count == 0
+    assert DateTime.compare(turn.next_attempt_at, placement.lease_expires_at) != :lt
+  end
+
+  # A slow save spent the retry budget even while the worker held an acknowledged command.
+  test "an acknowledged checkpoint within its running window spends no attempts" do
+    {command, session, placement, _req} = placed_episode!("worker-busy")
+    proof = finished!(command)
+    taken = taken_command!(session, placement, 3 * 60, "checkpoint_workspace")
+
+    assert ControlPlane.awaiting_command?(taken.id)
+    before_claim = Ryker.Repo.get_by!(Turn, episode_id: command.episode_id)
+    reason = {:coop_worker_command_timeout, taken.id}
+    assert {:ok, {:deferred, ^reason}} = Dispatcher.run_once(saving_fails(proof, reason))
+    after_claim = Ryker.Repo.get!(Turn, before_claim.id)
+    assert after_claim.work_attempt_count == before_claim.work_attempt_count
+    assert after_claim.completion_receipt == proof
+    assert after_claim.status == :pending
+  end
+
+  defp placed_episode!(worker) do
+    command = create_episode!(worker)
+    session = Ryker.Repo.get_by!(Ryker.Work.Session, episode_id: command.episode_id)
+    WorkerJob.pin!(session)
+    authorize_and_poll!(worker)
+
+    req = %{
+      capability_names: ["controller-tools"],
+      repository_ref: nil,
+      workspace_ref: "workspace-main"
+    }
+
+    assert {:ok, placement} = ControlPlane.place_session(session.id, req, 60)
+    {command, session, placement, req}
   end
 
   defp options(result) do

@@ -136,9 +136,10 @@ defmodule Ryker.StateTools.Router do
          },
          options
        ) do
-    rpc_result(conn, id, %{
-      "tools" => Tools.list(options) ++ visible_additional_tools(options) ++ emisar_tools(options)
-    })
+    fixed = Tools.list(options)
+    options = %{options | additional_tools: transport_additional_tools(options)}
+    emisar = emisar_tools(options, fixed)
+    rpc_result(conn, id, %{"tools" => fixed ++ visible_additional_tools(options) ++ emisar})
   end
 
   defp respond_rpc(
@@ -232,25 +233,32 @@ defmodule Ryker.StateTools.Router do
   end
 
   defp call_tool(name, arguments, options) do
-    cond do
-      Enum.any?(Tools.list(options), &(&1["name"] == name)) ->
-        with :ok <- authorize_write(Work.Contract.fixed_tool_allowed?(:shadow, name), options),
-             do: Tools.call(name, arguments, options)
+    if Enum.any?(Tools.list(options), &(&1["name"] == name)) do
+      with :ok <- authorize_write(Work.Contract.fixed_tool_allowed?(:shadow, name), options),
+           do: Tools.call(name, arguments, options)
+    else
+      call_external(name, arguments, %{
+        options
+        | additional_tools: transport_additional_tools(options)
+      })
+    end
+  end
 
-      Enum.any?(transport_additional_tools(options), &(&1["name"] == name)) ->
-        # Records.token/1 is a public turn locator, not a signing key. Platform
-        # readers receive the same host-owned cursor secret as fixed memory tools.
-        binding =
-          if is_map(options.binding),
-            do: Map.put(options.binding, :cursor_secret, opened(options.cursor_secret)),
-            else: options.binding
+  defp call_external(name, arguments, options) do
+    if Enum.any?(options.additional_tools, &(&1["name"] == name)) do
+      # Records.token/1 is a public turn locator, not a signing key. Platform
+      # readers receive the same host-owned cursor secret as fixed memory tools.
+      binding =
+        if is_map(options.binding),
+          do: Map.put(options.binding, :cursor_secret, opened(options.cursor_secret)),
+          else: options.binding
 
-        with :ok <- authorize_write(Work.Contract.platform_tool_allowed?(:shadow, name), options) do
-          additional_answer(name, arguments, binding, options)
-        end
-
-      true ->
-        call_emisar(name, arguments, options)
+      with :ok <- authorize_write(Work.Contract.platform_tool_allowed?(:shadow, name), options) do
+        additional_answer(name, arguments, binding, options)
+      end
+    else
+      # Only names absent from both host catalogs reach Emisar.
+      call_emisar(name, arguments, options)
     end
   end
 
@@ -284,10 +292,14 @@ defmodule Ryker.StateTools.Router do
   # Emisar lists for the environment's key, after Ryker's own, never one that
   # shares a name with Ryker's, and in an observe-only session only those
   # Emisar marks read-only.
-  defp emisar_tools(options) do
+  defp emisar_tools(options, fixed) do
     case emisar_catalog(options) do
-      {:ok, _pin, catalog} -> visible_emisar_tools(catalog, options)
-      _none -> []
+      {:ok, _pin, catalog} ->
+        taken = MapSet.new(fixed ++ options.additional_tools, & &1["name"])
+        Enum.reject(allowed_emisar_tools(catalog, options), &MapSet.member?(taken, &1["name"]))
+
+      _none ->
+        []
     end
   end
 
@@ -295,16 +307,10 @@ defmodule Ryker.StateTools.Router do
   defp shadow?(%{episode: %{execution_mode: :shadow}}), do: true
   defp shadow?(_binding), do: false
 
-  defp visible_emisar_tools(catalog, options) do
-    taken =
-      MapSet.new(Tools.list(options) ++ transport_additional_tools(options), & &1["name"])
-
-    observe_only? = shadow?(options.binding)
-
-    Enum.filter(catalog.tools, fn tool ->
-      not MapSet.member?(taken, tool["name"]) and
-        (not observe_only? or Emisar.Tools.read_only?(tool))
-    end)
+  defp allowed_emisar_tools(catalog, options) do
+    if shadow?(options.binding),
+      do: Enum.filter(catalog.tools, &Emisar.Tools.read_only?/1),
+      else: catalog.tools
   end
 
   defp emisar_catalog(options) do
@@ -316,7 +322,7 @@ defmodule Ryker.StateTools.Router do
   defp call_emisar(name, arguments, options) do
     with {:ok, pin} <- emisar_pin(options),
          {:ok, catalog} <- Emisar.Tools.catalog(pin),
-         %{} = tool <- Enum.find(visible_emisar_tools(catalog, options), &(&1["name"] == name)) do
+         %{} = tool <- Enum.find(allowed_emisar_tools(catalog, options), &(&1["name"] == name)) do
       with :ok <- authorize_write(Emisar.Tools.read_only?(tool), options),
            do: pin |> Emisar.Tools.call(tool, arguments) |> emisar_answer()
     else
@@ -387,9 +393,10 @@ defmodule Ryker.StateTools.Router do
     do: callback.(name, arguments)
 
   defp visible_additional_tools(options) do
-    options
-    |> transport_additional_tools()
-    |> Enum.filter(&ToolVisibility.discoverable?(&1["name"], options.binding))
+    Enum.filter(
+      options.additional_tools,
+      &ToolVisibility.discoverable?(&1["name"], options.binding)
+    )
   end
 
   defp transport_additional_tools(options) do

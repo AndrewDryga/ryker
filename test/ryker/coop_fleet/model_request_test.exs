@@ -47,6 +47,15 @@ defmodule Ryker.CoopFleet.ModelRequestTest do
     end
   end
 
+  test "duplicate request fields stay invalid on HTTP and WebSocket creates" do
+    body = ~s({"type":"response.create","model":"gpt-6.2-sol","model":"gpt-6.2-sol"})
+
+    assert ModelRequest.validate(@job, "codex", "work", "/v1/responses", body) ==
+             {:error, :model_target_refused}
+
+    assert ModelRequest.websocket(@job, "codex", "work", body) == {:error, :model_target_refused}
+  end
+
   test "inference cannot outlive its tracked request as a provider background task" do
     for extra <- [%{}, %{"background" => false}, %{"background" => nil}] do
       body = Jason.encode!(Map.merge(%{"model" => "gpt-6.2-sol"}, extra))

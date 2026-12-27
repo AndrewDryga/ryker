@@ -70,31 +70,33 @@ defmodule Ryker.Work.Dispatcher do
         {:ok, {:executed, execution}}
 
       {:error, reason} ->
+        reported = reported_reason(reason)
+
         cond do
           capacity_wait?(reason) ->
             wait_for_capacity(
               claim,
-              reported_reason(reason),
+              reported,
               settings.retry_max_seconds,
               "coop_worker_capacity_unavailable"
             )
 
           rate_limit_wait?(reason) ->
-            wait_for_capacity(claim, reported_reason(reason), settings.retry_max_seconds)
+            wait_for_capacity(claim, reported, settings.retry_max_seconds)
 
-          worker_draining?(reported_reason(reason)) ->
+          worker_draining?(reported) ->
             wait_for_capacity(
               claim,
-              reported_reason(reason),
+              reported,
               settings.retry_max_seconds,
               "coop_worker_draining"
             )
 
-          delay = worker_outage_backoff(reported_reason(reason)) ->
-            wait_for_capacity(claim, reported_reason(reason), delay)
+          delay = worker_outage_backoff(reported) ->
+            wait_for_capacity(claim, reported, delay)
 
-          worker_away?(reason) ->
-            wait_for_worker(claim, reason)
+          worker_away?(reported) ->
+            yield_for(claim, reported, @worker_away_retry_seconds)
 
           true ->
             execution_failure(claim, reason, settings)
@@ -130,6 +132,12 @@ defmodule Ryker.Work.Dispatcher do
     end
   end
 
+  # A revoked placement stays fenced until its old lease has elapsed.
+  defp worker_outage_backoff(
+         {:coop_session_replacement_pending, _session, _generation, %DateTime{} = deadline}
+       ),
+       do: max(1, div(DateTime.diff(deadline, Repo.now!(), :millisecond) + 999, 1000))
+
   defp worker_outage_backoff(_reason), do: nil
 
   # A worker that misses its polls leaves its session's placement lapsed and kept for it, and
@@ -149,8 +157,6 @@ defmodule Ryker.Work.Dispatcher do
     do: CoopFleet.ControlPlane.awaiting_command?(command_id)
 
   defp worker_away?(_reason), do: false
-
-  defp wait_for_worker(claim, reason), do: yield_for(claim, reason, @worker_away_retry_seconds)
 
   # A database that cannot answer is the outage `Ryker.PollingWorker` backs off
   # from. Anything else raised here is a bug in Ryker: the turn stops with the

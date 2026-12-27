@@ -456,6 +456,37 @@ defmodule Ryker.WeeklyReport.ReviewTest do
     assert FakeCoopAPI.state(coop).turn_keys == []
   end
 
+  # A missed preparation window was blamed on a schedule edit that never happened.
+  test "a late review with unchanged settings records its missed deadline", %{
+    now: now,
+    period: period
+  } do
+    scheduled = DateTime.add(now, -600)
+    local = scheduled |> DateTime.to_time() |> Time.truncate(:second) |> Map.put(:second, 0)
+
+    Repo.update_all(Settings.Report,
+      set: [
+        weekday: Date.day_of_week(DateTime.to_date(scheduled)),
+        local_time: local,
+        timezone: "Etc/UTC",
+        saved_at: period.saved_at
+      ]
+    )
+
+    answer!("CPUBLIC", false, false, @answer, DateTime.add(now, -3600), "1793100000.000100")
+    settings = settings(nil)
+    assert {:ok, {:waiting, _}} = WeeklyReport.run_once(now: scheduled, review_settings: settings)
+    review = Repo.one!(Review)
+    assert DateTime.before?(review.deadline_at, Repo.now!())
+    assert WeeklyReport.review_current?(review)
+    assert [_] = review.manifest["evidence"]
+    assert {:ok, _} = Ryker.WeeklyReport.ReviewWorker.run_once(settings)
+    saved = ReviewCustody.current(review.id)
+    assert saved.started_at == nil
+    assert saved.remote_stopped_at != nil
+    assert saved.error_code == "weekly_review_deadline"
+  end
+
   defp applied_review!(period, source_id) do
     {:ok, review} = ReviewCustody.prepare(period, settings(nil))
     result = recommendation(source_id)

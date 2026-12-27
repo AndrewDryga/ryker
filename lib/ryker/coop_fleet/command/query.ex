@@ -19,6 +19,13 @@ defmodule Ryker.CoopFleet.Command.Query do
 
   def by_id(queryable \\ all(), id), do: where(queryable, [coop_worker_commands: c], c.id == ^id)
 
+  @doc "Command IDs that still own a body, and whether a stopped weekly review revoked it."
+  def select_body_owners(ids) do
+    commands = where(all(), [coop_worker_commands: c], c.id in ^ids)
+    revoked = from(c in settled(stopped_revoked_weekly(commands)), select: c.id)
+    from(c in commands, select: {c.id, c.id in subquery(revoked)})
+  end
+
   def select_wait_state(queryable) do
     select(
       queryable,
@@ -94,6 +101,20 @@ defmodule Ryker.CoopFleet.Command.Query do
       [coop_worker_commands: c],
       c.status == :succeeded and fragment("starts_with(?, ?)", c.idempotency_key, ^prefix)
     )
+  end
+
+  @doc "The last download of this producer's bundle, including a replacement after a never-sent GET."
+  def latest_bundle_read(producer, key) do
+    producer.session_id
+    |> by_session_id()
+    |> by_worker_id(producer.worker_id)
+    |> by_kind("get_checkpoint_bundle")
+    |> where(
+      [coop_worker_commands: c],
+      c.idempotency_key == ^key or fragment("starts_with(?, ?)", c.idempotency_key, ^(key <> ":"))
+    )
+    |> order_by([coop_worker_commands: c], desc: c.placement_generation)
+    |> limit_to(1)
   end
 
   @doc "Session `session_id`'s session creates that did not fail."

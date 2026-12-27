@@ -366,6 +366,36 @@ defmodule Ryker.Schedules.SchedulesTest do
     own = delivered_offer!("own-repository", environment_ref: "production", repository: "ryker")
     assert {:ok, %{schedule: schedule}} = Schedules.confirm(confirmation(own, "own-repository"))
     assert {schedule.repository, schedule.authority} == {"ryker", :repository_write}
+    make_due!(schedule, DateTime.add(Repo.now!(), -5, :second))
+    episodes = Repo.aggregate(Episode, :count, :id)
+
+    # Losing the policy after confirmation crashed the dispatcher instead of backing off.
+    opts =
+      Ryker.Schedules.ScheduleRuntime.options!(%{
+        worker_ref: "schedule-worker:repository",
+        repositories: %{},
+        governed_operation_policy: @policy,
+        read_only_policy: @policy
+      })
+
+    assert Ryker.Schedules.ScheduleDispatcher.run_once(opts.dispatcher_options) ==
+             {:ok, {:deferred, :schedule_policy_unavailable}}
+
+    deferred = Repo.get!(Schedule, schedule.id)
+    assert deferred.failure_count == 1
+    assert is_nil(deferred.lease_ref)
+    assert Repo.aggregate(Episode, :count, :id) == episodes
+  end
+
+  # The lease can outlive the automation and used to start an extra episode.
+  test "a schedule that expires before dispatch creates no new work" do
+    fixture = delivered_offer!("expired")
+    assert {:ok, %{schedule: schedule}} = Schedules.confirm(confirmation(fixture, "expired"))
+    make_due!(schedule, DateTime.add(Repo.now!(), -5, :second))
+    assert {:ok, claim} = Schedules.claim_due("schedule-worker:expired", 60)
+    expire!(schedule)
+    assert {:ok, result} = Schedules.dispatch(claim.schedule.ref, claim.lease_ref, &policy/1, 900)
+    assert {result.status, Repo.aggregate(Episode, :count, :id)} == {:expired, 1}
   end
 
   # The confirmed offer message is rebuilt from its records on every repaint;

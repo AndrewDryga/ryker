@@ -22,7 +22,7 @@ defmodule Ryker.CoopFleet.ModelSocketLedgerTest do
     ledger = %Ledger{} |> Ledger.enqueue(nil, :pending)
 
     assert {:error, %{"type" => "error"}} =
-             Ledger.receive_event(ledger, ~s({"type":"error","status":429}))
+             Ledger.receive_event(ledger, %{"type" => "error", "status" => 429})
 
     assert ledger.pending == %{nil => [:pending]}
     assert Ledger.receive_event(ledger, created("unknown", "another")) == :invalid
@@ -37,7 +37,7 @@ defmodule Ryker.CoopFleet.ModelSocketLedgerTest do
     assert {:ok, ^ledger, nil} =
              Ledger.receive_event(
                ledger,
-               ~s({"type":"response.interrupt.accepted","response_id":"a"})
+               %{"type" => "response.interrupt.accepted", "response_id" => "a"}
              )
 
     assert {:complete, ledger, {:request, "a"}} = Ledger.receive_event(ledger, terminal("a"))
@@ -46,8 +46,8 @@ defmodule Ryker.CoopFleet.ModelSocketLedgerTest do
 
   defp created(id, lane \\ nil) do
     event = %{"type" => "response.created", "response" => %{"id" => id}}
-    Jason.encode!(if lane, do: Map.put(event, "stream_id", lane), else: event)
+    if lane, do: Map.put(event, "stream_id", lane), else: event
   end
 
-  defp terminal(id), do: Jason.encode!(%{type: "response.completed", response: %{id: id}})
+  defp terminal(id), do: %{"type" => "response.completed", "response" => %{"id" => id}}
 end

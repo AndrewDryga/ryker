@@ -18,19 +18,18 @@ defmodule Ryker.Admission.ExecutorTest do
   @now ~U[2026-08-27 12:00:00.000000Z]
   @message_ref "1787832001.000100"
 
+  @request "Please investigate the failed inventory build."
+  @detail "It was the latest build on the review branch."
+
   test "two parts of one Slack ask use one router submission and retain separate source custody" do
-    first = batch_input!(1, "Please investigate the failed inventory build.")
-    second = batch_input!(2, "It was the latest build on the review branch.")
+    first = batch_input!(1, @request)
+    second = batch_input!(2, @detail)
     unrelated = batch_input!(3, "What is the status of an unrelated rollout?")
     now = DateTime.add(unrelated.next_attempt_at, 1, :second)
     assert {:ok, claim} = Inbox.claim_next("router", now, 300)
     assert claim.entry.id == first.id
 
-    model =
-      decision("start_episode")
-      |> Jason.decode!()
-      |> Map.put("same_request_inputs", [second.id])
-      |> Jason.encode!()
+    model = batch_decision(second)
 
     {:ok, fake} = FakeAPI.start_link([model, decision("start_episode")])
     opts = fn lease -> Keyword.put(executor_options(fake, lease), :now, fn -> now end) end
@@ -98,11 +97,7 @@ defmodule Ryker.Admission.ExecutorTest do
     now = DateTime.add(third.next_attempt_at, 1, :second)
     assert {:ok, claim} = Inbox.claim_next("router", now, 300)
 
-    model =
-      decision("start_episode")
-      |> Jason.decode!()
-      |> Map.put("same_request_inputs", [second.id])
-      |> Jason.encode!()
+    model = batch_decision(second)
 
     {:ok, fake} = FakeAPI.start_link([model, decision("ignore")])
     opts = fn lease -> Keyword.put(executor_options(fake, lease), :now, fn -> now end) end
@@ -1259,14 +1254,63 @@ defmodule Ryker.Admission.ExecutorTest do
     assert FakeAPI.state(fake).validations == []
   end
 
-  defp batch_input!(n, text, kind \\ :message, place \\ :thread) do
+  # Eight incomplete groups exhausted the skip budget on every poll, leaving ready work idle.
+  test "ready work can start while eight older batches still wait for their selected messages" do
+    ids =
+      for i <- 1..9 do
+        channel = "C45#{i}"
+
+        first = batch_input!(1, @request, :message, :thread, channel)
+        second = if i < 9, do: batch_input!(2, @detail, :message, :thread, channel)
+        now = DateTime.add((second || first).next_attempt_at, 1, :second)
+        assert {:ok, claim} = Inbox.claim_next("router", now, 300)
+        assert claim.entry.id == first.id
+
+        {:ok, fake} = FakeAPI.start_link([batch_decision(second)])
+        opts = Keyword.put(executor_options(fake, claim.lease_ref), :now, fn -> now end)
+        assert {:ok, opened} = Executor.run(Inbox.ref(first), opts)
+
+        if second do
+          assert {:ok, next} = Inbox.claim_next("router", now, 300)
+          assert next.entry.id == second.id
+        end
+
+        opened.result.episode.id
+      end
+
+    ready = List.last(ids)
+
+    for id <- Enum.take(ids, 8),
+        do: assert(Repo.exists?(Ryker.Ingress.Inbox.Entry.Query.pending_selected_parts(id)))
+
+    refute Repo.exists?(Ryker.Ingress.Inbox.Entry.Query.pending_selected_parts(ready))
+
+    {claim, queries} =
+      Ryker.QueryWork.statements(fn ->
+        Ryker.Work.Custody.claim_next("work-before-batch", 60, :work)
+      end)
+
+    assert {:ok, %{episode: %{id: ^ready}}} = claim
+    assert length(queries) < 30
+  end
+
+  defp batch_decision(nil), do: decision("start_episode")
+
+  defp batch_decision(second) do
+    decision("start_episode")
+    |> Jason.decode!()
+    |> Map.put("same_request_inputs", [second.id])
+    |> Jason.encode!()
+  end
+
+  defp batch_input!(n, text, kind \\ :message, place \\ :thread, channel \\ "C456") do
     assert {:ok, input} =
              SlackInput.new(%{
                actor: %{kind: :user, ref: "U123"},
-               channel_ref: "C456",
+               channel_ref: channel,
                content: %{"text" => text},
                event_kind: kind,
-               event_ref: "Ev-split-#{n}-#{kind}",
+               event_ref: "Ev-split-#{channel}-#{n}-#{kind}",
                message_ref: "178783201#{n}.000100",
                occurred_at: DateTime.add(@now, n, :second),
                revision: if(kind == :edit, do: 2, else: 1),

@@ -55,7 +55,8 @@ defmodule Ryker.WeeklyReport.Review.Query do
       lock: fragment("FOR SHARE OF ?", turn),
       select: %{
         turn_id: turn.id,
-        episode_id: turn.episode_id,
+        episode:
+          struct(episode, [:id, :linked_episode_id, :inserted_at, :destination_conversation_ref]),
         inserted_at: turn.inserted_at,
         delivered_at: turn.delivered_at,
         receipt: turn.external_receipt,

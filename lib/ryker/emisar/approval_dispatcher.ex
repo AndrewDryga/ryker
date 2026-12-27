@@ -57,10 +57,10 @@ defmodule Ryker.Emisar.ApprovalDispatcher do
   # Busy accounts may never go idle. Retire one ended watch on every cycle,
   # before taking a polling lease, so cleanup and observation both progress.
   defp close_ended(settings) do
-    case Approvals.close_ended(settings.connection_ref) do
+    case Approvals.close_ended(settings.connection_ref, settings.lease_seconds) do
       {:ok, closed} ->
         Enum.each(closed, &withdraw(&1, settings))
-        {:ok, closed}
+        {:ok, Enum.map(closed, fn {approval, _retry} -> approval.request_id end)}
 
       {:error, reason} ->
         {:error, reason}
@@ -69,8 +69,7 @@ defmodule Ryker.Emisar.ApprovalDispatcher do
 
   defp execute(nil, _settings, []), do: {:ok, :idle}
 
-  defp execute(nil, _settings, closed),
-    do: {:ok, {:closed, Enum.map(closed, & &1.request_id)}}
+  defp execute(nil, _settings, closed), do: {:ok, {:closed, closed}}
 
   defp execute(claim, settings, _closed) do
     case settings.api.wait_for_run(settings.client, claim.approval.run_id, wait(claim, settings)) do
@@ -91,35 +90,46 @@ defmodule Ryker.Emisar.ApprovalDispatcher do
   # action would have run with nothing waiting for its result. A watch blocked
   # by its card can still reach Emisar. Try withdrawing its exact pending run
   # too; a run already sent to a runner is the console operator's to stop.
-  defp withdraw(%Approval{status: watch, remote_status: status} = approval, settings)
-       when watch in [:monitoring, :blocked] and status in ["pending", "pending_approval"] do
-    case settings.api.cancel_run(settings.client, approval.run_id, @withdrawal_reason) do
+  defp withdraw({%Approval{next_attempt_at: nil}, _retry}, _settings), do: :ok
+
+  defp withdraw({approval, retry}, settings) do
+    case withdrawal(approval, settings, retry) do
       {:ok, state} ->
-        withdrawn(approval, state, settings)
+        case settings.presenter.publish(approval, state, settings.presentation) do
+          :ok ->
+            :ok
+
+          failure ->
+            Logger.info(
+              "Emisar approval #{approval.request_id} closed but its card was not redrawn: #{inspect(failure)}"
+            )
+        end
 
       {:error, reason} ->
+        delay = unless permanent?(reason), do: backoff(approval, settings)
+
         Logger.warning(
-          "Emisar approval #{approval.request_id} stays open until it expires: " <>
-            "withdrawing its run failed: #{inspect(reason)}"
+          "Emisar approval #{approval.request_id} withdrawal failed: #{inspect(reason)}"
         )
+
+        Approvals.defer_withdrawal(approval, reason, delay)
     end
   end
 
-  defp withdraw(_approval, _settings), do: :ok
+  # A lost reply might have been a successful cancellation. Re-read that
+  # exact run before sending anything, including after a worker restart.
+  defp withdrawal(approval, settings, true) do
+    with {:ok, state} <- settings.api.wait_for_run(settings.client, approval.run_id, 0),
+         {:ok, result} <- Approvals.record_withdrawal(approval, state) do
+      if result == :pending, do: withdrawal(approval, settings, false), else: {:ok, state}
+    end
+  end
 
-  # The card shows the withdrawn run like any other that ended; a card that
-  # cannot be drawn now keeps the row, which Chat reads, and logs why.
-  defp withdrawn(approval, state, settings) do
-    with {:ok, _closed} <-
-           Approvals.record_withdrawal(settings.connection_ref, approval.request_id, state),
-         :ok <- settings.presenter.publish(approval, state, settings.presentation) do
-      :ok
-    else
-      failure ->
-        Logger.info(
-          "Emisar approval #{approval.request_id} was withdrawn; its card was not redrawn: " <>
-            inspect(failure)
-        )
+  defp withdrawal(approval, settings, false) do
+    with {:ok, state} <-
+           settings.api.cancel_run(settings.client, approval.run_id, @withdrawal_reason),
+         {:ok, result} <- Approvals.record_withdrawal(approval, state) do
+      if result == :pending, do: {:error, :emisar_withdrawal_pending}, else: {:ok, state}
     end
   end
 
@@ -228,12 +238,7 @@ defmodule Ryker.Emisar.ApprovalDispatcher do
         {:error, block_reason} -> custody_error(reason, block_reason)
       end
     else
-      delay =
-        Backoff.delay(
-          claim.approval.failure_count + 1,
-          settings.retry_base_seconds,
-          settings.retry_max_seconds
-        )
+      delay = backoff(claim.approval, settings)
 
       case Approvals.defer(
              settings.connection_ref,
@@ -246,6 +251,14 @@ defmodule Ryker.Emisar.ApprovalDispatcher do
         {:error, defer_reason} -> custody_error(reason, defer_reason)
       end
     end
+  end
+
+  defp backoff(approval, settings) do
+    Backoff.delay(
+      approval.failure_count + 1,
+      settings.retry_base_seconds,
+      settings.retry_max_seconds
+    )
   end
 
   defp permanent?(:emisar_approval_identity_mismatch), do: true

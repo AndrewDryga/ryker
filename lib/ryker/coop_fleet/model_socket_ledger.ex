@@ -6,31 +6,19 @@ defmodule Ryker.CoopFleet.ModelSocketLedger do
     %{ledger | pending: Map.update(ledger.pending, lane, [lease], &(&1 ++ [lease]))}
   end
 
-  def receive_event(ledger, data) do
-    case Jason.decode(data) do
-      {:ok, %{"type" => "response.created", "response" => %{"id" => id}} = event}
-      when is_binary(id) and byte_size(id) in 1..512 ->
-        created(ledger, Map.get(event, "stream_id"), id)
+  def receive_event(ledger, %{"type" => "response.created", "response" => %{"id" => id}} = event)
+      when is_binary(id) and byte_size(id) in 1..512,
+      do: created(ledger, Map.get(event, "stream_id"), id)
 
-      {:ok, %{"type" => type, "response" => %{"id" => id}}}
-      when type in ["response.completed", "response.failed", "response.incomplete"] ->
-        completed(ledger, id)
+  def receive_event(ledger, %{"type" => type, "response" => %{"id" => id}})
+      when type in ["response.completed", "response.failed", "response.incomplete"],
+      do: completed(ledger, id)
 
-      {:ok, %{"type" => "error"} = event} ->
-        # Generic errors have no documented response identity. Closing upstream
-        # is the only safe way to retire unresolved creates without guessing.
-        {:error, event}
-
-      {:ok, %{"type" => "response.created"}} ->
-        :invalid
-
-      {:ok, %{} = _event} ->
-        {:ok, ledger, nil}
-
-      _invalid ->
-        :invalid
-    end
-  end
+  # An uncorrelated provider error must close the upstream before any hold can be retired.
+  def receive_event(_ledger, %{"type" => "error"} = event), do: {:error, event}
+  def receive_event(_ledger, %{"type" => "response.created"}), do: :invalid
+  def receive_event(ledger, %{}), do: {:ok, ledger, nil}
+  def receive_event(_ledger, _invalid), do: :invalid
 
   defp completed(ledger, id) do
     case Map.pop(ledger.active, id) do

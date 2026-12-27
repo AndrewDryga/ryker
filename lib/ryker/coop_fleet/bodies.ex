@@ -123,21 +123,19 @@ defmodule Ryker.CoopFleet.Bodies do
 
   def prune_orphans(nil), do: :ok
 
-  def prune_orphans(root) do
-    prune_orphans(root, fn id, old? ->
-      WeeklyReport.ReviewTransport.body_prunable?(id) or
-        (old? and not Repo.exists?(Command.Query.by_id(id)))
-    end)
-  end
+  def prune_orphans(root), do: prune_orphans(root, :commands)
 
-  def prune_orphans(root, prunable?) do
+  def prune_orphans(root, policy) do
     with true <- is_binary(root) and Path.type(root) == :absolute and root != "/",
          {:ok, %File.Stat{type: :directory}} <- File.lstat(root),
          {:ok, names} <- File.ls(root) do
       cutoff = System.os_time(:second) - 86_400
 
-      Enum.reduce_while(names, :ok, fn name, :ok ->
-        prune_orphan(root, name, cutoff, prunable?)
+      names
+      |> Stream.filter(fn name -> Ecto.UUID.cast(name) == {:ok, name} end)
+      |> Stream.chunk_every(512)
+      |> Enum.reduce_while(:ok, fn ids, :ok ->
+        prune_batch(ids, root, cutoff, prune_policy(policy, ids))
       end)
     else
       {:error, :enoent} -> :ok
@@ -145,14 +143,27 @@ defmodule Ryker.CoopFleet.Bodies do
     end
   end
 
+  defp prune_batch(ids, root, cutoff, prunable?) do
+    case Enum.reduce_while(ids, :ok, fn id, :ok -> prune_orphan(root, id, cutoff, prunable?) end) do
+      :ok -> {:cont, :ok}
+      error -> {:halt, error}
+    end
+  end
+
+  defp prune_policy(:commands, ids) do
+    owners = ids |> Command.Query.select_body_owners() |> Repo.all() |> Map.new()
+    fn id, old? -> Map.get(owners, id, old?) end
+  end
+
+  defp prune_policy(prunable?, _ids), do: prunable?
+
   # Every segment is the configured body root, a command id cast as a UUID, a fixed direction name
   # or a generated one.
   # sobelow_skip ["Traversal.FileModule"]
   defp prune_orphan(root, name, cutoff, prunable?) do
     path = Path.join(root, name)
 
-    with {:ok, ^name} <- Ecto.UUID.cast(name),
-         {:ok, %File.Stat{type: :directory, mtime: modified}} <- File.lstat(path, time: :posix),
+    with {:ok, %File.Stat{type: :directory, mtime: modified}} <- File.lstat(path, time: :posix),
          true <- prunable?.(name, modified < cutoff) do
       # A command is committed before any writer starts. Its row remains
       # while a checkpoint needs its body; UUIDs are never reused. Removing

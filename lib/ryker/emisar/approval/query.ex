@@ -211,9 +211,13 @@ defmodule Ryker.Emisar.Approval.Query do
       |> select_ids()
 
     # Recheck the current lease and status on the locking row here as well.
-    all()
-    |> where([episode_emisar_approvals: a], a.id in subquery(eligible))
-    |> by_statuses([:monitoring, :blocked])
+    connection_ref
+    |> by_connection()
+    |> where(
+      [episode_emisar_approvals: a],
+      (a.status in [:monitoring, :blocked] and a.id in subquery(eligible)) or
+        (a.status == :closed and a.next_attempt_at <= ^now)
+    )
     |> unleased_at(now)
     |> ordered_by_least_recently_updated()
     |> limit_to(1)
@@ -224,7 +228,10 @@ defmodule Ryker.Emisar.Approval.Query do
   def select_next_due_after(connection_ref, since) do
     connection_ref
     |> by_connection()
-    |> by_status(:monitoring)
+    |> where(
+      [episode_emisar_approvals: a],
+      a.status == :monitoring or (a.status == :closed and not is_nil(a.next_attempt_at))
+    )
     |> select([episode_emisar_approvals: a], [
       filter(min(a.next_attempt_at), a.next_attempt_at > ^since),
       filter(min(a.lease_expires_at), a.lease_expires_at > ^since)

@@ -73,7 +73,7 @@ defmodule Ryker.Emisar.ApprovalDispatcherTest do
     @impl true
     def cancel_run({test_pid, states}, run_id, reason) do
       send(test_pid, {:cancel_run, run_id, reason})
-      {:ok, Map.fetch!(states, run_id)}
+      {:ok, Map.get(states, {:cancel, run_id}, Map.fetch!(states, run_id))}
     end
   end
 
@@ -114,16 +114,7 @@ defmodule Ryker.Emisar.ApprovalDispatcherTest do
 
     closed = [first_closed, waiting_approval!("closed-second")]
 
-    for episode <- closed do
-      assert {:ok, _} =
-               Episodes.apply(%Command.CancelEpisode{
-                 cancel_ref: "cancel:#{episode.id}",
-                 episode_key: episode.key,
-                 expected_owner: %{kind: episode.owner_kind, ref: episode.owner_ref},
-                 occurred_at: DateTime.utc_now(),
-                 reason: "The task was closed."
-               })
-    end
+    Enum.each(closed, &close_task!/1)
 
     waiting_approval!("still-watched")
 
@@ -171,7 +162,7 @@ defmodule Ryker.Emisar.ApprovalDispatcherTest do
 
   # A broken card can block monitoring while Emisar is healthy. Closing that
   # task must still withdraw its pending run, which otherwise stays approvable.
-  test "a presentation-blocked watch still withdraws its pending run when its task closes" do
+  test "a transient cancellation failure does not abandon a pending approval" do
     episode = waiting_approval!("blocked-presentation")
     assert {:ok, %{lease_ref: lease_ref}} = Approvals.claim_next(@connection_ref, "monitor", 60)
 
@@ -183,22 +174,74 @@ defmodule Ryker.Emisar.ApprovalDispatcherTest do
                {:emisar_approval_presentation_permanent, :invalid_destination}
              )
 
-    assert {:ok, _} =
-             Episodes.apply(%Command.CancelEpisode{
-               cancel_ref: "cancel:#{episode.id}",
-               episode_key: episode.key,
-               expected_owner: %{kind: episode.owner_kind, ref: episode.owner_ref},
-               occurred_at: DateTime.utc_now(),
-               reason: "The task was closed."
-             })
+    close_task!(episode)
 
-    assert ApprovalDispatcher.run_once(options({:ok, state("blocked-presentation", "cancelled")})) ==
+    # If the first withdrawal fails, leaving the request open until expiry permits a late approval.
+    assert {:ok, {:closed, _}} =
+             ApprovalDispatcher.run_once(
+               options({:error, {:emisar_http_error, 503, "unavailable"}})
+             )
+
+    assert_receive {:cancel_run, "run-blocked-presentation", _}
+    ended = Inspectors.emisar_approval(@connection_ref, "apr-blocked-presentation")
+    assert ended.status == :closed
+    assert %DateTime{} = ended.next_attempt_at
+    assert DateTime.after?(ended.next_attempt_at, Repo.now!())
+    assert Approvals.next_due_at(@connection_ref, Repo.now!()) == ended.next_attempt_at
+    recovered = options({:ok, state("blocked-presentation", "cancelled")})
+    assert ApprovalDispatcher.run_once(recovered) == {:ok, :idle}
+
+    expire_withdrawal!("apr-blocked-presentation")
+
+    assert ApprovalDispatcher.run_once(recovered) ==
              {:ok, {:closed, ["apr-blocked-presentation"]}}
 
     ended = Inspectors.emisar_approval(@connection_ref, "apr-blocked-presentation")
     assert ended.remote_status == "cancelled"
-    assert_receive {:cancel_run, "run-blocked-presentation", _reason}
-    refute_receive {:wait_for_run, _, _}
+    assert is_nil(ended.next_attempt_at)
+    assert_receive {:wait_for_run, "run-blocked-presentation", 0}
+    refute_receive {:cancel_run, _, _}
+  end
+
+  # A crash after closure and before cancellation used to leave this request open for good.
+  test "a replacement worker checks a closed task's exact pending run before cancelling it" do
+    close_task!(waiting_approval!("closed-first"))
+    assert {:ok, [{saved, false}]} = Approvals.close_ended(@connection_ref, 60)
+    assert Approvals.close_ended(@connection_ref, 60) == {:ok, []}
+    expire_withdrawal!(saved.request_id)
+
+    cancelled = state("closed-first", "cancelled")
+    assert Approvals.record_withdrawal(saved, cancelled) == {:error, :emisar_approval_lease_lost}
+
+    states = %{
+      "run-closed-first" => state("closed-first", "pending_approval"),
+      {:cancel, "run-closed-first"} => cancelled
+    }
+
+    settings = Keyword.merge(options(nil), api: RunsAPI, client: {self(), states})
+    assert ApprovalDispatcher.run_once(settings) == {:ok, {:closed, ["apr-closed-first"]}}
+    assert_receive {:wait_for_run, "run-closed-first", 0}
+    assert_receive {:cancel_run, "run-closed-first", _}
+
+    assert Inspectors.emisar_approval(@connection_ref, saved.request_id).remote_status ==
+             "cancelled"
+
+    assert ApprovalDispatcher.run_once(settings) == {:ok, :idle}
+  end
+
+  test "a changed operation cannot authorize a retry of a pending withdrawal" do
+    close_task!(waiting_approval!("crossed"))
+    assert {:ok, [{saved, false}]} = Approvals.close_ended(@connection_ref, 60)
+    expire_withdrawal!(saved.request_id)
+    wrong = %{state("crossed", "pending_approval") | operation_id: "op-other"}
+    settings = options({:ok, wrong})
+    assert ApprovalDispatcher.run_once(settings) == {:ok, {:closed, ["apr-crossed"]}}
+    assert_receive {:wait_for_run, "run-crossed", 0}
+    refute_received {:cancel_run, _, _}
+    ended = Inspectors.emisar_approval(@connection_ref, saved.request_id)
+    assert is_nil(ended.next_attempt_at)
+    assert ended.remote_status == "pending_approval"
+    assert ended.last_error_code == Approvals.error_code(:emisar_approval_identity_mismatch)
   end
 
   # Each pending approval was read every three seconds with no wait, and its
@@ -427,6 +470,24 @@ defmodule Ryker.Emisar.ApprovalDispatcherTest do
       wait_seconds: 20,
       worker_ref: worker_ref
     ]
+  end
+
+  defp close_task!(episode) do
+    assert {:ok, _} =
+             Episodes.apply(%Command.CancelEpisode{
+               cancel_ref: "cancel:#{episode.id}",
+               episode_key: episode.key,
+               expected_owner: %{kind: episode.owner_kind, ref: episode.owner_ref},
+               occurred_at: DateTime.utc_now(),
+               reason: "The task was closed."
+             })
+  end
+
+  defp expire_withdrawal!(request_id) do
+    Repo.update_all(
+      Ryker.Emisar.Approval.Query.by_request(@connection_ref, request_id),
+      set: [next_attempt_at: ~U[2000-01-01 00:00:00.000000Z]]
+    )
   end
 
   defp waiting_approval!(suffix), do: waiting_approvals!(suffix, [suffix])

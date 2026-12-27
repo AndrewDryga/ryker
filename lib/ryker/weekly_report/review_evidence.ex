@@ -1,6 +1,6 @@
 defmodule Ryker.WeeklyReport.ReviewEvidence do
   @moduledoc "Bounded, already-public evidence and its forgetting provenance for a weekly review."
-  alias Ryker.{CanonicalJSON, ConversationRef, Episodes, InspectionRedactor}
+  alias Ryker.{CanonicalJSON, ConversationRef, InspectionRedactor}
   alias Ryker.{Repo, RoutingExamples}
   alias Ryker.{Settings, Slack, Work}
   alias Ryker.WeeklyReport.Review
@@ -66,10 +66,9 @@ defmodule Ryker.WeeklyReport.ReviewEvidence do
              receipt["message_ref"],
              receipt["thread_ref"]
            ),
-         text when is_binary(text) and byte_size(text) > 0 <- row.message,
-         {:ok, episode} <- Repo.fetch(Episodes.Episode.Query.by_id(row.episode_id)) do
+         text when is_binary(text) and byte_size(text) > 0 <- row.message do
       turn = %Work.Turn{id: row.turn_id, inserted_at: row.inserted_at}
-      dependencies = Work.SourceDependencies.read(episode, turn)
+      dependencies = Work.SourceDependencies.read(row.episode, turn)
       text = InspectionRedactor.redact(text, secrets)
 
       item = %{

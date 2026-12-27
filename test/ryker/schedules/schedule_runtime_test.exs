@@ -58,7 +58,9 @@ defmodule Ryker.Schedules.ScheduleRuntimeTest do
     assert resolver.(%{authority: :repository_write, repository: "octo/example"}) ==
              {:ok, %{name: "repository-write", digest: String.duplicate("c", 64)}}
 
-    assert resolver.(%{authority: :repository_write, repository: "missing"}) == :error
+    assert resolver.(%{authority: :repository_write, repository: "missing"}) ==
+             {:error, :schedule_policy_unavailable}
+
     assert resolver.(%{authority: :unknown}) == {:error, :schedule_policy_unavailable}
 
     assert options.poll_interval_ms == 25
