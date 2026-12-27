@@ -171,7 +171,12 @@ defmodule Ryker.Flywheel.Runs do
     # changed since collection; a stale review cannot acknowledge that replacement.
     progress = Map.merge(progress, %{"pending" => pending, "status" => "pending"})
     run = renew(run, %{progress: Map.put(run.progress, source, progress)})
-    unreviewed = Enum.reject(page["records"], &reviewed?(source, &1))
+    known = reviewed(identities)
+
+    unreviewed =
+      for {record, identity} <- Enum.zip(page["records"], identities),
+          not MapSet.member?(known, identity),
+          do: record
 
     %{
       run: run,
@@ -181,8 +186,17 @@ defmodule Ryker.Flywheel.Runs do
     }
   end
 
-  defp reviewed?(source, record),
-    do: Repo.exists?(Receipt.Query.by_identity(source, record["ref"], record["version"]))
+  defp reviewed(identities) do
+    identities
+    |> Enum.chunk_every(1_000)
+    |> Enum.flat_map(&(Receipt.Query.matching(&1) |> Repo.all()))
+    |> MapSet.new()
+  end
+
+  def reviewed?(identities) do
+    keys = MapSet.new(identities)
+    MapSet.equal?(keys, reviewed(keys))
+  end
 
   def review(%Run{} = run, source, digest, findings) do
     progress = source!(run, source)
@@ -200,11 +214,9 @@ defmodule Ryker.Flywheel.Runs do
     if not is_map(pending) or pending["digest"] != digest,
       do: Repo.rollback(:flywheel_page_changed)
 
-    if not is_list(findings) or length(findings) > 100,
-      do: Repo.rollback(:invalid_flywheel_findings)
-
     identities = pending["identities"] || []
-    saved = Enum.map(findings, &Findings.observe(run, &1, identities))
+    validate_evidence!(findings, identities)
+    saved = Enum.map(findings, &Findings.observe(run, &1))
     now = Repo.now!()
 
     rows =
@@ -243,6 +255,21 @@ defmodule Ryker.Flywheel.Runs do
       })
 
     %{run: renew(run, %{progress: Map.put(run.progress, source, progress)}), findings: saved}
+  end
+
+  defp validate_evidence!(findings, identities) do
+    if not is_list(findings) or length(findings) > 100,
+      do: Repo.rollback(:invalid_flywheel_findings)
+
+    if not Enum.all?(findings, &Protocol.finding?/1), do: Repo.rollback(:invalid_flywheel_finding)
+
+    # Previously reviewed evidence can be cited across sources. Match exact
+    # triples once, before saving any of the findings from this page.
+    cited = findings |> Enum.flat_map(& &1["evidence"]) |> MapSet.new()
+    earlier = MapSet.difference(cited, MapSet.new(identities))
+
+    if not reviewed?(earlier),
+      do: Repo.rollback(:flywheel_evidence_not_reviewed)
   end
 
   defp terminal_status([]), do: "complete"

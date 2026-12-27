@@ -663,6 +663,33 @@ defmodule Ryker.Flywheel.LedgerTest do
     run
   end
 
+  # Full pages were making 100 round trips before review could start.
+  test "a page of receipt identities takes one set lookup" do
+    run = start!()
+    parent = self()
+    id = make_ref()
+    :ok = :telemetry.attach(id, [:ryker, :repo, :query], &__MODULE__.count_query/4, parent)
+    on_exit(fn -> :telemetry.detach(id) end)
+    records = for i <- 1..100, do: record("event-#{i}", "one")
+    assert {:ok, page} = command(run, "stage", %{"source" => "logs", "page" => page(records)})
+    assert length(page["page"]["records"]) == 100
+    count = receive_queries(0)
+    assert count == 1
+  end
+
+  def count_query(_event, _meas, meta, parent) do
+    if self() == parent and String.contains?(to_string(meta.query), "flywheel_receipts"),
+      do: send(parent, :counted)
+  end
+
+  defp receive_queries(count) do
+    receive do
+      :counted -> receive_queries(count + 1)
+    after
+      0 -> count
+    end
+  end
+
   defp start!(mode \\ "suggest", policy \\ policy()) do
     {:ok, run} =
       Flywheel.execute(%{

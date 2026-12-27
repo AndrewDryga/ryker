@@ -383,11 +383,32 @@ defmodule Ryker.Work.Validator do
         accumulated
       else
         [
-          "outcome.record_refs has unknown ref #{inspect(ref)} for this episode. Remove it if optional. Keep valid refs and open waits. For needed evidence, reuse a supporting ref or call cite_source if offered and use its returned record_ref. Qualify or remove unsupported claims."
+          "outcome.record_refs has unknown ref #{inspect(ref)} for this episode. " <>
+            missing_record_hint(ref, context.records)
           | accumulated
         ]
       end
     end)
+  end
+
+  defp missing_record_hint(ref, records) do
+    case String.split(ref, ":", parts: 3) do
+      ["record", kind, _id] when kind in ~w(goal_state event_wait input_request) ->
+        choices = for {key, %{kind: ^kind}} <- records, do: key
+
+        hint =
+          case Enum.sort(choices) do
+            [] -> ""
+            list when length(list) <= 5 -> " Saved #{kind} refs: #{Enum.join(list, ", ")}."
+            _many -> ""
+          end
+
+        "Read get_work_state for the exact current #{kind} record_ref. " <>
+          "Keep only the applicable saved refs and preserve open waits." <> hint
+
+      _other ->
+        "Remove it if optional. Keep valid refs and open waits. For needed evidence, reuse a supporting ref or call cite_source if offered and use its returned record_ref. Qualify or remove unsupported claims."
+    end
   end
 
   defp missing_artifact_violations(violations, final, context) do

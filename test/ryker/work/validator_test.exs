@@ -581,6 +581,22 @@ defmodule Ryker.Work.ValidatorTest do
     assert accepted.result.continuation == continuation
     assert accepted.result.delivery_document["message"] == document["message"]
 
+    # Three rejected answers left rollout verification undelivered. A source
+    # citation cannot stand in for a missing goal or the episode's open wait.
+    for ref <- [first_goal, wait_ref] do
+      broken =
+        update_in(
+          repaired["outcome"]["record_refs"],
+          &List.replace_at(&1, Enum.find_index(&1, fn item -> item == ref end), ref <> "0")
+        )
+
+      assert {:reject, errors} = Validator.validate(Jason.encode!(broken), context, @now)
+      message = Enum.find(errors, &String.contains?(&1, "unknown ref"))
+      assert message =~ "get_work_state"
+      assert message =~ ~r/\b#{Regex.escape(ref)}\b/
+      refute message =~ "cite_source"
+    end
+
     without_wait = update_in(repaired["outcome"]["record_refs"], &List.delete(&1, wait_ref))
     assert {:reject, [_ | _]} = Validator.validate(Jason.encode!(without_wait), context, @now)
   end

@@ -1,15 +1,10 @@
 defmodule Ryker.Flywheel.Findings do
   @moduledoc "Correlated proposals and explicit ownership transitions; shipping never proves improvement."
-  alias Ryker.Flywheel.{Finding, Protocol, Receipt, Run, Runs}
+  alias Ryker.Flywheel.{Finding, Protocol, Run, Runs}
   alias Ryker.{Reference, Repo}
 
-  def observe(%Run{} = run, attributes, identities) do
-    if not Protocol.finding?(attributes), do: Repo.rollback(:invalid_flywheel_finding)
+  def observe(%Run{} = run, attributes) do
     evidence = attributes["evidence"]
-
-    if not Enum.all?(evidence, &known?(&1, identities)),
-      do: Repo.rollback(:flywheel_evidence_not_reviewed)
-
     query = attributes["key"] |> Finding.Query.by_key() |> Finding.Query.lock_for_update()
 
     case Repo.fetch(query) do
@@ -25,13 +20,6 @@ defmodule Ryker.Flywheel.Findings do
           {:error, changeset} -> Repo.rollback(changeset)
         end
     end
-  end
-
-  defp known?(identity, identities) do
-    identity in identities or
-      Repo.exists?(
-        Receipt.Query.by_identity(identity["source"], identity["ref"], identity["version"])
-      )
   end
 
   def transition(%Run{} = run, id, operation, request) do
@@ -200,7 +188,7 @@ defmodule Ryker.Flywheel.Findings do
     if not Protocol.finding?(replacement) or replacement["key"] != finding.key,
       do: Repo.rollback(:invalid_flywheel_finding)
 
-    if not Enum.all?(replacement["evidence"], &known?(&1, [])),
+    if not Runs.reviewed?(replacement["evidence"]),
       do: Repo.rollback(:flywheel_evidence_not_reviewed)
 
     status = if finding.status in [:dismissed, :deferred], do: finding.status, else: :proposed
@@ -223,7 +211,7 @@ defmodule Ryker.Flywheel.Findings do
     evidence = request["evidence"]
 
     if not is_list(evidence) or evidence == [] or
-         not Enum.all?(evidence, &(Protocol.identity?(&1) and known?(&1, []))),
+         not Enum.all?(evidence, &Protocol.identity?/1) or not Runs.reviewed?(evidence),
        do: Repo.rollback(:flywheel_evidence_not_reviewed)
 
     %{
@@ -322,7 +310,7 @@ defmodule Ryker.Flywheel.Findings do
 
     if DateTime.compare(from, finding.shipped_at) == :lt or DateTime.compare(until, from) != :gt or
          DateTime.compare(until, Repo.now!()) == :gt or
-         not Enum.all?(outcome["evidence"], &known?(&1, [])),
+         not Runs.reviewed?(outcome["evidence"]),
        do: Repo.rollback(:flywheel_outcome_not_observed)
   end
 
