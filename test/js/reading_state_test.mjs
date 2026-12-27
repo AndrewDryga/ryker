@@ -49,8 +49,7 @@ function fixture(hash = "", {storage = {getItem() { return null }}} = {}) {
   // Evaluate the shipped hook module itself with its sibling modules stubbed.
   // Real LiveView patches are qualified separately in Chromium.
   hook = vm.runInNewContext(source.replace(/^import .*$/gm, "").replace(/^export /gm, "") + "\ncreateReadingStateHook()",
-    {document, window, location, sessionStorage: storage, keyFor: () => null,
-      keepDraft, pruneDrafts,
+    {document, window, location, sessionStorage: storage, pruneDrafts,
       createConversationControls: () => conversation,
       createComposer: () => ({input() {}, refresh() {}, submit() { return false }}),
       // No transcript on this page: the conversation anchor declines ownership.
@@ -198,6 +197,26 @@ test("a revoked body is closed and never reopened by the reader's earlier state"
   f.response.open = true
   f.rootListeners.get("toggle")({target: f.response})
   assert.equal(f.pushed.length, 0)
+})
+
+test("a timeline patch only writes the disclosures whose state needs restoring", () => {
+  // A live update wrote the open property on every disclosure in the timeline.
+  const f = fixture()
+  f.hook.mounted()
+  const writes = []
+  for (const node of [f.outer, f.response]) {
+    let open = node === f.outer
+    Object.defineProperty(node, "open", {get() { return open }, set(value) { open = value; writes.push(node.id) }})
+  }
+  f.hook.beforeUpdate()
+  f.hook.updated()
+  assert.deepEqual(writes, [])
+  f.hook.beforeUpdate()
+  f.response.open = true
+  writes.length = 0
+  f.hook.updated()
+  assert.deepEqual(writes, [f.response.id])
+  assert.equal(f.response.open, false)
 })
 
 test("a new validation attempt preserves focus on the same retained response", () => {

@@ -1,5 +1,4 @@
-import {draftKey as keyFor} from "./drafts.mjs"
-import {keepDraft, pruneDrafts} from "./draft-store.mjs"
+import {pruneDrafts} from "./draft-store.mjs"
 import {createConversationControls} from "./conversation.mjs"
 import {createComposer} from "./composer.mjs"
 import {captureReadingAnchor, restoreReadingAnchor} from "./history.mjs"
@@ -37,7 +36,6 @@ export function createReadingStateHook(environment = {}) {
   const win = environment.window || window
   const loc = environment.location || location
   const storage = environment.storage || (() => sessionStorage)
-  const draftKey = element => element.closest?.("form[phx-change]") ? null : keyFor(element, loc.pathname)
   // A heavy page takes seconds to connect, and its first live render closes a fold the reader
   // opened meanwhile, with nothing asking for its body (2026-09-30). Until the hook mounts, the
   // folds opened are remembered, then opened again, which loads them.
@@ -54,7 +52,6 @@ export function createReadingStateHook(environment = {}) {
     mounted() {
       this.active = true
       try { pruneDrafts(storage()) } catch (_) { /* Storage can be disabled. */ }
-      this.restoreDrafts()
       const pushEvent = (name, params, reply) => this.pushEvent(name, params, reply)
       this.conversation = createConversationControls(this.el, {storage, pushEvent})
       this.conversation.restore()
@@ -63,12 +60,8 @@ export function createReadingStateHook(environment = {}) {
       this.composer = createComposer({pushEvent, active: () => this.active, storage, location: loc})
       this.composer.refresh(this.el)
       this.onInput = event => {
-        this.conversation.input(event)
+        if (this.conversation.input(event)) return
         this.composer.input(event)
-        const key = draftKey(event.target)
-        if (key) {
-          try { keepDraft(storage(), key, event.target.value) } catch (_) { /* Storage can be disabled. */ }
-        }
       }
       this.onSubmit = event => {
         if (this.conversation.submit(event)) return
@@ -113,26 +106,24 @@ export function createReadingStateHook(environment = {}) {
     beforeUpdate() {
       this.readingURL = loc.href
       this.focusedID = this.el.contains(doc.activeElement) ? doc.activeElement.id : null
-      this.expanded = Array.from(this.el.querySelectorAll("details")).map((node, index) => ({
-        key: disclosureKey(node, index), open: node.open
-      }))
+      this.expanded = new Map()
+      this.el.querySelectorAll("details").forEach((node, index) => {
+        this.expanded.set(disclosureKey(node, index), node.open)
+      })
       this.scroll = win.scrollY
       // A conversation transcript is anchored to the row being read, not to a
       // pixel offset: pages prepend above it and late images resize under it.
       this.reading = captureReadingAnchor(this.el)
     },
     updated() {
-      const expanded = new Map((this.expanded || []).map(item => [item.key, item.open]))
       this.el.querySelectorAll("details").forEach((node, index) => {
-        const key = disclosureKey(node, index)
         // Privacy wins over the reader's selection. Once the server says a body
         // was revoked, expired or redacted, the disclosure it was read in closes
         // and no earlier open state reopens it.
-        if (node.dataset?.revoked) { node.open = false; return }
-        if (expanded.has(key)) node.open = expanded.get(key)
+        const open = node.dataset?.revoked ? false : this.expanded?.get(disclosureKey(node, index))
+        if (open !== undefined && open !== node.open) node.open = open
         if (node.open) loadInlineOutputs(node, (name, params, reply) => this.pushEvent(name, params, reply))
       })
-      this.restoreDrafts()
       this.conversation.refresh()
       this.composer.refresh(this.el)
       // LiveView restores input focus, but a replaced response body is not an
@@ -162,18 +153,6 @@ export function createReadingStateHook(environment = {}) {
         target.scrollIntoView({block: "start"})
       }
       return moveFocus
-    },
-    restoreDrafts() {
-      this.el.querySelectorAll("textarea, input[type=text], input[type=search]").forEach(element => {
-        const key = draftKey(element)
-        if (key && element !== doc.activeElement) {
-          // A storage failure leaves whatever is already typed in place.
-          try {
-            const value = storage().getItem(key)
-            if (value !== null) element.value = value
-          } catch (_) {}
-        }
-      })
     },
     // A save or reaction sent before the socket dropped never hears back.
     reconnected() {

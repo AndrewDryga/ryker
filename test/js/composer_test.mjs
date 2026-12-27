@@ -96,6 +96,27 @@ test("chosen files are named beside Attach files instead of the browser's own la
   assert.equal(c.attached.textContent, "")
 })
 
+test("the composer saves typed text and restores it before enabling Send, unless still focused", () => {
+  const drafts = new Map()
+  const c = composer({storage: () => ({
+    getItem: key => drafts.get(key) ?? null,
+    setItem: (key, value) => drafts.set(key, value)
+  })})
+  Object.assign(c.textarea, {name: "message", tagName: "TEXTAREA", value: "Unsaved", ownerDocument: {}})
+  c.form.elements = [c.textarea]
+  c.form.dataset.draftAction = "new"
+  c.controls.input({target: c.textarea})
+  assert.equal(drafts.get("ryker:draft:/conversations:new:message"), "Unsaved")
+  c.textarea.value = ""
+  c.controls.refresh(c.root)
+  assert.equal(c.textarea.value, "Unsaved")
+  assert.equal(c.button.disabled, false)
+  c.textarea.ownerDocument.activeElement = c.textarea
+  c.textarea.value = "Still typing"
+  c.controls.refresh(c.root)
+  assert.equal(c.textarea.value, "Still typing")
+})
+
 test("a file choice that breaks a limit is explained beside the composer at once and cleared once fixed", () => {
   // Andrew, 2026-09-19: the composer printed "Up to 2 files · 8 MiB" under
   // every draft and only complained on Send. Now nothing is printed until a

@@ -14,23 +14,36 @@ export const formatCountdown = seconds => {
   return seconds < 0 ? `Overdue by ${duration(-seconds)}` : `Next run in ${duration(seconds)}`
 }
 
+// Upcoming counts round down, so exactly 60 seconds becomes "less than a
+// minute" one second later. Overdue counts change on the boundary itself.
+const secondsUntilChange = seconds => {
+  if (seconds > 0 && seconds < 60) return seconds
+  const unit = Math.abs(seconds) >= 86400 ? 3600 : 60
+  return seconds > 0 ? seconds % unit + 1 : unit - (-seconds % unit)
+}
+
 export const createScheduleCountdown = (element, options = {}) => {
   const now = options.now || (() => performance.now())
-  const every = options.setInterval || globalThis.setInterval
-  const cancel = options.clearInterval || globalThis.clearInterval
+  const schedule = options.setTimeout || globalThis.setTimeout
+  const cancel = options.clearTimeout || globalThis.clearTimeout
   let remaining = 0
   let observedAt = 0
   let timer = null
   const render = () => {
-    element.textContent = formatCountdown(remaining - Math.floor((now() - observedAt) / 1000))
+    const elapsed = now() - observedAt
+    const seconds = remaining - Math.floor(elapsed / 1000)
+    const text = formatCountdown(seconds)
+    if (element.textContent !== text) element.textContent = text
+    timer = schedule(render, Math.ceil(secondsUntilChange(seconds) * 1000 - elapsed % 1000))
   }
   const reset = () => {
+    if (timer !== null) cancel(timer)
     remaining = Number(element.dataset.remainingSeconds)
     observedAt = now()
-    render()
+    if (Number.isFinite(remaining)) render()
   }
   return {
-    mounted() { reset(); timer = every(render, 1000) },
+    mounted: reset,
     updated: reset,
     destroyed() { if (timer !== null) cancel(timer) }
   }

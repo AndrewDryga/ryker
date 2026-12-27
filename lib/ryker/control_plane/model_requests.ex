@@ -452,6 +452,7 @@ defmodule Ryker.ControlPlane.ModelRequests do
       |> Work.Turn.Query.by_episode_id()
       |> Work.Turn.Query.by_session_ids(sessions)
       |> Work.Turn.Query.excluding_ids(Enum.map(turns, & &1.id))
+      |> EpisodeTrace.Query.select_session_contexts()
       |> Repo.all()
 
     for %Work.Turn{submission_fingerprint: fingerprint} = turn <- turns ++ older,

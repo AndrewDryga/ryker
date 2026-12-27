@@ -148,6 +148,32 @@ defmodule Ryker.ControlPlane.BriefingCountsTest do
            |> Enum.empty?()
   end
 
+  # The page used to read entire turns outside its window, including old
+  # responses and diagnostics, just to follow their frozen message chains.
+  test "a continued session reads an earlier page's messages without its diagnostics" do
+    first = frozen!("off-page", nil, items: [message("A", true)])
+
+    for i <- 1..21 do
+      continued!(first, [message("B#{i}", true)], first.turn.submission_fingerprint)
+    end
+
+    read = fn -> ModelRequests.timeline(first.episode.key, %{}) end
+    {{:ok, _}, before} = QueryWork.statements(read)
+
+    Repo.update_all(from(turn in Turn, where: turn.id == ^first.turn.id),
+      set: [last_error_code: "busy", last_error_detail: String.duplicate("Worker busy. ", 300)]
+    )
+
+    {{:ok, timeline}, after_error} = QueryWork.statements(read)
+    briefing = Enum.find(timeline.items, &(&1[:source_kind] == :work and &1.phase == :submission))
+    saved = briefing.counts["work_messages"].saved
+    assert saved.complete?
+    assert [%{"content" => %{"text" => "A"}}] = saved.messages
+
+    assert QueryWork.bytes_returned(after_error, "episode_work_turns") ==
+             QueryWork.bytes_returned(before, "episode_work_turns")
+  end
+
   test "a run retention removed ends the chain, and the row says only some are still kept" do
     first = frozen!("pruned", nil, items: [message("A", true)])
     second = continued!(first, [message("B", true)], first.turn.submission_fingerprint)

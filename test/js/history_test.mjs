@@ -8,7 +8,7 @@ const shellSource = readFileSync(new URL("../../priv/static/reading-state.mjs", 
 
 // The shipped shell hook with its real local helpers, so the test fails if
 // reading-state.mjs goes back to restoring a pixel offset on a transcript.
-async function shell(p) {
+async function shell(p, sessionStorage = {getItem: () => null, setItem() {}, removeItem() {}}) {
   const imports = {}
   for (const match of shellSource.matchAll(/^import \{([^}]+)\} from "\.\/([^"/]+\.mjs)"/gm)) {
     const module = await import(new URL(`../../priv/static/${match[2]}`, import.meta.url))
@@ -25,7 +25,7 @@ async function shell(p) {
   globalThis.window = p.win
   globalThis.document = document
   const hook = vm.runInNewContext(shellSource.replace(/^import .*$/gm, "").replace(/^export /gm, "") + "\ncreateReadingStateHook()",
-    {...imports, document, window: p.win, location, sessionStorage: {getItem: () => null, setItem() {}, removeItem() {}}})
+    {...imports, document, window: p.win, location, sessionStorage})
   return Object.assign({el: root, pushEvent() {}}, hook)
 }
 
@@ -117,6 +117,60 @@ test("older rows inserted above keep the row being read at the same offset", () 
   assert.equal(restoreReadingAnchor(reading, p.doc), true)
   assert.equal(p.win.scrollY, 520 + 210)
   assert.equal(p.doc.getElementById("m2").getBoundingClientRect().top, -20)
+})
+
+test("a long transcript finds the first visible row without measuring the entire history", () => {
+  // Both LiveView hooks capture the anchor before each patch. Near the latest
+  // message each one measured all the way down from the oldest loaded page.
+  const p = page({rows: Array.from({length: 1024}, (_, i) => [`m${i}`, 50 + i % 100])})
+  let measured = 0
+  for (const row of p.container.children) {
+    const rect = row.getBoundingClientRect.bind(row)
+    row.getBoundingClientRect = () => { measured++; return rect() }
+  }
+  const scroller = p.scroller()
+  scroller.viewportTop = () => 40
+  for (const index of [999, 0, 512, 1023]) {
+    const top = 100 + p.container.children.slice(0, index).reduce((sum, row) => sum + row.height, 0)
+    // A row ending exactly at the viewport edge is already out of sight.
+    p.win.scrollY = top - 40
+    measured = 0
+    const reading = captureReadingAnchor(p.container, {scroller})
+    assert.deepEqual(reading.anchor, {id: `m${index}`, offset: 0})
+    assert.ok(measured <= 12, `measured ${measured} rows`)
+  }
+  p.win.scrollY = p.doc.documentElement.scrollHeight
+  assert.equal(captureReadingAnchor(p.container, {scroller}).anchor, null)
+})
+
+test("a live patch leaves closed editors alone and typing in an editor saves the draft once", async () => {
+  // The shell queried session storage for every hidden editor on every patch
+  // and wrote the same edit and draft index twice per input.
+  const p = page()
+  p.win.location.pathname = "/conversations/conv-a"
+  let reads = 0
+  const writes = []
+  const hook = await shell(p, {
+    getItem(key) { if (key.startsWith("ryker:draft:")) reads++; return null },
+    setItem(key) { if (key.startsWith("ryker:draft:")) writes.push(key) },
+    removeItem() {}
+  })
+  const fields = Array.from({length: 100}, (_, i) => {
+    const form = {matches: name => name === ".lab-edit-form", dataset: {labEdit: i.toString(), draftAction: `message:${i}`}}
+    return {form, name: "message", tagName: "TEXTAREA", value: "Edit", closest: selector => form.matches(selector) ? form : null}
+  })
+  hook.el.querySelectorAll = selector => selector.includes("textarea") ? fields : []
+  try {
+    hook.mounted()
+    reads = 0
+    hook.beforeUpdate()
+    hook.updated()
+    hook.onInput({target: fields[5]})
+    assert.deepEqual({reads, writes}, {reads: 0, writes: ["ryker:draft:/conversations/conv-a:message:5:message"]})
+  } finally {
+    delete globalThis.window
+    delete globalThis.document
+  }
 })
 
 test("the shell hook keeps the reader's row in place across a patch that prepends history", async () => {

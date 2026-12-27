@@ -1,4 +1,5 @@
-import {captureDrafts, acceptDrafts, sendDraft, validateDraft, validateFiles} from "./drafts.mjs"
+import {draftKey, captureDrafts, acceptDrafts, sendDraft, validateDraft, validateFiles} from "./drafts.mjs"
+import {keepDraft} from "./draft-store.mjs"
 import {followSentDraft} from "./conversation.mjs"
 
 // The conversation composer posts through fetch rather than a LiveView event
@@ -49,9 +50,21 @@ export function createComposer({pushEvent, active, storage, location: loc}) {
     if (attached) attached.textContent = chosen.map(file => file.name).join(", ")
   }
 
-  // After a render or a restored draft, which fires no input event.
+  // Restore only composer drafts here. The conversation controls load each
+  // editor's draft when it opens and keep the active edit through patches.
   function refresh(root) {
-    Array.from(root?.querySelectorAll?.("form.composer") || []).forEach(sync)
+    for (const form of root.querySelectorAll("form.composer")) {
+      if (!form.matches("form[phx-change]")) {
+        for (const {key, element} of captureDrafts(form, loc.pathname)) {
+          if (element === element.ownerDocument?.activeElement) continue
+          try {
+            const value = storage().getItem(key)
+            if (value !== null && value !== element.value) element.value = value
+          } catch (_) { /* A storage failure leaves the typed text in place. */ }
+        }
+      }
+      sync(form)
+    }
   }
 
   function input(event) {
@@ -60,6 +73,10 @@ export function createComposer({pushEvent, active, storage, location: loc}) {
     form.querySelector("textarea")?.setCustomValidity("")
     if (event.target.type === "file") showFileProblem(form, validateFiles(Array.from(event.target.files || [])))
     sync(form)
+    const key = !form.matches("form[phx-change]") && draftKey(event.target, loc.pathname)
+    if (key) {
+      try { keepDraft(storage(), key, event.target.value) } catch (_) { /* Storage can be disabled. */ }
+    }
   }
 
   // Returns true when the event was a composer submission this owns.

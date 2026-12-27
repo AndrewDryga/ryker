@@ -67,10 +67,21 @@ export const captureReadingAnchor = (root, options = {}) => {
   if (!container) return null
   const scroller = options.scroller || scrollerFor(container, options.window, options.document)
   const viewportTop = scroller.viewportTop()
+  // The stream stacks its message articles in document order, so their
+  // bottom edges stay sorted even as images and editors change their heights.
+  const rows = container.children
+  let start = 0, end = rows.length
   let anchor = null
-  for (const row of container.children) {
+  while (start < end) {
+    const index = Math.floor((start + end) / 2)
+    const row = rows[index]
     const rect = row.getBoundingClientRect()
-    if (rect.bottom > viewportTop) { anchor = {id: row.id, offset: rect.top - viewportTop}; break }
+    if (rect.bottom > viewportTop) {
+      anchor = {id: row.id, offset: rect.top - viewportTop}
+      end = index
+    } else {
+      start = index + 1
+    }
   }
   return {
     anchor, container, scroller,

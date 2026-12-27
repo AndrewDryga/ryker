@@ -38,6 +38,15 @@ defmodule Ryker.ControlPlane.EpisodeTrace.Query do
     |> select([ingress_inbox_entries: e], struct(e, ^fields))
   end
 
+  @doc "Only the frozen submission and its chain and retention markers for older turns."
+  def select_session_contexts(queryable) do
+    from([episode_work_turns: t] in queryable,
+      where: not is_nil(t.submission_fingerprint),
+      select:
+        struct(t, [:session_id, :submission_fingerprint, :operational_pruned_at, :submission])
+    )
+  end
+
   @doc "One retained output selected by the delivered turn in this episode."
   def delivered_artifact(episode_id, turn_id, ref) do
     from(a in Artifacts.OutputArtifact,
