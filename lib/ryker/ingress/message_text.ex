@@ -132,13 +132,13 @@ defmodule Ryker.Ingress.MessageText do
   defp flatten(%{} = value, path) do
     value
     |> Enum.sort_by(&elem(&1, 0))
-    |> Enum.flat_map(fn {key, nested} -> flatten(nested, join(path, to_string(key))) end)
+    |> Stream.flat_map(fn {key, nested} -> flatten(nested, join(path, to_string(key))) end)
   end
 
   defp flatten(value, path) when is_list(value) do
     value
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {nested, index} -> flatten(nested, "#{path}[#{index}]") end)
+    |> Stream.with_index()
+    |> Stream.flat_map(fn {nested, index} -> flatten(nested, "#{path}[#{index}]") end)
   end
 
   defp flatten(nil, _path), do: []

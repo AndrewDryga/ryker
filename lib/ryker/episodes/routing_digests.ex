@@ -87,17 +87,19 @@ defmodule Ryker.Episodes.RoutingDigests do
   @spec refresh_in_transaction(Episode.t(), Event.t()) :: :ok | {:error, term()}
   def refresh_in_transaction(%Episode{} = episode, %Event{kind: :input_admitted} = event) do
     events = admitted_events(episode.id, event)
+    {texts, identifiers} = events |> Enum.map(&input_terms(input_content(&1))) |> Enum.unzip()
+    latest = List.last(events)
 
     attributes = %{
       episode_id: episode.id,
-      objective: bounded(objective(events), @objective_bytes),
-      latest_development: bounded(latest_development(events), @development_bytes),
-      search_text: bounded(search_text(events), @search_bytes),
-      anchor_keys: anchor_keys_for(events),
+      objective: bounded(hd(texts), @objective_bytes),
+      latest_development: bounded(latest_development(texts), @development_bytes),
+      search_text: bounded(search_text(texts), @search_bytes),
+      anchor_keys: anchor_keys_for(identifiers),
       conversation_refs: conversation_refs(events),
       input_count: length(events),
-      covered_through_sequence: events |> List.last() |> Map.fetch!(:sequence),
-      covered_through_at: events |> List.last() |> Map.fetch!(:occurred_at),
+      covered_through_sequence: latest.sequence,
+      covered_through_at: latest.occurred_at,
       latest_revision: latest_revision(events)
     }
 
@@ -155,16 +157,6 @@ defmodule Ryker.Episodes.RoutingDigests do
     |> Event.Query.by_kind(:input_admitted)
     |> Event.Query.ordered_by_sequence_desc()
     |> Event.Query.limit_to(1)
-  end
-
-  @spec fetch_many([Ecto.UUID.t()]) :: %{Ecto.UUID.t() => RoutingDigest.t()}
-  def fetch_many([]), do: %{}
-
-  def fetch_many(episode_ids) do
-    episode_ids
-    |> RoutingDigest.Query.by_episode_ids()
-    |> Repo.all()
-    |> Map.new(&{&1.episode_id, &1})
   end
 
   @doc "Each episode's current title, for the episodes that have one."
@@ -284,22 +276,19 @@ defmodule Ryker.Episodes.RoutingDigests do
     Enum.sort_by(stored ++ [event], & &1.sequence)
   end
 
-  defp objective([first | _rest]), do: input_text(first)
-
   defp latest_development([_only]), do: nil
-  defp latest_development(events), do: events |> List.last() |> input_text()
+  defp latest_development(texts), do: List.last(texts)
 
-  defp search_text(events) do
-    events
-    |> Enum.map(&input_text/1)
+  defp search_text(texts) do
+    texts
     |> Enum.reject(&(&1 == ""))
     |> Enum.uniq()
     |> Enum.join("\n")
   end
 
-  defp anchor_keys_for(events) do
-    events
-    |> Enum.flat_map(&(&1 |> input_content() |> input_identifiers()))
+  defp anchor_keys_for(identifiers) do
+    identifiers
+    |> Enum.concat()
     |> Enum.uniq()
     |> anchor_keys()
     |> Enum.take(@maximum_anchors)
@@ -309,17 +298,21 @@ defmodule Ryker.Episodes.RoutingDigests do
   What one input names, as routing searches with it and remembers it: the identifiers in its
   words, and the links and alert labels it carries outside them (`RecallText.references/1`).
   """
-  @spec input_identifiers(term()) :: [String.t()]
-  def input_identifiers(nil), do: []
+  @spec input_terms(term()) :: {String.t(), [String.t()]}
+  def input_terms(nil), do: {"", []}
 
-  def input_identifiers(content) do
+  def input_terms(content) do
+    text = Ingress.RecallText.from(content)
     %{links: links, labels: labels} = Ingress.RecallText.references(content)
 
-    [Ingress.RecallText.from(content), Enum.join(links, " ")]
-    |> identifiers()
-    |> Kernel.++(labels)
-    |> Enum.uniq()
-    |> Enum.take(64)
+    keys =
+      [text, Enum.join(links, " ")]
+      |> identifiers()
+      |> Kernel.++(labels)
+      |> Enum.uniq()
+      |> Enum.take(64)
+
+    {text, keys}
   end
 
   @doc """
@@ -473,13 +466,6 @@ defmodule Ryker.Episodes.RoutingDigests do
     events
     |> Enum.map(&(&1.payload["revision"] || 1))
     |> Enum.max()
-  end
-
-  defp input_text(event) do
-    case input_content(event) do
-      nil -> ""
-      content -> Ingress.RecallText.from(content)
-    end
   end
 
   defp input_content(%Event{payload: %{"payload" => payload}}) when is_map(payload),

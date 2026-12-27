@@ -287,7 +287,7 @@ defmodule Ryker.Admission.SearchBenchmarkTest do
   defp key(text), do: digest(text)
 
   # A message is its words, or the Slack message an alert arrived as, read as admission reads
-  # it: its search text and everything it names outside it (`RoutingDigests.input_identifiers/1`).
+  # it: its search text and everything it names outside it (`RoutingDigests.input_terms/1`).
   defp content(%{"content" => content}), do: content
   defp content(%{"text" => text}), do: %{"text" => text}
 
@@ -327,14 +327,14 @@ defmodule Ryker.Admission.SearchBenchmarkTest do
       transport: "slack"
     }
 
-    text = message_text(message)
+    {text, identifiers} = RoutingDigests.input_terms(content(message))
 
     request = %{
       scope: CorrelationScope.for_destination(destination),
       transport: "slack",
       thread_ref: destination.thread_ref,
       text: text,
-      identifiers: RoutingDigests.input_identifiers(content(message)),
+      identifiers: identifiers,
       native_input_id: "slack-message:benchmark:#{System.unique_integer([:positive])}",
       execution_mode: :live,
       repository_ref: nil,

@@ -2,6 +2,26 @@ defmodule Ryker.GitHub.PayloadTest do
   use ExUnit.Case, async: true
   alias Ryker.GitHub.Payload
 
+  # Rebuilding a thousand-element list once per cut made refusal quadratic.
+  test "a push larger than the budget even at minimum text size is rejected in one pass" do
+    commits = List.duplicate(%{"message" => String.duplicate("a", 1200)}, 1000)
+    {:reductions, start} = Process.info(self(), :reductions)
+    assert Payload.fit(%{"commits" => commits}, 48_000) == {:error, :too_large}
+    {:reductions, finish} = Process.info(self(), :reductions)
+    assert finish - start < 4_000_000
+  end
+
+  # A push walked every discarded file path before removing its file lists.
+  test "discarded paths cost no work per file when reducing a push" do
+    commit = %{"message" => "kept", "added" => List.duplicate("path", 20_000)}
+    push = %{"commits" => [commit], "head_commit" => commit}
+    kept = %{"message" => "kept"}
+    {:reductions, start} = Process.info(self(), :reductions)
+    assert Payload.fit(push, 48_000) == {:ok, %{"commits" => [kept], "head_commit" => kept}}
+    {:reductions, finish} = Process.info(self(), :reductions)
+    assert finish - start < 30_000
+  end
+
   # Each long commit message used to make the router sort and encode
   # the entire push again, including every message it had already cut.
   test "many long commit messages are cut in one pass in their original tie order" do

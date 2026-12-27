@@ -62,21 +62,20 @@ defmodule Ryker.Admission.CandidateSearch do
     origins = thread_origin_ids(request, scope)
 
     ranked_text = text_lane(request, scope, weights)
-    ranked_meaning = meaning_lane(request, scope)
 
     lanes =
       %{
         identity: identity_lane(request, scope, anchors),
         thread: thread_lane(request, scope, origins),
         text: Enum.map(ranked_text, &elem(&1, 0)),
-        meaning: Enum.map(ranked_meaning, &elem(&1, 0)),
+        meaning: meaning_lane(request, scope),
         recent_active: recent_active_lane(request, scope)
       }
 
-    owner = source_owner(request)
+    owner = Repo.one(CandidateSearch.Query.source_owner_id(request))
 
     ranks = %{
-      text: Map.new(ranked_text, fn {episode, rank} -> {episode.id, rank} end),
+      text: Map.new(ranked_text),
       thread_origins: MapSet.new(origins)
     }
 
@@ -138,30 +137,8 @@ defmodule Ryker.Admission.CandidateSearch do
     ids = MapSet.new(eligible, & &1.episode.id)
 
     Map.new(lanes, fn {lane, rows} ->
-      {Atom.to_string(lane), Enum.count(rows, &(not MapSet.member?(ids, &1.id)))}
+      {Atom.to_string(lane), Enum.count(rows, &(not MapSet.member?(ids, &1)))}
     end)
-  end
-
-  defp source_owner(
-         %{
-           native_input_id: native_input_id,
-           transport: transport,
-           execution_mode: mode
-         } = request
-       ) do
-    case Episodes.Origins.fetch_current_owner(native_input_id, transport, mode) do
-      {:ok, {%Episodes.Episode{} = episode, _revision}} ->
-        eligible =
-          episode.id
-          |> Episodes.Episode.Query.by_id()
-          |> CandidateSearch.Query.in_work_scope(request.work_scope)
-          |> Repo.exists?()
-
-        if eligible, do: episode
-
-      {:error, :not_found} ->
-        nil
-    end
   end
 
   defp identity_lane(_request, _scope, []), do: []
@@ -262,17 +239,7 @@ defmodule Ryker.Admission.CandidateSearch do
       )
       |> Repo.all()
 
-    top
-    |> Enum.map(fn {id, matched} -> {id, min(matched / total, 1.0)} end)
-    |> ranked_episodes()
-  end
-
-  defp ranked_episodes([]), do: []
-
-  defp ranked_episodes(top) do
-    ids = Enum.map(top, &elem(&1, 0))
-    episodes = ids |> Episodes.Episode.Query.by_ids() |> Repo.all() |> Map.new(&{&1.id, &1})
-    Enum.map(top, fn {id, rank} -> {Map.fetch!(episodes, id), rank} end)
+    Enum.map(top, fn {id, matched} -> {id, min(matched / total, 1.0)} end)
   end
 
   defp quote_lexeme(lexeme), do: "'" <> String.replace(lexeme, "'", "''") <> "'"
@@ -286,7 +253,6 @@ defmodule Ryker.Admission.CandidateSearch do
     request
     |> CandidateSearch.Query.meaning_lane(scope, model, vector, @meaning_floor, @lane_limit)
     |> Repo.all()
-    |> ranked_episodes()
   end
 
   defp meaning_lane(_request, _scope), do: []
@@ -314,50 +280,31 @@ defmodule Ryker.Admission.CandidateSearch do
     do: Repo.all(CandidateSearch.Query.recent_active_lane(request, scope, @lane_limit))
 
   defp pool(lanes, owner, request, anchor_weights, ranks) do
-    anchors = Map.keys(anchor_weights)
-
-    lane_entries =
-      @lanes
-      |> Enum.flat_map(fn lane ->
-        lanes |> Map.fetch!(lane) |> Enum.map(&{&1, lane})
-      end)
-
-    grouped =
-      Enum.reduce(lane_entries, %{}, fn {episode, lane}, acc ->
-        Map.update(acc, episode.id, {episode, [lane]}, fn {stored, found} ->
-          {stored, found ++ [lane]}
-        end)
-      end)
-
-    grouped =
-      case owner do
-        nil ->
-          grouped
-
-        %Episodes.Episode{} = episode ->
-          Map.put_new(grouped, episode.id, {episode, [:source_owner]})
-      end
-
+    # A match in several lanes still needs only one copy of the episode.
+    matches = for lane <- @lanes, id <- Map.fetch!(lanes, lane), do: {id, lane}
+    grouped = Enum.group_by(matches, &elem(&1, 0), &elem(&1, 1))
+    grouped = if owner, do: Map.put_new(grouped, owner, [:source_owner]), else: grouped
     ids = Map.keys(grouped)
-    digests = Episodes.RoutingDigests.fetch_many(ids)
+    candidates = if ids == [], do: [], else: Repo.all(CandidateSearch.Query.candidates(ids))
     claims = Episodes.CorrelationClaims.active_by_episode(ids)
     repositories = pinned_repositories(ids)
     similarities = similarities(request, ids)
 
-    grouped
-    |> Enum.map(fn {id, {episode, found}} ->
-      digest = Map.get(digests, id)
+    candidates
+    |> Enum.map(fn {episode, digest} ->
+      id = episode.id
+      weights = reference_weights(digest, anchor_weights)
 
       %{
         episode: episode,
         digest: digest,
-        lanes: Enum.uniq(found),
+        lanes: Map.fetch!(grouped, id),
         text_rank: Map.get(ranks.text, id, 0.0),
         meaning: Map.get(similarities, id),
-        anchor_overlap: anchor_overlap(digest, anchors),
-        reference_weights: reference_weights(digest, anchor_weights),
+        anchor_overlap: length(weights),
+        reference_weights: weights,
         origin_in_thread: MapSet.member?(ranks.thread_origins, id),
-        source_owner: owner != nil and owner.id == id,
+        source_owner: owner == id,
         claims: Map.get(claims, id, []),
         repository_ref: Map.get(repositories, id)
       }
@@ -394,12 +341,7 @@ defmodule Ryker.Admission.CandidateSearch do
   defp anchor_weights(searchable, total, anchors) do
     common = max(@common_floor, total * @common_share)
 
-    counts =
-      searchable
-      |> CandidateSearch.Query.anchor_keys_sharing(anchors)
-      |> Repo.all()
-      |> Enum.flat_map(&Enum.uniq/1)
-      |> Enum.frequencies()
+    counts = searchable |> CandidateSearch.Query.anchor_counts(anchors) |> Repo.all() |> Map.new()
 
     Map.new(anchors, fn anchor ->
       count = Map.get(counts, anchor, 0)
@@ -414,19 +356,6 @@ defmodule Ryker.Admission.CandidateSearch do
   defp reference_weights(nil, _anchor_weights), do: []
 
   defp reference_weights(%Episodes.RoutingDigest{anchor_keys: keys}, anchor_weights) do
-    keys
-    |> Enum.uniq()
-    |> Enum.flat_map(fn key ->
-      case Map.fetch(anchor_weights, key) do
-        {:ok, weight} -> [weight]
-        :error -> []
-      end
-    end)
-    |> Enum.sort(:desc)
+    anchor_weights |> Map.take(keys) |> Map.values() |> Enum.sort(:desc)
   end
-
-  defp anchor_overlap(nil, _anchors), do: 0
-
-  defp anchor_overlap(%Episodes.RoutingDigest{anchor_keys: keys}, anchors),
-    do: keys |> MapSet.new() |> MapSet.intersection(MapSet.new(anchors)) |> MapSet.size()
 end

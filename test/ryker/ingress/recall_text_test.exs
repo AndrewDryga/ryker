@@ -2,6 +2,28 @@ defmodule Ryker.Ingress.RecallTextTest do
   use ExUnit.Case, async: true
   alias Ryker.Ingress.RecallText
 
+  # Each admission rebuilds its search text from retained inputs. Searching
+  # 16 parts used to walk the rest of every large structured notification.
+  test "only the first sixteen unique, nonblank parts contribute to recall" do
+    entries = Enum.map(1..4_000, &%{"summary" => Integer.to_string(&1)})
+    payload = %{"entries" => [%{"summary" => " "}, hd(entries) | entries]}
+    expected = Enum.join(1..16, "\n")
+    {:reductions, start} = Process.info(self(), :reductions)
+    assert RecallText.from(payload) == expected
+    {:reductions, finish} = Process.info(self(), :reductions)
+    assert finish - start < 40_000
+  end
+
+  # The old length check scanned the whole pasted log after cutting it.
+  test "word boundaries only need the first grapheme after a full Unicode preview" do
+    head = String.duplicate("é", 512)
+    payload = %{"title" => head <> " " <> String.duplicate("é", 60_000)}
+    {:reductions, start} = Process.info(self(), :reductions)
+    assert RecallText.from(payload) == head
+    {:reductions, finish} = Process.info(self(), :reductions)
+    assert finish - start < 40_000
+  end
+
   test "a source envelope preserves the message's attachment heading footer and links" do
     # The later rollout review missed an already learned correction because
     # searching its envelope omitted HCP Terraform and the workspace heading.

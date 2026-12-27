@@ -3,6 +3,17 @@ defmodule Ryker.Ingress.MessageTextTest do
   alias Ryker.Ingress.MessageText
   alias Ryker.Transcription
 
+  # Rendering a 200-line excerpt used to build a string for every item,
+  # even when thousands of trailing rows never reached a prompt.
+  test "structured text stops after 200 nonempty lines in path order" do
+    value = %{"entries" => [nil | Enum.to_list(1..10_000)]}
+    expected = Enum.map_join(1..200, "\n", &"entries[#{&1}]: #{&1}")
+    {:reductions, start} = Process.info(self(), :reductions)
+    assert MessageText.from(value) == expected
+    {:reductions, finish} = Process.info(self(), :reductions)
+    assert finish - start < 60_000
+  end
+
   # Messages Ryker recorded in #test on 2026-09-27, as it kept them.
   @retained "testdata/slack/retained-messages-2026-09-27.json"
             |> File.read!()

@@ -13,6 +13,7 @@ defmodule Ryker.Ingress.RecallText do
   # transcribe says so.
   @fields ~w(title text transcript transcript_unavailable body description summary fallback)
   @part_characters 512
+  @maximum_parts 16
 
   def from(content) do
     content = MessageText.content(content)
@@ -107,7 +108,12 @@ defmodule Ryker.Ingress.RecallText do
   defp bounded_list(values), do: values |> Enum.uniq() |> Enum.take(@maximum_references)
 
   defp fields(content) do
-    texts = content |> fragments(0) |> Enum.reject(&(String.trim(&1) == "")) |> Enum.uniq()
+    texts =
+      content
+      |> fragments(0)
+      |> Stream.reject(&(String.trim(&1) == ""))
+      |> Stream.uniq()
+      |> Enum.take(@maximum_parts)
 
     case texts do
       [] -> String.slice(CanonicalJSON.encode!(content), 0, 4000)
@@ -116,19 +122,25 @@ defmodule Ryker.Ingress.RecallText do
   end
 
   defp bounded(texts),
-    do: texts |> Enum.take(16) |> Enum.map_join("\n", &cut/1)
+    do: texts |> Enum.take(@maximum_parts) |> Enum.map_join("\n", &cut/1)
 
   # A part ends at its last whole word before the limit. Cut inside a link, the rest of it was
   # an identifier unrelated alerts shared (".../alerting/sil" in 14 Tenant alerts, ID4,
   # 2026-09-30). Text with nowhere to cut, one long token or a script written without spaces,
   # is cut where the limit falls.
-  defp cut(text) do
-    head = String.slice(text, 0, @part_characters)
+  defp cut(text) when byte_size(text) <= @part_characters, do: text
 
-    cond do
-      String.length(text) <= @part_characters -> text
-      String.match?(String.at(text, @part_characters), ~r/\s/u) -> head
-      true -> head |> String.replace(~r/\s+\S*\z/u, "") |> non_empty(head)
+  defp cut(text) do
+    {head, rest} = String.split_at(text, @part_characters)
+
+    case String.next_grapheme(rest) do
+      nil ->
+        text
+
+      {next, _} ->
+        if String.match?(next, ~r/\s/u),
+          do: head,
+          else: head |> String.replace(~r/\s+\S*\z/u, "") |> non_empty(head)
     end
   end
 
@@ -138,14 +150,14 @@ defmodule Ryker.Ingress.RecallText do
   defp fragments(value, depth) when is_map(value) and depth < 16 do
     value
     |> Enum.sort_by(fn {key, _} -> {Enum.find_index(@fields, &(&1 == key)) || 99, key} end)
-    |> Enum.flat_map(fn
+    |> Stream.flat_map(fn
       {key, text} when key in @fields and is_binary(text) -> [text]
       {_key, nested} -> fragments(nested, depth + 1)
     end)
   end
 
   defp fragments(value, depth) when is_list(value) and depth < 16,
-    do: Enum.flat_map(value, &fragments(&1, depth + 1))
+    do: Stream.flat_map(value, &fragments(&1, depth + 1))
 
   defp fragments(_, _), do: []
 end

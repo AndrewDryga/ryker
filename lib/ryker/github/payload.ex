@@ -18,7 +18,7 @@ defmodule Ryker.GitHub.Payload do
 
   @spec fit(map(), pos_integer()) :: {:ok, map()} | {:error, :too_large}
   def fit(payload, budget) when is_map(payload) and is_integer(budget) and budget > 0,
-    do: payload |> without_api_links() |> without_file_lists() |> cut_to(budget)
+    do: payload |> without_file_lists() |> without_api_links() |> cut_to(budget)
 
   defp without_api_links(%{} = map) do
     for {key, value} <- map, not api_link?(key, value), into: %{} do
@@ -56,14 +56,21 @@ defmodule Ryker.GitHub.Payload do
   defp cut_to(payload, budget) do
     excess = CanonicalJSON.encoded_size(payload) - budget
 
-    if excess > 0 do
-      payload
-      |> long_texts([])
-      |> Enum.sort_by(fn {_path, text} -> byte_size(text) end, :desc)
-      |> cut_texts(payload, excess)
-    else
-      {:ok, payload}
-    end
+    if excess > 0,
+      do: fit_texts(long_texts(payload, []), payload, budget, excess),
+      else: {:ok, payload}
+  end
+
+  # Cutting at a UTF-8 boundary can save at most three more bytes. If even
+  # these strings alone cannot fit, avoid rebuilding the list for every cut.
+  defp fit_texts(texts, _payload, budget, _excess)
+       when length(texts) * (@shortest_cut - 3) > budget,
+       do: {:error, :too_large}
+
+  defp fit_texts(texts, payload, _budget, excess) do
+    texts
+    |> Enum.sort_by(fn {_path, text} -> byte_size(text) end, :desc)
+    |> cut_texts(payload, excess)
   end
 
   defp cut_texts(_texts, payload, excess) when excess <= 0, do: {:ok, payload}

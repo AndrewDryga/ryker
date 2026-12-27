@@ -165,7 +165,9 @@ defmodule Ryker.Admission do
   defp build_context_locked(input, entry, settings, captured) do
     with :ok <- lock_conversation(input),
          :ok <- source_owner_work_scope(input, entry),
-         {:ok, candidates, routing_receipt} <- candidates(input, entry, settings) do
+         {text, identifiers} = Episodes.RoutingDigests.input_terms(input.content),
+         {:ok, candidates, routing_receipt} <-
+           candidates(input, entry, settings, text, identifiers) do
       %Context{
         active_episode_fingerprint:
           active_episode_fingerprint_for_destination(
@@ -191,15 +193,13 @@ defmodule Ryker.Admission do
         slack_addressing: slack_addressing(entry),
         observations:
           entry
-          |> Learning.Observations.related_context(entry.repository_ref, [
-            Ingress.RecallText.from(input.content)
-          ])
+          |> Learning.Observations.related_context(entry.repository_ref, [text])
           |> Enum.take(5),
         knowledge:
           Knowledge.context(
             entry,
             entry.repository_ref,
-            {:related, Ingress.RecallText.from(input.content)},
+            {:related, text},
             8
           )
       }
@@ -461,25 +461,12 @@ defmodule Ryker.Admission do
   # environment cannot move that source or offer its old findings, and a model
   # cannot satisfy both rules. Block once before spending a routing turn.
   defp source_owner_work_scope(input, entry) do
-    case Episodes.Origins.fetch_current_owner(
-           input.native_input_id,
-           input.destination.transport,
-           entry.execution_mode
-         ) do
-      {:ok, {episode, _revision}} ->
-        allowed =
-          episode.id
-          |> Episodes.Episode.Query.by_id()
-          |> CandidateSearch.Query.in_work_scope(work_scope(entry))
-          |> Repo.exists?()
+    outside =
+      CandidateSearch.Query.owner_outside_scope(input, entry.execution_mode, work_scope(entry))
 
-        if allowed,
-          do: :ok,
-          else: {:error, {:admission_execution_blocked, :source_owner_scope_changed}}
-
-      {:error, :not_found} ->
-        :ok
-    end
+    if Repo.exists?(outside),
+      do: {:error, {:admission_execution_blocked, :source_owner_scope_changed}},
+      else: :ok
   end
 
   @doc """
@@ -1592,7 +1579,7 @@ defmodule Ryker.Admission do
   # most 200 eligible episodes, the exact source item's owner is resolved
   # separately so no lane cap can hide it, and ranking chooses at most twenty
   # options while reserving places for supported matches outside this thread.
-  defp candidates(input, entry, settings) do
+  defp candidates(input, entry, settings, text, identifiers) do
     scope = CorrelationScope.for_input(input)
 
     %{selected: selected, receipt: receipt} =
@@ -1600,8 +1587,8 @@ defmodule Ryker.Admission do
         scope: scope,
         transport: input.destination.transport,
         thread_ref: input.destination.thread_ref,
-        text: Ingress.RecallText.from(input.content),
-        identifiers: Episodes.RoutingDigests.input_identifiers(input.content),
+        text: text,
+        identifiers: identifiers,
         native_input_id: input.native_input_id,
         execution_mode: entry.execution_mode,
         repository_ref: entry.repository_ref,

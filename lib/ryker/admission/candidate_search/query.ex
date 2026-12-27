@@ -69,7 +69,9 @@ defmodule Ryker.Admission.CandidateSearch.Query do
   end
 
   @doc "Episodes whose latest Work session belongs to the incoming environment and Emisar connection."
-  def in_work_scope(queryable, work_scope) do
+  def in_work_scope(queryable, work_scope), do: where(queryable, ^matches_scope(work_scope))
+
+  defp matches_scope(work_scope) do
     latest = latest_work_session()
 
     matching =
@@ -102,16 +104,12 @@ defmodule Ryker.Admission.CandidateSearch.Query do
       )
 
     if Enum.all?(work_scope, fn {_field, value} -> is_nil(value) end) do
-      where(
-        queryable,
+      dynamic(
         exists(matching) or
           (not exists(latest) and (not exists(clarification) or exists(matching_clarification)))
       )
     else
-      where(
-        queryable,
-        exists(matching) or (not exists(latest) and exists(matching_clarification))
-      )
+      dynamic(exists(matching) or (not exists(latest) and exists(matching_clarification)))
     end
   end
 
@@ -131,6 +129,41 @@ defmodule Ryker.Admission.CandidateSearch.Query do
     )
   end
 
+  # Match the latest revision first. An ineligible owner must not expose an
+  # older revision from a different work scope.
+  defp current_owner(native_input_id, transport, execution_mode) do
+    current =
+      native_input_id
+      |> Episodes.Origin.Query.current_owner(transport, execution_mode)
+      |> exclude(:select)
+      |> select([origin], origin.episode_id)
+
+    from(e in Episodes.Episode.Query.all(), where: e.id in subquery(current))
+  end
+
+  def owner_outside_scope(input, execution_mode, work_scope) do
+    outside = dynamic(not (^matches_scope(work_scope)))
+
+    current_owner(input.native_input_id, input.destination.transport, execution_mode)
+    |> where(^outside)
+  end
+
+  def source_owner_id(request) do
+    current_owner(request.native_input_id, request.transport, request.execution_mode)
+    |> in_work_scope(request.work_scope)
+    |> Episodes.Episode.Query.select_ids()
+  end
+
+  @doc "Load each match with its scope, ranking keys and summary, leaving the indexed text in SQL."
+  def candidates(ids) do
+    from(e in Episodes.Episode.Query.by_ids(ids),
+      left_join: digest in Episodes.RoutingDigest,
+      on: digest.episode_id == e.id,
+      select:
+        {e, struct(digest, [:episode_id, :conversation_refs, :anchor_keys, :title, :input_count])}
+    )
+  end
+
   @doc "The `limit` eligible episodes that share the most of `anchors`, then the latest."
   def identity_lane(request, scope, anchors, limit) do
     from(episode in eligible(request, scope),
@@ -147,7 +180,8 @@ defmodule Ryker.Admission.CandidateSearch.Query do
         desc: episode.updated_at,
         asc: episode.id
       ],
-      limit: ^limit
+      limit: ^limit,
+      select: episode.id
     )
   end
 
@@ -170,7 +204,8 @@ defmodule Ryker.Admission.CandidateSearch.Query do
         desc: episode.updated_at,
         asc: episode.id
       ],
-      limit: ^limit
+      limit: ^limit,
+      select: episode.id
     )
   end
 
@@ -192,7 +227,8 @@ defmodule Ryker.Admission.CandidateSearch.Query do
     from(episode in eligible(request, scope),
       where: episode.state in ^@active_states,
       order_by: [desc: episode.updated_at, asc: episode.id],
-      limit: ^limit
+      limit: ^limit,
+      select: episode.id
     )
   end
 
@@ -222,11 +258,14 @@ defmodule Ryker.Admission.CandidateSearch.Query do
     )
   end
 
-  @doc "Of `searchable`'s digests, the anchor keys of those sharing any of `anchors`."
-  def anchor_keys_sharing(searchable, anchors) do
+  @doc "How many eligible episodes share each requested identifier, including those beyond the lane limit."
+  def anchor_counts(searchable, anchors) do
     from(digest in searchable,
+      inner_lateral_join: hit in fragment("SELECT unnest(?) AS key", digest.anchor_keys),
+      on: hit.key in ^anchors,
       where: fragment("? && ?::text[]", digest.anchor_keys, ^anchors),
-      select: digest.anchor_keys
+      group_by: hit.key,
+      select: {hit.key, count(digest.episode_id, :distinct)}
     )
   end
 
@@ -278,7 +317,7 @@ defmodule Ryker.Admission.CandidateSearch.Query do
 
   @doc """
   The `limit` eligible episodes whose meaning vector from `model` is at
-  least `floor` similar to `vector`, as `{id, similarity}`, the nearest
+  least `floor` similar to `vector`, as IDs with the nearest
   first. The dot product of two normalized vectors is their cosine.
   """
   def meaning_lane(request, scope, model, vector, floor, limit) do
@@ -303,7 +342,7 @@ defmodule Ryker.Admission.CandidateSearch.Query do
       where: row.similarity >= ^floor,
       order_by: [desc: row.similarity, desc: row.updated_at, asc: row.id],
       limit: ^limit,
-      select: {row.id, row.similarity}
+      select: row.id
     )
   end
 

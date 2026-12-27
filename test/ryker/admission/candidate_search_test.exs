@@ -4,7 +4,7 @@ defmodule Ryker.Admission.CandidateSearchTest do
   alias Ryker.Admission.{CandidateSearch, CorrelationScope, Ranking}
   alias Ryker.Episodes
   alias Ryker.Episodes.{Command, CorrelationClaims, Episode, RoutingDigests}
-  alias Ryker.Ingress.{Input, RecallText}
+  alias Ryker.Ingress.Input
   alias Ryker.QueryWork
   alias Ryker.Repo
   alias Ryker.Slack.ChannelMembership
@@ -240,6 +240,75 @@ defmodule Ryker.Admission.CandidateSearchTest do
     assert selected.text_rank > 0
 
     assert length(reads) == length(Enum.uniq_by(reads, &{&1.sql, &1.params}))
+  end
+
+  # A single match on the host, thread, wording and active work used to
+  # transfer all revision maps five times including the exact source owner.
+  test "overlapping routing matches load a single episode and only the digest fields they use" do
+    thread = "1789000000.000100"
+    text = "Readiness probes failing on pgsql-prod-01"
+    same = episode!("routing:overlap", channel_ref: "CALERTS", thread_ref: thread, text: text)
+    revisions = Map.new(1..500, &{"message-#{&1}", 1})
+
+    Repo.update_all(from(e in Episode, where: e.id == ^same.id),
+      set: [input_revisions: revisions]
+    )
+
+    Repo.update_all(
+      from(d in Ryker.Episodes.RoutingDigest, where: d.episode_id == ^same.id),
+      set: [search_text: String.duplicate("excerpt ", 1_024)]
+    )
+
+    native_id = owner_native_input_id(same)
+
+    {result, reads} =
+      QueryWork.statements(fn ->
+        search!(
+          channel_ref: "CALERTS",
+          thread_ref: thread,
+          text: text,
+          native_input_id: native_id
+        )
+      end)
+
+    assert [match] = result.selected
+    assert match.episode.input_revisions == revisions
+    assert match.lanes == [:identity, :thread, :text, :recent_active]
+    assert match.anchor_overlap == 1
+    assert match.source_owner
+    assert match.text_rank > 0
+    assert RoutingDigests.document(match.digest)["message_count"] == 1
+    assert Enum.sum_by(reads, & &1.bytes) <= :erlang.external_size(revisions) + 4_096
+  end
+
+  # The frequency query returned every key of every matching digest, with
+  # no lane limit, even when just one identifier was being weighed.
+  test "identifier rarity counts a matching episode once without copying its unrelated keys" do
+    host = "pgsql-prod-01"
+    [shared] = RoutingDigests.anchor_keys([host])
+    others = RoutingDigests.anchor_keys(for n <- 1..62, do: "host-#{n}")
+    anchors = [shared, shared | others]
+
+    for n <- 1..3 do
+      episode = episode!("routing:rarity-#{n}", channel_ref: "CALERTS", text: host)
+
+      Repo.update_all(from(d in Ryker.Episodes.RoutingDigest, where: d.episode_id == ^episode.id),
+        set: [anchor_keys: anchors]
+      )
+    end
+
+    {result, reads} =
+      QueryWork.statements(fn -> search!(channel_ref: "CALERTS", text: host) end)
+
+    assert length(result.pool) == 3
+
+    assert Enum.all?(
+             result.pool,
+             &(&1.anchor_overlap == 1 and match?([w] when w > 0, &1.reference_weights))
+           )
+
+    bytes = QueryWork.bytes_returned(reads, "episode_routing_digests")
+    assert bytes <= 3 * (:erlang.external_size(anchors) + 2_048)
   end
 
   # Each word's rarity was counted by a query of its own, so a long message
@@ -530,12 +599,14 @@ defmodule Ryker.Admission.CandidateSearchTest do
 
     content = Keyword.get_lazy(options, :content, fn -> %{"text" => options[:text]} end)
 
+    {text, identifiers} = RoutingDigests.input_terms(content)
+
     CandidateSearch.search(%{
       scope: scope,
       transport: "slack",
       thread_ref: destination.thread_ref,
-      text: RecallText.from(content),
-      identifiers: RoutingDigests.input_identifiers(content),
+      text: text,
+      identifiers: identifiers,
       native_input_id: Keyword.get(options, :native_input_id, "slack-message:absent"),
       execution_mode: :live,
       repository_ref: Keyword.get(options, :repository_ref),

@@ -7,6 +7,7 @@ defmodule Ryker.Admission.HistoryAuthorizationTest do
   alias Ryker.Fixtures.LocalRouting
   alias Ryker.Ingress.{Inbox, Input}
   alias Ryker.Learning.ConversationObservation
+  alias Ryker.QueryWork
   alias Ryker.Repo
   alias Ryker.Slack.ChannelMembership
   alias Ryker.Slack.Input, as: SlackInput
@@ -159,8 +160,13 @@ defmodule Ryker.Admission.HistoryAuthorizationTest do
       candidate_limit: 8
     ]
 
-    assert Admission.context(Inbox.ref(entry), options) ==
-             {:error, {:admission_execution_blocked, :source_owner_scope_changed}}
+    # Rejecting an edit used to transfer the entire out-of-scope owner's revision map.
+    revisions = Map.new(1..1000, &{"message-#{&1}", 1})
+    Repo.update_all(Episodes.Episode.Query.by_id(active.id), set: [input_revisions: revisions])
+
+    {result, reads} = QueryWork.statements(fn -> Admission.context(Inbox.ref(entry), options) end)
+    assert result == {:error, {:admission_execution_blocked, :source_owner_scope_changed}}
+    assert Enum.sum_by(reads, & &1.bytes) < :erlang.external_size(revisions)
 
     {:ok, fake} = FakeAPI.start_link([])
 
