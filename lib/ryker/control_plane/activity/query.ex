@@ -14,6 +14,7 @@ defmodule Ryker.ControlPlane.Activity.Query do
   alias Ryker.Schedules
   alias Ryker.Work
   require Ryker.ControlPlane.CurrentInput.Query
+  require Ryker.Operator.FailureDismissal.Query
 
   @doc "Every row of the list at `now`, unordered."
   def rows(now), do: from(row in subquery(union_all(episode_rows(), ^admission_rows(now))))
@@ -153,6 +154,11 @@ defmodule Ryker.ControlPlane.Activity.Query do
       on:
         left.kind == "delivery" and left.ref == turn.delivery_ref and
           left.failure_summary == coalesce(turn.last_error_code, "delivery blocked"),
+      left_join: acknowledged in Operator.FailureDismissal,
+      on:
+        acknowledged.kind == "work" and acknowledged.ref == episode.key and
+          turn.status == :blocked and episode.owner_kind == :turn and
+          acknowledged.work_stop == Operator.FailureDismissal.Query.work_stop(turn, episode),
       left_join: digest in Episodes.RoutingDigest,
       on: digest.episode_id == episode.id,
       left_join: task in subquery(confirmed_tasks()),
@@ -180,7 +186,7 @@ defmodule Ryker.ControlPlane.Activity.Query do
           fragment(
             "CASE WHEN (? = 'blocked' AND ? IS NULL) OR ? = 'waiting_for_input' THEN 'attention' WHEN ? = 'blocked' OR ? IN ('complete','cancelled') THEN 'done' ELSE 'running' END",
             turn.status,
-            left.kind,
+            coalesce(left.kind, acknowledged.kind),
             episode.state,
             turn.status,
             episode.state

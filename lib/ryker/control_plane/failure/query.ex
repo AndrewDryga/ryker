@@ -10,15 +10,17 @@ defmodule Ryker.ControlPlane.Failure.Query do
   alias Ryker.CoopFleet
   alias Ryker.Episodes
   alias Ryker.Learning
+  alias Ryker.Operator
   alias Ryker.Publication
   alias Ryker.Slack
   alias Ryker.Work
+  require Ryker.Operator.FailureDismissal.Query
 
   def limit_to(queryable, count), do: limit(queryable, ^count)
 
   @doc """
   Blocked turns that hold their working episode, not delivering, as `{turn,
-  episode}`, newest first.
+  episode, stop fingerprint}`, newest first.
   """
   def blocked_work do
     from(turn in Work.Turn,
@@ -29,7 +31,7 @@ defmodule Ryker.ControlPlane.Failure.Query do
           episode.owner_kind == :turn and episode.owner_ref == turn.turn_ref,
       where: turn.status == :blocked and is_nil(turn.delivery_ref),
       order_by: [desc: turn.updated_at, desc: turn.id],
-      select: {turn, episode}
+      select: {turn, episode, Operator.FailureDismissal.Query.work_stop(turn, episode)}
     )
   end
 

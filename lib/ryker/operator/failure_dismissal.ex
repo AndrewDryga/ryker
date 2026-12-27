@@ -7,6 +7,7 @@ defmodule Ryker.Operator.FailureDismissal do
     field(:kind, :string, primary_key: true)
     field(:ref, :string, primary_key: true)
     field(:failure_summary, :string)
+    field(:work_stop, :string)
     field(:left_by, :string)
     field(:left_at, :utc_datetime_usec)
   end

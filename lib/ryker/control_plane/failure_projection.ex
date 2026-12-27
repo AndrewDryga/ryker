@@ -459,7 +459,7 @@ defmodule Ryker.ControlPlane.FailureProjection do
   # and a question to the fleet) and its paused room are read for the rows the
   # page shows (`attach_work_recovery/1`), not for every row each kind fetched
   # to fill it (2026-10-04 review).
-  defp work_item({%Work.Turn{} = turn, %Episodes.Episode{} = episode}) do
+  defp work_item({%Work.Turn{} = turn, %Episodes.Episode{} = episode, stop}) do
     cause = stop_code(turn)
 
     %{
@@ -475,6 +475,7 @@ defmodule Ryker.ControlPlane.FailureProjection do
       session_id: turn.session_id,
       source: turn.execution_target,
       status: turn.status,
+      work_stop: stop,
       stop_code: cause,
       summary: cause || turn.last_error_code || "work blocked",
       updated_at: turn.updated_at,
@@ -1030,7 +1031,7 @@ defmodule Ryker.ControlPlane.FailureProjection do
 
       match =
           Regex.run(
-            ~r/\A(work_retry_exhausted): \{:work_retry_exhausted, \{:([a-z_]{1,80})/,
+            ~r/\A(work_retry_exhausted): \{:work_retry_exhausted, \{?:([a-z_]{1,80})(?=[,}])/,
             detail
           ) ->
         "work_retry_exhausted:" <> List.last(match)

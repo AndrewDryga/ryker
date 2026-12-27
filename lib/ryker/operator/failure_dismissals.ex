@@ -14,12 +14,28 @@ defmodule Ryker.Operator.FailureDismissals do
   alias Ryker.Operator.FailureDismissal
   alias Ryker.Repo
 
+  @doc "The exact cause and occurrence confirmed by the operator."
+  @spec key(map()) :: String.t()
+  def key(%{kind: "work", work_stop: stop, summary: summary}), do: stop <> ":" <> summary
+  def key(row), do: row.summary
+
   @doc "Leaves one failure, failing as `summary` says, on `actor_ref`'s behalf."
   @spec leave(String.t(), String.t(), String.t(), String.t()) ::
           {:ok, FailureDismissal.t()} | {:error, term()}
+  def leave("work", ref, <<stop::binary-size(64), ":", summary::binary>>, actor_ref)
+      when is_binary(ref) and is_binary(actor_ref),
+      do: save("work", ref, summary, actor_ref, stop)
+
   def leave(kind, ref, summary, actor_ref)
-      when is_binary(kind) and is_binary(ref) and is_binary(summary) and is_binary(actor_ref) do
+      when is_binary(kind) and kind != "work" and is_binary(ref) and is_binary(summary) and
+             is_binary(actor_ref),
+      do: save(kind, ref, summary, actor_ref, nil)
+
+  def leave(_kind, _ref, _summary, _actor_ref), do: {:error, :invalid_failure}
+
+  defp save(kind, ref, summary, actor_ref, stop) do
     %FailureDismissal{
+      work_stop: stop,
       failure_summary: summary,
       kind: kind,
       left_at: Repo.now!(),
@@ -27,12 +43,10 @@ defmodule Ryker.Operator.FailureDismissals do
       ref: ref
     }
     |> Repo.insert(
-      on_conflict: {:replace, [:failure_summary, :left_at, :left_by]},
+      on_conflict: {:replace, [:work_stop, :failure_summary, :left_at, :left_by]},
       conflict_target: [:kind, :ref]
     )
   end
-
-  def leave(_kind, _ref, _summary, _actor_ref), do: {:error, :invalid_failure}
 
   @doc """
   How many failures people left, by kind. Each kind's list reads that many more rows, so the ones
@@ -78,6 +92,9 @@ defmodule Ryker.Operator.FailureDismissals do
 
   defp left?(row, left) do
     case Map.get(left, {row.kind, row.ref}) do
+      %FailureDismissal{kind: "work", work_stop: stop} ->
+        is_binary(stop) and row.work_stop == stop
+
       %FailureDismissal{failure_summary: summary} ->
         row.summary == summary
 

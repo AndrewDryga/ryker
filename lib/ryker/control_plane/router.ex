@@ -1062,7 +1062,8 @@ defmodule Ryker.ControlPlane.Router do
          {:ok, row} <- options.projection.failure.(kind, resource_ref),
          true <- is_nil(row[:left_at]),
          {:ok, title, explanation} <- FailureExplanation.leave_confirmation(row) do
-      {:ok, title, explanation, "failure:leave:#{kind}:#{row.summary}", :primary}
+      {:ok, title, explanation, "failure:leave:#{kind}:#{Operator.FailureDismissals.key(row)}",
+       :primary}
     else
       _unavailable -> {:error, :not_found}
     end

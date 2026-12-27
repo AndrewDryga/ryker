@@ -1,12 +1,13 @@
 defmodule Ryker.ControlPlane.FailureListingTest do
   use Ryker.DataCase, async: true
-  alias Ryker.ControlPlane.{FailureProjection, Pages, Projection}
+  alias Ryker.ControlPlane.{Activity, FailureProjection, Pages, Projection}
   alias Ryker.Delivery.PlatformAction
   alias Ryker.Episodes
   alias Ryker.Episodes.Episode
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.WorkSessions
   alias Ryker.Operator.Delivery, as: DeliveryOperator
+  alias Ryker.Operator.FailureDismissals
   alias Ryker.Work.Custody
 
   setup do
@@ -91,7 +92,7 @@ defmodule Ryker.ControlPlane.FailureListingTest do
     assert row.ref == ref
 
     assert {:ok, _dismissal} =
-             Ryker.Operator.FailureDismissals.leave(row.kind, ref, row.summary, "operator")
+             FailureDismissals.leave(row.kind, ref, row.summary, "operator")
 
     assert {:ok, %{rows: []}} = FailureProjection.page(%{"page" => "100"})
   end
@@ -118,7 +119,7 @@ defmodule Ryker.ControlPlane.FailureListingTest do
              Ryker.ControlPlane.Actions.callbacks().leave_failure.(
                "work",
                row.ref,
-               row.summary,
+               FailureDismissals.key(row),
                nil
              )
 
@@ -135,6 +136,42 @@ defmodule Ryker.ControlPlane.FailureListingTest do
              FailureProjection.fetch("work", row.ref)
 
     assert {:ok, [_new_failure]} = FailureProjection.list(%{})
+  end
+
+  # Twenty-one source failures and two stalled validations had the same
+  # retry wrapper. Leaving one must not hide the other or a new obligation.
+  test "an acknowledgement follows the exact stopped turn in both views", %{turn: turn} do
+    source = "work_retry_exhausted: {:work_retry_exhausted, :coop_worker_source_unavailable}"
+
+    turn =
+      turn
+      |> Ecto.Changeset.change(
+        status: :blocked,
+        lease_ref: nil,
+        lease_owner: nil,
+        lease_expires_at: nil,
+        last_error_code: "work_execution_blocked",
+        last_error_detail: source
+      )
+      |> Repo.update!()
+
+    assert {:ok, [row]} = FailureProjection.list(%{})
+    assert row.stop_code == "work_retry_exhausted:coop_worker_source_unavailable"
+
+    assert {:ok, _} =
+             FailureDismissals.leave("work", row.ref, FailureDismissals.key(row), "operator")
+
+    assert FailureProjection.list(%{}) == {:ok, []}
+    assert Activity.list(%{}).views["attention"] == 0
+
+    turn
+    |> Ecto.Changeset.change(
+      last_error_detail: "work_retry_exhausted: {:work_retry_exhausted, :attempts}"
+    )
+    |> Repo.update!()
+
+    assert {:ok, [%{stop_code: "work_retry_exhausted:attempts"}]} = FailureProjection.list(%{})
+    assert Activity.list(%{}).views["attention"] == 1
   end
 
   defp page(params) do
