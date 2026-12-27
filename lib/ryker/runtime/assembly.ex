@@ -1041,6 +1041,12 @@ defmodule Ryker.Runtime.Assembly do
               settings.github.app_slug,
               &GitHub.ReviewFollowup.outstanding/5
             ),
+          admission_review:
+            review_lookup(
+              prepared,
+              settings.github.app_slug,
+              &GitHub.ReviewFollowup.admission_review/5
+            ),
           superseding_review:
             review_lookup(
               prepared,

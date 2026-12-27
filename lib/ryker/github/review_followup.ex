@@ -10,13 +10,16 @@ defmodule Ryker.GitHub.ReviewFollowup do
   alias Ryker.Work
 
   @query """
-  query RykerOutstandingReview($owner: String!, $name: String!, $number: Int!, $author: String!) {
+  query RykerOutstandingReview($owner: String!, $name: String!, $number: Int!, $author: String!, $admission: Boolean!) {
     repository(owner: $owner, name: $name) {
       databaseId
       pullRequest(number: $number) {
-        state headRefOid
+        state headRefOid number closedAt isDraft
+        reviewRequests(first: 50) @include(if: $admission) {
+          nodes { requestedReviewer { ... on Bot { databaseId } } }
+        }
         reviews(last: 1, author: $author, states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) {
-          nodes { fullDatabaseId state author { ... on Bot { databaseId } } commit { oid } }
+          nodes { fullDatabaseId state submittedAt author { ... on Bot { databaseId } } commit { oid } }
         }
       }
     }
@@ -40,9 +43,28 @@ defmodule Ryker.GitHub.ReviewFollowup do
     end
   end
 
-  defp read_review(client, binding, login, number) do
+  @doc "The bound pull and App's latest decision, read together before admission recovery."
+  def admission_review(client, binding, login, number, _head) do
+    case read_review(client, binding, login, number, true) do
+      {:ok, %{"databaseId" => id, "pullRequest" => %{"number" => ^number} = pull}}
+      when id == binding.repository_id ->
+        {:ok, pull}
+
+      _unavailable ->
+        {:error, :github_unavailable}
+    end
+  end
+
+  defp read_review(client, binding, login, number, admission? \\ false) do
     [owner, name] = String.split(binding.repository_full_name, "/")
-    vars = %{"owner" => owner, "name" => name, "number" => number, "author" => login <> "[bot]"}
+
+    vars = %{
+      "owner" => owner,
+      "name" => name,
+      "number" => number,
+      "author" => login <> "[bot]",
+      "admission" => admission?
+    }
 
     case GitHub.GraphQL.request(client.http, @query, vars, requester: client.requester) do
       {:ok, %{"repository" => %{"pullRequest" => _pull} = repository}} -> {:ok, repository}
@@ -50,56 +72,58 @@ defmodule Ryker.GitHub.ReviewFollowup do
     end
   end
 
-  defp outstanding_review(
-         %{
-           "state" => "OPEN",
-           "headRefOid" => head,
-           "reviews" => %{
-             "nodes" => [
-               %{
-                 "fullDatabaseId" => id,
-                 "state" => "CHANGES_REQUESTED",
-                 "author" => %{"databaseId" => actor},
-                 "commit" => %{"oid" => old}
-               }
-             ]
-           }
-         },
-         actor,
-         head
-       )
-       when old != head do
+  @doc "The still-outstanding review that prompted this recheck, if any."
+  def outstanding_review(
+        %{
+          "state" => "OPEN",
+          "headRefOid" => head,
+          "reviews" => %{
+            "nodes" => [
+              %{
+                "fullDatabaseId" => id,
+                "state" => "CHANGES_REQUESTED",
+                "author" => %{"databaseId" => actor},
+                "commit" => %{"oid" => old}
+              }
+            ]
+          }
+        },
+        actor,
+        head
+      )
+      when old != head do
     if GitObject.id?(old), do: review_id(id), else: {:error, :github_unavailable}
   end
 
-  defp outstanding_review(
-         %{"state" => _, "headRefOid" => _, "reviews" => %{"nodes" => nodes}},
-         _,
-         _
-       )
-       when is_list(nodes), do: {:ok, nil}
+  def outstanding_review(
+        %{"state" => _, "headRefOid" => _, "reviews" => %{"nodes" => nodes}},
+        _,
+        _
+      )
+      when is_list(nodes), do: {:ok, nil}
 
-  defp outstanding_review(_, _, _), do: {:error, :github_unavailable}
+  def outstanding_review(_, _, _), do: {:error, :github_unavailable}
 
-  defp current_review(
-         %{
-           "state" => "OPEN",
-           "headRefOid" => head,
-           "reviews" => %{
-             "nodes" => [
-               %{
-                 "fullDatabaseId" => id,
-                 "state" => state,
-                 "author" => %{"databaseId" => actor},
-                 "commit" => %{"oid" => head}
-               }
-             ]
-           }
-         },
-         actor,
-         frozen_head
-       )
-       when head != frozen_head and state in ["APPROVED", "CHANGES_REQUESTED"] do
+  @doc "The App's decision on the current head, optionally excluding a frozen head."
+  def current_review(
+        %{
+          "state" => "OPEN",
+          "headRefOid" => head,
+          "reviews" => %{
+            "nodes" => [
+              %{
+                "fullDatabaseId" => id,
+                "state" => state,
+                "author" => %{"databaseId" => actor},
+                "commit" => %{"oid" => head}
+              }
+            ]
+          }
+        },
+        actor,
+        frozen_head
+      )
+      when head != frozen_head and state in ["APPROVED", "CHANGES_REQUESTED"] do
     with {:ok, id} <- review_id(id), true <- GitObject.id?(head) do
       {:ok, %{"review_id" => id, "head_sha" => head, "state" => state}}
     else
@@ -107,10 +131,10 @@ defmodule Ryker.GitHub.ReviewFollowup do
     end
   end
 
-  defp current_review(%{"state" => _, "headRefOid" => _, "reviews" => %{"nodes" => nodes}}, _, _)
-       when is_list(nodes), do: {:ok, nil}
+  def current_review(%{"state" => _, "headRefOid" => _, "reviews" => %{"nodes" => nodes}}, _, _)
+      when is_list(nodes), do: {:ok, nil}
 
-  defp current_review(_, _, _), do: {:error, :github_unavailable}
+  def current_review(_, _, _), do: {:error, :github_unavailable}
 
   defp review_id(id) when is_integer(id) and id > 0, do: {:ok, id}
 

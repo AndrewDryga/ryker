@@ -58,39 +58,65 @@ defmodule Ryker.Operator.Failures do
     end
   end
 
-  @doc "Retire a proven obsolete GitHub review. Missing proof cannot authorize Retry."
+  @doc "Reconcile one GitHub review. A missing proof cannot authorize Retry."
   def reconcile_review(after_id) do
-    case GitHub.ReviewRecovery.next_review(after_id) do
-      {cursor, nil} ->
-        cursor
+    {cursor, proof} = GitHub.ReviewRecovery.next_review(after_id)
+    reconcile(proof)
+    cursor
+  end
 
-      {cursor, %{owner: cursor, key: key, verdict: verdict, expected_recovery: expected} = proof} ->
-        audit = %{
-          action: :update,
-          action_ref: "github-review-superseded:#{cursor}:#{verdict["review_id"]}",
-          actor_ref: "system:github-review-recovery",
-          kind: "work",
-          request: %{"operation" => "supersede_review", "expected_recovery" => expected},
-          resource_ref: key
-        }
+  defp reconcile(nil), do: :ok
 
-        result =
-          Actions.run(audit, fn ->
-            retry_with_context("work", key, %{expected_recovery: expected, supersession: proof})
-          end)
+  defp reconcile(%{admission: entry, operation: operation, evidence: evidence} = proof) do
+    ref = Ingress.Inbox.ref(entry)
 
-        case result do
-          {:ok, _receipt} ->
-            :ok
+    audit = %{
+      action: :update,
+      action_ref: "github-review-admission:#{operation}:#{entry.id}",
+      actor_ref: "system:github-review-recovery",
+      kind: "admission",
+      request: %{"operation" => Atom.to_string(operation)},
+      resource_ref: ref
+    }
 
-          {:error, reason} when reason in [:work_recovery_changed, :operator_failure_not_found] ->
-            :ok
+    record_recovery(audit, fn ->
+      with {:ok, %{left_at: nil} = failure} <- fetch_failure("admission", ref),
+           {:ok, updated} <- GitHub.AdmissionRecovery.settle(proof) do
+        receipt = outcome("admission", ref, updated) |> Map.put("evidence", evidence)
+        {:ok, %{previous: previous(failure), outcome: receipt}}
+      else
+        {:ok, _left} -> {:error, :operator_failure_not_found}
+        error -> error
+      end
+    end)
+  end
 
-          {:error, _reason} ->
-            Logger.warning("Could not record GitHub review supersession for turn #{cursor}")
-        end
+  defp reconcile(%{owner: id, key: key, verdict: verdict, expected_recovery: expected} = proof) do
+    audit = %{
+      action: :update,
+      action_ref: "github-review-superseded:#{id}:#{verdict["review_id"]}",
+      actor_ref: "system:github-review-recovery",
+      kind: "work",
+      request: %{"operation" => "supersede_review", "expected_recovery" => expected},
+      resource_ref: key
+    }
 
-        cursor
+    record_recovery(audit, fn ->
+      retry_with_context("work", key, %{expected_recovery: expected, supersession: proof})
+    end)
+  end
+
+  defp record_recovery(audit, operation) do
+    case Actions.run(audit, operation) do
+      {:ok, _receipt} ->
+        :ok
+
+      {:error, reason}
+      when reason in [:review_changed, :work_recovery_changed, :operator_failure_not_found] ->
+        :ok
+
+      {:error, _reason} ->
+        Logger.warning("Could not reconcile GitHub review #{audit.action_ref}")
     end
   end
 

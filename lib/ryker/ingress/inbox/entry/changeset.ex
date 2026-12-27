@@ -293,6 +293,16 @@ defmodule Ryker.Ingress.Inbox.Entry.Changeset do
     |> check_constraint(:status, name: :ingress_inbox_execution_custody_valid)
   end
 
+  @doc "The obsolete host snapshot cannot become the next decision's inputs."
+  def refresh_review(%Entry{} = entry) do
+    entry
+    |> rearm()
+    |> put_change(:admission_context, nil)
+    |> put_change(:admission_context_fingerprint, nil)
+    |> put_change(:execution_generation, entry.execution_generation + 1)
+    |> put_change(:validation_generation, 1)
+  end
+
   @spec rearm(Entry.t()) :: Ecto.Changeset.t()
   def rearm(%Entry{} = entry) do
     entry

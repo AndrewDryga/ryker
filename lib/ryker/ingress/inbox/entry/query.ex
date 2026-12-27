@@ -211,6 +211,28 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
   def blocked(queryable \\ all()),
     do: where(queryable, [ingress_inbox_entries: e], e.status == :blocked)
 
+  @doc "A host review that stopped during admission, before any episode or model attempt."
+  def blocked_github_review(queryable \\ all(), after_id) do
+    query =
+      from(e in blocked(queryable),
+        where: e.execution_mode == :live and e.source_kind == "github",
+        where: e.destination_transport == "github" and e.actor_kind == :user,
+        where: e.event_kind == :event and e.last_error_code == "admission_rejected",
+        where: is_nil(e.episode_id) and is_nil(e.lease_ref) and is_nil(e.routing_batch_ref),
+        where: is_nil(e.github_withdrawn_at) and is_nil(e.operational_pruned_at),
+        where:
+          not exists(
+            from(a in Ryker.Admission.Attempt,
+              where: a.input_id == parent_as(:ingress_inbox_entries).id
+            )
+          ),
+        order_by: [asc: e.id],
+        limit: 1
+      )
+
+    if after_id, do: where(query, [ingress_inbox_entries: e], e.id > ^after_id), else: query
+  end
+
   @doc "Only the last stop decides who can retry. A worker gets one automatic recovery."
   def recoverable_after_worker_failure(queryable, failure_ref, recovery_ref) do
     transitions =

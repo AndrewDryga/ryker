@@ -2,7 +2,7 @@ defmodule Ryker.GitHub.ReviewRecovery do
   @moduledoc "Identifies failed, revision-only reviews that a native GitHub verdict makes obsolete."
   alias Ryker.Config
   alias Ryker.Episodes
-  alias Ryker.GitHub.Target
+  alias Ryker.GitHub.{AdmissionRecovery, Target}
   alias Ryker.GitObject
   alias Ryker.Ingress
   alias Ryker.Repo
@@ -12,7 +12,18 @@ defmodule Ryker.GitHub.ReviewRecovery do
   def superseding_review(episode_key), do: proof(episode_key, :operator)
 
   @doc "Advance past one stop even when GitHub cannot prove its replacement."
-  def next_review(after_id) do
+  def next_review(nil), do: next_review({:admission, nil})
+
+  def next_review({:admission, after_id}) do
+    case Repo.fetch(Ingress.Inbox.Entry.Query.blocked_github_review(after_id)) do
+      {:ok, entry} -> {{:admission, entry.id}, AdmissionRecovery.proof(entry)}
+      {:error, :not_found} -> next_turn(nil)
+    end
+  end
+
+  def next_review(after_id), do: next_turn(after_id)
+
+  defp next_turn(after_id) do
     case Repo.fetch(Work.Turn.Query.blocked_github_review(after_id)) do
       {:ok, {id, key}} -> {id, proof(key, id)}
       {:error, :not_found} -> {nil, nil}

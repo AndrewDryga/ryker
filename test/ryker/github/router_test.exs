@@ -1063,6 +1063,252 @@ defmodule Ryker.GitHub.RouterTest do
     assert Repo.all(Action) == []
   end
 
+  # Seven of eight claims reused the same stale active set. No Work turn existed
+  # for the poller's original recovery path to find.
+  @tag isolation: "REPEATABLE READ"
+  test "a later App verdict settles the failed review at admission without starting Work" do
+    entry = blocked_admission!()
+    head = String.duplicate("c", 40)
+
+    review = %{
+      "fullDatabaseId" => "6000000043",
+      "author" => %{"databaseId" => 99},
+      "commit" => %{"oid" => head},
+      "submittedAt" => "2026-08-29T12:00:00Z",
+      "state" => "APPROVED"
+    }
+
+    pull = %{current_pull() | "headRefOid" => head, "reviews" => %{"nodes" => [review]}}
+
+    for other <- [
+          put_in(pull["reviews"]["nodes"], []),
+          put_in(pull["reviews"]["nodes"], [put_in(review["author"]["databaseId"], 31)]),
+          put_in(pull["reviews"]["nodes"], [%{review | "submittedAt" => "2026-08-27T12:00:00Z"}]),
+          put_in(pull["reviews"]["nodes"], [%{review | "state" => "DISMISSED"}])
+        ] do
+      admission_lookup(fn -> {:ok, other} end)
+      DeliveryPoller.poll(review_poller())
+      assert Repo.get!(Inbox.Entry, entry.id).status == :blocked
+      assert Repo.all(Action) == []
+    end
+
+    admission_lookup(fn -> {:ok, pull} end)
+    DeliveryPoller.poll(review_poller())
+
+    assert %{status: :decided, decision_action: :ignore, episode_id: nil} =
+             Repo.get!(Inbox.Entry, entry.id)
+
+    assert Repo.all(Turn) == []
+    assert [action] = Repo.all(Action)
+    assert action.kind == "admission"
+    assert action.outcome["evidence"]["review_id"] == 6_000_000_043
+    assert action.previous["summary"] == "admission_rejected"
+    assert Inbox.claim_next("no-duplicate", DateTime.utc_now(), 60) == {:ok, nil}
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "a closed PR settles the exact input and concurrent recovery preserves the current holder" do
+    entry = blocked_admission!()
+    pull = Map.merge(current_pull(), %{"state" => "MERGED", "closedAt" => "2026-08-29T12:00:00Z"})
+
+    admission_lookup(fn ->
+      assert {:ok, _} = Inbox.rearm(Inbox.ref(entry))
+      {:ok, pull}
+    end)
+
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :pending
+    assert Repo.all(Action) == []
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "no worker starts for a review whose pull was merged while admission was blocked" do
+    entry = blocked_admission!()
+    pull = Map.merge(current_pull(), %{"state" => "MERGED", "closedAt" => "2026-08-29T12:00:00Z"})
+    admission_lookup(fn -> {:ok, pull} end)
+    DeliveryPoller.poll(review_poller())
+    assert %{status: :decided, decision_action: :ignore} = Repo.get!(Inbox.Entry, entry.id)
+    assert [action] = Repo.all(Action)
+    assert action.outcome["evidence"]["state"] == "MERGED"
+    assert Repo.all(Turn) == []
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "only a current authorized request gets one fresh routing context" do
+    entry = blocked_admission!()
+    pull = current_pull()
+    admission_lookup(fn -> {:ok, pull} end, fn _, _ -> {:error, :actor_not_authorized} end)
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :blocked
+
+    admission_lookup(fn -> {:ok, pull} end)
+    DeliveryPoller.poll(review_poller())
+    fresh = Repo.get!(Inbox.Entry, entry.id)
+    assert fresh.status == :pending
+    assert fresh.execution_generation == entry.execution_generation + 1
+    assert fresh.admission_context == nil
+    assert fresh.admission_context_fingerprint == nil
+    assert fresh.event_ref == entry.event_ref
+    assert {:ok, claim} = Inbox.claim_next("fresh-host-decision", DateTime.utc_now(), 60)
+
+    assert {:ok, _} =
+             Inbox.block(
+               Inbox.ref(fresh),
+               claim.lease_ref,
+               entry.last_error_code,
+               entry.last_error_detail
+             )
+
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :blocked
+    assert Repo.aggregate(Action, :count) == 1
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "a withdrawn native assignment or a saved comment verdict never becomes a fresh review" do
+    entry = blocked_admission!(review_request_payload())
+    pull = Map.put(current_pull(), "reviewRequests", %{"nodes" => []})
+    admission_lookup(fn -> {:ok, pull} end)
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :blocked
+
+    assigned =
+      put_in(pull["reviewRequests"]["nodes"], [%{"requestedReviewer" => %{"databaseId" => 99}}])
+
+    admission_lookup(
+      fn -> {:ok, assigned} end,
+      fn _, _ -> :ok end,
+      {:ok, %{"status" => "comment"}}
+    )
+
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :blocked
+    assert Repo.all(Action) == []
+
+    admission_lookup(fn -> {:ok, assigned} end)
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :pending
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "a follow-up resumes only against its original outstanding objection on the current commit" do
+    input =
+      review_label_payload()
+      |> Map.delete("label")
+      |> Map.put("action", "synchronize")
+
+    entry = blocked_admission!(input, fn _, 42, _ -> {:ok, 77} end)
+
+    prior = %{
+      "fullDatabaseId" => "76",
+      "author" => %{"databaseId" => 99},
+      "commit" => %{"oid" => String.duplicate("a", 40)},
+      "state" => "CHANGES_REQUESTED"
+    }
+
+    pull = put_in(current_pull()["reviews"]["nodes"], [prior])
+    admission_lookup(fn -> {:ok, pull} end)
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :blocked
+
+    admission_lookup(fn ->
+      {:ok, put_in(pull["reviews"]["nodes"], [%{prior | "fullDatabaseId" => "77"}])}
+    end)
+
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :pending
+    work = claim_review_work!(entry, pull["headRefOid"])
+    DeliveryPoller.poll(review_poller())
+    assert Repo.aggregate(Turn, :count) == 1
+    assert Repo.get!(Inbox.Entry, entry.id).episode_id == work.episode.id
+  end
+
+  @tag isolation: "REPEATABLE READ"
+  test "an operator leaving the failure during lookup prevents automatic recovery" do
+    entry = blocked_admission!()
+
+    admission_lookup(fn ->
+      assert {:ok, _} =
+               Ryker.Operator.FailureDismissals.leave(
+                 "admission",
+                 Inbox.ref(entry),
+                 entry.last_error_code,
+                 "operator"
+               )
+
+      {:ok, current_pull()}
+    end)
+
+    DeliveryPoller.poll(review_poller())
+    assert Repo.get!(Inbox.Entry, entry.id).status == :blocked
+    assert Repo.all(Action) == []
+  end
+
+  defp current_pull do
+    %{
+      "state" => "OPEN",
+      "isDraft" => false,
+      "number" => 42,
+      "headRefOid" => String.duplicate("b", 40),
+      "reviews" => %{"nodes" => []}
+    }
+  end
+
+  defp admission_lookup(response, access \\ fn _, _ -> :ok end, verdict \\ :not_found) do
+    Config.put_override(:github, %{
+      server: %{
+        bindings: %{"github-main" => binding!(%{action_grants: ["review"]})},
+        admission_review: fn %{repository_id: 99}, 42, _head -> response.() end,
+        review_verdict: fn %{repository_id: 99}, 42, _head -> verdict end,
+        repository_access: access
+      }
+    })
+  end
+
+  defp blocked_admission!(
+         payload \\ review_label_payload(),
+         outstanding \\ fn _, _, _ -> {:ok, nil} end
+       ) do
+    payload = put_in(payload, ["pull_request", "head"], %{"sha" => String.duplicate("b", 40)})
+
+    first =
+      request(Jason.encode!(payload),
+        event_name: "pull_request",
+        delivery_ref: "first-review",
+        outstanding_review: outstanding
+      )
+
+    ref = Jason.decode!(first.resp_body)["input_ref"]
+    now = DateTime.utc_now()
+    assert {:ok, claim} = Inbox.claim_next("review-stopped", now, 300)
+
+    assert {:ok, context} =
+             Admission.context(ref,
+               lease_ref: claim.lease_ref,
+               continuation_window: 1_800,
+               history_window: 2_592_000,
+               now: now,
+               embedder: nil
+             )
+
+    assert {:ok, _} =
+             Inbox.bind_context(ref, claim.lease_ref, Admission.Context.snapshot(context))
+
+    reason =
+      {:admission_rejected, :context_stale, {Admission, :conversation_active_episodes_changed},
+       %{}}
+
+    assert {:ok, blocked} =
+             Inbox.block(
+               ref,
+               claim.lease_ref,
+               "admission_rejected",
+               Ryker.ErrorDetail.detail(reason)
+             )
+
+    blocked
+  end
+
   defp review_poller do
     {:ok, requester} =
       GitHubRequester.start(List.duplicate({:ok, %{status: 200, body: [], headers: []}}, 2))
@@ -1091,6 +1337,31 @@ defmodule Ryker.GitHub.RouterTest do
         superseding_review: fn %{repository_id: 99}, 42, ^head -> response.() end
       }
     })
+  end
+
+  defp claim_review_work!(entry, head) do
+    now = DateTime.add(entry.inserted_at, 10, :second)
+    assert {:ok, claim} = Inbox.claim_next("followup-router", now, 300)
+    api = Ryker.TestSupport.FakeCoopAPI
+    {:ok, fake} = api.start_link([])
+
+    assert {:ok, execution} =
+             Ryker.Admission.Executor.run(Inbox.ref(entry),
+               max_polls: 1,
+               poll_interval_ms: 0,
+               api: api,
+               client: fake,
+               lease_ref: claim.lease_ref,
+               now: fn -> now end,
+               renew_lease: fn -> :ok end,
+               policy: "admission-read-only",
+               policy_digest: String.duplicate("a", 64)
+             )
+
+    assert execution.decision.repository_source == %{"kind" => "commit", "sha" => head}
+    assert FakeAPI.state(fake).submit_count == 0
+    assert {:ok, work} = Custody.claim_next("review-followup", 60, :work)
+    work
   end
 
   defp blocked_revision_review! do
@@ -1133,26 +1404,7 @@ defmodule Ryker.GitHub.RouterTest do
     assert request(Jason.encode!(payload), options).status == 202
     assert Repo.aggregate(Inbox.Entry, :count) == 1
 
-    now = DateTime.add(entry.inserted_at, 10, :second)
-    assert {:ok, claim} = Inbox.claim_next("followup-router", now, 300)
-    api = Ryker.TestSupport.FakeCoopAPI
-    {:ok, fake} = api.start_link([])
-
-    assert {:ok, execution} =
-             Ryker.Admission.Executor.run(Inbox.ref(entry),
-               max_polls: 1,
-               poll_interval_ms: 0,
-               api: api,
-               client: fake,
-               lease_ref: claim.lease_ref,
-               now: fn -> now end,
-               renew_lease: fn -> :ok end,
-               policy: "admission-read-only",
-               policy_digest: String.duplicate("a", 64)
-             )
-
-    assert execution.decision.repository_source == %{"kind" => "commit", "sha" => head}
-    assert {:ok, work} = Custody.claim_next("review-followup", 60, :work)
+    work = claim_review_work!(entry, head)
     assert {:reject, [_]} = Ryker.GitHub.ReviewFollowup.before_complete(work, :complete)
 
     # A running review already owns this commit even if the webhook read sees no older objection.

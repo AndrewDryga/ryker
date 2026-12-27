@@ -59,6 +59,28 @@ defmodule Ryker.GitHub.ReviewFollowupTest do
     assert lookup.(%{pull | "headRefOid" => String.duplicate("c", 40)}) == {:ok, nil}
   end
 
+  test "recovery requires the same repository and exact pull even when its head moved" do
+    pull = %{"number" => 42, "state" => "CLOSED", "headRefOid" => String.duplicate("b", 40)}
+    client = %{http: %{base_url: "https://api.github.com", pull: pull}, requester: Requester}
+    binding = %{repository_full_name: "octo/example", repository_id: 12}
+    old = String.duplicate("a", 40)
+
+    assert ReviewFollowup.admission_review(client, binding, "widget", 42, old) == {:ok, pull}
+    assert_received {:query, query, %{"admission" => true, "number" => 42}}
+    assert query =~ "requestedReviewer"
+
+    assert ReviewFollowup.admission_review(client, binding, "widget", 43, old) ==
+             {:error, :github_unavailable}
+
+    assert ReviewFollowup.admission_review(
+             client,
+             %{binding | repository_id: 13},
+             "widget",
+             42,
+             old
+           ) == {:error, :github_unavailable}
+  end
+
   test "a blocked review is superseded only by the same App's verdict on the current head" do
     # Two failed inspections of historical heads were still offered for rerun after a native
     # current-head verdict. A dismissal, a human's vote, or a vote on another commit cannot settle it.

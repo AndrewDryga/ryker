@@ -633,7 +633,14 @@ could not do it itself. Every row and page now answers those questions.
   monitoring of the same governed request; cleanup resumes its exact blocked
   phase
 - After a successful GitHub delivery poll, Ryker checks at most one stopped
-  GitHub turn every five minutes. A revision-only review can close automatically
+  GitHub review every five minutes. If admission exhausted its attempts on a
+  stale set of active tasks before any model run, Ryker checks the pull request
+  and the App's latest verdict. A later closure or verdict on the current
+  commit ends that request. An outstanding request on its original open commit
+  can return to routing once, after checking the sender's access, the original
+  assignment or objection, the absence of another verdict and the saved
+  placement. An acknowledged or withdrawn request stays stopped.
+- A revision-only Work review can close automatically
   when the worker confirmed that no run started and the same App has approved
   or requested changes on the open pull request's current, different commit.
   Ryker rechecks ownership, review authority and inputs before closing and
