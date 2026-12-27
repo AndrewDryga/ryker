@@ -165,12 +165,25 @@ defmodule Ryker.Episodes.Episode.Query do
       left_lateral_join: wait in subquery(mark),
       on: true,
       join: e in Event,
+      as: :episode_kernel_events,
       on:
         e.episode_id == ep.id and e.kind == :input_admitted and
           e.dedupe_key in ep.queued_input_refs,
-      order_by: [asc: e.occurred_at, asc: e.sequence],
-      select: {ep, e, wait.at}
+      # Project only the wait identity and destination. Returning the entire
+      # queued input list with each event makes the result quadratic.
+      select:
+        {struct(ep, [
+           :id,
+           :key,
+           :state,
+           :owner_kind,
+           :owner_ref,
+           :destination_transport,
+           :destination_conversation_ref,
+           :destination_thread_ref
+         ]), e, wait.at}
     )
+    |> Event.Query.ordered_by_occurred_at()
   end
 
   @doc "Episodes Work is running a turn of."

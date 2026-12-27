@@ -337,28 +337,34 @@ defmodule Ryker.Publication.FollowupsTest do
     assert length(current.queued_input_refs) == length(resumed.episode.queued_input_refs) + 1
   end
 
+  test "doubling a queued conversation reads its replies without copying the queue into every row" do
+    %{episode: episode} = publication_wait!("pending-size", :input)
+
+    # The failure list and background reconciliation scan this even for a one-row page.
+    [small, large] =
+      for batch <- 1..2 do
+        for n <- 1..16 do
+          suffix = "pending-#{batch}-#{n}"
+          input = %{feedback_input(suffix) | occurred_at: Repo.now!(), event_kind: :message}
+          admit_retained_reply!(episode, input, suffix)
+        end
+
+        {pending, reads} = Ryker.QueryWork.statements(fn -> Ryker.Waits.Inputs.pending(1) end)
+        assert [%{episode: %{id: id}}] = pending
+        assert id == episode.id
+        Ryker.QueryWork.bytes_returned(reads, "episode_kernel_events")
+      end
+
+    assert large < small * 2.2
+  end
+
   test "an already admitted human reply is visible and reconciled without rewriting its history" do
     %{episode: episode} = publication_wait!("stranded-reply", :input)
     input = %{feedback_input("stranded-reply") | occurred_at: Repo.now!(), event_kind: :message}
 
     # The old publication path admitted exactly this input but never resumed
     # its wait. A release must recover retained work, not only fix new arrivals.
-    assert {:ok, admitted} =
-             Episodes.apply(%Command.AdmitInput{
-               actor_ref: Input.actor_ref(input),
-               destination: %{
-                 transport: episode.destination_transport,
-                 conversation_ref: episode.destination_conversation_ref,
-                 thread_ref: episode.destination_thread_ref
-               },
-               episode_id: episode.id,
-               episode_key: episode.key,
-               native_input_id: input.native_input_id,
-               occurred_at: input.occurred_at,
-               payload: Input.document(input),
-               revision: input.revision,
-               turn_ref: "stranded-reply-turn"
-             })
+    admitted = admit_retained_reply!(episode, input, "stranded-reply")
 
     # Failures read admissions and wait markers separately for every waiting
     # request, including those that could never resume.
@@ -2745,6 +2751,27 @@ defmodule Ryker.Publication.FollowupsTest do
       })
 
     input
+  end
+
+  defp admit_retained_reply!(episode, input, suffix) do
+    assert {:ok, admitted} =
+             Episodes.apply(%Command.AdmitInput{
+               actor_ref: Input.actor_ref(input),
+               destination: %{
+                 transport: episode.destination_transport,
+                 conversation_ref: episode.destination_conversation_ref,
+                 thread_ref: episode.destination_thread_ref
+               },
+               episode_id: episode.id,
+               episode_key: episode.key,
+               native_input_id: input.native_input_id,
+               occurred_at: input.occurred_at,
+               payload: Input.document(input),
+               revision: input.revision,
+               turn_ref: "#{suffix}-turn"
+             })
+
+    admitted
   end
 
   defp feedback_input(suffix) do

@@ -43,7 +43,7 @@ defmodule Ryker.CiWorkflowTest do
   test "dependency caches never restore packages from another lockfile or toolchain" do
     caches =
       for {name, job} <- jobs(),
-          %{"uses" => "actions/cache/restore@" <> _revision, "with" => cache} <- job["steps"],
+          %{"uses" => "actions/cache/restore@" <> _revision, "with" => cache} <- build_steps(job),
           "deps" in String.split(cache["path"], "\n", trim: true),
           do: {name, cache}
 
@@ -54,6 +54,19 @@ defmodule Ryker.CiWorkflowTest do
       assert key =~ "${{ hashFiles('.tool-versions', 'mix.lock') }}",
              "#{name} can restore dependencies without their lockfile/toolchain identity: #{key}"
     end
+  end
+
+  defp build_steps(job) do
+    Enum.flat_map(job["steps"], fn
+      %{"uses" => "./.github/actions/test-build"} ->
+        ".github/actions/test-build/action.yml"
+        |> read!()
+        |> YamlElixir.read_from_string!()
+        |> get_in(["runs", "steps"])
+
+      step ->
+        [step]
+    end)
   end
 
   defp jobs do
