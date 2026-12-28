@@ -61,7 +61,7 @@ RUN test -n "$RYKER_VERSION" \
 # video needs: 3 MB, where Debian's package added 386 MB of video codecs and X11
 # libraries, and far fewer parsers facing an untrusted upload. The release
 # tarball is FFmpeg's signed 9.1 (key FCF986EA15E6E293A5644F10B4322F04D67658D8).
-FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS ffmpeg
+FROM debian:bookworm-20261218-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS ffmpeg
 
 ARG FFMPEG_VERSION=9.1
 ARG FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
@@ -89,7 +89,7 @@ RUN curl -fsSL --retry 3 -o /ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$
  && make install
 
 # GGML_NATIVE=OFF keeps whisper-cli portable to any CPU of the image's architecture.
-FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS whisper
+FROM debian:bookworm-20261218-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS whisper
 
 ARG WHISPER_MODEL_URL=https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
 ARG WHISPER_MODEL_SHA256=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
@@ -110,7 +110,7 @@ RUN sh /tmp/download-whisper-model.sh \
       "$WHISPER_MODEL_URL" "$WHISPER_MODEL_SHA256" /opt/whisper/ggml-base.bin
 
 # Unpack the checksum-pinned native chart renderer in the build stage.
-FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS charts
+FROM debian:bookworm-20261218-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS charts
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates unzip \
  && rm -rf /var/lib/apt/lists/*
@@ -119,7 +119,7 @@ RUN sh /tmp/install-chart-renderer.sh /opt/vl-convert
 
 # The amd64 chart executable needs glibc 2.39. Bookworm-built release binaries
 # also run on Trixie; the worker toolchain retains its Bookworm build base.
-FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
+FROM debian:trixie-20261218-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 # The release's interactive Erlang terminal uses the terminfo library.
 RUN apt-get update \
