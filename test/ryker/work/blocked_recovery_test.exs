@@ -241,18 +241,89 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     end
   end
 
-  test "an observer cannot settle only part of a queue" do
+  # One alert lost its corrections to rejected output. Its two follow-ups
+  # were verified, but a two-input transfer stranded the entire observation.
+  test "both admitted updates join the original alert in a single read-only briefing" do
     episode = alert!()
 
     stopped =
-      terminal!(episode, "interrupted", :lost_placement, fn ->
-        queue!(episode)
-        queue!(episode, :bot, ts: "1787832002.000100")
-      end)
+      terminal!(
+        episode,
+        "failed",
+        {:work_turn_terminal, "failed", "output_contract_failed",
+         "caller rejected semantic output after 3 attempts"},
+        fn ->
+          queue!(episode)
+          queue!(episode, :bot, ts: "1787832002.000100")
+        end
+      )
 
+    [first, second] = Repo.reload!(episode).queued_input_refs
+    poll!()
+    current = Repo.reload!(episode)
+    assert current.owner_ref == "turn:recheck:#{stopped.id}"
+    assert current.active_input_refs == episode.active_input_refs ++ [first, second]
+    assert current.queued_input_refs == []
+    assert current.queued_input_order_keys == []
+    assert Repo.reload!(stopped).selected_input_refs == episode.active_input_refs
+    assert Repo.reload!(stopped).submission == stopped.submission
+
+    assert {:ok, observer} = Custody.claim_next("worker:check", 60, :work)
+    assert observer.session.worker_job_document["repository_read_only"]
+    assert {:ok, submission} = Ryker.Inspectors.submission(observer)
+    inputs = submission["context"]["inputs"]["items"]
+    assert Enum.map(inputs, & &1["source_ref"]) == current.active_input_refs
+    assert Enum.all?(inputs, & &1["current"])
+  end
+
+  # An app started an investigation with an edit. Its next message was
+  # already waiting when the worker was interrupted, leaving both stranded.
+  test "a current opening edit can be observed with the app's later message" do
+    episode = alert!(true, :app, kind: :edit, revision: 2)
+
+    stopped =
+      terminal!(episode, "interrupted", :lost_placement, fn -> queue!(episode, :app) end)
+
+    [update] = Repo.reload!(episode).queued_input_refs
+    poll!()
+    current = Repo.reload!(episode)
+    assert current.owner_ref == "turn:recheck:#{stopped.id}"
+    assert current.active_input_refs == episode.active_input_refs ++ [update]
+    assert current.queued_input_refs == []
+
+    assert {:ok, observer} = Custody.claim_next("worker:check", 60, :work)
+    assert {:ok, submission} = Ryker.Inspectors.submission(observer)
+    inputs = submission["context"]["inputs"]["items"]
+    assert Enum.map(inputs, & &1["revision"]) == [2, 1]
+    assert Enum.all?(inputs, & &1["current"])
+  end
+
+  test "one update admitted after the stop keeps the whole queue out of the observation" do
+    episode = alert!()
+    stopped = terminal!(episode, "interrupted", :lost_placement, fn -> queue!(episode) end)
+    current = queue!(episode, :bot, ts: "1787832002.000100")
     poll!()
     assert Repo.reload!(stopped).status == :blocked
-    assert length(Repo.reload!(episode).queued_input_refs) == 2
+    assert Repo.reload!(episode).queued_input_refs == current.queued_input_refs
+  end
+
+  for {name, content} <- [
+        {"an oversized input", %{"text" => String.duplicate("a", 32_768)}},
+        {"a file", %{"files" => [%{"id" => "file"}]}}
+      ] do
+    test "a batch containing #{name} cannot be observed in part" do
+      episode = alert!()
+
+      stopped =
+        terminal!(episode, "interrupted", :lost_placement, fn ->
+          queue!(episode)
+          queue!(episode, :bot, ts: "1787832002.000100", content: unquote(Macro.escape(content)))
+        end)
+
+      poll!()
+      assert Repo.reload!(stopped).status == :blocked
+      assert length(Repo.reload!(episode).queued_input_refs) == 2
+    end
   end
 
   test "an explicit human follow-up can still resume a failed observer" do
@@ -633,7 +704,12 @@ defmodule Ryker.Work.BlockedRecoveryTest do
       )
 
     {:ok, blocked} = Custody.settle_cancellation(id, episode.key, ref, stop.lease_ref, receipt)
-    blocked.turn
+
+    # Keep the fixture's stop on the same clock as Ecto's input events.
+    # A few milliseconds of drift to the test database can invert a pair.
+    Repo.update!(
+      Ecto.Changeset.change(blocked.turn, cancelled_at: DateTime.utc_now(:microsecond))
+    )
   end
 
   defp poll! do
@@ -722,19 +798,8 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     block_setup!(claim.episode, claim, reason)
   end
 
-  defp alert!(pin \\ true, actor_kind \\ :bot) do
-    entry =
-      Answers.slack_message!(
-        workspace: "T123",
-        channel: "C456",
-        text: "Run finished",
-        actor_kind: actor_kind,
-        actor: "B1",
-        slack_audience: :ambient,
-        slack_bot_user_ref: "U1",
-        ts: "1787832000.000100"
-      )
-
+  defp alert!(pin \\ true, actor_kind \\ :bot, options \\ []) do
+    entry = notice!(actor_kind, Keyword.merge([ts: "1787832000.000100", thread: nil], options))
     id = Ecto.UUID.generate()
     episode = admit!(entry, id, "start_episode")
 
@@ -780,6 +845,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
         native_input_id: entry.native_input_id,
         occurred_at: entry.occurred_at,
         payload: %{
+          "content" => entry.content,
           "event_ref" => entry.event_ref,
           "native_input_id" => entry.native_input_id,
           "revision" => entry.revision,

@@ -256,16 +256,18 @@ defmodule Ryker.Work.BlockedRecovery do
   defp current_inputs?(%{queued_input_refs: []} = episode, _turn, _events, sources),
     do: Enum.all?(sources, &latest?(episode, &1))
 
-  # TransferOwner must carry the whole pair into the fresh briefing. For a
-  # prompt already sent, use the host admission time, never the sender's clock.
+  # Match the complete admission sequence. For a prompt already sent,
+  # use the host admission time, never the sender's clock.
   defp current_inputs?(
-         %{active_input_refs: [first], queued_input_refs: [second]} = episode,
+         %{active_input_refs: [first], queued_input_refs: queued} = episode,
          turn,
-         [%{dedupe_key: first}, %{dedupe_key: second} = admitted],
-         [%{event_kind: :message} = opening, update]
+         [%{dedupe_key: first} | admitted] = events,
+         [opening | updates]
        ) do
-    admitted_before_stop?(turn, admitted) and continued?(update) and
-      latest?(episode, update) and paired?(episode, opening, update)
+    queued == Enum.map(admitted, & &1.dedupe_key) and
+      Enum.all?(admitted, &admitted_before_stop?(turn, &1)) and
+      Enum.all?(updates, &continued?/1) and
+      current_updates?(episode, events, opening, updates)
   end
 
   defp current_inputs?(_, _, _, _), do: false
@@ -295,13 +297,9 @@ defmodule Ryker.Work.BlockedRecovery do
       not Repo.exists?(Ingress.Inbox.Entry.Query.later_revisions_of(entry))
   end
 
-  defp paired?(episode, opening, %{event_kind: :message} = update) do
-    latest?(episode, opening) and opening.native_input_id != update.native_input_id and
-      DateTime.before?(opening.occurred_at, update.occurred_at) and
-      update.destination_thread_ref in [opening.destination_thread_ref, update.source_item_ref]
-  end
-
-  defp paired?(_episode, opening, %{event_kind: :edit} = update) do
+  defp current_updates?(episode, _events, %{event_kind: :message} = opening, [
+         %{event_kind: :edit} = update
+       ]) do
     revisions =
       opening
       |> Ingress.Inbox.Entry.Query.later_revisions_of()
@@ -309,6 +307,43 @@ defmodule Ryker.Work.BlockedRecovery do
 
     opening.source_item_ref == update.source_item_ref and
       opening.destination_thread_ref == update.destination_thread_ref and
-      Repo.all(revisions) == [update]
+      latest?(episode, update) and Repo.all(revisions) == [update]
   end
+
+  defp current_updates?(episode, events, opening, updates) do
+    sources = [opening | updates]
+
+    fits_transfer?(events) and
+      Enum.uniq_by(sources, & &1.native_input_id) == sources and
+      Enum.all?(Enum.zip(sources, updates), fn {prior, update} ->
+        update.event_kind == :message and DateTime.before?(prior.occurred_at, update.occurred_at) and
+          update.destination_thread_ref in [
+            opening.destination_thread_ref,
+            update.source_item_ref
+          ]
+      end) and Enum.all?(sources, &latest?(episode, &1))
+  end
+
+  # Two inputs already fit. For a larger observation, measure the frozen
+  # payloads together and reject files that would expand the briefing.
+  defp fits_transfer?([_, _]), do: true
+
+  defp fits_transfer?(events) when length(events) <= 8 do
+    payloads = Enum.map(events, & &1.payload)
+
+    case Ryker.CanonicalJSON.encode(payloads, max_bytes: 32 * 1_024) do
+      {:ok, bytes} ->
+        not String.contains?(bytes, ~s("artifact_ref")) and Enum.all?(payloads, &file_free?/1)
+
+      {:error, _} ->
+        false
+    end
+  end
+
+  defp fits_transfer?(_), do: false
+
+  defp file_free?(%{"payload" => %{"content" => content}}) when is_map(content),
+    do: content["files"] in [nil, []]
+
+  defp file_free?(_), do: false
 end

@@ -375,6 +375,58 @@ defmodule Ryker.Episodes.ReducerTest do
       assert transferred.episode.queued_input_order_keys == []
     end
 
+    test "a transfer can carry a measured batch only in the exact approved order" do
+      assert {:ok, first} = Reducer.decide(nil, EpisodeFixtures.admit_input())
+
+      episode =
+        Enum.reduce(1..2, first.episode, fn index, episode ->
+          command =
+            EpisodeFixtures.admit_input(%{
+              native_input_id: "slack:event:followup-#{index}",
+              occurred_at: DateTime.add(~U[2026-08-27 12:00:00.000000Z], index, :second)
+            })
+
+          assert {:ok, queued} = Reducer.decide(episode, command)
+          queued.episode
+        end)
+
+      [opening, update, last] = refs = episode.active_input_refs ++ episode.queued_input_refs
+      transfer = EpisodeFixtures.transfer_owner()
+      assert {:ok, ordinary} = Reducer.decide(episode, transfer)
+      assert ordinary.episode.active_input_refs == [opening, update]
+      assert ordinary.episode.queued_input_refs == [last]
+      refute Map.has_key?(ordinary.event.payload, "batch_input_refs")
+
+      batch = %{transfer | batch_input_refs: refs}
+      assert {:ok, checked} = Reducer.decide(episode, batch)
+      assert checked.episode.active_input_refs == refs
+      assert checked.episode.queued_input_refs == []
+      assert checked.episode.queued_input_order_keys == []
+      assert checked.event.payload["batch_input_refs"] == refs
+      assert checked.event.fingerprint != ordinary.event.fingerprint
+
+      feedback = EpisodeFixtures.admit_input(%{native_input_id: "slack:event:correction"})
+      assert {:ok, queued} = Reducer.decide(checked.episode, feedback)
+
+      correction =
+        EpisodeFixtures.transfer_owner(%{
+          expected_owner: batch.new_owner,
+          new_owner: %{kind: :turn, ref: "turn:correction"},
+          transfer_ref: "correction",
+          required_input_ref: Command.dedupe_key(feedback)
+        })
+
+      assert {:ok, corrected} = Reducer.decide(queued.episode, correction)
+      assert corrected.episode.queued_input_refs == [update, last]
+      assert corrected.episode.queued_input_order_keys == episode.queued_input_order_keys
+
+      assert Reducer.decide(episode, %{batch | batch_input_refs: [opening, last, update]}) ==
+               {:error, :transfer_inputs_changed}
+
+      assert Reducer.decide(episode, %{batch | required_input_ref: update}) ==
+               {:error, {:invalid_command, :batch_input_refs}}
+    end
+
     test "a feedback transfer replaces an already-consumed correction with its triggering input" do
       first = EpisodeFixtures.admit_input()
       assert {:ok, admitted} = Reducer.decide(nil, first)

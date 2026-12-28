@@ -293,9 +293,19 @@ defmodule Ryker.Work.Cancellation do
       new_owner: %{kind: :turn, ref: new_turn_ref},
       occurred_at: occurred_at,
       required_input_ref: required_input_ref,
+      batch_input_refs: recheck_batch(episode, new_turn_ref, transfer_ref),
       transfer_ref: transfer_ref
     }
   end
+
+  defp recheck_batch(
+         %{active_input_refs: [opening], queued_input_refs: [_, _ | _] = queued},
+         "turn:recheck:" <> id,
+         "transfer:recheck:" <> id
+       ),
+       do: [opening | queued]
+
+  defp recheck_batch(_, _, _), do: nil
 
   defp prepare_shape(
          %{

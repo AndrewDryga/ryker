@@ -52,7 +52,7 @@ defmodule Ryker.Episodes.Command do
   defmodule TransferOwner do
     @moduledoc false
     @enforce_keys [:episode_key, :expected_owner, :new_owner, :occurred_at, :transfer_ref]
-    defstruct @enforce_keys ++ [required_input_ref: nil]
+    defstruct @enforce_keys ++ [required_input_ref: nil, batch_input_refs: nil]
 
     @type t :: %__MODULE__{
             episode_key: String.t(),
@@ -60,6 +60,7 @@ defmodule Ryker.Episodes.Command do
             new_owner: map(),
             occurred_at: DateTime.t(),
             required_input_ref: String.t() | nil,
+            batch_input_refs: [String.t()] | nil,
             transfer_ref: String.t()
           }
   end
@@ -308,7 +309,7 @@ defmodule Ryker.Episodes.Command do
   end
 
   def document(%TransferOwner{} = command) do
-    document = %{
+    %{
       "episode_key" => command.episode_key,
       "expected_owner" => stringify_keys(command.expected_owner),
       "kind" => "transfer_owner",
@@ -316,10 +317,8 @@ defmodule Ryker.Episodes.Command do
       "occurred_at" => UTCDateTime.iso8601(command.occurred_at),
       "transfer_ref" => command.transfer_ref
     }
-
-    if command.required_input_ref,
-      do: Map.put(document, "required_input_ref", command.required_input_ref),
-      else: document
+    |> Maps.put_present("required_input_ref", command.required_input_ref)
+    |> Maps.put_present("batch_input_refs", command.batch_input_refs)
   end
 
   def document(%StartWait{} = command) do
@@ -516,6 +515,7 @@ defmodule Ryker.Episodes.Command do
       {valid_owner?(command.expected_owner), :expected_owner},
       {valid_owner?(command.new_owner), :new_owner},
       {optional_ref?(command.required_input_ref), :required_input_ref},
+      {valid_batch?(command), :batch_input_refs},
       {reference?(command.transfer_ref), :transfer_ref},
       {UTCDateTime.utc?(command.occurred_at), :occurred_at}
     ])
@@ -630,6 +630,14 @@ defmodule Ryker.Episodes.Command do
   end
 
   defp valid_destination?(_destination), do: false
+
+  defp valid_batch?(%TransferOwner{batch_input_refs: nil}), do: true
+
+  defp valid_batch?(%TransferOwner{batch_input_refs: refs, required_input_ref: nil})
+       when length(refs) in 3..8,
+       do: Enum.uniq(refs) == refs and Enum.all?(refs, &reference?/1)
+
+  defp valid_batch?(_), do: false
 
   defp valid_owner?(%{kind: kind, ref: ref} = owner)
        when kind in [:turn, :delivery, :input, :event],

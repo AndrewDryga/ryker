@@ -121,11 +121,14 @@ defmodule Ryker.Episodes.Reducer do
       not required_transfer_input_queued?(episode, command.required_input_ref) ->
         {:error, :required_input_not_queued}
 
+      not exact_batch?(episode, command.batch_input_refs) ->
+        {:error, :transfer_inputs_changed}
+
       true ->
         episode =
           episode
           |> Map.put(:owner_ref, command.new_owner.ref)
-          |> transfer_inputs(command.required_input_ref)
+          |> transfer_inputs(command)
 
         append(episode, command, :owner_transferred)
     end
@@ -531,13 +534,50 @@ defmodule Ryker.Episodes.Reducer do
     Enum.split(queued, max(count, @maximum_active_inputs))
   end
 
-  defp transfer_inputs(episode, nil),
+  defp exact_batch?(_episode, nil), do: true
+
+  defp exact_batch?(
+         %{
+           destination_transport: "slack",
+           owner_kind: :turn,
+           active_input_refs: [first],
+           queued_input_refs: rest
+         },
+         [first | rest]
+       ),
+       do: true
+
+  defp exact_batch?(_episode, _refs), do: false
+
+  # A measured batch freezes the ordered refs on the command. Automated
+  # messages have no saved Slack cost, but a later correction still needs
+  # their original order if it puts them back in the queue.
+  defp transfer_inputs(episode, %TransferOwner{batch_input_refs: refs}) when is_list(refs) do
+    queued = Enum.zip(episode.queued_input_refs, episode.queued_input_order_keys)
+
+    costs =
+      Enum.reduce(queued, episode.slack_input_costs, fn {ref, order}, costs ->
+        Map.put_new(costs, ref, %{"order" => order})
+      end)
+
+    %{
+      episode
+      | active_input_refs: refs,
+        slack_input_costs: costs,
+        queued_input_refs: [],
+        queued_input_order_keys: []
+    }
+  end
+
+  defp transfer_inputs(episode, %TransferOwner{required_input_ref: nil}),
     do: activate_queued_inputs(episode, episode.active_input_refs)
 
   # A required correction can replace the previous correction. A larger
   # Slack batch also owns independent messages. Carry those forward in their
   # original order when the corrected turn takes the first request.
-  defp transfer_inputs(%{active_input_refs: [first, _, _ | _] = active} = episode, required_ref) do
+  defp transfer_inputs(%{active_input_refs: [first, _, _ | _] = active} = episode, %TransferOwner{
+         required_input_ref: required_ref
+       }) do
     carried = for ref <- tl(active), do: {ref, episode.slack_input_costs[ref]["order"]}
 
     ordered =
@@ -555,7 +595,7 @@ defmodule Ryker.Episodes.Reducer do
     )
   end
 
-  defp transfer_inputs(episode, required_ref) do
+  defp transfer_inputs(episode, %TransferOwner{required_input_ref: required_ref}) do
     episode
     |> activate_queued_inputs(Enum.take(episode.active_input_refs, 1), required_ref)
   end
