@@ -22,9 +22,10 @@ defmodule Ryker.Work.Recheck do
     if recheck?(claim.turn.turn_ref) do
       with :ok <- settlement(claim.episode, claim.turn, result),
            true <- silent?(final),
-           true <- evidence?(claim.turn, final.record_refs) do
+           :verified <- evidence_status(claim.turn, final.record_refs) do
         :ok
       else
+        {:mixed, reported} -> {:reject, [citation_correction(reported)]}
         _ -> {:error, :work_recheck_unresolved}
       end
     else
@@ -37,17 +38,34 @@ defmodule Ryker.Work.Recheck do
 
   defp silent?(_), do: false
 
-  # Old reports and model text cannot close a case. The controller must
-  # have returned the cited bytes to this turn and classified the citation.
-  defp evidence?(turn, refs) when is_list(refs) and refs != [] do
-    rows = Records.DiagnosticEvidence.cited(turn.episode_id, refs)
+  # A report alongside inspected evidence is a correctable selection.
+  # Never silently drop it. The model must check whether its conclusion holds.
+  defp citation_correction(reported) do
+    refs = reported |> Enum.take(4) |> Enum.join(", ")
 
-    length(rows) == length(refs) and
-      Enum.all?(rows, &(&1.turn_id == turn.id and &1.payload["relation"] == "supports")) and
-      Records.DiagnosticEvidence.supported?(rows)
+    "outcome.record_refs includes reported evidence (#{refs}). " <>
+      "Use only supporting cite_source records from this turn with source_basis inspected. " <>
+      "A Slack report cannot verify the outcome. Read the independent source and cite its exact line, " <>
+      "or omit the report only if the inspected evidence proves every check. " <>
+      "If confirmation is incomplete, return empty record_refs and explain what remains unverified."
   end
 
-  defp evidence?(_, _), do: false
+  defp evidence_status(turn, refs) when is_list(refs) and refs != [] do
+    rows = Records.DiagnosticEvidence.cited(turn.episode_id, refs)
+
+    if length(rows) == length(refs) and
+         Enum.all?(rows, &(&1.turn_id == turn.id and &1.payload["relation"] == "supports")) do
+      case Enum.split_with(rows, &Records.DiagnosticEvidence.observed?/1) do
+        {[], _} -> :unresolved
+        {_, []} -> :verified
+        {_, reported} -> {:mixed, Enum.map(reported, & &1.ref)}
+      end
+    else
+      :unresolved
+    end
+  end
+
+  defp evidence_status(_, _), do: :unresolved
 
   def check_goal(%{turn: %{turn_ref: ref} = turn}, args) do
     if recheck?(ref) and not verified_check?(turn, args),
@@ -58,7 +76,7 @@ defmodule Ryker.Work.Recheck do
   def check_goal(_, _), do: :ok
 
   defp verified_check?(turn, %{"state" => "completed", "goal_id" => id, "evidence_refs" => refs}) do
-    evidence?(turn, refs) and
+    evidence_status(turn, refs) == :verified and
       Enum.any?(Records.goals(turn.episode_id), fn
         %{
           "id" => ^id,

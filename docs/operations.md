@@ -917,6 +917,13 @@ failures in order and verifies every transfer back to the original stop. Only th
 recorded socket error after the URL refusal or briefing overflow qualifies. The
 new observation cannot post a Slack message. A repeated socket error stays blocked.
 
+For a silent observation to settle, every cited record must support the outcome
+and match output inspected on this turn. If a candidate mixes those observations
+with reports, Ryker identifies the reported references and asks for a correction
+within the existing validation budget. A Slack message alone cannot prove a
+recovery. Ryker never discards a citation to accept a result. Missing evidence,
+contradictions and unverified outcomes stay open.
+
 For a worker-protocol change, first verify that the bundled-worker build pin or supplied image
 actually speaks the new protocol, and plan the worker and controller cutover together. The normal
 Ryker-only deploy does not upgrade Coop. Do not run a broad Compose upgrade against a controller

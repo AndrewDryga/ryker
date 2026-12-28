@@ -286,32 +286,50 @@ defmodule Ryker.StateTools.RouterTest do
         pull_request_body: nil,
         settled_inputs: [],
         artifact_refs: [],
-        record_refs: [ref]
+        record_refs: List.wrap(ref)
       }
 
       result = %{delivery: :none, delivery_document: nil, continuation: %{"kind" => "complete"}}
       Ryker.Work.Recheck.validate(claim, final, result)
     end
 
-    for {suffix, text, relation} <- [
-          {"reported", "unconfirmed observation", "supports"},
-          {"conflict", excerpt, "contradicts"},
-          {"matched", excerpt, "supports"}
-        ] do
-      payload = %{
-        "claim_id" => suffix,
-        "source_type" => "emisar",
-        "source_name" => "Worker log",
-        "source_id" => source,
-        "source_excerpt" => text,
-        "relation" => relation,
-        "observation" => "The worker timed out."
-      }
+    refs =
+      for {suffix, text, relation} <- [
+            {"reported", "unconfirmed observation", "supports"},
+            {"conflict", excerpt, "contradicts"},
+            {"matched", excerpt, "supports"}
+          ],
+          into: %{} do
+        payload = %{
+          "claim_id" => suffix,
+          "source_type" => "emisar",
+          "source_name" => "Worker log",
+          "source_id" => source,
+          "source_excerpt" => text,
+          "relation" => relation,
+          "observation" => "The worker timed out."
+        }
 
-      assert {:ok, evidence} = Records.create(token, suffix, "evidence", payload)
+        assert {:ok, evidence} = Records.create(token, suffix, "evidence", payload)
 
-      assert check.(evidence.ref) ==
-               if(suffix == "matched", do: :ok, else: {:error, :work_recheck_unresolved})
+        assert check.(evidence.ref) ==
+                 if(suffix == "matched", do: :ok, else: {:error, :work_recheck_unresolved})
+
+        {suffix, evidence.ref}
+      end
+
+    # Six inspected citations and one Slack report stopped an investigation
+    # after 111 tool calls without giving the worker a chance to correct it.
+    assert {:reject, [correction]} = check.([refs["matched"], refs["reported"]])
+    assert correction =~ "outcome.record_refs"
+    assert correction =~ refs["reported"]
+    refute correction =~ refs["matched"]
+    assert correction =~ "inspected"
+    assert check.([refs["matched"]]) == :ok
+    assert check.([]) == {:error, :work_recheck_unresolved}
+
+    for other <- [refs["conflict"], refs["matched"], "record:evidence:missing"] do
+      assert check.([refs["matched"], other]) == {:error, :work_recheck_unresolved}
     end
 
     for {episode, result} <- [
