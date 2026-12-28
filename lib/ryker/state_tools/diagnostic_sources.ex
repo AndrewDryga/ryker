@@ -47,7 +47,11 @@ defmodule Ryker.StateTools.DiagnosticSources do
   end
 
   def from_result("read_github_ci", _arguments, {:ok, %{"jobs" => jobs}}, _run) do
-    fingerprints(Enum.map(jobs, &{&1["url"], [get_in(&1, ["log", "text"])]}))
+    logs =
+      for %{"url" => url, "log" => %{"state" => "available", "text" => text}} <- jobs,
+          do: {url, [text]}
+
+    fingerprints(logs)
   end
 
   def from_result(_tool, _arguments, _result, _run), do: nil

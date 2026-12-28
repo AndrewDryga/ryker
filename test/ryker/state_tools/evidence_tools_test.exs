@@ -140,24 +140,35 @@ defmodule Ryker.StateTools.EvidenceToolsTest do
 
       refute Repo.get_by!(Record, ref: id).directly_observed
     end
+  end
 
-    # A GitHub Actions job's own log can corroborate the error message.
-    job = "https://github.com/example/media/actions/runs/7/job/11"
+  test "a failed job's log can corroborate its citation after 32 jobs without logs" do
+    options = bound_options!()
+    # CI returns up to 100 jobs but reads at most three logs. Empty jobs
+    # spent the source budget and left a later failure looking unverified.
+    base = "https://github.com/example/media/actions/runs/7/job/"
+    earlier = for id <- 1..32, do: %{"url" => base <> to_string(id)}
+    job = base <> "33"
     line = "Replica apply failed: insufficient log space"
-    result = %{"jobs" => [%{"url" => job, "log" => %{"state" => "available", "text" => line}}]}
+    logged = %{"url" => job, "log" => %{"state" => "available", "text" => line}}
 
     Ryker.StateTools.CallLog.record(
-      first.binding,
+      options.binding,
       "read_github_ci",
       %{"run_id" => 7},
-      {:ok, result},
+      {:ok, %{"jobs" => earlier ++ [logged]}},
       Repo.now!()
     )
 
-    {:ok, %{"record_ref" => ci}} =
-      Tools.call("cite_source", Map.put(citation(job), "source_excerpt", line), first)
+    assert {:ok, %{"source_basis" => "inspected"}} =
+             Tools.call("cite_source", Map.put(citation(job), "source_excerpt", line), options)
 
-    assert Repo.get_by!(Record, ref: ci).directly_observed
+    assert {:ok, %{"source_basis" => "reported"}} =
+             Tools.call(
+               "cite_source",
+               Map.put(citation(base <> "1"), "source_excerpt", line),
+               options
+             )
   end
 
   test "an inspection excerpt never becomes another raw log in memory or tool telemetry" do
