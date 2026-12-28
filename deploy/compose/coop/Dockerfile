@@ -33,7 +33,7 @@ RUN --mount=type=bind,from=coop-upstream,target=/upstream \
 # The image the worker's Docker daemon runs (compose.yml `ryker-coop-docker`), by the same digest.
 FROM docker:29.10.2-dind-alpine3.25@sha256:ff6bd2b68a433ad63bb88db1db2087d0e6d1a5a913b3ca42dfe3cb3bd6475881 AS docker
 
-FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:bookworm-20261218-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git git-lfs jq openssl \
