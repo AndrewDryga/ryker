@@ -106,24 +106,26 @@ defmodule Ryker.Slack.SessionStopsTest do
     assert step.actor == stopped.cancellation_intent["stop"]["display_name"]
   end
 
-  test "a delayed native Stop leaves work started after the click alone" do
-    destination = destination()
-    claim = claim_work!(destination)
-    click_at = DateTime.add(claim.turn.inserted_at, -1, :second)
+  for phase <- ~w(queued working) do
+    test "a delayed native Stop leaves the replacement of a #{phase} turn alone" do
+      destination = destination()
+      claim = claim_work!(destination)
+      click_at = DateTime.add(claim.turn.inserted_at, -1, :second)
 
-    record_status!(
-      destination,
-      "episode",
-      claim.episode.id,
-      "working",
-      DateTime.add(click_at, -1),
-      "turn:a-displayed-owner"
-    )
+      record_status!(
+        destination,
+        "episode",
+        claim.episode.id,
+        unquote(phase),
+        DateTime.add(click_at, -1),
+        "turn:a-displayed-owner"
+      )
 
-    envelope = stop_event(destination, click_at, "U456")
+      envelope = stop_event(destination, click_at, "U456")
 
-    assert Gateway.handle_envelope(envelope, settings()) == {:ack, {:native_stop, :stale}}
-    assert Repo.get!(Turn, claim.turn.id).status == :pending
+      assert Gateway.handle_envelope(envelope, settings()) == {:ack, {:native_stop, :stale}}
+      assert Repo.get!(Turn, claim.turn.id).status == :pending
+    end
   end
 
   test "a click while Slack acknowledges the first working status retries and stops that run" do
@@ -174,7 +176,9 @@ defmodule Ryker.Slack.SessionStopsTest do
              Repo.get_by!(Turn, episode_id: episode.id)
   end
 
-  test "the native button retires queued admission before the model can answer it" do
+  # Slack's native Stop has no owner ID. Applying a delayed click to the
+  # thread's hourglass could silently discard a different queued request.
+  test "native Stop ignores queue markers and retires the displayed admission" do
     destination = destination()
 
     assert {:ok, input} =
@@ -192,8 +196,18 @@ defmodule Ryker.Slack.SessionStopsTest do
              })
 
     assert {:ok, %{entry: entry}} = Inbox.record(input)
-    shown_at = DateTime.utc_now()
-    record_status!(destination, "input", entry.id, "queued", shown_at)
+    queued_at = DateTime.utc_now()
+
+    for {phase, offset} <- [{"queued", 0}, {"admission_retry", 2}] do
+      shown_at = DateTime.add(queued_at, offset, :microsecond)
+      record_status!(destination, "input", entry.id, phase, shown_at)
+      envelope = stop_event(destination, DateTime.add(shown_at, 1, :microsecond), "U456")
+      assert Gateway.handle_envelope(envelope, settings()) == {:ack, {:native_stop, :stale}}
+      assert Repo.get!(Inbox.Entry, entry.id).status == :pending
+    end
+
+    shown_at = DateTime.add(queued_at, 4, :microsecond)
+    record_status!(destination, "input", entry.id, "admitting", shown_at)
     envelope = stop_event(destination, DateTime.add(shown_at, 1, :microsecond), "U456")
 
     assert Gateway.handle_envelope(envelope, settings()) == {:ack, {:native_stop, :stopped}}
@@ -268,7 +282,7 @@ defmodule Ryker.Slack.SessionStopsTest do
       origin_id: id,
       origin_turn_ref: owner,
       phase: phase,
-      text: "is working…",
+      text: if(phase in ~w(queued admission_retry), do: "⏳ queued", else: "is working"),
       acknowledged_at: shown_at
     })
   end

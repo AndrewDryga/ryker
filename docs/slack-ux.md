@@ -84,21 +84,16 @@ links are omitted; repeated destinations appear once. The answer and valid inlin
 links remain unchanged, and the full authorized evidence stays in the episode even
 when it cannot supply a Slack link.
 
-When enabled, Slack's native assistant status appears as soon as Ryker has an input to decide on and
-says in a few plain words what Ryker is doing. While it routes the message the line reads "is
-queued…", "is deciding how to respond…" or "is waiting to try again…". Once work starts it reads "is
-getting started…" until the worker reports something, "is thinking…" before the first tool, and then
-a phrase for the tool the running turn last started, such as "is searching what it knows…", "is
-searching Slack…", "is reading the code…", "is running a command…", "is asking Emisar to run an
-action…" or "is writing the reply…"; "is posting the reply…" covers delivery. Every kind of tool has
-one fixed phrase, and a tool Ryker has no phrase for reads "is working…", so no tool argument,
-command, path, title or model text reaches the channel. A finished tool keeps its phrase until the
-next one starts, and a turn that reports nothing for five minutes goes back to "is working…" rather
-than naming a step it may no longer be doing. A new phrase is written at most once every three
-seconds per thread, and an unchanged one is not written again until the refresh. Ryker refreshes it
-every 90 seconds, inside Slack's two-minute expiry, and clears it once the work is complete,
-cancelled, blocked or waiting. Parked and blocked state remains on the card rather than using a
-misleading persistent typing indicator.
+When thread status is enabled, Ryker puts ⏳ on the thread’s first message while an input waits
+for routing, a retry or a worker. Slack offers no Stop button on a reaction. Active routing, a
+running turn and reply delivery use Slack’s native working indicator. A new queued message in
+the same thread leaves the running turn’s indicator and Stop button in place. Operators can
+stop the active input or turn shown at the time of the click.
+
+Ryker removes its hourglass when the queue clears. If running work returns to the queue, Ryker
+clears the native indicator first. The indicator refreshes every 90 seconds and clears when work
+finishes, is cancelled or blocked, or waits for a person or an event. A change of tool updates
+Ryker’s internal description without sending another copy of the same indicator to Slack.
 
 ## Agent surfaces
 
@@ -415,14 +410,10 @@ never an inferred repository diff. The channel queue preserves Slack timestamp o
 durable rule/source-event key prevents duplicate execution after redelivery or restart. Shadow mode records
 the matched decision and run without posting.
 
-When a watched-channel input arrives, Ryker queues a native thread status naming its phase, as
-described above. Statuses, replies,
-and cards share the durable Slack delivery ledger, so restart does not lose them. The status is
-refreshed before Slack's two-minute expiry and cleared only after the run replies, stays silent,
-hands off to incident creation, or queues a user-facing failure. Every progress update and clear has
-a durable per-thread generation, so delayed progress cannot resurrect a status after a clear. If
-the failure explanation cannot be delivered, the ledger retains both the desired outcome and the
-retry instead of leaving the user without a durable result.
+Watched channels use the same queue marker and working indicator. Ryker records the need to
+remove an hourglass before asking Slack to add it, so a restart can clean it up even if the
+response was lost. A delayed response cannot confirm a newer generation. Replies and cards
+keep their own delivery records and retries.
 
 For a question about current infrastructure health, operational state, or an alert, the agent can
 inspect the repository for declared topology and use policy-authorized read-only tools, especially

@@ -5,6 +5,8 @@ defmodule Ryker.Slack.ThreadStatusReceipts do
   alias Ryker.Repo
   alias Ryker.Slack.{ThreadStatuses, ThreadStatusReceipt}
 
+  def queued_text, do: "⏳ queued"
+
   def record(status, result, sent_at \\ DateTime.utc_now()) do
     %ThreadStatusReceipt{
       workspace_ref: status.workspace_ref,
@@ -16,7 +18,7 @@ defmodule Ryker.Slack.ThreadStatusReceipts do
       origin_id: status.origin_id,
       origin_turn_ref: status.origin_turn_ref,
       phase: Atom.to_string(status.phase),
-      text: if(status.desired_text == "", do: "", else: "is working"),
+      text: displayed_text(status),
       sent_at: sent_at,
       acknowledged_at: if(result == :ok, do: DateTime.utc_now()),
       error:
@@ -24,6 +26,12 @@ defmodule Ryker.Slack.ThreadStatusReceipts do
     }
     |> Repo.insert(on_conflict: :nothing, conflict_target: [:lease_ref])
     |> tap(fn _receipt -> ThreadStatuses.broadcast_thread_status_updated(status) end)
+  end
+
+  defp displayed_text(%{desired_text: ""}), do: ""
+
+  defp displayed_text(status) do
+    if Ryker.Slack.ThreadStatus.queued?(status), do: queued_text(), else: "is working"
   end
 
   def for_episode(episode_id) do

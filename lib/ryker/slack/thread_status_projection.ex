@@ -1,24 +1,25 @@
 defmodule Ryker.Slack.ThreadStatusProjection do
   @moduledoc """
-  Projects durable ingress, episode ownership and the running turn's narrated
-  activity onto Slack assistant threads.
+  Projects durable ingress, episode ownership and Coop's last reported state
+  onto Slack threads. Only the current execution can claim a worker is active.
 
   The database remains authoritative. Recent terminal rows are included so a
   restarted worker can clear a status that Slack still displays.
 
-  While a turn runs, the line names what it is doing from the latest tool the
-  worker narrated for that turn. Each kind of tool has one fixed phrase: the
-  channel sees no tool argument, command, path, title or model text.
+  While a turn runs, the projection keeps a fixed phrase for each kind of tool
+  and leaves out arguments, commands, paths, titles and model text. Slack shows
+  its own processing indicator.
   """
   alias Ryker.ConversationRef
   alias Ryker.Episodes
-  alias Ryker.Ingress
   alias Ryker.Repo
   alias Ryker.Slack.{ID, ThreadActivity, ThreadStatuses, Timestamp}
 
   @recent_terminal_seconds 24 * 60 * 60
   @maximum_rows 1_000
 
+  @active_states ~w(starting running awaiting_validation)
+  @queued "is queued…"
   @getting_started "is getting started…"
   @thinking "is thinking…"
   @working "is working…"
@@ -123,8 +124,7 @@ defmodule Ryker.Slack.ThreadStatusProjection do
     |> Repo.all()
   end
 
-  # What each working episode's owning turn is doing, keyed by episode and turn
-  # ref: `:parked`, or `{:working, phrase}`.
+  # What each working episode's owning turn is doing, keyed by episode and turn ref.
   #
   # Blocking a turn does not transition its episode, so a parked task is still a
   # `:working` row owned by a turn that stopped. Without this the thread keeps
@@ -160,14 +160,17 @@ defmodule Ryker.Slack.ThreadStatusProjection do
   # id is the turn's own: a follow-up in the same session never inherits the
   # last step of the answer before it.
   defp latest_narration(turns) do
-    case for(%{status: :pending, coop_turn_id: id} <- turns, is_binary(id), do: id) do
-      [] ->
-        %{}
+    remote_turns =
+      for %{status: :pending, execution_status: state, coop_turn_id: id} <- turns,
+          state in @active_states,
+          do: id
 
-      remote_turns ->
-        quiet_since = DateTime.add(DateTime.utc_now(), -@quiet_after_seconds, :second)
-        heard = last_heard(remote_turns)
-        Map.new(latest_steps(remote_turns), &unless_quiet(&1, heard, quiet_since))
+    if remote_turns == [] do
+      %{}
+    else
+      quiet_since = DateTime.add(DateTime.utc_now(), -@quiet_after_seconds, :second)
+      heard = last_heard(remote_turns)
+      Map.new(latest_steps(remote_turns), &unless_quiet(&1, heard, quiet_since))
     end
   end
 
@@ -188,11 +191,19 @@ defmodule Ryker.Slack.ThreadStatusProjection do
 
   defp turn_progress(%{status: :blocked}, _narration), do: :parked
 
-  defp turn_progress(%{status: :pending} = turn, narration),
-    do: {:working, narration |> Map.get({turn.session_id, turn.coop_turn_id}) |> phrase()}
+  # A lease and even a remote ID can belong to work still waiting for a
+  # worker. A repair can requeue that same ID with its old narration.
+  defp turn_progress(%{status: :pending, execution_status: state} = turn, narration)
+       when state in @active_states,
+       do: {:working, narration |> Map.get({turn.session_id, turn.coop_turn_id}) |> phrase()}
 
-  # A turn being stopped is no longer doing its last tool.
-  defp turn_progress(_turn, _narration), do: {:working, @working}
+  defp turn_progress(%{status: :pending, execution_status: state}, _narration)
+       when state in [nil, "requested", "queued"],
+       do: :queued
+
+  # A terminal provider failure can leave a retry scheduled by the host.
+  defp turn_progress(%{status: :pending, next_attempt_at: %DateTime{}}, _narration), do: :queued
+  defp turn_progress(_turn, _narration), do: :clear
 
   defp phrase(nil), do: @getting_started
   defp phrase(:quiet), do: @working
@@ -226,7 +237,7 @@ defmodule Ryker.Slack.ThreadStatusProjection do
   # Past that bound the live ones are kept: a finished thread left out is
   # cleared anyway, while refusing the whole list stopped every status in the
   # workspace.
-  @spec targets([Ingress.Inbox.Entry.t()], [Episodes.Episode.t()], map(), String.t()) :: [map()]
+  @spec targets([map()], [Episodes.Episode.t()], map(), String.t()) :: [map()]
   def targets(entries, episodes, turns, workspace_ref)
       when is_list(entries) and is_list(episodes) and is_map(turns) and
              is_binary(workspace_ref) do
@@ -240,7 +251,7 @@ defmodule Ryker.Slack.ThreadStatusProjection do
     |> Enum.sort_by(&{&1.channel_ref, &1.thread_ref})
   end
 
-  defp entry_candidate(%Ingress.Inbox.Entry{execution_mode: :live} = entry, workspace_ref) do
+  defp entry_candidate(%{execution_mode: :live} = entry, workspace_ref) do
     with {:ok, key} <- destination(entry, workspace_ref),
          {:ok, phase, status, priority} <- entry_status(entry) do
       [
@@ -264,7 +275,9 @@ defmodule Ryker.Slack.ThreadStatusProjection do
           origin_kind: "episode",
           origin_id: episode.id,
           origin_turn_ref:
-            if(phase == :working and episode.owner_kind == :turn, do: episode.owner_ref)
+            if(phase in [:queued, :working] and episode.owner_kind == :turn,
+              do: episode.owner_ref
+            )
         })
       ]
     else
@@ -274,19 +287,18 @@ defmodule Ryker.Slack.ThreadStatusProjection do
 
   defp episode_candidate(_episode, _turns, _workspace_ref), do: []
 
-  defp entry_status(%Ingress.Inbox.Entry{status: :blocked}),
+  defp entry_status(%{status: :blocked}),
     do: {:ok, :blocked, "", 110}
 
-  defp entry_status(%Ingress.Inbox.Entry{status: :pending, lease_ref: lease_ref})
-       when is_binary(lease_ref) and lease_ref != "",
-       do: {:ok, :admitting, "is deciding how to respond…", 100}
+  defp entry_status(%{status: :pending, execution_status: state}) when state in @active_states,
+    do: {:ok, :admitting, "is deciding how to respond…", 100}
 
-  defp entry_status(%Ingress.Inbox.Entry{status: :pending, next_attempt_at: %DateTime{}}),
+  defp entry_status(%{status: :pending, next_attempt_at: %DateTime{}}),
     do: {:ok, :admission_retry, "is waiting to try again…", 90}
 
-  defp entry_status(%Ingress.Inbox.Entry{status: :pending}), do: {:ok, :queued, "is queued…", 80}
+  defp entry_status(%{status: :pending}), do: {:ok, :queued, @queued, 80}
 
-  defp entry_status(%Ingress.Inbox.Entry{status: status}) when status in [:decided, :superseded],
+  defp entry_status(%{status: status}) when status in [:decided, :superseded],
     do: {:ok, :clear, "", 10}
 
   defp entry_status(_entry), do: :ignore
@@ -294,18 +306,16 @@ defmodule Ryker.Slack.ThreadStatusProjection do
   defp episode_status(%Episodes.Episode{state: :working, owner_kind: :delivery}, _turns),
     do: {:ok, :delivery, "is posting the reply…", 75}
 
-  # Below every entry phase, so a new message on the same thread still reports
-  # itself rather than being silenced by the parked task it arrived beside.
-  # Until Work creates the turn, the worker session is still starting.
+  # A running turn keeps its Stop button ahead of queued follow-ups. A parked
+  # task yields to any new message. Ownership precedes the first worker claim.
   defp episode_status(%Episodes.Episode{state: :working, owner_kind: :turn} = episode, turns) do
-    case Map.get(turns, {episode.id, episode.owner_ref}, {:working, @getting_started}) do
+    case Map.get(turns, {episode.id, episode.owner_ref}, :queued) do
+      :clear -> {:ok, :clear, "", 20}
       :parked -> {:ok, :blocked, "", 65}
-      {:working, phrase} -> {:ok, :working, phrase, 70}
+      :queued -> {:ok, :queued, @queued, 70}
+      {:working, phrase} -> {:ok, :working, phrase, 95}
     end
   end
-
-  defp episode_status(%Episodes.Episode{state: :working}, _turns),
-    do: {:ok, :working, @working, 70}
 
   defp episode_status(%Episodes.Episode{state: :waiting_for_input}, _turns),
     do: {:ok, :waiting_for_input, "", 60}

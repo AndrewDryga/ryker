@@ -1,5 +1,8 @@
 defmodule Ryker.Slack.ThreadStatusProjectionTest do
   use Ryker.DataCase, async: true
+  alias Ryker.Accounting
+  alias Ryker.Admission.Attempts
+  alias Ryker.Episodes
   alias Ryker.Episodes.Episode
   alias Ryker.Ingress.Inbox
   alias Ryker.Ingress.Inbox.Entry
@@ -11,7 +14,7 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
   alias Ryker.Work.Session
   alias Ryker.Work.Turn
 
-  test "snapshot reconstructs a queued Slack status from durable Inbox state" do
+  defp record_input! do
     assert {:ok, input} =
              SlackInput.new(%{
                actor: %{kind: :user, ref: "U123"},
@@ -27,6 +30,11 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
              })
 
     assert {:ok, %{entry: entry}} = Inbox.record(input)
+    entry
+  end
+
+  test "snapshot reconstructs a queued Slack status from durable Inbox state" do
+    entry = record_input!()
 
     # Every wake reads up to 1,000 inputs. A status needs no message content.
     {result, reads} =
@@ -56,6 +64,38 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
              {:error, {:invalid_slack_thread_status, :workspace_ref}}
   end
 
+  # Taking a host lease can precede a long wait for capacity. Switch to
+  # native processing only when the current routing generation starts.
+  test "leased admission stays queued until its own Coop turn starts" do
+    entry = record_input!()
+    now = DateTime.utc_now()
+    assert {:ok, claim} = Inbox.claim_next("slack-router", now, 60)
+    assert claim.entry.id == entry.id
+
+    settings = %{
+      lease_ref: claim.lease_ref,
+      now: fn -> now end,
+      policy: "admission-test",
+      policy_digest: String.duplicate("a", 64)
+    }
+
+    assert {:ok, [%{phase: :queued}]} = ThreadStatusProjection.snapshot("TF2975945C602")
+
+    for {state, phase} <- [
+          {"queued", :queued},
+          {"running", :admitting},
+          {"queued", :queued},
+          {"running", :admitting}
+        ] do
+      turn = %{"id" => "turn:admission", "state" => state}
+      assert Attempts.observe_turn(claim.entry, turn, settings) == :ok
+      assert {:ok, [%{phase: ^phase}]} = ThreadStatusProjection.snapshot("TF2975945C602")
+    end
+
+    Repo.update_all(Entry, inc: [execution_generation: 1])
+    assert {:ok, [%{phase: :queued}]} = ThreadStatusProjection.snapshot("TF2975945C602")
+  end
+
   test "durable ingress and episode ownership become truthful native status phases" do
     key = %{conversation: "slack:TF2975945C602:C456", thread: "1787832000.000100"}
 
@@ -63,7 +103,7 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
       ThreadStatusProjection.targets(
         [
           entry(key, :decided),
-          entry(key, :pending, lease_ref: "lease:admission")
+          entry(key, :pending, execution_status: "running")
         ],
         [episode(key, :working, :turn)],
         %{},
@@ -110,6 +150,23 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
     assert blocked.status == ""
   end
 
+  # A queued follow-up must not replace the running turn's native Stop button
+  # with a marker or change which turn the button would stop.
+  test "the running owner keeps its status ahead of a queued follow-up" do
+    claim = running_turn!("TF2975945C602", "running")
+    key = %{conversation: "slack:TF2975945C602:C456", thread: "1787832000.000100"}
+    turns = %{{claim.episode.id, claim.turn.turn_ref} => {:working, "is thinking…"}}
+
+    for input <- [entry(key, :pending), entry(key, :pending, next_attempt_at: Repo.now!())] do
+      assert [target] =
+               ThreadStatusProjection.targets([input], [claim.episode], turns, "TF2975945C602")
+
+      assert target.phase == :working
+      assert target.origin_id == claim.episode.id
+      assert target.origin_turn_ref == claim.turn.turn_ref
+    end
+  end
+
   # `blocked-task-recovery.md`: "Update the same message, clear native working
   # status while parked". Blocking a turn deliberately leaves its episode in
   # `:working` — `Work.Cancellation.command/3` returns nil for a block, so no
@@ -136,13 +193,19 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
     assert parked.origin_id == episode.id
     assert QueryWork.bytes_returned(reads, "episode_kernel_episodes") < 1_000
 
-    # The turn is what makes it parked, so an episode whose owner is working
-    # still reports work (here a turn with nothing narrated yet), and a parked
-    # task never outranks a new message.
-    Repo.update_all(Turn, set: [status: :pending])
-    assert {:ok, [working]} = ThreadStatusProjection.snapshot("TF2975945C602")
-    assert working.phase == :working
-    assert working.status == "is getting started…"
+    # A retry waiting for capacity has no remote turn yet.
+    Repo.update_all(Turn,
+      set: [
+        status: :pending,
+        last_error_code: "coop_worker_capacity_unavailable",
+        next_attempt_at: DateTime.add(Repo.now!(), 60)
+      ]
+    )
+
+    assert {:ok, [queued]} = ThreadStatusProjection.snapshot("TF2975945C602")
+    assert queued.phase == :queued
+    assert queued.status == "is queued…"
+    assert queued.origin_turn_ref == episode.owner_ref
   end
 
   test "foreign workspaces shadow work and malformed destinations never spend Slack writes" do
@@ -175,6 +238,7 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
       {[entry(key, :pending)], [], {:queued, "is queued…"}},
       {[entry(key, :pending, next_attempt_at: retry_at)], [],
        {:admission_retry, "is waiting to try again…"}},
+      {[], [episode(key, :working, :turn)], {:queued, "is queued…"}},
       {[], [episode(key, :working, :delivery)], {:delivery, "is posting the reply…"}},
       {[], [episode(key, :waiting_for_input, :input)], {:waiting_for_input, ""}},
       {[], [episode(key, :cancelled, nil)], {:clear, ""}}
@@ -184,6 +248,69 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
       assert [%{phase: ^phase, status: ^status}] =
                ThreadStatusProjection.targets(entries, episodes, %{}, "TF2975945C602")
     end)
+  end
+
+  # One release filled Slack with working indicators for requests still
+  # waiting for workers. Even a bound turn can be queued again for repair
+  # with the same ID and its old tool narration.
+  test "only the current execution can move a queued turn into working" do
+    claim = claimed_turn!("TF2975945C602", "queue")
+    assert Accounting.observe_work(claim, %{"state" => "requested"}) == :ok
+    assert {:ok, [queued]} = ThreadStatusProjection.snapshot("TF2975945C602")
+    assert queued.phase == :queued
+    assert queued.status == "is queued…"
+    assert queued.origin_kind == "episode"
+    assert queued.origin_id == claim.episode.id
+    assert queued.origin_turn_ref == claim.turn.turn_ref
+
+    observe!(claim, "queued")
+    assert ThreadStatusProjection.snapshot("TF2975945C602") == {:ok, [queued]}
+
+    for state <- ~w(starting running awaiting_validation) do
+      observe!(claim, state)
+      assert {:ok, [%{phase: :working}]} = ThreadStatusProjection.snapshot("TF2975945C602")
+    end
+
+    narrate!(claim, 1, "tool.started", state_tool("final", "validate_final"))
+    episode_id = claim.episode.id
+    :ok = Episodes.subscribe_episodes()
+    observe!(claim, "queued")
+    assert_receive {:episode_updated, ^episode_id}
+    assert ThreadStatusProjection.snapshot("TF2975945C602") == {:ok, [queued]}
+
+    observe!(claim, "running")
+    Repo.update_all(Turn, set: [coop_turn_id: "remote-turn:replacement"])
+    assert ThreadStatusProjection.snapshot("TF2975945C602") == {:ok, [queued]}
+
+    Repo.update_all(Turn,
+      set: [coop_turn_id: claim.turn.coop_turn_id],
+      inc: [submit_generation: 1]
+    )
+
+    assert ThreadStatusProjection.snapshot("TF2975945C602") == {:ok, [queued]}
+
+    Repo.update_all(Turn, set: [submit_generation: claim.turn.submit_generation])
+    Repo.update_all(Session, inc: [generation: 1])
+    assert ThreadStatusProjection.snapshot("TF2975945C602") == {:ok, [queued]}
+  end
+
+  test "a terminal execution clears until a retry is scheduled" do
+    claim = running_turn!("TF2975945C602", "terminal")
+    observe!(claim, "failed")
+
+    assert {:ok, [%{phase: :clear, status: "", origin_turn_ref: nil}]} =
+             ThreadStatusProjection.snapshot("TF2975945C602")
+
+    Repo.update_all(Turn,
+      set: [
+        lease_ref: nil,
+        lease_owner: nil,
+        lease_expires_at: nil,
+        next_attempt_at: DateTime.add(Repo.now!(), 60)
+      ]
+    )
+
+    assert {:ok, [%{phase: :queued}]} = ThreadStatusProjection.snapshot("TF2975945C602")
   end
 
   # Andrew, 2026-09-26: "can we somehow stream what ryker actually does in
@@ -314,14 +441,16 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
   # turn replaces the old one, and the old turn's last step ("is writing the
   # reply…") is still the newest activity in the session. The new turn has
   # done nothing yet and must say so.
-  test "a follow-up turn starts from getting started, not from the last answer's last step" do
+  test "a follow-up stays queued until its own worker starts" do
     turn = running_turn!("TF2975945C602", "follow-up")
     narrate!(turn, 1, "tool.started", state_tool("final", "validate_final"))
 
     assert {:ok, [%{status: "is writing the reply…"}]} =
              ThreadStatusProjection.snapshot("TF2975945C602")
 
-    Repo.update_all(Turn, set: [status: :superseded])
+    Repo.update_all(Turn,
+      set: [status: :superseded, lease_ref: nil, lease_owner: nil, lease_expires_at: nil]
+    )
 
     Repo.insert!(%Turn{
       coop_turn_id: "remote-turn:#{Ecto.UUID.generate()}",
@@ -334,7 +463,7 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
 
     Repo.update_all(Episode, set: [owner_ref: "turn:thread-status:follow-up:2"])
 
-    assert {:ok, [%{phase: :working, status: "is getting started…"}]} =
+    assert {:ok, [%{phase: :queued, origin_turn_ref: "turn:thread-status:follow-up:2"}]} =
              ThreadStatusProjection.snapshot("TF2975945C602")
   end
 
@@ -378,6 +507,17 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
   end
 
   defp running_turn!(workspace_ref, suffix) do
+    claim = claimed_turn!(workspace_ref, suffix)
+    observe!(claim, "running")
+    claim
+  end
+
+  defp observe!(claim, state) do
+    assert Accounting.observe_work(claim, %{"id" => claim.turn.coop_turn_id, "state" => state}) ==
+             :ok
+  end
+
+  defp claimed_turn!(workspace_ref, suffix) do
     episode =
       Repo.insert!(%Episode{
         destination_conversation_ref: "slack:#{workspace_ref}:C456",
@@ -406,12 +546,15 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
         coop_turn_id: "remote-turn:#{Ecto.UUID.generate()}",
         episode_id: episode.id,
         id: Ecto.UUID.generate(),
+        lease_expires_at: DateTime.add(Repo.now!(), 60),
+        lease_owner: "worker",
+        lease_ref: Ecto.UUID.generate(),
         session_id: session.id,
         status: :pending,
         turn_ref: episode.owner_ref
       })
 
-    %{episode: episode, session: session, turn: turn}
+    %{episode: episode, session: session, turn: turn, lease_ref: turn.lease_ref}
   end
 
   # Through the real ingest path, so the stored payload is exactly what
@@ -494,23 +637,16 @@ defmodule Ryker.Slack.ThreadStatusProjectionTest do
   end
 
   defp entry(destination, status, attributes \\ []) do
-    struct!(
-      Entry,
-      Keyword.merge(
-        [
-          destination_conversation_ref: destination.conversation,
-          destination_thread_ref: destination.thread,
-          destination_transport: "slack",
-          execution_mode: :live,
-          lease_ref: nil,
-          next_attempt_at: nil,
-          source_kind: "slack",
-          source_ref: "TF2975945C602",
-          status: status
-        ],
-        attributes
-      )
-    )
+    Enum.into(attributes, %{
+      id: nil,
+      destination_conversation_ref: destination.conversation,
+      destination_thread_ref: destination.thread,
+      destination_transport: "slack",
+      execution_mode: :live,
+      execution_status: nil,
+      next_attempt_at: nil,
+      status: status
+    })
   end
 
   defp episode(destination, state, owner_kind, attributes \\ []) do

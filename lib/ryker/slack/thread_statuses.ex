@@ -76,7 +76,7 @@ defmodule Ryker.Slack.ThreadStatuses do
   # thread (2026-10-04 review). A write in flight finishes first.
   defp drop?(status, target_map, now) do
     not Map.has_key?(target_map, {status.channel_ref, status.thread_ref}) and
-      not leased?(status, now) and
+      not status.queue_marker_pending and not leased?(status, now) and
       (status.delivered_generation == 0 or {status.phase, status.status} == {:clear, :blocked})
   end
 
@@ -154,6 +154,17 @@ defmodule Ryker.Slack.ThreadStatuses do
     })
   end
 
+  @doc """
+  A reaction survives a restart. Record the obligation to remove it before
+  adding it, and release that obligation as soon as removal succeeds, even
+  if the next native status write fails.
+  """
+  def track_marker(%ThreadStatus{} = claim, pending) when is_boolean(pending) do
+    mutate_claim(claim.id, claim.lease_ref, claim.generation, fn status, _now ->
+      update!(status, %{queue_marker_pending: pending})
+    end)
+  end
+
   @spec confirm(Ecto.UUID.t(), Ecto.UUID.t(), pos_integer()) ::
           {:ok, ThreadStatus.t()} | {:error, term()}
   def confirm(id, lease_ref, generation) do
@@ -161,6 +172,7 @@ defmodule Ryker.Slack.ThreadStatuses do
       update!(status, %{
         delivered_at: now,
         delivered_generation: generation,
+        queue_marker_pending: ThreadStatus.queued?(status),
         last_error_code: nil,
         last_error_detail: nil,
         lease_expires_at: nil,
@@ -258,42 +270,83 @@ defmodule Ryker.Slack.ThreadStatuses do
   # A new generation is a new write with its own attempt budget, whether the
   # last one was delivered, is still pending or was blocked.
   defp reconcile_existing!(status, target, now, minimum_interval_ms, refresh_interval_ms) do
-    changed =
-      status.phase != target.phase or status.desired_text != target.status or
-        status.origin_kind != target[:origin_kind] or status.origin_id != target[:origin_id] or
-        status.origin_turn_ref != target[:origin_turn_ref]
-
+    changed = changed?(status, target)
     refresh = refresh_due?(status, now, refresh_interval_ms)
 
-    if changed or refresh do
-      update!(status, %{
-        attempt_count: 0,
-        desired_text: target.status,
-        origin_kind: target[:origin_kind],
-        origin_id: target[:origin_id],
-        origin_turn_ref: target[:origin_turn_ref],
-        generation: status.generation + 1,
-        last_error_code: nil,
-        last_error_detail: nil,
-        lease_expires_at: nil,
-        lease_owner: nil,
-        lease_ref: nil,
-        next_attempt_at: paced_until(status.delivered_at, now, minimum_interval_ms),
-        phase: target.phase,
-        status: :pending
-      })
-    else
-      status
+    cond do
+      # A delayed add must settle before a different owner can remove it.
+      # The confirmation, refusal or lease expiry wakes the next reconciliation.
+      marker_in_flight?(status, now) ->
+        status
+
+      # A queue marker has no Stop target. A queued handoff only needs
+      # to change the local owner until Slack has something new to show.
+      changed and marker_stays?(status, target) ->
+        update!(status, desired_attributes(target))
+
+      changed or refresh ->
+        update!(
+          status,
+          Map.merge(desired_attributes(target), %{
+            attempt_count: 0,
+            generation: status.generation + 1,
+            last_error_code: nil,
+            last_error_detail: nil,
+            lease_expires_at: nil,
+            lease_owner: nil,
+            lease_ref: nil,
+            next_attempt_at: paced_until(status.delivered_at, now, minimum_interval_ms),
+            status: :pending
+          })
+        )
+
+      # Slack renders all tool phrases as processing. Keep the local detail
+      # without resetting the lease, backoff or refresh clock for each tool.
+      status.desired_text != target.status and not leased?(status, now) ->
+        update!(status, %{desired_text: target.status})
+
+      true ->
+        status
     end
   end
 
+  defp marker_in_flight?(status, now),
+    do: (ThreadStatus.queued?(status) or status.queue_marker_pending) and leased?(status, now)
+
+  defp marker_stays?(status, target) do
+    status.status == :delivered and status.queue_marker_pending and ThreadStatus.queued?(target)
+  end
+
+  defp desired_attributes(target) do
+    %{
+      desired_text: target.status,
+      origin_kind: target[:origin_kind],
+      origin_id: target[:origin_id],
+      origin_turn_ref: target[:origin_turn_ref],
+      phase: target.phase
+    }
+  end
+
+  defp changed?(status, target) do
+    status.phase != target.phase or visible?(status.desired_text) != visible?(target.status) or
+      status.origin_kind != target[:origin_kind] or status.origin_id != target[:origin_id] or
+      status.origin_turn_ref != target[:origin_turn_ref]
+  end
+
+  defp visible?(text), do: text != ""
+
+  defp refresh_due?(%ThreadStatus{queue_marker_pending: true}, _now, _refresh_interval_ms),
+    do: false
+
   defp refresh_due?(
-         %ThreadStatus{desired_text: desired, status: :delivered, delivered_at: %DateTime{} = at},
+         %ThreadStatus{desired_text: desired, status: :delivered, delivered_at: %DateTime{} = at} =
+           status,
          now,
          refresh_interval_ms
        )
        when desired != "" do
-    DateTime.compare(DateTime.add(at, refresh_interval_ms, :millisecond), now) != :gt
+    ThreadStatus.queued?(status) or
+      DateTime.compare(DateTime.add(at, refresh_interval_ms, :millisecond), now) != :gt
   end
 
   defp refresh_due?(_status, _now, _refresh_interval_ms), do: false
@@ -306,20 +359,16 @@ defmodule Ryker.Slack.ThreadStatuses do
   end
 
   defp insert!(target, workspace_ref) do
-    attributes = %{
-      channel_ref: target.channel_ref,
-      delivered_generation: 0,
-      desired_text: target.status,
-      origin_kind: target[:origin_kind],
-      origin_id: target[:origin_id],
-      origin_turn_ref: target[:origin_turn_ref],
-      generation: 1,
-      id: Repo.generate_id(),
-      phase: target.phase,
-      status: :pending,
-      thread_ref: target.thread_ref,
-      workspace_ref: workspace_ref
-    }
+    attributes =
+      Map.merge(desired_attributes(target), %{
+        channel_ref: target.channel_ref,
+        delivered_generation: 0,
+        generation: 1,
+        id: Repo.generate_id(),
+        status: :pending,
+        thread_ref: target.thread_ref,
+        workspace_ref: workspace_ref
+      })
 
     changeset = ThreadStatus.Changeset.insert(attributes)
 

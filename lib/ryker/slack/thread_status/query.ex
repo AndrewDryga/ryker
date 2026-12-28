@@ -46,7 +46,8 @@ defmodule Ryker.Slack.ThreadStatus.Query do
         ),
         filter(
           min(status.delivered_at),
-          status.status == :delivered and status.desired_text != "" and
+          status.status == :delivered and not status.queue_marker_pending and
+            status.desired_text != "" and
             status.delivered_at > ^refresh_since
         )
       ]

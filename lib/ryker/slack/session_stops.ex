@@ -8,7 +8,7 @@ defmodule Ryker.Slack.SessionStops do
   alias Ryker.Ingress
   alias Ryker.Repo
   alias Ryker.Slack.{Names, Operators, SessionStopEvent}
-  alias Ryker.Slack.{SessionStopNotices, ThreadStatus, ThreadStatusReceipt}
+  alias Ryker.Slack.{SessionStopNotices, ThreadStatus, ThreadStatusReceipt, ThreadStatusReceipts}
   alias Ryker.Work
 
   @doc "Resolves the displayed work at click time and checks its live ownership at execution."
@@ -48,7 +48,8 @@ defmodule Ryker.Slack.SessionStops do
         |> ThreadStatusReceipt.Query.at_click_with_unsettled_response(event.occurred_at)
         |> Repo.all()
 
-      {:ok, unambiguous_receipt(previous, overlapping)}
+      receipt = unambiguous_receipt(previous, overlapping)
+      {:ok, if(receipt && not queue_marker?(receipt), do: receipt)}
     end
   end
 
@@ -67,7 +68,12 @@ defmodule Ryker.Slack.SessionStops do
 
   defp unambiguous_receipt(_previous, _overlapping), do: nil
 
-  defp identity(receipt), do: {receipt.origin_kind, receipt.origin_id, receipt.origin_turn_ref}
+  # A queue reaction has no native Stop, even when the next processing
+  # indicator belongs to the same owner. A click across that change is ambiguous.
+  defp identity(receipt),
+    do: {receipt.origin_kind, receipt.origin_id, receipt.origin_turn_ref, queue_marker?(receipt)}
+
+  defp queue_marker?(receipt), do: receipt.text == ThreadStatusReceipts.queued_text()
 
   defp stop_displayed(%ThreadStatusReceipt{origin_kind: "input", phase: phase} = receipt, event)
        when phase in ~w(queued admitting admission_retry) do

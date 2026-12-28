@@ -13,10 +13,22 @@ defmodule Ryker.Slack.ThreadStatusWorkerTest do
   alias Ryker.Work.{Activity, Session, Turn}
 
   defmodule FakeAPI do
-    def set_thread_status(agent, channel_ref, thread_ref, status) do
+    def set_thread_status(agent, channel, thread, text), do: write(agent, {channel, thread, text})
+
+    def add_reaction(agent, channel, thread, name),
+      do: write(agent, {:add, channel, thread, name})
+
+    def remove_reaction(agent, channel, thread, name),
+      do: write(agent, {:remove, channel, thread, name})
+
+    defp write(agent, request) do
       Agent.get_and_update(agent, fn state ->
-        result = Map.get(state, :result, :ok)
-        {result, Map.update!(state, :writes, &(&1 ++ [{channel_ref, thread_ref, status}]))}
+        result =
+          if tuple_size(request) == 3,
+            do: Map.get(state, :native_result, state[:result] || :ok),
+            else: state[:result] || :ok
+
+        {result, Map.update!(state, :writes, &(&1 ++ [request]))}
       end)
     end
   end
@@ -64,7 +76,8 @@ defmodule Ryker.Slack.ThreadStatusWorkerTest do
     assert %ThreadStatus{generation: 3, delivered_generation: 3, desired_text: ""} = status!()
 
     assert Agent.get(client, & &1.writes) == [
-             {"C456", "1787832000.000100", "is queued..."},
+             {:add, "C456", "1787832000.000100", "hourglass_flowing_sand"},
+             {:remove, "C456", "1787832000.000100", "hourglass_flowing_sand"},
              {"C456", "1787832000.000100", "is working..."},
              {"C456", "1787832000.000100", ""}
            ]
@@ -74,12 +87,124 @@ defmodule Ryker.Slack.ThreadStatusWorkerTest do
       Inspectors.thread_status_receipts("T123", "C456", "1787832000.000100")
 
     assert Enum.map(receipts, &{&1.phase, &1.text}) == [
-             {"queued", "is working"},
+             {"queued", "⏳ queued"},
              {"working", "is working"},
              {"clear", ""}
            ]
 
     assert Enum.all?(receipts, & &1.acknowledged_at)
+  end
+
+  # In a burst of deployment notices Slack claimed every review was running.
+  # A reaction persists until removed, even if the process dies before confirming it.
+  test "a queued review shows one hourglass until a restarted worker clears it" do
+    {:ok, client} = Agent.start_link(fn -> %{writes: []} end)
+    {:ok, projection} = Agent.start_link(fn -> [target(:queued, "is queued…")] end)
+    options = options(client, projection)
+    assert {:ok, %{written: 1}} = ThreadStatusWorker.run_once(options)
+    assert ThreadStatuses.next_due_at("T123", Repo.now!(), 90_000) == nil
+    settle_delivery!(-91)
+    assert {:ok, %{written: 0}} = ThreadStatusWorker.run_once(options)
+    Agent.update(projection, fn _ -> [] end)
+    assert {:ok, %{written: 1}} = ThreadStatusWorker.run_once(options)
+    assert {:ok, %{written: 0}} = ThreadStatusWorker.run_once(options)
+
+    assert [{:add, _, _, "hourglass_flowing_sand"}, {:remove, _, _, "hourglass_flowing_sand"} | _] =
+             Agent.get(client, & &1.writes)
+  end
+
+  test "lost acknowledgement of an hourglass still requires removal after its request leaves" do
+    {:ok, client} = Agent.start_link(fn -> %{writes: [], result: {:error, :timeout}} end)
+    {:ok, projection} = Agent.start_link(fn -> [target(:admission_retry, "is queued…")] end)
+    options = options(client, projection, %{max_attempts: 1})
+    assert {:ok, %{failed: 1}} = ThreadStatusWorker.run_once(options)
+    Agent.update(projection, fn _ -> [] end)
+    assert {:ok, %{failed: 1}} = ThreadStatusWorker.run_once(options)
+    assert {:ok, %{written: 0}} = ThreadStatusWorker.run_once(options)
+    assert %{phase: :clear, status: :blocked} = blocked = status!()
+    assert {:ok, _} = ThreadStatuses.rearm(blocked.id)
+    Agent.update(client, &%{&1 | result: :ok})
+    assert {:ok, %{written: 1}} = ThreadStatusWorker.run_once(options)
+
+    assert [{:add, _, _, _}, {:remove, _, _, _}, {:remove, _, _, _} | _] =
+             Agent.get(client, & &1.writes)
+  end
+
+  test "a queued handoff keeps the existing hourglass without another call to Slack" do
+    {:ok, client} = Agent.start_link(fn -> %{writes: []} end)
+    {:ok, projection} = Agent.start_link(fn -> [target(:admission_retry, "is waiting…")] end)
+    options = options(client, projection)
+    assert {:ok, %{written: 1}} = ThreadStatusWorker.run_once(options)
+    settle_delivery!(-30)
+
+    Agent.update(projection, fn _ ->
+      [Map.put(target(:queued, "is queued…"), :origin_turn_ref, "turn:queue")]
+    end)
+
+    assert {:ok, %{written: 0}} = ThreadStatusWorker.run_once(options)
+    assert %{status: :delivered, phase: :queued, origin_turn_ref: "turn:queue"} = status!()
+    assert [{:add, _, _, _}] = Agent.get(client, & &1.writes)
+  end
+
+  # Slack can accept one half of a transition and refuse the next.
+  test "a rejected first reaction cannot prevent the next working indicator" do
+    {:ok, client} =
+      Agent.start_link(fn ->
+        %{writes: [], result: {:error, {:slack_api_error, "missing_scope"}}, native_result: :ok}
+      end)
+
+    {:ok, projection} = Agent.start_link(fn -> [target(:queued, "is queued…")] end)
+    options = options(client, projection)
+    assert {:ok, %{failed: 1}} = ThreadStatusWorker.run_once(options)
+    Agent.update(projection, fn _ -> [target(:working, "is working…")] end)
+    assert {:ok, %{written: 1}} = ThreadStatusWorker.run_once(options)
+    assert [{:add, _, _, _}, {_, _, "is working…"}] = Agent.get(client, & &1.writes)
+  end
+
+  test "a successful removal survives failure of the following native write" do
+    {:ok, client} = Agent.start_link(fn -> %{writes: []} end)
+    {:ok, projection} = Agent.start_link(fn -> [target(:queued, "is queued…")] end)
+    options = options(client, projection)
+    assert {:ok, %{written: 1}} = ThreadStatusWorker.run_once(options)
+    settle_delivery!(-30)
+    Agent.update(projection, fn _ -> [target(:working, "is working…")] end)
+    Agent.update(client, &Map.put(&1, :native_result, {:error, :timeout}))
+    assert {:ok, %{failed: 1}} = ThreadStatusWorker.run_once(options)
+    make_due!(status!().id)
+    Agent.update(client, &Map.put(&1, :native_result, :ok))
+    assert {:ok, %{written: 1}} = ThreadStatusWorker.run_once(options)
+
+    assert [{:add, _, _, _}, {:remove, _, _, _}, {_, _, "is working…"}, {_, _, "is working…"}] =
+             Agent.get(client, & &1.writes)
+  end
+
+  test "a new owner cannot clear an hourglass while its add is still in flight" do
+    assert {:ok, _} =
+             ThreadStatuses.reconcile("T123", [target(:queued, "is queued…")], 3_000, 90_000)
+
+    assert {:ok, claimed} = ThreadStatuses.claim_next("status:test", "T123", 30)
+
+    assert {:ok, _} =
+             ThreadStatuses.reconcile("T123", [target(:working, "is working…")], 3_000, 90_000)
+
+    assert ThreadStatuses.claim_next("status:other", "T123", 30) == {:ok, nil}
+    assert {:ok, _} = ThreadStatuses.confirm(claimed.id, claimed.lease_ref, claimed.generation)
+
+    assert {:ok, [%{phase: :working}]} =
+             ThreadStatuses.reconcile("T123", [target(:working, "is working…")], 3_000, 90_000)
+  end
+
+  test "a retry after execution clears the native indicator before showing the queue marker" do
+    {:ok, client} = Agent.start_link(fn -> %{writes: []} end)
+    {:ok, projection} = Agent.start_link(fn -> [target(:working, "is working…")] end)
+    options = options(client, projection)
+    assert {:ok, %{written: 1}} = ThreadStatusWorker.run_once(options)
+    settle_delivery!(-30)
+    Agent.update(projection, fn _ -> [target(:queued, "is queued…")] end)
+    assert {:ok, %{written: 1}} = ThreadStatusWorker.run_once(options)
+
+    assert [{_, _, "is working…"}, {_, _, ""}, {:add, _, _, "hourglass_flowing_sand"}] =
+             Agent.get(client, & &1.writes)
   end
 
   test "a Slack failure leaves a durable retry that a restarted worker honors" do
@@ -363,13 +488,8 @@ defmodule Ryker.Slack.ThreadStatusWorkerTest do
     end
   end
 
-  # The status line follows every tool the running turn starts, and a
-  # tool-heavy investigation starts hundreds: fifty Slack searches in a row, or
-  # a search and then a channel list that read the same to a person. Writing
-  # each one would spend a Slack call per tool on text that did not change;
-  # only a different phrase is written, paced as before, and an unchanged one
-  # waits for the refresh that keeps Slack from expiring it.
-  test "an unchanged phrase is not written again before the refresh, and a new one is written once" do
+  # A long review wrote dozens of tool phrases to the very same native processing state.
+  test "changes of tool update the local phrase without rewriting the same Slack indicator" do
     {:ok, client} = Agent.start_link(fn -> %{writes: []} end)
     options = options(client, nil, %{snapshot: &ThreadStatusProjection.snapshot/1})
     turn = running_turn!()
@@ -385,15 +505,14 @@ defmodule Ryker.Slack.ThreadStatusWorkerTest do
     assert %ThreadStatus{generation: 1, status: :delivered} = status!()
 
     narrate!(turn, 4, "tool.started", state_tool("memory", "search_memory"))
-    assert {:ok, %{failed: 0, written: 1}} = ThreadStatusWorker.run_once(options)
     assert {:ok, %{failed: 0, written: 0}} = ThreadStatusWorker.run_once(options)
+    assert %{generation: 1, desired_text: "is searching what it knows…"} = status!()
 
     settle_delivery!(-91)
     assert {:ok, %{failed: 0, written: 1}} = ThreadStatusWorker.run_once(options)
 
     assert Agent.get(client, & &1.writes) == [
              {"C456", "1787832000.000100", "is searching Slack…"},
-             {"C456", "1787832000.000100", "is searching what it knows…"},
              {"C456", "1787832000.000100", "is searching what it knows…"}
            ]
   end
@@ -593,11 +712,21 @@ defmodule Ryker.Slack.ThreadStatusWorkerTest do
         episode_id: episode.id,
         id: Ecto.UUID.generate(),
         session_id: session.id,
+        lease_ref: Ecto.UUID.generate(),
+        lease_owner: "worker",
+        lease_expires_at: DateTime.add(Repo.now!(), 60),
         status: :pending,
         turn_ref: episode.owner_ref
       })
 
-    %{session: session, turn: turn}
+    claim = %{episode: episode, session: session, turn: turn, lease_ref: turn.lease_ref}
+
+    assert Ryker.Accounting.observe_work(claim, %{
+             "state" => "running",
+             "id" => turn.coop_turn_id
+           }) == :ok
+
+    claim
   end
 
   defp state_tool(call, tool) do

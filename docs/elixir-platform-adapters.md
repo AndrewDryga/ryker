@@ -161,16 +161,21 @@ mention operation may reinsert only host-authorized identities.
 Reactions use `reactions.add` against the exact source message timestamp. Slack's `already_reacted`
 response is treated as the successful idempotent state.
 
-Slack session status follows durable Inbox and episode ownership. Queued, admitting, working,
-and delivering requests use `processing`. Waiting, blocked, and settled requests use `active`.
-Slack renders its own working indicator for a processing session and enables Stop when the app
-subscribes to `agent_session_stopped`. The internal projection retains richer phase and turn
-details. Status receipts record the generic indicator Slack renders and the exact owner behind it.
+Slack thread status follows durable Inbox and episode ownership. Queued inputs, admission
+retries and turns waiting for a worker use a single `hourglass_flowing_sand` reaction on the
+thread root. A worker lease or remote turn ID alone does not establish that work is running.
+The projection checks the execution reported for the current session, submission and remote turn.
 
-A PostgreSQL row per workspace, channel, and thread tracks the desired state, retries, leases, and
-the 90-second refresh. Each state change or refresh advances the generation so an older response
-cannot settle a newer update after restart. Writes call `agents.sessions.setStatus` with
-`channel_id`, `thread_ts`, and `status`.
+Active routing, execution and delivery use `agents.sessions.setStatus` with `processing`.
+Slack supplies its working indicator and, with `agent_session_stopped` subscribed, the native
+Stop control. Waiting, blocked and settled requests clear the indicator with `active`.
+Receipts retain the visible state and its exact owner. Changing the internal tool description
+leaves the processing indicator, retry budget and 90-second refresh clock alone.
+
+A PostgreSQL row per workspace, channel and thread tracks retries, leases and generations.
+The worker records that a queue marker may exist before adding it and clears that obligation
+after removing it. A repeated remove accepts Slack’s `no_reaction`. Only the native working
+indicator needs periodic refresh.
 
 ## GitHub translation
 

@@ -5,6 +5,7 @@ defmodule Ryker.Slack.ThreadActivity.Query do
   the turns that own working episodes, and what each running turn last said.
   """
   use Ryker, :query
+  alias Ryker.Accounting
   alias Ryker.Episodes
   alias Ryker.Ingress
   alias Ryker.Slack.{ChannelConfiguration, IncidentRoom}
@@ -13,7 +14,7 @@ defmodule Ryker.Slack.ThreadActivity.Query do
   # Every wake reads both lists. Leave message content, routing snapshots
   # and the episode's input history in PostgreSQL.
   @thread_fields ~w(id execution_mode destination_transport destination_conversation_ref destination_thread_ref)a
-  @entry_fields @thread_fields ++ [:status, :lease_ref, :next_attempt_at]
+  @entry_fields @thread_fields ++ [:status, :next_attempt_at]
   @episode_fields @thread_fields ++ [:state, :owner_kind, :owner_ref]
 
   @doc """
@@ -29,9 +30,21 @@ defmodule Ryker.Slack.ThreadActivity.Query do
           (entry.status in [:pending, :blocked] or entry.updated_at >= ^cutoff),
       order_by: [desc: entry.updated_at],
       limit: ^limit,
-      select: struct(entry, ^@entry_fields)
+      select: map(entry, ^@entry_fields)
     )
+    |> with_admission_state()
     |> visible_in(workspace_ref, default)
+  end
+
+  defp with_admission_state(query) do
+    from(entry in query,
+      left_join: execution in Accounting.Execution,
+      on:
+        entry.status == :pending and not is_nil(entry.lease_ref) and
+          execution.kind == "admission" and execution.source_id == entry.id and
+          execution.generation == fragment("?::text", entry.execution_generation),
+      select_merge: %{execution_status: execution.status}
+    )
   end
 
   @doc """
@@ -88,15 +101,25 @@ defmodule Ryker.Slack.ThreadActivity.Query do
   end
 
   @doc """
-  The turns of `episode_ids` with one of `turn_refs`, as maps of what a
-  status needs; the caller keeps only the exact pairs.
+  The turns of `episode_ids` with one of `turn_refs` and the last state
+  Coop reported for the exact submission. The caller keeps only the exact pairs.
   """
   def owning_turns(episode_ids, turn_refs) do
     from(turn in Work.Turn,
+      join: session in Work.Session,
+      on: session.id == turn.session_id,
+      left_join: execution in Accounting.Execution,
+      on:
+        execution.kind == "work" and execution.source_id == turn.id and
+          execution.generation ==
+            fragment("?::text || ':' || ?::text", session.generation, turn.submit_generation) and
+          execution.session_id == turn.session_id and execution.remote_ref == turn.coop_turn_id,
       where: turn.episode_id in ^episode_ids and turn.turn_ref in ^turn_refs,
       select: %{
         coop_turn_id: turn.coop_turn_id,
         episode_id: turn.episode_id,
+        execution_status: execution.status,
+        next_attempt_at: turn.next_attempt_at,
         session_id: turn.session_id,
         status: turn.status,
         turn_ref: turn.turn_ref

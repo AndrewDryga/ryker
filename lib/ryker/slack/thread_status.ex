@@ -25,6 +25,7 @@ defmodule Ryker.Slack.ThreadStatus do
     )
 
     field(:desired_text, :string)
+    field(:queue_marker_pending, :boolean, default: false)
     field(:generation, :integer, default: 1)
     field(:delivered_generation, :integer, default: 0)
     # A blocked status is never claimed again until a person rearms it or a
@@ -42,4 +43,6 @@ defmodule Ryker.Slack.ThreadStatus do
   end
 
   @type t :: %__MODULE__{}
+
+  def queued?(%{phase: phase}), do: phase in [:queued, :admission_retry]
 end

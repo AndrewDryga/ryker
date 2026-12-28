@@ -16,7 +16,7 @@ defmodule Ryker.Slack.ThreadStatusWorker do
   alias Ryker.Observability
   alias Ryker.Options
   alias Ryker.PollingWorker
-  alias Ryker.Slack.{SessionStopNotices, ThreadStatuses, ThreadStatusReceipts}
+  alias Ryker.Slack.{SessionStopNotices, ThreadStatus, ThreadStatuses, ThreadStatusReceipts}
   alias Ryker.UTCDateTime
   require Logger
 
@@ -30,7 +30,10 @@ defmodule Ryker.Slack.ThreadStatusWorker do
   @maximum_backoff_ms 60_000
   # Slack's words for a thread or channel that is gone: invalid_thread_ts is what it answers
   # once the thread's first message was deleted.
-  @gone_refusals ~w(channel_not_found thread_not_found invalid_thread_ts)
+  @gone_refusals ~w(channel_not_found thread_not_found invalid_thread_ts message_not_found)
+  @queue_marker "hourglass_flowing_sand"
+  @marker_refusals @gone_refusals ++
+                     ~w(missing_scope not_allowed_token_type is_archived invalid_name too_many_reactions too_many_emoji cant_react_to_message)
 
   def start_link(options) do
     options = options!(options)
@@ -134,12 +137,7 @@ defmodule Ryker.Slack.ThreadStatusWorker do
   defp deliver(status, options, outcome) do
     sent_at = DateTime.utc_now()
 
-    case options.api.set_thread_status(
-           options.client,
-           status.channel_ref,
-           status.thread_ref,
-           status.desired_text
-         ) do
+    case write_status(status, options) do
       :ok ->
         confirmation =
           with {:ok, _} <- ThreadStatusReceipts.record(status, :ok, sent_at),
@@ -154,6 +152,54 @@ defmodule Ryker.Slack.ThreadStatusWorker do
         _ = ThreadStatusReceipts.record(status, {:error, reason}, sent_at)
         refused(status, reason, options, outcome)
     end
+  end
+
+  defp write_status(status, options) do
+    if ThreadStatus.queued?(status) do
+      with :ok <- clear_processing(status, options),
+           {:ok, _} <- ThreadStatuses.track_marker(status, true) do
+        add_marker(status, options)
+      end
+    else
+      with :ok <- clear_marker(status, options) do
+        options.api.set_thread_status(
+          options.client,
+          status.channel_ref,
+          status.thread_ref,
+          status.desired_text
+        )
+      end
+    end
+  end
+
+  # A retry can send a running turn back to the queue. Even a previous
+  # write without an acknowledgement might have reached Slack.
+  defp clear_processing(%{generation: 1}, _options), do: :ok
+
+  defp clear_processing(status, %{api: api, client: client}),
+    do: api.set_thread_status(client, status.channel_ref, status.thread_ref, "")
+
+  defp add_marker(status, %{api: api, client: client}) do
+    result = api.add_reaction(client, status.channel_ref, status.thread_ref, @queue_marker)
+
+    # A definite rejection of the first add leaves no reaction to clean up.
+    # A timeout or an earlier uncertain add still needs a remove.
+    case result do
+      {:error, {:slack_api_error, code}}
+      when code in @marker_refusals and not status.queue_marker_pending ->
+        with {:ok, _} <- ThreadStatuses.track_marker(status, false), do: result
+
+      _ ->
+        result
+    end
+  end
+
+  defp clear_marker(%{queue_marker_pending: false}, _options), do: :ok
+
+  defp clear_marker(status, %{api: api, client: client}) do
+    with :ok <- api.remove_reaction(client, status.channel_ref, status.thread_ref, @queue_marker),
+         {:ok, _} <- ThreadStatuses.track_marker(status, false),
+         do: :ok
   end
 
   # Nothing shows in a deleted thread or channel, so a clear Slack refused for that has nothing
@@ -266,7 +312,10 @@ defmodule Ryker.Slack.ThreadStatusWorker do
   defp valid_options?(options) do
     Enum.all?([
       is_atom(Map.get(options, :api)),
-      function_exported?(Map.get(options, :api), :set_thread_status, 4),
+      Enum.all?(
+        [:set_thread_status, :add_reaction, :remove_reaction],
+        &function_exported?(options.api, &1, 4)
+      ),
       is_function(Map.get(options, :snapshot), 1),
       valid_ref?(Map.get(options, :worker_ref)),
       valid_ref?(Map.get(options, :workspace_ref)),

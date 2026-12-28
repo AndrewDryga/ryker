@@ -215,9 +215,10 @@ working copy. A suggestion without a request still offers **Start task**. A ment
 
 The Agent Messages tab supplies the manifest's suggested prompts: production health, explaining an
 alert, and open work. The message shortcut **Investigate message** starts the same read-only triage
-for a selected message even when ordinary proactive listening is off. Slack shows its native
-working indicator until the request settles. With the Stop event subscribed, operators can stop
-the run from that indicator.
+for a selected message even when ordinary proactive listening is off. Ryker marks queued work with ⏳ on the
+thread’s first message. Slack shows its native working indicator during active routing, execution
+and delivery. With the Stop event subscribed, operators can stop active routing or a running turn
+from that indicator.
 
 ### What Ryker remembers
 

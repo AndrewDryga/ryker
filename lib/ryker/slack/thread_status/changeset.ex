@@ -18,6 +18,7 @@ defmodule Ryker.Slack.ThreadStatus.Changeset do
     :lease_ref,
     :next_attempt_at,
     :phase,
+    :queue_marker_pending,
     :origin_kind,
     :origin_id,
     :origin_turn_ref,
