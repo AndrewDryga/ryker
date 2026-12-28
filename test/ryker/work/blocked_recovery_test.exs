@@ -64,8 +64,10 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     {:ok, client} = Client.new(workspace_ref: "observer-pool")
     {:ok, requirements} = Bridge.placement_requirements(original, client.bridge_options)
 
-    for version <- ["v18.2.0-5-gabcdef01", "20.0.9", "v20.1.0-rc.1", "20.1.0+local", "unknown"] do
-      worker = heartbeat!("a-old", version)
+    # A stable build and the original controller-tools interface say nothing
+    # about whether filtered setup can reach the relay on this worker.
+    for {build, relay} <- [{"v18.2.0-5-gabcdef01", nil}, {"v20.1.0", nil}, {"21.0.0", "2"}] do
+      worker = heartbeat!("a-old", build, relay)
 
       assert Placements.placement_blocker(worker, original, requirements, Repo.now!()) ==
                :filtered_relay_unavailable
@@ -74,7 +76,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
       assert Repo.reload!(refused).status == :blocked
     end
 
-    upgraded = heartbeat!("b-upgraded", "v20.1.0")
+    upgraded = heartbeat!("b-upgraded", "20.1.0+local")
     refute Placements.placement_blocker(upgraded, original, requirements, Repo.now!())
     poll_fleet!(client)
     assert Repo.reload!(episode).owner_ref == "turn:recheck:#{refused.id}"
@@ -85,20 +87,20 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     assert RecheckJob.restricted?(claim.session)
     assert claim.session.worker_job_document["model_credentials"] == "controller"
 
-    heartbeat!("b-upgraded", "20.0.0")
+    heartbeat!("b-upgraded", "20.1.0+local", nil)
 
     assert {:error, {:coop_worker_capacity_unavailable, _}} =
              Bridge.place(claim.session, client.bridge_options)
 
-    heartbeat!("b-upgraded", "20.1.1")
+    heartbeat!("b-upgraded", "20.1.0+local")
 
     assert {:ok, %{worker_id: "b-upgraded"} = placement} =
              Bridge.place(claim.session, client.bridge_options)
 
-    downgraded = heartbeat!("b-upgraded", "20.0.0")
+    downgraded = heartbeat!("b-upgraded", "20.1.0+local", "2")
     Placements.renew_worker_placements(downgraded, Repo.now!(), 60)
     assert Repo.reload!(placement).state == :revoking
-    heartbeat!("b-upgraded", "20.1.1")
+    heartbeat!("b-upgraded", "20.1.0+local")
     again = refuse_setup!(claim, :direct)
     poll_fleet!(client)
     assert Repo.reload!(again).status == :blocked
@@ -590,7 +592,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
   end
 
   defp delivered!(stopped, kind, turn_id) do
-    worker = heartbeat!("old-worker", "v18.2.0")
+    worker = heartbeat!("old-worker", "v18.2.0", nil)
     receipt = stopped.cancellation_receipt
     payload = %{"coop_session_id" => receipt["remote_session_id"], "coop_turn_id" => turn_id}
 
@@ -934,7 +936,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     )
   end
 
-  defp heartbeat!(id, version) do
+  defp heartbeat!(id, version, relay_version \\ "1") do
     cert = :crypto.hash(:sha256, id) |> Base.encode16(case: :lower)
     {:ok, worker} = CoopWorkers.authorize(id, "observer-pool", cert)
     now = Repo.now!()
@@ -948,7 +950,15 @@ defmodule Ryker.Work.BlockedRecoveryTest do
       sandbox_digest: String.duplicate("a", 64),
       state: :eligible,
       capabilities:
-        for(name <- ~w(controller-tools model-proxy), do: %{"name" => name, "version" => "1"}),
+        for(
+          {name, v} <- [
+            {"controller-tools", "1"},
+            {"model-proxy", "1"},
+            {"controller-tools-relay", relay_version}
+          ],
+          is_binary(v),
+          do: %{"name" => name, "version" => v}
+        ),
       capacity: %{
         "state" => "eligible",
         "session_slots_free" => 2,

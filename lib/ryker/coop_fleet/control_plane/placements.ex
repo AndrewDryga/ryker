@@ -856,17 +856,8 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
 
   defp filtered_observer?(_), do: false
 
-  # Coop 20.1.0 was the first published release to admit a filtered
-  # controller relay without looking up a worker-local model account.
-  # A development build or a prerelease does not prove this support.
-  defp filtered_relay?(%Worker{build_version: version}) when is_binary(version) do
-    case Version.parse(String.replace_prefix(version, "v", "")) do
-      {:ok, %Version{pre: [], build: nil} = release} -> Version.compare(release, "20.1.0") != :lt
-      _ -> false
-    end
-  end
-
-  defp filtered_relay?(_), do: false
+  # The connector's build cannot prove what its local session daemon supports.
+  defp filtered_relay?(worker), do: Worker.advertises?(worker, "controller-tools-relay", "1")
 
   defp worker_eligible?(worker, requirements, now) do
     capabilities_available?(
