@@ -1095,6 +1095,13 @@ defmodule Ryker.Work.Prompt do
   A promise to recheck requires the later observation. A promise to notify also requires proof of
   delivery. Keep any unmet requirement explicit and leave record_refs empty if one remains.
 
+  prior_reply_delivered_at confirms only that prior_outcome was posted. Compare its promises and
+  disclosed limits with each wait's verification and on_timeout. An elapsed timer can still show
+  open until this turn settles. Verify the measurements after its scheduled time. If an earlier
+  reply disclosed an uncertainty and the check did not require resolving it, keep that limit in
+  decision_reason and cite the actual measurements. Do not infer a missing historical fact from
+  later health. If proof of that fact was required, leave record_refs empty.
+
   If prior_emisar_run_ids are provided, use wait_for_run to read the matching results again.
   An ID alone proves nothing. Distinguish the success of a read from the outcome it reports.
   Only if that outcome and all promised checks are verified, use cite_source to record the confirming observation on this turn and

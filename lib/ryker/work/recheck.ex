@@ -4,7 +4,7 @@ defmodule Ryker.Work.Recheck do
   episode but restrict the new turn at every tool and delivery boundary.
   """
   alias Ryker.Records
-  alias Ryker.Work.{Contract, Final}
+  alias Ryker.Work.{Contract, Final, RecheckCorrection}
 
   def recheck?("turn:recheck:" <> _), do: true
   def recheck?(_), do: false
@@ -25,11 +25,26 @@ defmodule Ryker.Work.Recheck do
            :verified <- evidence_status(claim.turn, final.record_refs) do
         :ok
       else
+        :empty -> check_scope(claim)
         {:mixed, reported} -> {:reject, [citation_correction(reported)]}
         _ -> {:error, :work_recheck_unresolved}
       end
     else
       :ok
+    end
+  end
+
+  defp check_scope(claim) do
+    if RecheckCorrection.clarify?(claim.episode, claim.turn) do
+      {:reject,
+       [
+         "Compare the scheduled checks with the later measurements. Keep already disclosed " <>
+           "limitations explicit. If every required observation and promised notification is verified, " <>
+           "use cite_source for the measured results and include their supporting IDs. If any required " <>
+           "check is unverified, keep record_refs empty and identify that check."
+       ]}
+    else
+      {:error, :work_recheck_unresolved}
     end
   end
 
@@ -50,7 +65,9 @@ defmodule Ryker.Work.Recheck do
       "If confirmation is incomplete, return empty record_refs and explain what remains unverified."
   end
 
-  defp evidence_status(turn, refs) when is_list(refs) and refs != [] do
+  defp evidence_status(_, []), do: :empty
+
+  defp evidence_status(turn, refs) when is_list(refs) do
     rows = Records.DiagnosticEvidence.cited(turn.episode_id, refs)
 
     if length(rows) == length(refs) and

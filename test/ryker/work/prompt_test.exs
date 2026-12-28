@@ -2,6 +2,15 @@ defmodule Ryker.Work.PromptTest do
   use ExUnit.Case, async: true
   alias Ryker.Work.{Final, Prompt}
 
+  test "elapsed timers and a delivered limitation have different proof requirements" do
+    instructions =
+      Prompt.build(%{}, :recheck, nil) |> Jason.decode!() |> Map.fetch!("instructions")
+
+    assert instructions =~ "prior_reply_delivered_at"
+    assert instructions =~ "elapsed timer"
+    assert instructions =~ "Do not infer"
+  end
+
   test "a recheck distinguishes a negative observation from an unfinished repair" do
     instructions =
       Prompt.build(%{}, :recheck, nil) |> Jason.decode!() |> Map.fetch!("instructions")

@@ -270,6 +270,66 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     assert Repo.reload!(stopped).status == :blocked
   end
 
+  # A reply disclosed what an offline reinstall could not prove. Two expired
+  # timers still looked open after the original replay measurements finished.
+  test "a completed timed check gets the missing delivery proof once without accepting an empty answer" do
+    {episode, client, turn} = receipt_observer!(:missing)
+    poll_fleet!(client)
+    next = Repo.reload!(episode)
+    assert next.owner_ref == "turn:recheck:#{turn.id}"
+    assert RecheckJob.restricted?(Repo.one!(Session.Query.latest_of_episode(episode.id)))
+    assert Repo.reload!(turn).candidate == turn.candidate
+    assert Repo.reload!(turn).accepted_at == nil
+    repeat = empty_observation!(next, turn.submission["context"])
+    poll_fleet!(client)
+    assert Repo.reload!(repeat).status == :blocked
+  end
+
+  test "a verified earlier disclosure permits one scope correction and never counts as current evidence" do
+    {episode, _client, turn} = receipt_observer!(:included)
+    result = %{delivery: :none, delivery_document: nil, continuation: %{"kind" => "complete"}}
+
+    final = %{
+      title: nil,
+      pull_request_body: nil,
+      settled_inputs: [],
+      artifact_refs: [],
+      record_refs: []
+    }
+
+    check = &Ryker.Work.Recheck.validate(%{episode: episode, turn: &1}, final, result)
+
+    assert {:reject, [correction]} = check.(turn)
+    assert correction =~ "cite_source"
+    assert correction =~ "unverified"
+    assert check.(%{turn | candidate_attempt: 2}) == {:error, :work_recheck_unresolved}
+  end
+
+  test "a previous Slack reply without any independent readings cannot trigger another check" do
+    {_episode, client, turn} = receipt_observer!(:missing)
+    Repo.delete_all(Ryker.StateTools.CallRecord.Query.by_turn_id(turn.id))
+    poll_fleet!(client)
+    assert Repo.reload!(turn).status == :blocked
+  end
+
+  test "a timed check cannot repeat when delivery proof was already included" do
+    {_episode, client, turn} = receipt_observer!(:included)
+    poll_fleet!(client)
+    assert Repo.reload!(turn).status == :blocked
+  end
+
+  test "a missing reply receipt cannot authorize a new observation" do
+    {episode, client, turn} = receipt_observer!(:missing)
+    prior = Repo.get!(Turn, turn.submission["context"]["prior_outcome"]["source_turn_ref"])
+
+    Repo.update!(
+      Ecto.Changeset.change(prior, external_receipt_fingerprint: String.duplicate("d", 64))
+    )
+
+    poll_fleet!(client)
+    assert Repo.reload!(episode).owner_ref == turn.turn_ref
+  end
+
   # One report among six inspected sources cancelled an entire observation
   # before Coop could ask for a corrected list. Its session was already closed.
   test "a closed observation with one reported Slack citation gets one fresh read and keeps its evidence" do
@@ -1282,17 +1342,76 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     launch_stop!(current, network_exit)
   end
 
+  defp receipt_observer!(proof) do
+    {episode, client, first} = stale_observer!(:timed)
+    poll_fleet!(client)
+    current = Repo.reload!(episode)
+    assert current.owner_ref == "turn:recheck:#{first.id}"
+
+    {records, goals} =
+      Records.recheck_records(current, Repo.one!(Session.Query.latest_of_episode(episode.id)))
+
+    context =
+      first.submission["context"] |> Map.merge(%{"current_goals" => goals, "records" => records})
+
+    assert Enum.any?(records, &(&1["kind"] == "event_wait" and &1["status"] == "open"))
+    prior = Repo.get!(Turn, context["prior_outcome"]["source_turn_ref"])
+
+    context =
+      if proof == :included,
+        do: Map.put(context, "prior_reply_delivered_at", DateTime.to_iso8601(prior.delivered_at)),
+        else: context
+
+    {current, client, empty_observation!(current, context)}
+  end
+
+  defp elapsed_observation!(token) do
+    {:ok, wait} =
+      Records.create(token, "followup", "event_wait", %{
+        "deadline_at" => "2099-12-18T21:55:00Z",
+        "event_matcher" => %{
+          "type" => "at",
+          "at" => "2099-12-18T21:33:00Z",
+          "on_timeout" => "Check whether queues drained."
+        },
+        "kind" => "at",
+        "verification" => "Verify the queues and delivery counts after the rejoin."
+      })
+
+    deadline = "2021-12-18T21:55:00Z"
+
+    payload =
+      put_in(wait.payload, ["event_matcher", "at"], "2021-12-18T21:33:00Z")
+      |> Map.put("deadline_at", deadline)
+
+    continuation = Map.put(wait.continuation, "deadline_at", deadline)
+
+    digest =
+      Ryker.CanonicalJSON.digest(%{"payload" => payload, "continuation" => continuation})
+
+    Repo.update!(
+      Ecto.Changeset.change(wait,
+        payload: payload,
+        continuation: continuation,
+        payload_fingerprint: digest
+      )
+    )
+  end
+
   defp stale_observer!(view) do
     episode = controller_alert!()
+    episode = if view == :timed, do: next_notice!(episode, 1), else: episode
 
     terminal!(episode, "interrupted", :lost_placement, fn ->
       token = Records.token(Repo.fetch!(Turn.Query.current(episode)))
+
+      if view == :timed, do: elapsed_observation!(token)
 
       {:ok, _} =
         Records.create(token, "baseline", "goal", %{
           "id" => "baseline",
           "stage" => "planning",
-          "kind" => "check",
+          "kind" => if(view == :timed, do: "schedule", else: "check"),
           "authority" => "read_only",
           "requested_outcome" => "Review the plan and establish affected-service baseline",
           "completion_contract" =>
@@ -1315,25 +1434,35 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     network_stop!(Repo.reload!(episode), client, @relay_exit, @long_network_exit)
     poll_fleet!(client)
     current = Repo.reload!(episode)
+    context = saved_briefing(view, episode)
+    {current, client, empty_observation!(current, context)}
+  end
+
+  defp saved_briefing(view, episode) do
     records = Records.retained_records(episode.id)
     earlier = Enum.reject(records, &(&1["payload"]["state"] == "completed"))
 
-    context =
-      case view do
-        :missing ->
-          %{"records" => []}
+    case view do
+      :timed ->
+        prior = Repo.one!(Turn.Query.by_episode_id(episode.id) |> Turn.Query.having_result())
 
-        :working ->
-          %{"records" => earlier}
+        %{
+          "records" => earlier,
+          "prior_outcome" => Records.DerivedContext.delivery_document(prior)
+        }
 
-        :completed ->
-          %{"records" => records}
+      :missing ->
+        %{"records" => []}
 
-        :projected ->
-          %{"records" => [], "current_goals" => [%{"id" => "baseline", "state" => "completed"}]}
-      end
+      :working ->
+        %{"records" => earlier}
 
-    {current, client, empty_observation!(current, context)}
+      :completed ->
+        %{"records" => records}
+
+      :projected ->
+        %{"records" => [], "current_goals" => [%{"id" => "baseline", "state" => "completed"}]}
+    end
   end
 
   defp empty_observation!(episode, context) do
@@ -1352,10 +1481,19 @@ defmodule Ryker.Work.BlockedRecoveryTest do
           Repo.now!()
         )
 
+        timed = Map.has_key?(context, "prior_outcome")
+        if timed, do: Ryker.Fixtures.Cases.read_log!(turn, "1038306 deliveries and empty queues")
+
+        reason =
+          if timed do
+            "The recheck verified 1,038,306 deliveries and empty queues. Earlier write loss remains unverified."
+          else
+            "Production passed, but development returned HTTP 503. The baseline review remains open."
+          end
+
         body =
           Jason.encode!(%{
-            "decision_reason" =>
-              "Production passed, but development returned HTTP 503. The baseline review remains open.",
+            "decision_reason" => reason,
             "delivery" => "none",
             "message" => nil,
             "title" => nil,

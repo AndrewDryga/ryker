@@ -944,6 +944,21 @@ no external action. Ryker checks its frozen briefing and candidate before
 starting a fresh restricted read. An observation already given the current
 plan cannot use this path.
 
+A new observation can see when the earlier reply in its briefing was delivered.
+Ryker checks the Slack receipt against the saved reply, destination and thread.
+That timestamp proves only the earlier delivery. Elapsed timers can still appear
+open until the original measurements are verified and the turn settles. The model
+must distinguish limitations already disclosed from outstanding promises. It
+must still cite measurements from a fresh read, even if the earlier reply was
+delivered. One empty first answer on such a completed schedule can get a scope
+correction. A second empty answer stays open.
+
+A closed observation made without this delivery proof can follow the verified
+missing-goal stop above once. Ryker checks both empty answers, the exact prior
+delivery, completed read-only goals, retained independent reads, elapsed timers
+and absence of active subscriptions. The replacement cannot send a message or
+start another replacement.
+
 For a worker-protocol change, first verify that the bundled-worker build pin or supplied image
 actually speaks the new protocol, and plan the worker and controller cutover together. The normal
 Ryker-only deploy does not upgrade Coop. Do not run a broad Compose upgrade against a controller

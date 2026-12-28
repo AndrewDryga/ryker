@@ -1,14 +1,14 @@
 defmodule Ryker.Work.RecheckCorrection do
-  @moduledoc "Identify a closed first observation affected by an earlier host defect."
-  alias Ryker.{CanonicalJSON, Crypto, Records, Repo, StateTools}
-  alias Ryker.Work.{CandidateResponse, Final, Turn, ValidationContext, Validator}
+  @moduledoc "Identify missing evidence in a closed, restricted observation."
+  alias Ryker.{CanonicalJSON, Crypto, Records, Repo, StateTools, UTCDateTime, Waits}
+  alias Ryker.Work.{CandidateResponse, Final, RecheckReceipt, Turn, ValidationContext, Validator}
 
   @reads ~w(get_work_state wait_for_run cite_source recent_runs list_automations read_github_ci
             read_github_pull_request read_slack_source search_memory find_actions get_operation)
 
   # No saved verdict and no external action.
   # The new turn must still read its own sources and cite them independently.
-  def eligible?(
+  def gap(
         episode,
         %Turn{
           submission: %{"output_schema" => schema},
@@ -60,7 +60,7 @@ defmodule Ryker.Work.RecheckCorrection do
     end
   end
 
-  def eligible?(_, _), do: false
+  def gap(_, _), do: false
 
   defp only_reads?(turn) do
     unexpected =
@@ -74,26 +74,101 @@ defmodule Ryker.Work.RecheckCorrection do
   # A corrected source can hide a completion along with its obsolete
   # citations. Never recover the old prose or accept the empty conclusion.
   defp correctable?(
-         _episode,
+         episode,
          %Turn{submission: %{"context" => context, "prompt" => prompt}} = turn,
          []
        ) do
     with %{"records" => records} when is_list(records) <- context,
-         false <- Map.has_key?(context, "current_goals"),
          {:ok, %{"work" => ^context}} <- Jason.decode(prompt),
          false <- Repo.exists?(Records.Record.Query.by_turn_id(turn.id)),
          goals = Records.goals(turn.episode_id),
          true <- Enum.all?(goals, &completed_before?(&1, turn.inserted_at)) do
-      Enum.any?(goals, fn goal ->
-        goal["required"] and not Enum.any?(records, &completion?(&1, goal["id"]))
-      end)
+      cond do
+        not Map.has_key?(context, "current_goals") ->
+          Enum.any?(goals, &missing_completion?(&1, records)) && :missing_goal
+
+        not Map.has_key?(context, "prior_reply_delivered_at") and
+            timed_scope?(episode, turn, context, goals) ->
+          :missing_delivery
+
+        true ->
+          false
+      end
     else
       _ -> false
     end
   end
 
-  defp correctable?(%{active_input_refs: [_]}, turn, refs), do: mixed?(turn, refs)
+  defp correctable?(%{active_input_refs: [_]}, turn, refs), do: mixed?(turn, refs) && :mixed
   defp correctable?(_, _, _), do: false
+
+  # An empty first answer can be corrected, never accepted. A receipt only
+  # proves delivery of the visible earlier answer, not a later observation.
+  def clarify?(
+        episode,
+        %Turn{
+          candidate_attempt: 1,
+          validation_history: [],
+          submission: %{"context" => %{"prior_reply_delivered_at" => at} = context}
+        } = turn
+      )
+      when is_binary(at) do
+    goals = Records.goals(episode.id)
+
+    Enum.all?(goals, &completed_before?(&1, turn.inserted_at)) and
+      timed_scope?(episode, turn, context, goals)
+  end
+
+  def clarify?(_, _), do: false
+
+  defp timed_scope?(
+         episode,
+         turn,
+         %{"records" => records, "current_goals" => shown} = context,
+         goals
+       )
+       when is_list(records) and is_list(shown) do
+    with at when is_binary(at) <- RecheckReceipt.delivered_at(episode, context),
+         true <- Map.get(context, "prior_reply_delivered_at", at) == at,
+         true <- Enum.any?(goals, &(&1["kind"] == "schedule" and &1["required"])),
+         true <-
+           Enum.all?(goals, fn goal ->
+             Enum.any?(shown, &(&1["id"] == goal["id"] and &1["state"] == "completed"))
+           end),
+         false <- Repo.exists?(Waits.EventSubscription.Query.active_in_episode(episode.id)),
+         true <- Repo.exists?(StateTools.CallRecord.Query.inspected_reads(turn.id)) do
+      waits =
+        episode.id
+        |> Records.Record.Query.by_episode_id()
+        |> Records.Record.Query.by_kind("event_wait")
+        |> Records.Record.Query.open()
+        |> Repo.all()
+
+      waits != [] and
+        Enum.all?(waits, fn wait ->
+          Records.Record.document(wait) in records and
+            elapsed_check?(wait, goals, turn.inserted_at)
+        end)
+    else
+      _ -> false
+    end
+  end
+
+  defp timed_scope?(_, _, _, _), do: false
+
+  defp elapsed_check?(wait, goals, cutoff) do
+    with {:ok, deadline} <- UTCDateTime.parse(wait.payload["deadline_at"]),
+         true <- DateTime.before?(deadline, cutoff),
+         {:ok, due} <-
+           Waits.EventWaitTiming.due_at(wait.payload["event_matcher"], wait.inserted_at) do
+      Enum.any?(
+        goals,
+        &(&1["kind"] == "schedule" and &1["required"] and DateTime.after?(&1["changed_at"], due))
+      )
+    else
+      _ -> false
+    end
+  end
 
   defp completed_before?(
          %{
@@ -108,6 +183,10 @@ defmodule Ryker.Work.RecheckCorrection do
        when kind in ["check", "schedule"], do: DateTime.before?(at, cutoff)
 
   defp completed_before?(_, _), do: false
+
+  defp missing_completion?(goal, records) do
+    goal["required"] and not Enum.any?(records, &completion?(&1, goal["id"]))
+  end
 
   defp completion?(
          %{"kind" => "goal_state", "payload" => %{"state" => "completed", "goal_id" => id}},

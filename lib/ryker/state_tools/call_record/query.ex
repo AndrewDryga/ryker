@@ -12,6 +12,15 @@ defmodule Ryker.StateTools.CallRecord.Query do
   def outside_tools(queryable, names),
     do: where(queryable, [episode_work_state_tool_calls: c], c.tool not in ^names)
 
+  def inspected_reads(turn_id) do
+    where(
+      by_turn_id(turn_id),
+      [episode_work_state_tool_calls: c],
+      c.tool == "wait_for_run" and c.status == "completed" and not is_nil(c.answered_at) and
+        not is_nil(c.diagnostic_sources) and c.diagnostic_sources != ^%{}
+    )
+  end
+
   @doc "The latest `limit` calls an episode's turns made while the turns keep their bodies, newest first."
   def latest_by_episode_id(episode_id, limit) do
     all()
