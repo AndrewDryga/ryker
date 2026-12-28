@@ -1,6 +1,7 @@
 defmodule Ryker.Work.BlockedRecoveryTest do
   use Ryker.DataCase, async: true
   alias Ryker.CoopFleet.{Bridge, Client, JobAuthority, JobSpec}
+  alias Ryker.CoopFleet.ControlPlane.Placements
   alias Ryker.Episodes
   alias Ryker.ErrorDetail
   alias Ryker.Fixtures.{Answers, CoopWorkers, WorkerJob, WorkSessions}
@@ -59,14 +60,20 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     {episode, refused} = refused_observer!(:direct)
     original = Repo.get!(Session, refused.session_id)
     {:ok, client} = Client.new(workspace_ref: "observer-pool")
+    {:ok, requirements} = Bridge.placement_requirements(original, client.bridge_options)
 
     for version <- ["v18.2.0-5-gabcdef01", "20.0.9", "v20.1.0-rc.1", "20.1.0+local", "unknown"] do
-      heartbeat!("a-old", version)
+      worker = heartbeat!("a-old", version)
+
+      assert Placements.placement_blocker(worker, original, requirements, Repo.now!()) ==
+               :filtered_relay_unavailable
+
       poll_fleet!(client)
       assert Repo.reload!(refused).status == :blocked
     end
 
-    heartbeat!("b-upgraded", "v20.1.0")
+    upgraded = heartbeat!("b-upgraded", "v20.1.0")
+    refute Placements.placement_blocker(upgraded, original, requirements, Repo.now!())
     poll_fleet!(client)
     assert Repo.reload!(episode).owner_ref == "turn:recheck:#{refused.id}"
     assert Repo.reload!(refused).cancellation_receipt == refused.cancellation_receipt
@@ -87,7 +94,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
              Bridge.place(claim.session, client.bridge_options)
 
     downgraded = heartbeat!("b-upgraded", "20.0.0")
-    Ryker.CoopFleet.ControlPlane.Placements.renew_worker_placements(downgraded, Repo.now!(), 60)
+    Placements.renew_worker_placements(downgraded, Repo.now!(), 60)
     assert Repo.reload!(placement).state == :revoking
     heartbeat!("b-upgraded", "20.1.1")
     again = refuse_setup!(claim, :direct)

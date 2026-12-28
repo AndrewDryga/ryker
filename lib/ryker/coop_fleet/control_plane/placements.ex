@@ -71,13 +71,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
 
         Worker.Query.all()
         |> Repo.all()
-        |> Enum.any?(fn worker ->
-          is_nil(worker.admission_stopped_at) and
-            worker_current?(worker, prepared.workspace_ref, now) and
-            not storage_refused?(worker, session) and
-            supports_relay?(worker, session) and worker_eligible?(worker, prepared, now) and
-            worker.capacity["state"] == "eligible" and worker_has_capacity?(worker, now, session)
-        end)
+        |> Enum.any?(&is_nil(placement_blocker(&1, session, prepared, now)))
 
       {:error, _reason} ->
         false
@@ -119,6 +113,9 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
     cond do
       storage_refused?(worker, session) ->
         :storage_refused
+
+      not supports_relay?(worker, session) ->
+        :filtered_relay_unavailable
 
       not capabilities_available?(
         worker.capabilities,
