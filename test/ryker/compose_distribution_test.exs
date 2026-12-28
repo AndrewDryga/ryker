@@ -292,6 +292,47 @@ defmodule Ryker.ComposeDistributionTest do
     assert runtime =~ ~r/^COPY --from=\S+ \S*tools\.iso /m
   end
 
+  # A worker upgrade reuses the guest disk. A rejected journal must stop
+  # the new build before it connects and starts accepting work.
+  @tag :tmp_dir
+  test "an incompatible worker store stops before the new worker connects", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "identity.json"), "{}")
+    File.write!(Path.join(dir, "worker-ca.pem"), "fixture")
+
+    script =
+      read("deploy/worker-vm/guest/connect.sh")
+      |> String.replace("/var/lib/coop/sessions", dir)
+      |> String.replace("/var/lib/coop", dir)
+
+    for tool <- ~w(coop docker sha256sum) do
+      file = Path.join(dir, tool)
+
+      File.write!(file, """
+      #!/bin/bash
+      echo "$@" >> "$TRACE"
+      if [[ "$1 $2" == 'sessions check' ]]; then exit 4; fi
+      exit 0
+      """)
+
+      File.chmod!(file, 0o700)
+    end
+
+    trace = Path.join(dir, "calls")
+
+    assert {_, 4} =
+             System.cmd("bash", ["-c", script],
+               env: [
+                 {"PATH", dir <> ":/usr/bin:/bin"},
+                 {"TRACE", trace},
+                 {"COOP_BASE_IMAGE", "fixture"},
+                 {"RYKER_WORKER_CONTROLLER", "https://controller.invalid"}
+               ],
+               stderr_to_stdout: true
+             )
+
+    assert File.read!(trace) == "sessions check --state #{dir}\n"
+  end
+
   # Voice messages are transcribed inside the container (2026-09-27), by the
   # programs Ryker.Transcription.Local runs from fixed paths. The gate never
   # builds the image, so this holds the Dockerfile to those paths and to

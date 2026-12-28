@@ -5,6 +5,12 @@ ca=/var/lib/coop/worker-ca.pem
 token=/var/lib/coop/enroll-token
 until [[ -s "$ca" ]]; do sleep 3; done
 
+# Only an enrolled guest has a store to check. Refuse incompatible history
+# while the old service is stopped and before the new build accepts work.
+if [[ -s "$state/identity.json" ]]; then
+  coop sessions check --state "$state"
+fi
+
 # Cache the qualified job image across restarts; the key covers all build inputs.
 base=ryker-coop-base:$(sha256sum /usr/local/bin/coop | cut -d' ' -f1)
 if ! docker image inspect "$base" >/dev/null 2>&1; then
