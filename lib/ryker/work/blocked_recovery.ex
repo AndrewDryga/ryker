@@ -3,8 +3,8 @@ defmodule Ryker.Work.BlockedRecovery do
   Revisit one blocked owner. Only settled automated investigations can get
   one isolated observation. A later alert by itself never closes an incident.
   """
-  alias Ryker.{Admission, CoopFleet, Delivery, Emisar, Episodes}
-  alias Ryker.{ErrorDetail, Ingress, Operator, Publication, Repo}
+  alias Ryker.{Admission, CanonicalJSON, CoopFleet, Delivery, Emisar, Episodes}
+  alias Ryker.{ErrorDetail, Ingress, Operator, Publication, Records, Repo, Waits}
   alias Ryker.Work.{Cancellation, Custody, Recheck, RecheckJob, RetainedCheckpoint}
   alias Ryker.Work.{Session, Submission, Turn}
 
@@ -56,7 +56,7 @@ defmodule Ryker.Work.BlockedRecovery do
     eligible_stop?(episode, session, turn, client) and
       Repo.peek(candidates(nil) |> Turn.Query.by_ids([id])) == owner and
       settled_stop?(episode, turn, :observation) and
-      current_alert?(episode, turn)
+      current_alert?(episode, session, turn)
   end
 
   def eligible?(_, _, _, _, _), do: false
@@ -200,15 +200,15 @@ defmodule Ryker.Work.BlockedRecovery do
   @scope ~w(source_ref actor_kind actor_ref destination_transport destination_conversation_ref
             work_profile repository_ref work_policy work_policy_digest slack_bot_user_ref source_capabilities)a
 
-  defp current_alert?(episode, turn) do
+  defp current_alert?(episode, session, turn) do
     refs = episode.active_input_refs ++ episode.queued_input_refs
 
     length(refs) <= 16 and
       (is_nil(turn.submission) or episode.active_input_refs == (turn.selected_input_refs || [])) and
-      sources_match?(episode, turn, refs)
+      sources_match?(episode, session, turn, refs)
   end
 
-  defp sources_match?(episode, turn, refs) do
+  defp sources_match?(episode, session, turn, refs) do
     events =
       episode.id
       |> Episodes.Event.Query.by_episode_id()
@@ -223,16 +223,65 @@ defmodule Ryker.Work.BlockedRecovery do
       |> Ingress.Inbox.Entry.Query.limit_to(17)
       |> Repo.all()
 
-    with true <- length(entries) in 1..16 and length(events) == length(entries),
+    {host, slack} =
+      Enum.split_with(events, &match?(%{"actor_ref" => "system:" <> _}, &1.payload))
+
+    with true <- length(events) in 1..16 and entries != [] and length(slack) == length(entries),
          true <- refs -- Enum.map(events, & &1.dedupe_key) == [],
          true <- Enum.all?(entries, &automated?/1),
          [_] <- Enum.uniq_by(entries, &Map.take(&1, @scope)),
-         sources = Enum.map(events, &verified_source(episode, &1)),
-         [] <- entries -- sources do
-      current_inputs?(episode, turn, events, sources)
+         sources = Enum.map(slack, &verified_source(episode, &1)),
+         [] <- entries -- sources,
+         true <- host_matches?(host, episode, session, slack) do
+      current_inputs?(episode, turn, slack, sources)
     else
       _ -> false
     end
+  end
+
+  # A wakeup and a completed linked check have no inbox row. Reconstruct
+  # the exact command from the saved producer before trusting either.
+  defp host_matches?([], _, _, _), do: true
+
+  defp host_matches?(
+         [event],
+         %{active_input_refs: [active], queued_input_refs: []} = episode,
+         session,
+         slack
+       ) do
+    last = List.last(slack)
+
+    proof =
+      cond do
+        active == event.dedupe_key and event.sequence > last.sequence ->
+          Waits.EventWaits.timer_admission(episode, event)
+
+        active == last.dedupe_key and event.sequence < last.sequence ->
+          Records.IncidentVerification.completed_admission(episode, event, session)
+
+        true ->
+          :unverified
+      end
+
+    with {:ok, origin, record, command} <- proof,
+         true <- Enum.any?(slack, &(&1.id == origin and &1.sequence < event.sequence)) do
+      episode.input_revisions[command.native_input_id] == command.revision and
+        original_admission?(event, record, command)
+    else
+      _ -> false
+    end
+  end
+
+  defp host_matches?(_, _, _, _), do: false
+
+  defp original_admission?(event, record, command) do
+    saved = %{"payload" => record.payload, "continuation" => record.continuation}
+
+    record.payload_fingerprint == CanonicalJSON.digest(saved) and
+      event.occurred_at == command.occurred_at and
+      event.dedupe_key == Episodes.Command.dedupe_key(command) and
+      event.fingerprint == Episodes.Command.fingerprint(command) and
+      event.payload == Episodes.Command.document(command)
   end
 
   defp verified_source(episode, event) do

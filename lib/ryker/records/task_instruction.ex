@@ -55,7 +55,15 @@ defmodule Ryker.Records.TaskInstruction do
   defp timer?(_event), do: false
 
   defp timer_origin(episode_id, event) do
-    with %{
+    with {:ok, _record, previous} <- timer_source(episode_id, event) do
+      if timer?(previous), do: timer_origin(episode_id, previous), else: {:ok, previous}
+    end
+  end
+
+  @doc "The answered wait and the single frozen source behind one host wakeup."
+  def timer_source(episode_id, event) do
+    with true <- timer?(event),
+         %{
            "payload" => %{
              "source" => %{"kind" => "system", "ref" => "ryker"},
              "content" => %{"event_wait_ref" => ref}
@@ -72,7 +80,7 @@ defmodule Ryker.Records.TaskInstruction do
          {:ok, %{kind: :input_admitted, episode_id: ^episode_id} = previous} <-
            Repo.fetch(Episodes.Event.Query.by_id(source_id)),
          true <- previous.sequence < event.sequence do
-      if timer?(previous), do: timer_origin(episode_id, previous), else: {:ok, previous}
+      {:ok, record, previous}
     else
       _ -> {:error, :task_instruction_not_authorized}
     end

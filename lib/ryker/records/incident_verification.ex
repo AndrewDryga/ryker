@@ -23,34 +23,7 @@ defmodule Ryker.Records.IncidentVerification do
          true <- parent.state != :cancelled and is_nil(parent.history_pruned_at),
          identity = "incident-verification:#{offer.id}:#{state}",
          false <- Map.has_key?(parent.input_revisions, identity) do
-      command = %Episodes.Command.AdmitInput{
-        actor_ref: @actor,
-        destination: %{
-          transport: parent.destination_transport,
-          conversation_ref: parent.destination_conversation_ref,
-          thread_ref: parent.destination_thread_ref
-        },
-        episode_id: parent.id,
-        episode_key: parent.key,
-        linked_episode_id: parent.linked_episode_id,
-        execution_mode: parent.execution_mode,
-        native_input_id: identity,
-        occurred_at: at,
-        payload: %{
-          "text" =>
-            if(state == :complete,
-              do: "Incident verification completed.",
-              else: "Incident verification is blocked."
-            ),
-          "incident_verification" => %{
-            "offer_ref" => offer.ref,
-            "turn_id" => turn.id,
-            "state" => Atom.to_string(state)
-          }
-        },
-        revision: 1,
-        turn_ref: "turn:#{identity}"
-      }
+      command = return_command(parent, offer, turn, state, identity)
 
       with {:ok, [transition]} <- Episodes.apply_batch_in_transaction([command]) do
         Publication.Completion.resume_verification(
@@ -65,6 +38,51 @@ defmodule Ryker.Records.IncidentVerification do
   end
 
   def return_in_transaction(_child, _session, _turn), do: :ok
+
+  @doc "Rebuild a completed verification return from its confirmed offer and accepted child."
+  def completed_admission(parent, event, session) do
+    case verified_result(parent, event, session) do
+      {:ok, %{kind: "task_offer"} = offer, %{status: :settled} = turn, :complete, _refs} ->
+        identity = "incident-verification:#{offer.id}:complete"
+
+        {:ok, offer.payload["instruction_ref"], offer,
+         return_command(parent, offer, turn, :complete, identity)}
+
+      _ ->
+        :unverified
+    end
+  end
+
+  defp return_command(parent, offer, turn, state, identity) do
+    %Episodes.Command.AdmitInput{
+      actor_ref: @actor,
+      destination: %{
+        transport: parent.destination_transport,
+        conversation_ref: parent.destination_conversation_ref,
+        thread_ref: parent.destination_thread_ref
+      },
+      episode_id: parent.id,
+      episode_key: parent.key,
+      linked_episode_id: parent.linked_episode_id,
+      execution_mode: parent.execution_mode,
+      native_input_id: identity,
+      occurred_at: turn.accepted_at,
+      payload: %{
+        "text" =>
+          if(state == :complete,
+            do: "Incident verification completed.",
+            else: "Incident verification is blocked."
+          ),
+        "incident_verification" => %{
+          "offer_ref" => offer.ref,
+          "turn_id" => turn.id,
+          "state" => Atom.to_string(state)
+        }
+      },
+      revision: 1,
+      turn_ref: "turn:#{identity}"
+    }
+  end
 
   defp final_answer(%{candidate: raw}) when is_binary(raw) do
     with {:ok, document} <- Jason.decode(raw), do: Work.Final.parse(document)
@@ -125,6 +143,17 @@ defmodule Ryker.Records.IncidentVerification do
   end
 
   defp returned_outcome(parent, event, session) do
+    with {:ok, offer, turn, state, refs} <- verified_result(parent, event, session) do
+      findings = current_records(turn.episode_id, "finding", refs)
+      cause_refs = Enum.flat_map(findings, &Map.get(&1.payload, "cause_evidence", []))
+      evidence = current_records(turn.episode_id, "evidence", Enum.uniq(refs ++ cause_refs))
+
+      {:ok, offer,
+       Outcomes.verification(turn, Enum.take(findings ++ evidence, 12), Atom.to_string(state))}
+    end
+  end
+
+  defp verified_result(parent, event, session) do
     with %{"actor_ref" => @actor, "payload" => %{"incident_verification" => result}} <-
            event.payload,
          %{"state" => state, "offer_ref" => ref, "turn_id" => turn_id}
@@ -145,10 +174,7 @@ defmodule Ryker.Records.IncidentVerification do
          true <- turn.episode_id == offer.confirmed_episode_id and not is_nil(turn.accepted_at),
          {:ok, %{state: final_state, record_refs: refs}} <- final_answer(turn),
          true <- Atom.to_string(final_state) == state do
-      findings = current_records(turn.episode_id, "finding", refs)
-      cause_refs = Enum.flat_map(findings, &Map.get(&1.payload, "cause_evidence", []))
-      evidence = current_records(turn.episode_id, "evidence", Enum.uniq(refs ++ cause_refs))
-      {:ok, offer, Outcomes.verification(turn, Enum.take(findings ++ evidence, 12), state)}
+      {:ok, offer, turn, final_state, refs}
     else
       _ -> :no_result
     end

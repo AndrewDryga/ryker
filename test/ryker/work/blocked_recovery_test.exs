@@ -5,8 +5,10 @@ defmodule Ryker.Work.BlockedRecoveryTest do
   alias Ryker.Episodes
   alias Ryker.ErrorDetail
   alias Ryker.Fixtures.{Answers, CoopWorkers, WorkerJob, WorkSessions}
+  alias Ryker.Fixtures.{Corrections, TaskOffer}
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Operator.FailureDismissals
+  alias Ryker.Records
   alias Ryker.Work.{BlockedRecovery, Cancellation, Custody, Dispatcher, OperationKeys}
   alias Ryker.Work.{RecheckJob, Session, Submission, Worker}
 
@@ -648,6 +650,196 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     assert Repo.reload!(episode).owner_ref == "turn:recheck:#{stopped.id}"
   end
 
+  # Two alerts stayed blocked because a host wakeup or a completed sibling
+  # verification did not have a Slack inbox row of its own.
+  test "a timer verified against an answered wait keeps its exact current input" do
+    episode = timer_alert!()
+
+    stopped =
+      terminal!(
+        episode,
+        "failed",
+        {:work_turn_terminal, "failed", "output_contract_failed",
+         "caller rejected semantic output after 3 attempts"}
+      )
+
+    poll!()
+    current = Repo.reload!(episode)
+    assert current.owner_ref == "turn:recheck:#{stopped.id}"
+    assert current.active_input_refs == episode.active_input_refs
+  end
+
+  test "an accepted verification in history leaves the subsequent Slack alert current" do
+    episode = verified_alert!()
+    stopped = terminal!(episode, "cancelled", :work_continuation_deadline_elapsed)
+    poll!()
+    current = Repo.reload!(episode)
+    assert current.owner_ref == "turn:recheck:#{stopped.id}"
+    assert current.active_input_refs == episode.active_input_refs
+  end
+
+  test "a timer with different instructions cannot borrow an answered wait" do
+    episode = timer_alert!()
+    stopped = terminal!(episode, "cancelled", :work_continuation_deadline_elapsed)
+    alter_host_event!(episode, ["payload", "content", "verification"], "Run finished")
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "a verification with a different return message cannot borrow the accepted child" do
+    episode = verified_alert!()
+    stopped = terminal!(episode, "cancelled", :work_continuation_deadline_elapsed)
+    alter_host_event!(episode, ["payload", "text"], "Incident verification is blocked.")
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "a wakeup cannot absorb another notification or discard its queue" do
+    episode = timer_alert!()
+    stopped = terminal!(episode, "cancelled", :work_continuation_deadline_elapsed)
+    current = queue!(episode)
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+    assert Repo.reload!(episode).queued_input_refs == current.queued_input_refs
+  end
+
+  defp alter_host_event!(episode, path, text) do
+    [host] =
+      for %{kind: :input_admitted, payload: %{"actor_ref" => "system:" <> _}} = event <-
+            Ryker.Inspectors.episode_events(episode.key),
+          do: event
+
+    payload = put_in(host.payload, path, text)
+
+    Repo.update!(
+      Ecto.Changeset.change(host,
+        payload: payload,
+        fingerprint: Ryker.CanonicalJSON.digest(payload)
+      )
+    )
+  end
+
+  defp timer_alert! do
+    episode = alert!()
+    claim = source_claim!(episode.id)
+    now = Repo.now!()
+
+    {:ok, wait} =
+      Records.create(Records.token(claim.turn), "incident-timer", "event_wait", %{
+        "deadline_at" => DateTime.to_iso8601(DateTime.add(now, 3600)),
+        "event_matcher" => %{
+          "type" => "after",
+          "delay" => "10m",
+          "on_timeout" => "Check backend health."
+        },
+        "kind" => "after",
+        "verification" => "Check backend health."
+      })
+
+    deliver!(claim, [wait.ref], wait.continuation)
+
+    {:ok, %{episode: resumed}} =
+      Ryker.Waits.EventWaits.resume_at(wait.id, episode.id, DateTime.add(now, 900))
+
+    resumed
+  end
+
+  defp verified_alert! do
+    episode =
+      :bot |> notice!(ts: "1787832000.000100") |> admit!(Ecto.UUID.generate(), "start_episode")
+
+    {:ok, session} =
+      WorkSessions.pin_episode(episode.id, "work-read-only", String.duplicate("a", 64),
+        repository_ref: "ryker"
+      )
+
+    WorkerJob.pin!(session)
+    for index <- [1, 2], do: next_notice!(episode, index)
+    parent = source_claim!(episode.id)
+    [input] = Records.TaskInstruction.current_inputs(parent)
+
+    task =
+      TaskOffer.payload(%{
+        "purpose" => "verification",
+        "return_to_incident" => true,
+        "instruction_ref" => input["source_event_id"]
+      })
+
+    {:ok, offer} = Records.create(Records.token(parent.turn), "task", "task_offer", task)
+    deliver!(parent, [offer.ref])
+    queue!(episode, :bot, ts: "1787832003.000100")
+    deliver!(source_claim!(episode.id), [])
+    child = Ecto.UUID.generate()
+
+    {:ok, _} =
+      Episodes.apply(
+        EpisodeFixtures.admit_input(%{episode_id: child, linked_episode_id: episode.id})
+      )
+
+    workspace =
+      task |> Map.drop(~w(kind repository repository_source)) |> Map.put("offer_ref", offer.ref)
+
+    {:ok, {:ok, _}} =
+      Repo.transaction(fn ->
+        Custody.pin_task_episode_in_transaction(
+          child,
+          "ryker-contributor",
+          String.duplicate("b", 64),
+          "ryker",
+          workspace
+        )
+      end)
+
+    offer
+    |> Records.Record.Changeset.confirm(%{
+      confirmed_at: Repo.now!(),
+      confirmed_by_actor_ref: "system:proactive:test",
+      confirmed_episode_id: child,
+      confirmation_ref: input["source_event_id"],
+      status: :confirmed
+    })
+    |> Repo.update!()
+
+    deliver!(source_claim!(child), [])
+    returned = source_claim!(episode.id)
+    [verification] = Records.TaskInstruction.current_inputs(returned)
+    assert verification["content"]["incident_verification"]["state"] == "complete"
+    deliver!(returned, [])
+    queue!(episode, :bot, ts: "1787832004.000100")
+    next_notice!(episode, 5)
+  end
+
+  defp next_notice!(episode, index) do
+    deliver!(source_claim!(episode.id), [])
+    queue!(episode, :bot, ts: "178783200#{index}.000100")
+  end
+
+  defp source_claim!(id) do
+    {:ok, claim} = Custody.claim_next("worker:brief", 60, :work)
+    assert claim.episode.id == id
+    :ok = Ryker.Knowledge.KnowledgeSnapshot.expose(claim, [])
+    {:ok, submission} = Ryker.Inspectors.submission(claim)
+
+    {:ok, turn} =
+      Custody.freeze_submission(id, claim.turn.turn_ref, claim.lease_ref, submission,
+        selected_input_refs: claim.episode.active_input_refs
+      )
+
+    %{claim | turn: turn}
+  end
+
+  defp deliver!(claim, refs, continuation \\ %{"kind" => "complete"}) do
+    reply = %{
+      "delivery" => "reply",
+      "decision_reason" => nil,
+      "message" => "Checking backend health.",
+      "outcome" => %{"state" => "complete", "record_refs" => refs, "artifact_refs" => []}
+    }
+
+    accepted = Corrections.accept!(claim, reply, continuation)
+    Corrections.deliver!(claim, accepted)
+  end
+
   defp terminal!(episode, outcome, reason, before_stop \\ fn -> :ok end) do
     {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
     id = episode.id
@@ -679,7 +871,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
         lease,
         session.generation,
         claim.turn.submit_generation,
-        "coop-turn:#{id}"
+        "coop-turn:#{claim.turn.id}"
       )
 
     before_stop.()
@@ -835,6 +1027,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
       EpisodeFixtures.admit_input(%{
         episode_id: id,
         episode_key: "alert:#{id}",
+        turn_ref: "turn:#{entry.id}",
         destination: %{
           conversation_ref: entry.destination_conversation_ref,
           thread_ref: entry.destination_thread_ref,
@@ -846,6 +1039,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
         occurred_at: entry.occurred_at,
         payload: %{
           "content" => entry.content,
+          "event_kind" => Atom.to_string(entry.event_kind),
           "event_ref" => entry.event_ref,
           "native_input_id" => entry.native_input_id,
           "revision" => entry.revision,

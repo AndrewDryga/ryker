@@ -345,7 +345,7 @@ defmodule Ryker.Fixtures.Corrections do
         lease,
         session.generation,
         binding.turn.submit_generation,
-        "coop-turn:#{id}"
+        "coop-turn:#{binding.turn.id}"
       )
 
     candidate = Jason.encode!(document)

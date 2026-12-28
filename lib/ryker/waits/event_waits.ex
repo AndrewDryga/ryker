@@ -237,6 +237,18 @@ defmodule Ryker.Waits.EventWaits do
 
   defp saved_deadline?(_record, _deadline), do: false
 
+  @doc "Rebuild a timer admission only from its answered wait and resolved subscription."
+  def timer_admission(episode, event) do
+    with {:ok, record, source} <- Records.TaskInstruction.timer_source(episode.id, event),
+         %{status: :resolved, resolution_kind: :timer, episode_id: id} when id == episode.id <-
+           Repo.peek(EventSubscription.Query.by_record_id(record.id)),
+         {:ok, input} <- wakeup_input(episode, record, event.occurred_at, :timer) do
+      {:ok, source.id, record, admit_command(episode, input, record)}
+    else
+      _ -> :unverified
+    end
+  end
+
   defp wakeup_input(episode, record, now, resolution_kind) do
     trigger = record.payload["event_matcher"]
 
