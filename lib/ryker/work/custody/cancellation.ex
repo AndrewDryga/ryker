@@ -802,6 +802,10 @@ defmodule Ryker.Work.Custody.Cancellation do
     end
   end
 
+  @doc "Recheck a predecessor's stored remote identities and operation keys under the episode lock."
+  def proven_stop?(%Turn{cancellation_receipt: %{} = receipt} = turn, session),
+    do: exact_cancellation_proof(receipt, session, turn) == :ok
+
   defp settled_block_proof(%Turn{cancellation_receipt: nil} = turn, _session) do
     if locally_settled_cancellation?(turn),
       do: :ok,

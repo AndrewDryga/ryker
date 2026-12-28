@@ -903,6 +903,14 @@ It verifies the original transfer and the recorded absence of a remote session o
 The alert must still be current and unacknowledged, with no new input or unsettled effects.
 The replacement keeps the same read-only limits. A second refusal remains visible.
 
+The same restriction applies if the worker refused the controller tools URL before
+starting the box or Ryker could not fit the active inputs into the briefing before
+submission. Ryker permits one fresh observation after either failure. It checks the
+exact failure, terminal or absent turn receipt, prior transfers and worker support.
+A recorded tool call, model usage, candidate, delivery or unresolved operation keeps
+the failure blocked. Only the removed-account setup refusal may precede that failed
+attempt. The new observation cannot post a Slack message.
+
 For a worker-protocol change, first verify that the bundled-worker build pin or supplied image
 actually speaks the new protocol, and plan the worker and controller cutover together. The normal
 Ryker-only deploy does not upgrade Coop. Do not run a broad Compose upgrade against a controller

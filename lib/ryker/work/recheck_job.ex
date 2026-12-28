@@ -7,6 +7,46 @@ defmodule Ryker.Work.RecheckJob do
 
   @egress %{"mode" => "filtered", "rules" => [], "export_destinations" => false}
 
+  # Placement must check the new filtered job, even if its predecessor ran
+  # on an open network with a project runtime and a preset.
+  def available?(
+        %Session{worker_job_document: %{"model_credentials" => "controller"} = job} = session,
+        %CoopFleet.Client{bridge: CoopFleet.Bridge} = client
+      ) do
+    CoopFleet.Client.accepts_session?(client, %{session | worker_job_document: restrict(job)})
+  end
+
+  def available?(%Session{worker_job_document: %{"model_credentials" => "controller"}}, _),
+    do: false
+
+  def available?(_, _), do: true
+
+  @doc "A direct transfer preserves the source requests, account and policy."
+  def follows?(session, prior) do
+    prior.episode_id == session.episode_id and prior.generation + 1 == session.generation and
+      eligible(prior) == :ok and match?({:ok, _}, CoopFleet.JobAuthority.validate(prior)) and
+      restricted?(session) and authority(session) == authority(prior)
+  end
+
+  # Dispatch can refresh default-branch bindings before a worker accepts the
+  # job. Compare the authority after verifying each full job and digest.
+  # Keep explicit selectors, GitHub identities and submodules intact.
+  defp authority(session) do
+    job =
+      session.worker_job_document
+      |> restrict()
+      |> Map.delete("job_ref")
+      |> update_in(["source"], &source_request/1)
+      |> update_in(["companions", Access.all(), "source"], &source_request/1)
+
+    %{Sessions.session_authority(session) | worker_job_document: job, worker_job_digest: nil}
+  end
+
+  defp source_request(%{"binding" => %{"kind" => "default"} = binding} = source),
+    do: %{source | "binding" => Map.take(binding, ~w(version kind requested remote_identity))}
+
+  defp source_request(source), do: source
+
   @doc "Rotate under the owner lock. Invalid or missing pins roll the entire transfer back."
   def rotate(session) do
     with ^session <- Repo.peek(Session.Query.latest_of_episode(session.episode_id)),

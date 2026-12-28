@@ -121,6 +121,93 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     assert Repo.reload!(episode).owner_ref == "turn:recheck:#{refused.id}"
   end
 
+  @old_gateway "https://ryker.example:4322/v1/state-tools/mcp"
+  @relay_exit {:work_turn_terminal, "failed", "acp_process_error",
+               "ACP child closed before its response (exit status 1; stderr 1 lines, 120 bytes, shape 450de0129969)"}
+
+  test "the original owner waits for a worker capable of running a restricted observation" do
+    episode = controller_alert!()
+    stopped = terminal!(episode, "interrupted", :lost_placement)
+    {:ok, client} = Client.new(workspace_ref: "observer-pool")
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+    heartbeat!("ready", "v20.1.0")
+    poll_fleet!(client)
+    assert Repo.reload!(episode).owner_ref == "turn:recheck:#{stopped.id}"
+  end
+
+  # Eight observers could not start the broker, and two exceeded the
+  # briefing budget before sending a prompt. Five had a prior failed
+  # setup too. None reached a model or touched an incident.
+  for {prior, failure} <- [
+        {:original, @relay_exit},
+        {:refusal, @relay_exit},
+        {:original, {:work_active_input_bytes_overflow, 176_293, 163_840}},
+        {:refusal, {:work_active_input_bytes_overflow, 168_562, 163_840}}
+      ] do
+    test "one restricted observation follows #{elem(failure, 0)} after #{prior}" do
+      {episode, client} = observer!(unquote(prior))
+      failure = unquote(Macro.escape(failure))
+      stopped = launch_stop!(episode, failure)
+
+      {:ok, elsewhere} = Client.new(workspace_ref: "other")
+      poll_fleet!(elsewhere)
+      assert Repo.reload!(stopped).status == :blocked
+      poll_fleet!(client)
+      current = Repo.reload!(episode)
+      assert current.owner_ref == "turn:recheck:#{stopped.id}"
+      assert current.active_input_refs == episode.active_input_refs
+      assert Repo.reload!(stopped).cancellation_receipt == stopped.cancellation_receipt
+      assert Repo.reload!(stopped).last_error_detail == stopped.last_error_detail
+      next = Repo.one!(Session.Query.latest_of_episode(episode.id))
+      assert RecheckJob.restricted?(next)
+      assert next.id != stopped.session_id
+
+      again = launch_stop!(current, failure)
+      poll_fleet!(client)
+      assert Repo.reload!(again).status == :blocked
+    end
+  end
+
+  test "the only ignored command remains the original verified lost read" do
+    {episode, client} = observer!(:lost_read)
+    stopped = launch_stop!(episode, @relay_exit)
+    poll_fleet!(client)
+    assert Repo.reload!(episode).owner_ref == "turn:recheck:#{stopped.id}"
+  end
+
+  test "a tool call contradicts a prelaunch failure" do
+    {episode, client} = observer!(:original)
+    stopped = launch_stop!(episode, @relay_exit)
+    Ryker.StateTools.CallLog.record(%{turn: stopped}, "list_goals", %{}, {:ok, []}, Repo.now!())
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "an earlier refusal must retain its exact recorded transfer" do
+    {episode, client} = observer!(:refusal)
+    stopped = launch_stop!(episode, @relay_exit)
+    "turn:recheck:" <> parent_id = stopped.turn_ref
+    parent = Repo.get!(Ryker.Work.Turn, parent_id)
+
+    Repo.update!(
+      Ecto.Changeset.change(parent, cancellation_receipt_fingerprint: String.duplicate("0", 64))
+    )
+
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "a different child failure cannot be retried as a gateway refusal" do
+    {episode, client} = observer!(:original)
+
+    stopped =
+      launch_stop!(episode, put_elem(@relay_exit, 3, "ACP child closed before its response"))
+
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
   test "a worker upgrade cannot change the cause or scope of a stopped observer" do
     {episode, refused} = refused_observer!(:different_failure)
     {:ok, client} = Client.new(workspace_ref: "observer-pool")
@@ -856,15 +943,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
         selected_input_refs: episode.active_input_refs
       )
 
-    {:ok, session} =
-      Custody.bind_session(
-        id,
-        ref,
-        lease,
-        claim.session.generation,
-        claim.session.create_generation,
-        "coop-session:#{id}"
-      )
+    session = bind_session!(claim)
 
     {:ok, turn} =
       Custody.bind_turn(
@@ -969,16 +1048,85 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     |> Repo.update!()
   end
 
-  defp refused_observer!(failure) do
+  defp observer!(prior) do
+    {:ok, client} = Client.new(workspace_ref: "observer-pool")
+    heartbeat!("observer", "v20.1.0")
+
+    episode =
+      if prior == :refusal do
+        {episode, _refused} = refused_observer!(:direct)
+        episode
+      else
+        episode = controller_alert!()
+        original = terminal!(episode, "interrupted", :lost_placement)
+
+        if prior == :lost_read do
+          delivered!(original, "get_turn", original.coop_turn_id)
+
+          assert ControlPlane.settle_orphaned_commands(DateTime.add(Repo.now!(), 2, :day)) ==
+                   {:ok, 1}
+        end
+
+        episode
+      end
+
+    poll_fleet!(client)
+    current = Repo.reload!(episode)
+    assert "turn:recheck:" <> _ = current.owner_ref
+    {current, client}
+  end
+
+  defp controller_alert! do
     episode = alert!()
     session = Repo.get_by!(Session, episode_id: episode.id)
     job = Map.put(session.worker_job_document, "model_credentials", "controller")
     {:ok, digest} = JobSpec.digest(job)
     session |> Session.Changeset.pin_worker_job(job, digest) |> Repo.update!()
+    episode
+  end
+
+  defp refused_observer!(failure) do
+    episode = controller_alert!()
     terminal!(episode, "interrupted", :lost_placement)
-    poll!()
+    {:ok, client} = Client.new(workspace_ref: "observer-pool")
+    worker = heartbeat!("observer-setup", "v20.1.0")
+    poll_fleet!(client)
+    Repo.update!(Ecto.Changeset.change(worker, last_seen_at: DateTime.add(Repo.now!(), -61)))
     {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
     {claim.episode, refuse_setup!(claim, failure)}
+  end
+
+  defp launch_stop!(episode, {:work_active_input_bytes_overflow, _, _} = reason) do
+    {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
+    session = bind_session!(claim)
+    block_setup!(episode, claim, reason, session)
+  end
+
+  defp launch_stop!(episode, reason), do: terminal!(episode, "failed", reason)
+
+  defp bind_session!(%{episode: episode, lease_ref: lease, session: session}) do
+    {:ok, bound} =
+      Custody.bind_session(
+        episode.id,
+        episode.owner_ref,
+        lease,
+        session.generation,
+        session.create_generation,
+        session.coop_session_id || "coop-session:#{session.id}"
+      )
+
+    if Ryker.Work.Recheck.recheck?(episode.owner_ref) do
+      {:ok, _turn} =
+        Custody.bind_state_tools(
+          episode.id,
+          episode.owner_ref,
+          lease,
+          @old_gateway,
+          String.duplicate("b", 64)
+        )
+    end
+
+    bound
   end
 
   defp refuse_setup!(claim, failure) do
@@ -1069,7 +1217,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     block_setup!(episode, claim, {:work_host_exception, exception, site})
   end
 
-  defp block_setup!(episode, claim, reason) do
+  defp block_setup!(episode, claim, reason, session \\ nil) do
     {code, detail} = ErrorDetail.describe(reason, :work_execution_failed)
 
     {:ok, _} =
@@ -1084,7 +1232,17 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     {:ok, stop} = Custody.claim_next("worker:stop", 60, :work)
 
     {:ok, receipt} =
-      Cancellation.absent_receipt(OperationKeys.create(stop.session), nil, nil, nil, nil)
+      if session do
+        Cancellation.absent_receipt(
+          OperationKeys.create(stop.session),
+          nil,
+          session.coop_session_id,
+          "closed",
+          OperationKeys.cancel_close(stop.turn)
+        )
+      else
+        Cancellation.absent_receipt(OperationKeys.create(stop.session), nil, nil, nil, nil)
+      end
 
     {:ok, blocked} =
       Custody.settle_cancellation(

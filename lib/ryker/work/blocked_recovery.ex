@@ -5,6 +5,7 @@ defmodule Ryker.Work.BlockedRecovery do
   """
   alias Ryker.{Admission, CanonicalJSON, CoopFleet, Delivery, Emisar, Episodes}
   alias Ryker.{ErrorDetail, Ingress, Operator, Publication, Records, Repo, Waits}
+  alias Ryker.StateTools
   alias Ryker.Work.{Cancellation, Custody, Recheck, RecheckJob, RetainedCheckpoint}
   alias Ryker.Work.{Session, Submission, Turn}
 
@@ -53,66 +54,153 @@ defmodule Ryker.Work.BlockedRecovery do
         } = turn,
         client
       ) do
-    eligible_stop?(episode, session, turn, client) and
-      Repo.peek(candidates(nil) |> Turn.Query.by_ids([id])) == owner and
-      settled_stop?(episode, turn, :observation) and
-      current_alert?(episode, session, turn)
+    case observation(episode, session, turn) do
+      {:ok, original, setup_ids} ->
+        Repo.peek(candidates(nil) |> Turn.Query.by_ids([id])) == owner and
+          settled_stop?(episode, turn, {:observation, original, setup_ids}) and
+          current_alert?(episode, session, turn) and RecheckJob.available?(session, client)
+
+      _ ->
+        false
+    end
   end
 
   def eligible?(_, _, _, _, _), do: false
 
-  # Setup on an old worker failed before the observer could submit a prompt.
-  # The replacement remains an observer. Its predecessor also has a recheck
-  # ref, so prevents_recheck/2 will reject a further attempt.
-  defp eligible_stop?(
-         %{queued_input_refs: []} = episode,
-         %Session{
-           coop_session_id: nil,
-           worker_job_document: %{"model_credentials" => "controller"}
-         } = session,
+  # An observation that never started can be replaced once. The only
+  # earlier observer allowed in that chain is an unsubmitted setup refusal.
+  defp observation(
+         %{queued_input_refs: []},
+         %Session{worker_job_document: %{"model_credentials" => "controller"}} = session,
+         %Turn{turn_ref: "turn:recheck:" <> _} = turn
+       ) do
+    with true <- unused?(turn),
+         {:ok, prior, previous} <- predecessor(turn, session) do
+      cond do
+        setup_refusal?(turn, session) -> original(prior, [])
+        launch_failure?(turn) -> before_launch(prior, previous)
+        true -> :skip
+      end
+    end
+  end
+
+  defp observation(_, _, turn), do: original(turn, [])
+
+  defp before_launch(%Turn{turn_ref: "turn:recheck:" <> _} = turn, session) do
+    with true <- setup_refusal?(turn, session) and unused?(turn),
+         {:ok, prior, _} <- predecessor(turn, session) do
+      original(prior, [turn.id])
+    end
+  end
+
+  defp before_launch(turn, _), do: original(turn, [])
+
+  defp original(turn, setup_ids) do
+    if not Recheck.recheck?(turn.turn_ref) and stopped?(turn, turn.cancellation_receipt),
+      do: {:ok, turn, setup_ids}
+  end
+
+  defp predecessor(%Turn{turn_ref: "turn:recheck:" <> id = ref} = turn, session) do
+    with {:ok, ^id} <- Ecto.UUID.cast(id),
+         %Turn{status: :superseded, cancellation_receipt: %{} = receipt} = prior <-
+           Repo.peek(Turn.Query.by_episode_id(turn.episode_id) |> Turn.Query.by_id(id)),
+         {:ok, intent} <-
+           Cancellation.new_transfer(ref, "transfer:recheck:#{id}", nil, prior.last_error_detail),
+         true <- prior.cancellation_intent == intent and consistent?(prior, receipt),
+         %Session{} = previous <- Repo.peek(Session.Query.by_id(prior.session_id)),
+         true <- Custody.Cancellation.proven_stop?(prior, previous),
+         true <- RecheckJob.follows?(session, previous) do
+      {:ok, prior, previous}
+    else
+      _ -> :skip
+    end
+  end
+
+  @work_markers ~w(candidate candidate_attempt candidate_sha256 validation_intent
+                   validation_receipt completion_receipt result_ref accepted_at
+                   usage_input_tokens usage_output_tokens usage_reasoning_tokens
+                   usage_cached_input_tokens usage_provider_ms operator_stop operational_pruned_at
+                   delivery_ref delivery_document external_receipt slack_write_started_at
+                   lease_ref remote_operation_kind remote_operation_key)a
+
+  defp unused?(%Turn{validation_history: [], usage_recorded: false} = turn) do
+    Enum.all?(@work_markers, &is_nil(Map.fetch!(turn, &1))) and
+      not Repo.exists?(StateTools.CallRecord.Query.by_turn_id(turn.id)) and
+      not Repo.exists?(Records.Record.Query.by_turn_id(turn.id))
+  end
+
+  defp unused?(_), do: false
+
+  defp setup_refusal?(
          %Turn{
-           turn_ref: "turn:recheck:" <> origin,
            submission: nil,
            coop_turn_id: nil,
-           candidate: nil,
-           validation_intent: nil,
            cancellation_receipt: %{
              "kind" => "absent_turn",
              "submit_operation_ref" => nil,
              "remote_session_id" => nil
            }
          } = turn,
-         %CoopFleet.Client{bridge: CoopFleet.Bridge} = client
-       ) do
-    refused_setup?(turn.last_error_detail) and RecheckJob.restricted?(session) and
-      CoopFleet.Client.accepts_session?(client, session) and
-      first_observer?(episode.id, origin, turn.turn_ref)
+         %Session{coop_session_id: nil} = session
+       ),
+       do: refused_setup?(turn.last_error_detail) and RecheckJob.restricted?(session)
+
+  defp setup_refusal?(_, _), do: false
+
+  # Coop refused the controller-tools URL before starting the filtered
+  # box. A generic ACP error, a different endpoint or a later failure
+  # in a running box cannot stand in for that refusal.
+  defp launch_failure?(%Turn{
+         submission: %{},
+         coop_turn_id: id,
+         state_tools_endpoint: endpoint,
+         cancellation_receipt: %{
+           "kind" => "terminal_turn",
+           "remote_state" => "failed",
+           "session_state" => "closed"
+         },
+         last_error_detail: detail
+       })
+       when is_binary(id) and is_binary(endpoint) do
+    reason =
+      {:work_turn_terminal, "failed", "acp_process_error",
+       "ACP child closed before its response (exit status 1; stderr 1 lines, 120 bytes, shape 450de0129969)"}
+
+    %URI{scheme: scheme, port: port, path: path} = URI.parse(endpoint)
+
+    scheme == "https" and port not in [nil, 443] and path == "/v1/state-tools/mcp" and
+      saved?(detail, reason)
   end
 
-  defp eligible_stop?(_episode, _session, turn, _client),
-    do: not Recheck.recheck?(turn.turn_ref) and stopped?(turn, turn.cancellation_receipt)
-
-  defp first_observer?(episode_id, id, ref) do
-    with {:ok, ^id} <- Ecto.UUID.cast(id),
-         %Turn{status: :superseded, cancellation_receipt: %{} = receipt} = prior <-
-           Repo.peek(Turn.Query.by_episode_id(episode_id) |> Turn.Query.by_id(id)),
-         {:ok, intent} <-
-           Cancellation.new_transfer(ref, "transfer:recheck:#{id}", nil, prior.last_error_detail) do
-      prior.cancellation_intent == intent and consistent?(prior, receipt) and
-        stopped?(prior, receipt)
-    else
+  defp launch_failure?(%Turn{
+         submission: nil,
+         coop_turn_id: nil,
+         cancellation_receipt: %{
+           "kind" => "absent_turn",
+           "submit_operation_ref" => nil,
+           "session_state" => "closed"
+         },
+         last_error_detail:
+           "work_active_input_bytes_overflow: {:work_active_input_bytes_overflow, " <> rest
+       }) do
+    case Integer.parse(rest) do
+      {bytes, ", 163840}"} when bytes > 163_840 -> rest == "#{bytes}, 163840}"
       _ -> false
     end
   end
+
+  defp launch_failure?(_), do: false
 
   defp refused_setup?(saved) do
     failure =
       {:coop_operation_failed, "network_unavailable", Ryker.Coop.Documents.account_refusal()}
 
-    Enum.any?([failure, {:work_retry_exhausted, failure}], fn reason ->
-      {code, description} = ErrorDetail.describe(reason, :work_execution_failed)
-      saved == "#{code}: #{description}"
-    end)
+    saved?(saved, failure) or saved?(saved, {:work_retry_exhausted, failure})
+  end
+
+  defp saved?(detail, reason) do
+    {code, description} = ErrorDetail.describe(reason, :work_execution_failed)
+    detail == "#{code}: #{description}"
   end
 
   @doc "Validate the exact stop and exclude conflicting effects before either automatic transfer."
@@ -137,13 +225,16 @@ defmodule Ryker.Work.BlockedRecovery do
     commands =
       CoopFleet.Command.Query.by_episode_id(episode.id) |> CoopFleet.Command.Query.unsettled()
 
-    pending =
+    {pending, setup_ids} =
       case purpose do
-        :observation -> CoopFleet.Command.Query.excluding_lost_turn_read(commands, turn)
-        :checkpoint -> commands
+        {:observation, original, ids} ->
+          {CoopFleet.Command.Query.excluding_lost_turn_read(commands, original), ids}
+
+        :checkpoint ->
+          {commands, []}
       end
 
-    not Repo.exists?(Turn.Query.prevents_recheck(episode.id, turn.id)) and
+    not Repo.exists?(Turn.Query.prevents_recheck(episode.id, [turn.id | setup_ids])) and
       not Repo.exists?(pending) and
       not Repo.exists?(Publication.Publication.Query.by_episode_id(episode.id)) and
       not Repo.exists?(Emisar.Approval.Query.by_episode_id(episode.id)) and

@@ -6,6 +6,9 @@ defmodule Ryker.StateTools.CallRecord.Query do
 
   def all, do: from(calls in CallRecord, as: :episode_work_state_tool_calls)
 
+  def by_turn_id(queryable \\ all(), turn_id),
+    do: where(queryable, [episode_work_state_tool_calls: c], c.turn_id == ^turn_id)
+
   @doc "The latest `limit` calls an episode's turns made while the turns keep their bodies, newest first."
   def latest_by_episode_id(episode_id, limit) do
     all()

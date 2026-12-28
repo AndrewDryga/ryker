@@ -543,10 +543,10 @@ defmodule Ryker.Work.Turn.Query do
     if cursor, do: where(query, [episode_work_turns: t], t.id > ^cursor), else: query
   end
 
-  @doc "Never leave another turn in flight or grant a second recheck on the same request."
-  def prevents_recheck(episode_id, stopped_id) do
+  @doc "Only a proven, superseded setup refusal may precede this observation."
+  def prevents_recheck(episode_id, verified_stop_ids) do
     from(t in by_episode_id(episode_id),
-      where: t.id != ^stopped_id,
+      where: t.id not in ^verified_stop_ids,
       where:
         fragment("starts_with(?, ?)", t.turn_ref, "turn:recheck:") or
           t.status not in [:superseded, :settled] or not is_nil(t.remote_operation_kind) or
