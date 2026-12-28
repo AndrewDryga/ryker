@@ -38,7 +38,8 @@ defmodule Ryker.Records.DerivedContext do
     # one of them. Never carry this exception into outcomes or new disclosures.
     records =
       Enum.map(
-        context["records"] || [],
+        (context["records"] || []) ++
+          Enum.flat_map(context["current_goals"] || [], &goal_documents/1),
         &Maps.put_present(record(&1), :rechecking_turn_id, rechecking_turn_id)
       )
 
@@ -48,6 +49,21 @@ defmodule Ryker.Records.DerivedContext do
       Enum.map(List.wrap(context["completion_review_feedback"]), fn feedback ->
         %{"kind" => "completion_review", "document" => feedback}
       end)
+  end
+
+  # Reconstruct the exact immutable documents behind a recheck's goal text.
+  # A lifecycle without a visible update must never introduce detail or citations.
+  defp goal_documents(%{"state_ref" => ref} = goal) when is_binary(ref) do
+    {update, definition} = Map.split(goal, ~w(state_ref state detail evidence_refs))
+    payload = update |> Map.delete("state_ref") |> Map.put("goal_id", goal["id"])
+    [goal_definition(definition), %{"kind" => "goal_state", "ref" => ref, "payload" => payload}]
+  end
+
+  defp goal_documents(goal), do: [goal_definition(goal)]
+
+  defp goal_definition(goal) do
+    payload = Map.drop(goal, ~w(goal_ref state successor_id))
+    %{"kind" => "goal", "ref" => goal["goal_ref"], "payload" => payload}
   end
 
   defp continuation_delivery(context) do

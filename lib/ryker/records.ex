@@ -246,14 +246,63 @@ defmodule Ryker.Records do
   """
   @spec model_records(Episodes.Episode.t(), Work.Session.t()) :: [map()]
   def model_records(%Episodes.Episode{} = destination_episode, %Work.Session{} = session) do
-    destination_episode.id
-    |> retained_records()
-    |> Enum.map(&DerivedContext.record/1)
-    |> DerivedContext.filter(destination_episode, session.repository_ref, session)
-    |> Enum.map(& &1["document"])
+    model_documents(retained_records(destination_episode.id), destination_episode, session)
   end
 
   def model_records(_episode, _session), do: []
+
+  # A state can disappear from the visible history when its evidence changes.
+  # Keep its lifecycle, never its corrected prose or an older state in its place.
+  # Read definitions beyond the history window, under the same source checks.
+  @doc "Internal — the authorized history and current goals for an alert observation."
+  @spec recheck_records(Episodes.Episode.t(), Work.Session.t()) :: {[map()], [map()]}
+  def recheck_records(%Episodes.Episode{} = episode, %Work.Session{} = session) do
+    history = Enum.reject(retained_records(episode.id), &(&1["kind"] in ~w(goal goal_state)))
+    records = goal_records(episode.id)
+    states = latest_goal_states(records)
+    definitions = Enum.filter(records, &(&1.kind == "goal"))
+    documents = Enum.map(definitions ++ Map.values(states), &Record.document/1)
+
+    {selected, history} =
+      (documents ++ history)
+      |> model_documents(episode, session)
+      |> Enum.split_with(&(&1["kind"] in ~w(goal goal_state)))
+
+    visible = MapSet.new(selected, & &1["ref"])
+    definitions = Enum.filter(definitions, &MapSet.member?(visible, &1.ref))
+    current = goals_from_records(definitions, states)
+
+    goals =
+      Enum.zip_with(definitions, current, fn record, goal ->
+        lifecycle = Map.take(goal, ~w(state successor_id))
+
+        record.payload
+        |> Map.merge(lifecycle)
+        |> Map.put("goal_ref", record.ref)
+        |> put_goal_detail(states[record.subject_ref], visible)
+      end)
+
+    {history, goals}
+  end
+
+  defp put_goal_detail(goal, %Record{} = state, visible) do
+    if MapSet.member?(visible, state.ref) do
+      goal
+      |> Map.merge(Map.take(state.payload, ~w(detail evidence_refs)))
+      |> Map.put("state_ref", state.ref)
+    else
+      goal
+    end
+  end
+
+  defp put_goal_detail(goal, nil, _visible), do: goal
+
+  defp model_documents(records, episode, session) do
+    records
+    |> Enum.map(&DerivedContext.record/1)
+    |> DerivedContext.filter(episode, session.repository_ref, session)
+    |> Enum.map(& &1["document"])
+  end
 
   @doc """
   Whether this episode already holds an unanswered question.

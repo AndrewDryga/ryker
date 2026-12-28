@@ -1243,6 +1243,103 @@ defmodule Ryker.Work.SubmissionBuilderTest do
     end
   end
 
+  # A recheck saw only "working" after a correction hid the completion's
+  # evidence. Another lost both goal definitions beyond the last 64 records.
+  test "alert rechecks keep current goals without reviving corrected evidence" do
+    claim = claim_episode!("baseline", "Check the outcome.")
+    assert KnowledgeSnapshot.expose(claim, []) == :ok
+    token = Records.token(claim.turn)
+
+    definition = %{
+      "authority" => "read_only",
+      "completion_contract" => "Check the running revision and readiness before apply.",
+      "id" => "baseline",
+      "kind" => "check",
+      "requested_outcome" => "Establish the service baseline.",
+      "required" => true,
+      "stage" => "implementation"
+    }
+
+    probe = %{
+      "claim_id" => "service.health",
+      "observation" => "Both replicas served the previous release.",
+      "source_name" => "readiness probe",
+      "source_type" => "monitoring"
+    }
+
+    assert {:ok, _} = Records.create(token, "plan", "goal", definition)
+
+    assert {:ok, _} =
+             Records.create(token, "start", "goal_state", %{
+               "goal_id" => "baseline",
+               "state" => "working"
+             })
+
+    assert {:ok, observed} = Records.create(token, "observe", "evidence", probe)
+
+    assert {:ok, _} =
+             Records.create(token, "done", "goal_state", %{
+               "goal_id" => "baseline",
+               "state" => "completed",
+               "detail" => "Earlier readiness was verified.",
+               "evidence_refs" => [observed.ref]
+             })
+
+    check = fn claim ->
+      observer = %{claim | turn: %{claim.turn | turn_ref: "turn:recheck:#{claim.turn.id}"}}
+      assert {:ok, submission} = Inspectors.submission(observer)
+      context = submission["context"]
+      assert Jason.decode!(submission["prompt"])["work"] == context
+      refute Enum.any?(context["records"], &(&1["kind"] in ~w(goal goal_state)))
+      assert [goal] = context["current_goals"]
+      assert Map.take(goal, Map.keys(definition)) == definition
+      assert goal["state"] == "completed"
+
+      assert KnowledgeSnapshot.authorize_submission(claim.episode, claim.session, submission) ==
+               :ok
+
+      submission
+    end
+
+    assert {:ok, normal} = Inspectors.submission(claim)
+    refute Map.has_key?(normal["context"], "current_goals")
+    before = check.(claim)
+    assert [goal] = before["context"]["current_goals"]
+    assert goal["detail"] == "Earlier readiness was verified."
+
+    for key <- ~w(completion_contract detail) do
+      changed = put_in(before, ["context", "current_goals"], [Map.put(goal, key, "Unverified")])
+
+      assert {:error, {:work_knowledge_context_stale, _, _}} =
+               KnowledgeSnapshot.authorize_submission(claim.episode, claim.session, changed)
+    end
+
+    correction =
+      Map.merge(probe, %{
+        "supersedes" => [observed.ref],
+        "observation" => "The new release was promoted."
+      })
+
+    assert {:ok, _} = Records.create(token, "correction", "evidence", correction)
+
+    assert Enum.map(Records.model_records(claim.episode, claim.session), & &1["kind"]) ==
+             ~w(goal goal_state evidence)
+
+    assert [goal] = check.(claim)["context"]["current_goals"]
+    refute goal["detail"]
+    refute goal["evidence_refs"]
+
+    next = next_claim!(claim, ["Verify the outcome."])
+
+    for index <- 1..64 do
+      assert {:ok, _} =
+               Records.create(Records.token(next.turn), "probe-#{index}", "evidence", probe)
+    end
+
+    assert Enum.all?(Records.retained_records(next.episode.id), &(&1["kind"] == "evidence"))
+    assert check.(next)["context"]["current_goals"] == [goal]
+  end
+
   # Old alerts can describe a completed apply or a message already sent.
   # Do not let an interrupted check inherit the original action contract.
   test "a live alert recheck offers a silent decision and no action tools" do

@@ -71,7 +71,7 @@ defmodule Ryker.Work.SubmissionBuilder do
          previous <- previous_turn(episode.id, turn.id),
          {:ok, contract} <- Contract.select(episode.execution_mode),
          :ok <- Contract.authorize_continuation(contract, previous, session),
-         records <- Records.model_records(episode, session),
+         {records, goals} <- briefing_records(episode, session, turn),
          mode = Recheck.tool_mode(claim, contract.mode),
          {:ok, metadata} <-
            context_metadata(claim, snapshot.active, mode, options),
@@ -80,7 +80,10 @@ defmodule Ryker.Work.SubmissionBuilder do
              do: Settings.enabled_skills(session.environment_ref),
              else: []
            ),
-         metadata = Map.put(metadata, "skills", Skills.descriptions(skills)),
+         metadata =
+           metadata
+           |> Map.put("skills", Skills.descriptions(skills))
+           |> Ryker.Maps.put_present("current_goals", goals),
          {:ok, context, eligible} <-
            submission_context(claim, snapshot, records, previous, metadata),
          {receipt, context} = Map.pop(context, "thread_receipt"),
@@ -106,6 +109,12 @@ defmodule Ryker.Work.SubmissionBuilder do
   end
 
   def prepare(_claim, _options), do: {:error, {:invalid_work_submission_builder, :claim}}
+
+  defp briefing_records(episode, session, turn) do
+    if Recheck.recheck?(turn.turn_ref),
+      do: Records.recheck_records(episode, session),
+      else: {Records.model_records(episode, session), nil}
+  end
 
   # Every count carries the scope it was measured over. Eligible is every
   # visible input for this episode; the window is the bounded set the builder
