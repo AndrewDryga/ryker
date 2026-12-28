@@ -12,7 +12,6 @@ defmodule Ryker.Work.SubmissionBuilder do
   alias Ryker.CanonicalJSON
   alias Ryker.Continuity
   alias Ryker.ConversationRef
-  alias Ryker.Emisar
   alias Ryker.Episodes
   alias Ryker.GitHub
   alias Ryker.Ingress
@@ -214,21 +213,9 @@ defmodule Ryker.Work.SubmissionBuilder do
   # Only handles cross sessions. The observer must still read and cite the
   # exact run on its own turn before that observation can support a result.
   defp maybe_put_prior_runs(metadata, %{session: session, turn: turn}) do
-    if Recheck.recheck?(turn.turn_ref) and is_binary(session.emisar_account_ref) and
-         is_binary(session.emisar_connection_ref) and is_binary(session.emisar_rpc_url) do
-      ids =
-        for %{"run_id" => id, "status" => status} <-
-              Repo.all(StateTools.CallRecord.Query.prior_run_ids(session, 32)),
-            is_binary(id) and byte_size(id) in 1..200,
-            Emisar.RunState.terminal?(status),
-            uniq: true,
-            do: id
-
-      if ids == [],
-        do: metadata,
-        else: Map.put(metadata, "prior_emisar_run_ids", Enum.take(ids, 8))
-    else
-      metadata
+    case Recheck.recheck?(turn.turn_ref) && StateTools.CallLog.prior_run_ids(session) do
+      [_ | _] = ids -> Map.put(metadata, "prior_emisar_run_ids", ids)
+      _ -> metadata
     end
   end
 

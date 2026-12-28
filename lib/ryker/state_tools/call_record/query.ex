@@ -36,11 +36,28 @@ defmodule Ryker.StateTools.CallRecord.Query do
       where:
         s.emisar_account_ref == ^session.emisar_account_ref and
           s.emisar_rpc_url == ^session.emisar_rpc_url,
+      where: c.status == "completed" and not is_nil(c.answered_at),
       where:
-        c.tool == "wait_for_run" and c.status == "completed" and not is_nil(c.answered_at) and
-          not is_nil(c.emisar_run),
+        (c.tool == "wait_for_run" and not is_nil(c.emisar_run)) or
+          (c.tool == "run_action" and not is_nil(c.diagnostic_sources)),
       order_by: [desc: c.answered_at, desc: c.id],
-      select: c.emisar_run,
+      # Inline successes pair a URL and an ID with identical, nonempty
+      # measured output. Return only the URLs, never the output hashes.
+      select: {
+        c.tool,
+        c.emisar_run,
+        fragment(
+          """
+          ARRAY(SELECT source.key FROM jsonb_each(?) AS source
+            WHERE source.key LIKE 'https://%'
+              AND jsonb_typeof(source.value) = 'array' AND source.value <> '[]'::jsonb
+              AND source.value = (? -> split_part(source.key, '/', -1))
+            ORDER BY source.key)
+          """,
+          c.diagnostic_sources,
+          c.diagnostic_sources
+        )
+      },
       limit: ^limit
     )
   end

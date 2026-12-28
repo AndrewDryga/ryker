@@ -164,6 +164,36 @@ defmodule Ryker.StateTools.CallLog do
     |> Repo.exists?()
   end
 
+  @doc "Recent same-pin handles for a fresh read. A prior receipt never proves the new observation."
+  def prior_run_ids(
+        %Work.Session{
+          emisar_connection_ref: connection,
+          emisar_account_ref: account,
+          emisar_rpc_url: origin
+        } = session
+      )
+      when is_binary(connection) and is_binary(account) and is_binary(origin) do
+    session
+    |> CallRecord.Query.prior_run_ids(32)
+    |> Repo.all()
+    |> Enum.flat_map(&run_ids(&1, origin))
+    |> Enum.uniq()
+    |> Enum.take(8)
+  end
+
+  def prior_run_ids(_session), do: []
+
+  defp run_ids({"wait_for_run", %{"run_id" => id, "status" => status}, _}, _origin)
+       when is_binary(id) and byte_size(id) in 1..200,
+       do: if(Emisar.RunState.terminal?(status), do: [id], else: [])
+
+  # Only DiagnosticSources.inline_run records sources for run_action. It
+  # requires a complete success under the exact governed operation.
+  defp run_ids({"run_action", nil, urls}, origin),
+    do: for(url <- urls, id = Emisar.Client.run_id_from_url(url, origin), do: id)
+
+  defp run_ids(_, _), do: []
+
   @doc "Exact terminal runs returned to this turn before its frozen candidate."
   @spec observed_emisar_runs(Ecto.UUID.t(), pos_integer(), String.t()) :: [map()]
   def observed_emisar_runs(turn_id, attempt, connection_ref) do

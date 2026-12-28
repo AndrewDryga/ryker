@@ -1162,6 +1162,51 @@ defmodule Ryker.Work.SubmissionBuilderTest do
       })
     end
 
+    # Seven stopped investigations received their results inline. None
+    # had a wait_for_run receipt to carry into the next observation.
+    inline = Ecto.UUID.generate()
+    source = "https://emisar.dev/app/example-team/runs/#{inline}"
+    observed = [Ryker.Crypto.sha256_hex("Disk on /srv reached 100% capacity.")]
+    valid = %{inline => observed, source => observed}
+
+    Repo.insert!(%Ryker.StateTools.CallRecord{
+      turn_id: original.turn.id,
+      status: "completed",
+      tool: "run_action",
+      called_at: DateTime.add(@now, 11),
+      answered_at: DateTime.add(@now, 11),
+      diagnostic_sources: valid
+    })
+
+    other = Ecto.UUID.generate()
+    url = "https://emisar.dev/app/example-team/runs/#{other}"
+    pair = %{other => observed, url => observed}
+
+    for {tool, status, sources} <- [
+          {"run_action", "completed", %{other => observed}},
+          {"run_action", "completed", %{url => observed}},
+          {"run_action", "completed", %{other => observed, url => []}},
+          {"run_action", "completed", %{other => [], url => []}},
+          {"run_action", "completed",
+           %{other => observed, url => [Ryker.Crypto.sha256_hex("mismatch")]}},
+          {"run_action", "completed",
+           %{other => observed, "https://wrong.dev/app/example-team/runs/#{other}" => observed}},
+          {"run_action", "completed",
+           %{other => observed, "https://emisar.dev/app/example-team/tasks/#{other}" => observed}},
+          {"run_action", "failed", pair},
+          {"read_github_ci", "completed", pair}
+        ] do
+      Repo.insert!(%Ryker.StateTools.CallRecord{
+        turn_id: original.turn.id,
+        status: status,
+        error: if(status == "failed", do: "emisar_error"),
+        tool: tool,
+        called_at: DateTime.add(@now, 12),
+        answered_at: DateTime.add(@now, 12),
+        diagnostic_sources: sources
+      })
+    end
+
     next = next_claim!(original, ["Recheck the outcome."])
 
     assert {:ok, rotated} =
@@ -1178,7 +1223,16 @@ defmodule Ryker.Work.SubmissionBuilderTest do
 
     observer = %{claim | turn: %{claim.turn | turn_ref: "turn:recheck:#{original.turn.id}"}}
     assert {:ok, check} = Inspectors.submission(observer)
-    assert check["context"]["prior_emisar_run_ids"] == Enum.map(9..2//-1, &"run-#{&1}")
+    assert check["context"]["prior_emisar_run_ids"] == [inline | Enum.map(9..3//-1, &"run-#{&1}")]
+    refute check["prompt"] =~ other
+    refute check["prompt"] =~ source
+    refute check["prompt"] =~ hd(observed)
+
+    refute Ryker.StateTools.DiagnosticSources.observed?(observer.turn.id, %{
+             "source_id" => inline,
+             "source_excerpt_digest" => hd(observed)
+           })
+
     refute check["prompt"] =~ "hidden-operation"
     assert check["prompt"] =~ "run-9"
 

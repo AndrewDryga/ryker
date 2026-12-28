@@ -211,6 +211,19 @@ defmodule Ryker.Emisar.Client do
     end
   end
 
+  @doc "Read a retained action run ID only from the pinned portal's HTTPS run URL."
+  @spec run_id_from_url(String.t(), String.t()) :: String.t() | nil
+  def run_id_from_url(url, origin) do
+    with {:ok, url} when is_binary(url) <- optional_same_origin_url(url, origin),
+         ["", "app", account, "runs", id] when account != "" <-
+           String.split(URI.parse(url).path || "", "/"),
+         {:ok, ^id} <- Ecto.UUID.cast(id) do
+      id
+    else
+      _ -> nil
+    end
+  end
+
   defp optional_same_origin_url(nil, _origin), do: {:ok, nil}
   defp optional_same_origin_url("", _origin), do: {:ok, nil}
 
