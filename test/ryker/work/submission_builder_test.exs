@@ -2228,6 +2228,98 @@ defmodule Ryker.Work.SubmissionBuilderTest do
     assert_bounded_with_notes(claim, "inputs", text)
   end
 
+  test "a fresh alert recheck sheds related summaries and rollups before its own inputs" do
+    # Eight related summaries and two rollups cost 35 KB in a 176,293-byte
+    # alert recheck. It never reached a worker even after all earlier inputs fell out.
+    first = claim_episode!("alert-budget", "Is haproxy-edge OOM-killed again?")
+
+    active = [
+      "website/haproxy-edge OOM " <> String.duplicate("A", 62_750),
+      String.duplicate("B", 62_750)
+    ]
+
+    next = next_claim!(first, active)
+
+    assert {:ok, rotated} =
+             Custody.rotate_session(
+               next.episode.id,
+               next.turn.turn_ref,
+               next.lease_ref,
+               next.session.generation
+             )
+
+    turn = %{rotated.turn | turn_ref: "turn:recheck:#{next.turn.id}"}
+    claim = %{next | session: rotated.session, turn: turn}
+    seed_recheck_history!(claim)
+    notes = Ryker.Continuity.model_context(claim.episode, claim.session.repository_ref, active)
+    assert notes["current"]
+    assert length(notes["related"]) == 8
+    assert length(notes["rollups"]) == 2
+
+    # Another recheck was only 4,722 bytes over. One rollup frees enough
+    # space on its own, so all eight related summaries should still reach it.
+    smaller = %{"description" => String.duplicate("w", 5_300)}
+    assert {:ok, %{submission: brief}} = SubmissionBuilder.prepare(claim, workspace: smaller)
+    hints = brief["context"]["operator_context"]["continuity"]
+    assert hints["rollups"] == Enum.take(notes["rollups"], 1)
+    assert hints["related"] == notes["related"]
+
+    workspace = %{"description" => String.duplicate("w", 13_000)}
+
+    assert {:ok, %{submission: submission, ledger: ledger}} =
+             SubmissionBuilder.prepare(claim, workspace: workspace)
+
+    context = submission["context"]
+    assert context["mode"] == "full"
+    assert context["workspace"] == workspace
+    assert context["inputs"]["omitted_count"] == 0
+
+    assert context["inputs"]["items"]
+           |> Enum.filter(& &1["current"])
+           |> Enum.map(& &1["content"]["text"]) == active
+
+    kept = context["operator_context"]["continuity"]
+    assert kept["current"] == notes["current"]
+    assert kept["rollups"] == []
+    count = length(kept["related"])
+    assert count in 1..7
+    assert kept["related"] == Enum.take(notes["related"], count)
+    assert ledger["rollups"] == %{"eligible" => 2, "included" => 0}
+    assert ledger["related"] == %{"eligible" => 8, "included" => count}
+    assert Ryker.CanonicalJSON.encoded_size(context) <= 160 * 1_024
+  end
+
+  defp seed_recheck_history!(claim) do
+    alias Ryker.Continuity.{ConversationRollup, ConversationSummary}
+    alias Ryker.Fixtures.RetainedMemory
+
+    repo = claim.session.repository_ref
+    {:ok, scope} = Ryker.Continuity.destination_context(claim.episode, repo)
+    subject = "website/haproxy-edge OOM "
+    entry = LearningFixtures.noted_message!(claim.episode, subject, @now, repo)
+    source = Repo.get!(Ryker.Learning.ConversationObservation, entry.id)
+    receipts = Ryker.Learning.LearningSources.for_entry(entry)
+
+    ConversationSummary
+    |> RetainedMemory.retained!(receipts, source)
+    |> Ecto.Changeset.change(identity_key: scope.identity_key, thread_ref: scope.thread_ref)
+    |> Repo.update!()
+
+    for {schema, count, size} <- [{ConversationSummary, 8, 2_500}, {ConversationRollup, 2, 5_100}],
+        index <- 1..count do
+      state = %{"situation" => subject <> String.duplicate("x", size)}
+
+      schema
+      |> RetainedMemory.retained!(receipts, source)
+      |> Ecto.Changeset.change(
+        state: state,
+        state_fingerprint: Ryker.CanonicalJSON.digest(state),
+        updated_at: DateTime.add(@now, index)
+      )
+      |> Repo.update!()
+    end
+  end
+
   test "a fresh session reserves required instructions before shedding consumed history" do
     # History fitted without instructions, then adding the required fields overflowed
     # the final request even though discarding a little older context would suffice.

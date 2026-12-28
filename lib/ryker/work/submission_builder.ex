@@ -33,6 +33,9 @@ defmodule Ryker.Work.SubmissionBuilder do
   @maximum_context_bytes 160 * 1_024
   @input_content_bytes 1_024
   @optional_notes ~w(thread_updates related_outcomes observations knowledge)
+  # A fresh observer needs its own inputs and thread handover. Compacted
+  # history and other threads are hints, never proof of the current outcome.
+  @recheck_notes @optional_notes ++ ~w(rollups related)
 
   @doc """
   The frozen submission plus the ledger of what this turn actually selected.
@@ -79,7 +82,7 @@ defmodule Ryker.Work.SubmissionBuilder do
            ),
          metadata = Map.put(metadata, "skills", Skills.descriptions(skills)),
          {:ok, context, eligible} <-
-           submission_context(episode, session, snapshot, records, previous, metadata),
+           submission_context(claim, snapshot, records, previous, metadata),
          {receipt, context} = Map.pop(context, "thread_receipt"),
          original = contract |> Final.for_slack_thread(receipt) |> Final.for_publication(session),
          contract = Recheck.contract(turn, original),
@@ -150,15 +153,16 @@ defmodule Ryker.Work.SubmissionBuilder do
   defp ledger(_context, _snapshot, _eligible), do: %{"version" => 1}
 
   defp optional_counts(context, eligible) do
-    for {key, path} <- [
-          {"observations", ["operator_context", "continuity", "observations"]},
-          {"knowledge", ["operator_context", "continuity", "knowledge"]},
-          {"records", ["records"]},
-          {"related_outcomes", ["related_outcomes"]},
-          {"guidance", ["operator_context", "guidance"]},
-          {"memory", ["operator_context", "memory"]},
-          {"standing_assignments", ["operator_context", "standing_assignments"]}
-        ],
+    notes = for {key, _} <- eligible, key != "thread_updates", do: {key, note_path(key)}
+
+    for {key, path} <-
+          notes ++
+            [
+              {"records", ["records"]},
+              {"guidance", ["operator_context", "guidance"]},
+              {"memory", ["operator_context", "memory"]},
+              {"standing_assignments", ["operator_context", "standing_assignments"]}
+            ],
         included = get_in(context, path),
         is_list(included),
         into: %{} do
@@ -305,15 +309,15 @@ defmodule Ryker.Work.SubmissionBuilder do
 
   # Optional notes are dropped from the tail to fit. The count before the drop
   # is the only place the eligible total exists, so it is measured here.
-  defp fit_optional_notes(context) do
+  defp fit_optional_notes(context, keys \\ @optional_notes) do
     eligible =
-      for key <- @optional_notes,
+      for key <- keys,
           notes = get_in(context, note_path(key)),
           is_list(notes),
           into: %{},
           do: {key, length(notes)}
 
-    {Enum.reduce(@optional_notes, context, &fit_note(&2, &1)), eligible}
+    {Enum.reduce(keys, context, &fit_note(&2, &1)), eligible}
   end
 
   # The notes kept are the longest head of the list that fits. Canonical JSON
@@ -348,29 +352,21 @@ defmodule Ryker.Work.SubmissionBuilder do
     |> Enum.reverse()
   end
 
-  defp submission_context(episode, session, snapshot, records, nil, metadata),
-    do: fit_full_context(episode, session, snapshot, records, nil, metadata)
-
   defp submission_context(
-         episode,
-         session,
+         %{episode: episode, session: %Session{id: session_id} = session},
          snapshot,
          records,
          %{session_id: session_id} = previous,
          metadata
-       )
-       when session_id == session.id,
+       ),
        do: continuation_context(episode, session, snapshot, records, previous, metadata)
-
-  defp submission_context(episode, session, snapshot, records, previous, metadata),
-    do: fit_full_context(episode, session, snapshot, records, previous, metadata)
 
   # What is remembered for a turn is chosen once: recall counts what it gives,
   # and a briefing too big for its budget used to be rebuilt whole for every
   # message it dropped, so one turn counted each fact as recalled once per
-  # rebuild (27 times in the regression test, 2026-09-28). Fitting now trims
-  # only the messages.
-  defp fit_full_context(episode, session, snapshot, records, previous, metadata) do
+  # rebuild (27 times in the regression test, 2026-09-28).
+  defp submission_context(claim, snapshot, records, previous, metadata) do
+    %{episode: episode, session: session, turn: turn} = claim
     %{active: active, historical: historical} = snapshot
     origins = Episodes.Origins.for_episode(episode.id) |> Map.new(&{&1.input_ref, &1})
     notes = routing_notes(episode)
@@ -414,7 +410,14 @@ defmodule Ryker.Work.SubmissionBuilder do
         context
       end
 
-    fit_inputs(context, snapshot, &input_document(&1, episode, origins, notes, &1.id in required))
+    optional = if Recheck.recheck?(turn.turn_ref), do: @recheck_notes, else: @optional_notes
+
+    fit_inputs(
+      context,
+      snapshot,
+      optional,
+      &input_document(&1, episode, origins, notes, &1.id in required)
+    )
   end
 
   defp put_prior_outcome(context, nil, %Episodes.Episode{}, %Session{}), do: context
@@ -439,7 +442,7 @@ defmodule Ryker.Work.SubmissionBuilder do
   # the fewest to drop is found by halving. They were dropped one at a time,
   # each try fitting every note again, so a long conversation over budget
   # encoded the whole briefing once per message per note (2026-10-04 review).
-  defp fit_inputs(context, snapshot, document) do
+  defp fit_inputs(context, snapshot, optional, document) do
     %{active: active, historical: historical, required: required} = snapshot
 
     documents =
@@ -447,7 +450,7 @@ defmodule Ryker.Work.SubmissionBuilder do
       |> Enum.uniq_by(& &1.id)
       |> Map.new(&{&1.id, document.(&1)})
 
-    bare = Enum.reduce(@optional_notes, context, &without_notes/2)
+    bare = Enum.reduce(optional, context, &without_notes/2)
     measure = &measure_inputs(bare, snapshot, documents, &1)
 
     fit =
@@ -458,7 +461,7 @@ defmodule Ryker.Work.SubmissionBuilder do
       end
 
     with {:ok, inputs} <- fit do
-      {fitted, eligible} = context |> Map.put("inputs", inputs) |> fit_optional_notes()
+      {fitted, eligible} = context |> Map.put("inputs", inputs) |> fit_optional_notes(optional)
       {:ok, fitted, eligible}
     end
   end
