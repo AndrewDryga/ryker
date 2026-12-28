@@ -1,7 +1,7 @@
 # Base images are pinned by digest as well as tag (2026-10-04 review).
 FROM scratch AS coop-upstream
 
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
 
 ARG COOP_VERSION=v20.1.0
 ARG COOP_REVISION=0667780460f7a7ad1a963acd517ea325c8aa9741
