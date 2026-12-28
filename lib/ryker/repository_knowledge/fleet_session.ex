@@ -5,7 +5,6 @@ defmodule Ryker.RepositoryKnowledge.FleetSession do
   by exactly that run (execution kind `knowledge`). Cleanup closes it once the
   run has stopped (`Ryker.Retention.Custody`).
   """
-  alias Ryker.Adapter
   alias Ryker.Repo
   alias Ryker.RepositoryKnowledge.Run
   alias Ryker.Work
@@ -17,25 +16,6 @@ defmodule Ryker.RepositoryKnowledge.FleetSession do
   @doc "The source the run's session starts from: the exact commit it reads."
   @spec source(Run.t()) :: map()
   def source(%Run{source_commit: commit}), do: %{"kind" => "commit", "sha" => commit}
-
-  @doc """
-  Whether a worker would take a new knowledge session of this policy over
-  this repository now, asked without taking a slot. A transport that cannot
-  say is not asked.
-  """
-  @spec placeable?(map(), String.t(), map()) :: boolean()
-  def placeable?(%{api: api, client: client}, repository_ref, policy) do
-    session = %Work.Session{
-      execution_kind: :knowledge,
-      policy: policy.name,
-      policy_digest: policy.digest,
-      repository_ref: repository_ref
-    }
-
-    if Adapter.implements?(api, accepts_session?: 2),
-      do: api.accepts_session?(client, session),
-      else: true
-  end
 
   @doc """
   The run's session, created once with the run's exact policy, repository and

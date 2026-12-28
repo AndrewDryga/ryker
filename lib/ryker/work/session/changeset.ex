@@ -25,6 +25,7 @@ defmodule Ryker.Work.Session.Changeset do
     :policy,
     :policy_digest,
     :authority_digest,
+    :verification,
     :worker_job_document,
     :worker_job_digest,
     :repository_ref,
@@ -58,6 +59,10 @@ defmodule Ryker.Work.Session.Changeset do
   source, environment, job, workspace task) and its Emisar pin, `emisar`, or
   nil without one.
   """
+  def pin_verification(%Session{verification: nil} = session, pin) do
+    change(session, verification: pin)
+  end
+
   @spec insert(map()) :: Ecto.Changeset.t()
   def insert(attrs) do
     attrs =

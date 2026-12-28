@@ -174,7 +174,7 @@ defmodule Ryker.ControlPlane.ActivityPage do
           <Kit.entity_row
             id="worker-attention"
             name={@workers.name}
-            state={{:warn, "Needs attention"}}
+            state={@workers.state}
             text={@workers.text}
             meta={[@workers.seen]}
           >
@@ -259,6 +259,9 @@ defmodule Ryker.ControlPlane.ActivityPage do
   defp worker_count(%{unavailable: true}),
     do: [%{value: "Unknown", label: "worker status", tone: :warn, href: "#workers"}]
 
+  defp worker_count(%{required: true, saturated: true}),
+    do: [%{value: 0, label: "workers available", tone: :busy, href: "#workers"}]
+
   defp worker_count(%{required: true, eligible_workers: 0}),
     do: [%{value: 0, label: "workers available", tone: :warn, href: "#workers"}]
 
@@ -267,8 +270,18 @@ defmodule Ryker.ControlPlane.ActivityPage do
   defp workers(%{unavailable: true} = fleet) do
     %{
       name: "Worker status is unknown",
+      state: {:warn, "Needs attention"},
       text:
         "Ryker could not read the workers' state. Check the worker settings before starting work.",
+      seen: seen(fleet)
+    }
+  end
+
+  defp workers(%{required: true, saturated: true} = fleet) do
+    %{
+      name: "All workers are busy",
+      state: {:busy, "Busy"},
+      text: "New requests queue until a worker is free.",
       seen: seen(fleet)
     }
   end
@@ -276,6 +289,7 @@ defmodule Ryker.ControlPlane.ActivityPage do
   defp workers(%{required: true, eligible_workers: 0} = fleet) do
     %{
       name: "No worker can take work",
+      state: {:warn, "Needs attention"},
       text: "Requests wait until a connected worker can run them.",
       seen: seen(fleet)
     }

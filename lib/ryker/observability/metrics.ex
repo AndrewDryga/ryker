@@ -108,6 +108,7 @@ defmodule Ryker.Observability.Metrics do
       metric("ryker_coop_fleet_fresh_workers", fleet.fresh_workers),
       metric("ryker_coop_fleet_stale_workers", fleet.stale_workers),
       metric("ryker_coop_fleet_eligible_workers", fleet.eligible_workers),
+      metric("ryker_coop_fleet_saturated", if(fleet.saturated, do: 1, else: 0)),
       metric("ryker_coop_fleet_current_placements", fleet.current_placements),
       metric(
         "ryker_coop_fleet_expired_current_placements",

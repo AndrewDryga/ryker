@@ -285,6 +285,24 @@ defmodule Ryker.Work.SubmissionBuilderTest do
         }
       })
 
+    pin = %{"kind" => "terraform_apply", "opening" => "ingress-turn:previous"}
+    ref = "turn:event-wait:#{claim.turn.id}"
+
+    claim = %{
+      claim
+      | turn: %{claim.turn | turn_ref: ref},
+        episode: %{claim.episode | owner_ref: ref},
+        session: %{claim.session | verification: pin}
+    }
+
+    assert Ryker.Work.Verification.continue?(claim.episode, pin)
+
+    refute Ryker.Work.Verification.continue?(
+             %{claim.episode | owner_ref: "ingress-turn:other"},
+             pin
+           )
+
+    refute Ryker.Work.Verification.continue?(%{claim.episode | queued_input_refs: ["new"]}, pin)
     elsewhere = %{claim.episode | destination_thread_ref: "different-thread"}
     {_source, foreign} = KnowledgeFixtures.learn!(elsewhere, claim.session.repository_ref)
 
@@ -292,6 +310,11 @@ defmodule Ryker.Work.SubmissionBuilderTest do
       KnowledgeFixtures.learn!(claim.episode, claim.session.repository_ref, "local-rollout-check")
 
     assert {:ok, submission} = Inspectors.submission(claim)
+
+    assert submission["context"]["verification"]["stage"] == "follow_up"
+    assert submission["context"]["checkpoint"]["event_wait_ref"] == "record:event_wait:case"
+    assert submission["prompt"] =~ "Check draft-ai-suggestions once more"
+    assert submission["prompt"] =~ "Resume from the trigger"
 
     refs =
       Enum.map(

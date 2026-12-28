@@ -77,6 +77,18 @@ defmodule Ryker.StateTools.CallRecord.Query do
     )
   end
 
+  # Inline diagnostic sources are emitted only for complete successful runs.
+  # wait_for_run also fingerprints failed output, useful to explain a failure
+  # but insufficient to close a healthy rollout check.
+  def runtime_sources(turn_id) do
+    from(c in by_turn_id(turn_id),
+      where:
+        c.status == "completed" and not is_nil(c.answered_at) and not is_nil(c.diagnostic_sources),
+      where: c.tool in ~w(run_action wait_for_run),
+      select: {c.tool, c.emisar_run, c.diagnostic_sources}
+    )
+  end
+
   @doc "A source excerpt was returned to this turn before it recorded the observation."
   def matching_observation(turn_id, source, digest) do
     from(c in all(),
@@ -85,6 +97,20 @@ defmodule Ryker.StateTools.CallRecord.Query do
       where:
         c.turn_id == ^turn_id and is_nil(t.operational_pruned_at) and c.status == "completed",
       where: fragment("? @> ?", c.diagnostic_sources, type(^%{source => [digest]}, :map))
+    )
+  end
+
+  # Keep failed listings in the ordering. A later refusal or incomplete
+  # answer must never fall through to a previously visible success.
+  def latest_ci_listing(turn_id, sha) do
+    from(c in by_turn_id(turn_id),
+      join: t in Work.Turn,
+      on: t.id == c.turn_id,
+      where: is_nil(t.operational_pruned_at) and c.tool == "find_github_ci",
+      where: fragment("?::jsonb->>'head_sha' = ?", c.arguments, ^sha),
+      order_by: [desc: c.answered_at, desc: c.id],
+      limit: 1,
+      select: c.diagnostic_sources
     )
   end
 

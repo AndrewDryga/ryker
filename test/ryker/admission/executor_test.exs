@@ -682,8 +682,132 @@ defmodule Ryker.Admission.ExecutorTest do
     assert quick_reply["properties"]["reactions"] == %{"type" => "null"}
   end
 
-  test "each abstract work class selects only its host-owned policy" do
-    work_profile = %{
+  # A repost of identical bot metadata should not spend another model turn.
+  # An edited status in a block is new evidence even when fallback text is unchanged.
+  test "only a byte-equivalent passive edit of the same bot report skips routing" do
+    content = app_report()["input"]["content"]
+    original = record_report!(content, 1)
+    {:ok, fake} = FakeAPI.start_link([decision("ignore"), decision("start_episode")])
+    assert {:ok, _} = Executor.run(Inbox.ref(original), executor_options(fake, claim!(original)))
+    edit = record_report!(content, 2)
+    assert {:ok, result} = Executor.run(Inbox.ref(edit), executor_options(fake, claim!(edit)))
+    assert result.result.entry.decision_action == :ignore
+    assert FakeAPI.state(fake).submit_count == 1
+
+    changed = record_report!(Map.put(content, "blocks", [%{"type" => "divider"}]), 3)
+
+    assert {:ok, result} =
+             Executor.run(Inbox.ref(changed), executor_options(fake, claim!(changed)))
+
+    assert result.result.entry.decision_action == :start_episode
+    assert FakeAPI.state(fake).submit_count == 2
+  end
+
+  defp app_report do
+    File.read!(Path.join(__DIR__, "fixtures/unknown_app_starts_episode.json")) |> Jason.decode!()
+  end
+
+  defp record_report!(content, revision) do
+    assert {:ok, input} =
+             SlackInput.new(%{
+               actor: %{kind: :app, ref: "B123"},
+               channel_ref: "C456",
+               content:
+                 Map.put(
+                   content,
+                   "slack_event_kind",
+                   if(revision == 1, do: "message", else: "edit")
+                 ),
+               event_kind: if(revision == 1, do: :message, else: :edit),
+               event_ref: "Ev-readiness-#{revision}",
+               message_ref: @message_ref,
+               occurred_at: @now,
+               revision: revision,
+               thread_ref: nil,
+               workspace_ref: "TE5D7C8842D32"
+             })
+
+    assert {:ok, %{entry: entry}} =
+             Inbox.record(input,
+               work_profile: class_profile(),
+               slack_audience: :ambient,
+               slack_bot_user_ref: "UBOT"
+             )
+
+    entry
+  end
+
+  test "readiness without an exact linked run goes straight to a full investigation" do
+    fixture = app_report()
+    entry = record_report!(fixture["input"]["content"], 1)
+    route = Map.put(fixture["decision"], "verification", "deployment_readiness")
+    {:ok, fake} = FakeAPI.start_link([Jason.encode!(route)])
+
+    assert {:ok, execution} =
+             Executor.run(Inbox.ref(entry), executor_options(fake, claim!(entry)))
+
+    session = Repo.get_by!(Session, episode_id: execution.result.episode.id)
+    assert session.policy == "standard-sol-medium"
+    refute session.verification
+  end
+
+  # One release produced thirteen investigations and a thousand calls. Only a
+  # routine bot report can select a lighter first pass, with identical authority.
+  test "an ambient readiness check starts on the equivalent lightweight policy" do
+    fixture = app_report()
+    # Preserve the View Run button in the report, using the CI fixture's run number.
+    [_, repo] = Regex.run(~r{<(https://github[.]com/[^>]+)>}, fixture["input"]["content"]["text"])
+    button = %{"type" => "button", "url" => repo <> "/actions/runs/91"}
+
+    entry =
+      record_report!(
+        Map.put(fixture["input"]["content"], "blocks", [
+          %{"type" => "actions", "elements" => [button]}
+        ]),
+        1
+      )
+
+    lease = claim!(entry)
+    route = Map.put(fixture["decision"], "verification", "deployment_readiness")
+    {:ok, fake} = FakeAPI.start_link([Jason.encode!(route)])
+    assert {:ok, execution} = Executor.run(Inbox.ref(entry), executor_options(fake, lease))
+
+    assert %Session{policy: "conversation-terra-medium", authority_digest: digest} =
+             Repo.get_by!(Session, episode_id: execution.result.episode.id)
+
+    assert digest == class_profile().authority_digest
+    assert Repo.reload!(entry).decision_document["verification"] == "deployment_readiness"
+    assert FakeAPI.state(fake).schema["properties"]["verification"]
+
+    assert {:ok, claim} = Ryker.Work.Custody.claim_next("worker:verify", 60, :work)
+    assert {:ok, %{submission: sub}} = Ryker.Work.SubmissionBuilder.prepare(claim)
+
+    assert %{"kind" => "deployment_readiness", "stage" => "initial"} ==
+             sub["context"]["verification"]
+
+    assert "investigate" in sub["output_schema"]["properties"]["outcome"]["properties"]["state"][
+             "enum"
+           ]
+
+    refute sub["prompt"] =~ "standard-sol-medium"
+    assert sub["prompt"] =~ "cite_source"
+    general = Ryker.Work.Prompt.build(Map.delete(sub["context"], "verification"))
+    assert byte_size(sub["prompt"]) < div(byte_size(general), 2)
+
+    assert Ryker.Work.Verification.validate(claim, %{state: :complete, record_refs: []}) ==
+             {:error, :work_verification_escalated}
+
+    assert Ryker.Work.Verification.check_candidate(%{
+             claim
+             | turn: %{
+                 claim.turn
+                 | candidate: Jason.encode!(%{"outcome" => %{"state" => "investigate"}})
+               }
+           }) == {:error, :work_verification_escalated}
+  end
+
+  defp class_profile do
+    %{
       authority_digest: String.duplicate("e", 64),
       class_policies: %{
         conversational: %{
@@ -706,6 +830,10 @@ defmodule Ryker.Admission.ExecutorTest do
       policy_digest: String.duplicate("b", 64),
       repository_ref: "owner/service"
     }
+  end
+
+  test "each abstract work class selects only its host-owned policy" do
+    work_profile = class_profile()
 
     cases = [
       {"reply", "conversational", "conversation-terra-medium", String.duplicate("b", 64)},

@@ -1,7 +1,8 @@
 defmodule Ryker.WeeklyReport.ReviewWorker do
   @moduledoc "Schedules one weekly advisory review and reconciles it even after reports are disabled."
   use Ryker.PollingWorker, lane: :weekly_review, interval: :poll_interval_ms
-  alias Ryker.{Backoff, Crypto, Options, PollingWorker, Reference, Repo, Settings, WeeklyReport}
+  alias Ryker.{Backoff, Coop, Crypto, Options, PollingWorker, Reference, Repo, Settings}
+  alias Ryker.WeeklyReport
   alias Ryker.WeeklyReport.{ReviewCustody, ReviewEvidence, ReviewExecutor, ReviewFleetSession}
   require Logger
 
@@ -75,7 +76,7 @@ defmodule Ryker.WeeklyReport.ReviewWorker do
       not is_nil(review.started_at) ->
         execute(claim, review, settings)
 
-      not ReviewFleetSession.placeable?(settings) ->
+      not Coop.BackgroundSession.placeable?(settings, :weekly_review, review.inserted_at) ->
         ReviewCustody.release(claim, 15)
 
       true ->

@@ -172,6 +172,14 @@ defmodule Ryker.Admission.Prompt do
   alone never means a repository is missing.
   """
 
+  @verification """
+  Observe unchanged or duplicate notifications quietly unless they resolve a wait or affect
+  current work. Keep different services and rollout identities distinct even at the same commit.
+  When verification is offered, set it for a routine readiness or successful deployment report
+  starting standard work. This still checks actual changes and health. On a fault, missing scope,
+  conflicting evidence, material risk or assignment, leave verification null and investigate fully.
+  """
+
   @addressing """
   slack_addressing says how the message reached Ryker. audience is "direct" for a direct
   message to Ryker, "mention" for a channel message that mentions Ryker, and "ambient" for a
@@ -473,6 +481,8 @@ defmodule Ryker.Admission.Prompt do
     [
       {is_map(get_in(document, ["input", "content", "push_offer"])), @push_offer},
       {Map.has_key?(document, "slack_addressing"), @addressing},
+      {get_in(document, ["slack_addressing", "audience"]) == "ambient" and
+         get_in(document, ["input", "actor", "kind"]) in ["bot", "app"], @verification},
       {Map.has_key?(document, "slack_reply"), @slack_reply},
       {Map.has_key?(document, "batch_inputs"),
        "batch_inputs are later messages from the same sender in this thread or the main DM, received before routing began. Decide the opening input on its own authority. For a quick reply or Work, include the IDs that add detail to the same request in same_request_inputs. Answer the thought once using those details. Leave distinct questions, acknowledgments, explicit moves and withdrawals for separate routing. Leave the list empty for reactions, clarification or silence."},

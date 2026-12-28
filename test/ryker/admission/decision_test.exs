@@ -29,6 +29,37 @@ defmodule Ryker.Admission.DecisionTest do
     end
   end
 
+  test "verification cannot downgrade deep work or a human request" do
+    bot = %{
+      source_kind: "slack",
+      actor_kind: :bot,
+      slack_audience: :ambient,
+      execution_mode: :live
+    }
+
+    standard = decision_document(action: "start_episode", work_class: "standard")
+    assert {:ok, check} = Decision.parse(Map.put(standard, "verification", "terraform_apply"))
+    assert Decision.validate_verification(bot, check) == :ok
+
+    for entry <- [
+          %{bot | actor_kind: :user},
+          %{bot | slack_audience: :direct},
+          %{bot | source_kind: "github"},
+          %{bot | execution_mode: :shadow}
+        ] do
+      assert Decision.validate_verification(entry, check) ==
+               {:error, {:admission_rejected, :verification}}
+    end
+
+    assert {:error, _} =
+             Decision.parse(
+               Map.merge(standard, %{"work_class" => "deep", "verification" => "deployment"})
+             )
+
+    assert {:error, _} = Decision.parse(Map.put(standard, "verification", "anything"))
+    assert Decision.fingerprint(check) != Decision.fingerprint(%{check | verification: nil})
+  end
+
   test "parses each supported generic admission action" do
     cases = [
       {decision_document(action: "start_episode", work_class: "standard"), :start_episode},

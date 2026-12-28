@@ -1,6 +1,6 @@
 defmodule Ryker.StateTools.DiagnosticSources do
   @moduledoc "Binds an observation to bytes actually returned by a diagnostic read on its own turn."
-  alias Ryker.{Crypto, Emisar, Repo}
+  alias Ryker.{Crypto, Emisar, GitHub, GitObject, Repo}
   alias Ryker.StateTools.CallRecord
 
   # Persist fingerprints, never another copy of source text. The current tool page
@@ -46,15 +46,61 @@ defmodule Ryker.StateTools.DiagnosticSources do
     fingerprints(Enum.map(items, &{&1["source_ref"], [&1["patch"]]}))
   end
 
-  def from_result("read_github_ci", _arguments, {:ok, %{"jobs" => jobs}}, _run) do
+  def from_result(
+        "find_github_ci",
+        %{"head_sha" => sha},
+        {:ok, %{"head_sha" => sha, "runs" => runs}},
+        _run
+      )
+      when is_list(runs), do: fingerprints(ci_lines(runs))
+
+  def from_result("read_github_ci", _arguments, {:ok, %{"jobs" => jobs} = answer}, _run) do
     logs =
       for %{"url" => url, "log" => %{"state" => "available", "text" => text}} <- jobs,
           do: {url, [text]}
 
-    fingerprints(logs)
+    fingerprints(ci_lines([answer["run"]]) ++ logs)
   end
 
   def from_result(_tool, _arguments, _result, _run), do: nil
+
+  defp ci_lines(runs) do
+    for %{
+          "status" => "completed",
+          "conclusion" => "success",
+          "url" => url,
+          "source_ref" => url,
+          "source_excerpt" => text
+        } <- runs,
+        do: {url, [text]}
+  end
+
+  # An old attempt can still be read after a rerun. Only the most recent
+  # listing for this commit can corroborate the attempt as current.
+  def successful_ci?(
+        %{
+          directly_observed: true,
+          turn_id: turn_id,
+          payload: %{
+            "relation" => "supports",
+            "source_id" => url,
+            "source_excerpt_digest" => digest
+          }
+        },
+        repo,
+        sha
+      )
+      when is_binary(url) and is_binary(digest) do
+    with true <- GitHub.repository_name?(repo) and GitObject.id?(sha),
+         true <- String.starts_with?(url, GitHub.repository_url(repo) <> "/actions/runs/"),
+         %{^url => hashes} <- Repo.peek(CallRecord.Query.latest_ci_listing(turn_id, sha)) do
+      digest in hashes
+    else
+      _ -> false
+    end
+  end
+
+  def successful_ci?(_row, _repo, _sha), do: false
 
   @doc "Complete output of the exact governed dispatch. This does not issue a run or an approval receipt."
   def inline_run(

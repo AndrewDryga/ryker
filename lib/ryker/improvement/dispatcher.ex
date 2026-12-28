@@ -5,6 +5,7 @@ defmodule Ryker.Improvement.Dispatcher do
   give the lease back with what happened.
   """
   alias Ryker.Backoff
+  alias Ryker.Coop
   alias Ryker.Improvement.{Analyses, Executor, FleetSession}
   require Logger
 
@@ -65,7 +66,7 @@ defmodule Ryker.Improvement.Dispatcher do
       Analyses.policy_refused?(settings) ->
         Analyses.yield(claim, @refused_policy_hold_seconds)
 
-      not FleetSession.placeable?(settings) ->
+      not Coop.BackgroundSession.placeable?(settings, :improvement, candidate.inserted_at) ->
         Analyses.yield(claim, @worker_hold_seconds)
 
       true ->

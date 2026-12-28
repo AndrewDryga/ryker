@@ -25,7 +25,7 @@ defmodule Ryker.ControlPlane.RequestFilters do
 
   # A list of recorded values grows with use, so past a handful it opens as a
   # search over its most recent few instead of every value at once.
-  @searchable [:conversation, :user, :channel]
+  @searchable [:conversation, :user, :channel, :automation]
   @shown_values 8
 
   # Every filter a view can carry, in chip order, with the words its chip shows.
@@ -41,6 +41,11 @@ defmodule Ryker.ControlPlane.RequestFilters do
     {"usage_profile", "Account", :text},
     {"usage_provider", "Provider", :text},
     {"usage_actor", "User", :user},
+    {"usage_outcome", "Outcome", :outcome},
+    {"usage_automation", "Automation", :automation},
+    {"usage_origin_source", "Automation source", :text},
+    {"usage_origin_workspace", "Automation workspace", :text},
+    {"usage_verification", "Verification", :text},
     {"usage_channel", "Channel", :channel},
     {"usage_repository", "Repository", :text},
     {"usage_source", "Source", ~w(slack github webhook control_plane)},
@@ -60,6 +65,7 @@ defmodule Ryker.ControlPlane.RequestFilters do
   @companions %{
     "conversation" => ~w(thread),
     "usage_actor" => ~w(usage_actor_kind usage_workspace usage_source),
+    "usage_automation" => ~w(usage_origin_source usage_origin_workspace usage_verification),
     "usage_model" => ~w(usage_provider),
     "usage_profile" => ~w(usage_provider)
   }
@@ -414,6 +420,20 @@ defmodule Ryker.ControlPlane.RequestFilters do
   # recorded; it reads as "none" so the chip can be seen and removed.
   defp value_label(_type, "", _params, _values), do: "none"
   defp value_label(:text, value, _params, _values), do: value
+  defp value_label(:outcome, value, _params, _values), do: UsagePage.outcome_name(value)
+
+  defp value_label(:automation, value, params, values) do
+    row =
+      Enum.find(values, &(&1[:actor] == value and &1[:source] == params["usage_origin_source"]))
+
+    UsagePage.automation_name(
+      params["usage_origin_source"],
+      params["usage_origin_workspace"],
+      value,
+      params["usage_verification"],
+      row[:github_actor_login]
+    )
+  end
 
   # A chat is named the way the menu named it, never only "Direct conversation".
   defp value_label(:conversation, value, _params, values) do
@@ -463,6 +483,22 @@ defmodule Ryker.ControlPlane.RequestFilters do
 
   # Each value as {value, name, tag}: a conversation names where it is in a
   # quiet word beside its name ("Chat", "Slack"); other values need none.
+  # An actor change keeps the originating workspace, channel integration
+  # and check type of the link. Only offer actors inside that same scope.
+  defp choices(:automation, rows, selected, params) do
+    actors =
+      for row <- rows,
+          row[:source] == params["usage_origin_source"],
+          row[:workspace] == params["usage_origin_workspace"],
+          row[:actor_kind] in ~w(app bot system),
+          do: row.actor
+
+    Enum.map(
+      Enum.uniq([selected | actors]),
+      &{&1, value_label(:automation, &1, params, rows), nil}
+    )
+  end
+
   defp choices(type, rows, selected, params) do
     options =
       type
@@ -499,6 +535,7 @@ defmodule Ryker.ControlPlane.RequestFilters do
   # The usage page's kinds, asked for when the menu renders: written into the
   # field list, they made this module part of Ryker's one compile cycle
   # (2026-10-08).
+  defp options(:outcome, _rows), do: UsagePage.outcome_options()
   defp options(:work_kind, rows), do: options(UsagePage.work_kinds(), rows)
   defp options(values, _rows), do: Enum.map(values, &{&1, choice_label(&1), nil})
 

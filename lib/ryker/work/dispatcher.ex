@@ -181,6 +181,13 @@ defmodule Ryker.Work.Dispatcher do
 
   # Release only a lease we still own. If the database remains down,
   # PollingWorker backs off and the original lease still fences recovery.
+  defp execution_failure(
+         %{session: %{verification: %{}}, turn: %{status: :pending}} = claim,
+         :work_verification_escalated = reason,
+         _settings
+       ),
+       do: rerun(claim, reason)
+
   defp execution_failure(claim, :work_database_unavailable = reason, settings) do
     if DateTime.diff(Repo.now!(), claim.turn.inserted_at, :second) < 86_400,
       do: wait_for_capacity(claim, reason, settings.retry_max_seconds),

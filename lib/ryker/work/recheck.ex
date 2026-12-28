@@ -12,6 +12,11 @@ defmodule Ryker.Work.Recheck do
   def tool_mode(%{turn: %{turn_ref: ref}}, mode), do: if(recheck?(ref), do: :shadow, else: mode)
   def tool_mode(_, mode), do: mode
 
+  # A verifier runs live and can record observations or park a timer. For
+  # Slack and GitHub it gets exactly the same readers as an observation.
+  def platform_mode(%{session: %{verification: %{}}, turn: _}, :live), do: :shadow
+  def platform_mode(_, mode), do: mode
+
   def contract(turn, contract) do
     if recheck?(turn.turn_ref),
       do: %{contract | output_schema: Final.json_schema(:shadow)},
@@ -113,6 +118,12 @@ defmodule Ryker.Work.Recheck do
   defp verified_check?(_, _), do: false
 
   def fixed_tool?(%{turn: %{turn_ref: ref}}, :shadow, "update_goal"), do: recheck?(ref)
+
+  def fixed_tool?(%{session: %{verification: %{}}, turn: _}, :live, tool) do
+    tool in ~w(wait_for plan_goal update_goal record_guidance_result) or
+      Contract.fixed_tool_allowed?(:shadow, tool)
+  end
+
   def fixed_tool?(_, mode, tool), do: Contract.fixed_tool_allowed?(mode, tool)
 
   def remote(turn, remote) do

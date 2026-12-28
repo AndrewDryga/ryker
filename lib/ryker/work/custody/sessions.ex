@@ -21,6 +21,7 @@ defmodule Ryker.Work.Custody.Sessions do
     :authority_digest,
     :environment_ref,
     :ready,
+    :verification,
     :repository_context,
     :repository_ref,
     :publication_target,
@@ -67,6 +68,7 @@ defmodule Ryker.Work.Custody.Sessions do
          policy: policy,
          policy_digest: policy_digest,
          ready: options[:ready] == true,
+         verification: options[:verification],
          repository_context: repository_context,
          repository_ref: repository_ref,
          repository_source: repository_source,
@@ -249,7 +251,7 @@ defmodule Ryker.Work.Custody.Sessions do
         emisar = emisar_pin(authority.environment_ref)
 
         case claim_ready(episode, authority, emisar) do
-          {:ok, session} -> session
+          {:ok, session} -> pin_verification!(session, authority.verification)
           :none -> insert_first_session!(episode, authority, emisar)
         end
 
@@ -268,6 +270,15 @@ defmodule Ryker.Work.Custody.Sessions do
       {:ok, %Session{} = session} ->
         successor_or_rollback(episode, session)
     end
+  end
+
+  defp pin_verification!(session, nil), do: session
+
+  defp pin_verification!(session, pin) do
+    session
+    |> Session.Changeset.pin_verification(pin)
+    |> Repo.update()
+    |> unwrap_or_rollback(:work_session)
   end
 
   defp claim_ready(
@@ -300,6 +311,7 @@ defmodule Ryker.Work.Custody.Sessions do
       repository_ref: authority.repository_ref,
       external_ref: session_external_ref(episode.id, 1),
       authority_digest: authority.authority_digest,
+      verification: Map.get(authority, :verification),
       environment_ref: authority.environment_ref,
       repository_context: authority.repository_context,
       repository_source: authority.repository_source,
@@ -340,8 +352,12 @@ defmodule Ryker.Work.Custody.Sessions do
   defp claim_ready_successor(
          %Episodes.Episode{execution_mode: :live, key: "ingress-input:" <> _input} = episode,
          session
-       ),
-       do: ReadySessions.claim_successor_in_transaction(episode.id, session)
+       ) do
+    case ReadySessions.claim_successor_in_transaction(episode.id, session) do
+      {:ok, claimed} -> {:ok, pin_verification!(claimed, session.verification)}
+      :none -> :none
+    end
+  end
 
   defp claim_ready_successor(_episode, _session), do: :none
 
@@ -408,6 +424,7 @@ defmodule Ryker.Work.Custody.Sessions do
       {:error, :work_turn_not_found} ->
         with {:ok, session} <- current_session(episode),
              {:ok, session} <- isolate_transferred_owner(episode, session),
+             {:ok, session} <- investigation_session(episode, session),
              {:ok, turn} <- insert_turn(episode, session) do
           {:ok, session, turn}
         end
@@ -492,6 +509,27 @@ defmodule Ryker.Work.Custody.Sessions do
 
   defp block_owner_turn(_episode, %Turn{} = turn, _code, _detail), do: turn
 
+  # A new human request or escalation gets a fresh full briefing. A worker
+  # job binds a specific policy, so it cannot follow the policy change.
+  defp investigation_session(episode, %Session{verification: %{} = pin} = session) do
+    if Ryker.Work.Verification.continue?(episode, pin) do
+      {:ok, session}
+    else
+      original = %{
+        session_authority(session)
+        | policy: pin["policy"],
+          policy_digest: pin["policy_digest"],
+          verification: nil,
+          worker_job_document: nil,
+          worker_job_digest: nil
+      }
+
+      insert_session(episode.id, session.generation + 1, original)
+    end
+  end
+
+  defp investigation_session(_episode, session), do: {:ok, session}
+
   defp isolate_transferred_owner(episode, session) do
     stale_turns =
       episode
@@ -545,6 +583,7 @@ defmodule Ryker.Work.Custody.Sessions do
   def session_authority(%Session{} = session) do
     %{
       authority_digest: session.authority_digest,
+      verification: session.verification,
       worker_job_document: session.worker_job_document,
       worker_job_digest: session.worker_job_digest,
       environment_ref: session.environment_ref,
@@ -593,6 +632,7 @@ defmodule Ryker.Work.Custody.Sessions do
         repository_ref: authority.repository_ref,
         external_ref: external_ref,
         authority_digest: authority.authority_digest,
+        verification: Map.get(authority, :verification),
         worker_job_document: job,
         worker_job_digest: job_digest,
         environment_ref: authority.environment_ref,

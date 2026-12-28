@@ -3076,6 +3076,13 @@ html:has(.kit-modal) { overflow:hidden; }
 .ryker-app .usage-users-table td:not(:first-child) { text-align:right; }
 .ryker-app .usage-users-table .usage-money { white-space:normal; }
 @media(max-width:700px) { .ryker-app .usage-users-table th, .ryker-app .usage-users-table td { padding:12px 8px; } .ryker-app .usage-users-table th:first-child { width:40%; } .ryker-app .usage-users-table th:not(:first-child) { width:20%; } .ryker-app .usage-users-table th { letter-spacing:0; font-size:13px; } .ryker-app .usage-users-table td { font-size:14px; } }
+/* Let the short tables share spare space before the headings collide. */
+@media (max-width:520px) {
+  .ryker-app .usage-users-table { table-layout:auto; }
+  .ryker-app .usage-users-table th, .ryker-app .usage-users-table td { padding:10px 5px; }
+  .ryker-app .usage-users-table th { white-space:nowrap; text-transform:none; }
+  .ryker-app .usage-users-table td:first-child a { font-size:14px; }
+}
 .usage-page .measurement-notes { border:0; border-top:1px solid var(--stroke); border-radius:0; background:none; padding:18px 0; }
 .usage-page .measurement-notes summary { font-size:15px; color:var(--secondary); }
 .usage-page .measurement-notes p { font-size:15px; max-width:90ch; }

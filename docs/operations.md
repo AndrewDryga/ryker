@@ -1187,6 +1187,22 @@ available, it waits at least 30 seconds. These waits preserve the remaining deli
 | `/readyz` | configured runtimes are alive and due custody is making progress |
 | `/metrics` | queue, lease, delivery, placement and retention measurements |
 
+A busy fleet can still accept requests into the durable queue. When every compatible worker
+is busy, `ryker_coop_fleet_saturated` is 1 and `ryker_coop_fleet_eligible_workers` is 0.
+Check the free and total slot metrics together. If a machine reports CPU and memory, the
+worker also needs room for a default job. Placement checks the exact job and reservations.
+Saturation alone leaves `/readyz` healthy. Missing or stale workers, required machine reports
+that never arrive, storage refusal across the fleet and stalled queues still fail readiness.
+
+The next free worker takes eligible Work in order of the episode's last update, with bounded
+head starts for live requests. Incidents get 30 minutes and people get 15. Deep investigations
+and reruns of deployment verifications get 10 minutes, active deployment checks get 5 and
+other investigations get 2. Routine deployment-readiness checks keep their original time.
+Older requests can therefore outrank newer ones. Running work keeps its lease and delivery
+has its own queue. New learning, self-analysis, repository knowledge and weekly review runs
+yield the last default-sized slot to waiting admission or Work for up to 15 minutes. They can
+use idle capacity when nothing is waiting.
+
 When readiness fails, inspect `scripts/compose.sh status`, then `scripts/compose.sh logs`. In the UI,
 inspect the failed request and its exact custody phase before retrying a visible effect. Do not edit
 leases, operation keys, receipts or episode rows by hand; the typed retry and reconcile controls

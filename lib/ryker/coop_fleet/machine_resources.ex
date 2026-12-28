@@ -6,7 +6,9 @@ defmodule Ryker.CoopFleet.MachineResources do
 
   def creating_since(now), do: DateTime.add(now, -300, :second)
 
-  def fits?(%{capacity: %{"machine" => %{} = machine}} = worker, session, since) do
+  def fits?(worker, session, since, jobs \\ 1)
+
+  def fits?(%{capacity: %{"machine" => %{} = machine}} = worker, session, since, jobs) do
     allocations = worker.id |> Placement.Query.unbound_allocations(session.id) |> Repo.all()
 
     {slots, pending_cpu, pending_memory} =
@@ -20,24 +22,24 @@ defmodule Ryker.CoopFleet.MachineResources do
 
     {cpu, memory} = session_request(session, machine)
 
-    slots_free?(worker, slots) and cpu <= machine["free_cpu_millis"] - pending_cpu and
-      memory <= machine["free_memory_bytes"] - pending_memory
+    slots_cover?(worker, slots + jobs) and jobs * cpu <= machine["free_cpu_millis"] - pending_cpu and
+      jobs * memory <= machine["free_memory_bytes"] - pending_memory
   end
 
-  def fits?(worker, _session, since) do
+  def fits?(worker, _session, since, jobs) do
     reserved =
       worker.id
       |> Placement.Query.unbound_since(since)
       |> Placement.Query.without_closed_session()
       |> Repo.aggregate(:count)
 
-    Ryker.CoopFleet.Machine.available?(worker) and slots_free?(worker, reserved)
+    Ryker.CoopFleet.Machine.available?(worker) and slots_cover?(worker, reserved + jobs)
   end
 
-  defp slots_free?(worker, reserved) do
+  defp slots_cover?(worker, needed) do
     Enum.all?(
       ~w(session turn workspace),
-      &(Map.get(worker.capacity, "#{&1}_slots_free", 0) > reserved)
+      &(Map.get(worker.capacity, "#{&1}_slots_free", 0) >= needed)
     )
   end
 

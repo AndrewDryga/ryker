@@ -117,6 +117,10 @@ defmodule Ryker.ControlPlane.ProductReadiness do
     )
   end
 
+  defp chat_state(_profile, {:ok, %{saturated: true}}) do
+    state(:ready, "All workers are busy", "New messages will queue until a worker is free.")
+  end
+
   defp chat_state(_profile, {:ok, fleet}) do
     if fleet.eligible_workers == 0 do
       state(

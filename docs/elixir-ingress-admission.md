@@ -273,8 +273,11 @@ returns `200` and creates no inbox row.
 ## Durable queue
 
 `Ryker.Ingress.Inbox` is the natural slot for one source occurrence. PostgreSQL stores the exact
-normalized input before any model call. Workers claim the oldest eligible row with `FOR UPDATE SKIP
-LOCKED`; an opaque expiring lease fences the eventual decision and retry update.
+normalized input before any model call. Workers claim an eligible row with `FOR UPDATE SKIP
+LOCKED`. An opaque expiring lease fences the eventual decision and retry update. Among eligible
+conversation heads, a live message from a person gets a 15-minute head start over automation.
+A bot message waiting longer can still go first. Within a conversation the earlier message
+keeps its place, including when a person follows up on an automated post.
 
 A voice message is recorded before its words are known, so Slack's acknowledgement never waits for
 a transcription. It is not eligible until the transcription worker fills in its transcript, or until
@@ -440,6 +443,18 @@ bounded class through the adapter-owned Work profile:
 | `conversational` | `codex:gpt-5.6-terra/medium` | ordinary questions, chat, and small lookups |
 | `standard` | `codex:gpt-5.6-sol/medium` | normal investigations and tool-backed work |
 | `deep` | `codex:gpt-5.6-sol/xhigh` | difficult, high-ambiguity, or high-consequence reasoning |
+
+An ambient Slack app or bot starting a single standard request can also identify a routine
+deployment report in `verification`. The values are `deployment_readiness`, `terraform_apply`,
+`github_rollout` and `deployment`. Failures, risk, ambiguous reports, assignments and messages from
+people take the ordinary investigation path. Each service keeps its own episode, even when several
+services point at one commit. Ryker can observe an unchanged edit of a recently ignored bot message
+without a model when the actor, content, destination and Work profile match and there is no candidate
+to resume. Changed blocks or attachments need a fresh decision even when the fallback text is unchanged.
+
+The host can use the conversational target for the first check only with matching authority and
+placement. Readiness needs an unambiguous repository, commit and linked CI run. Otherwise the
+standard investigation starts immediately. See [Deployment verification](elixir-work-runtime.md#deployment-verification).
 
 When the route runs in an environment with more than one read and write repository, the context
 carries `repository_choices`, those repositories by ref with the description the operator wrote for

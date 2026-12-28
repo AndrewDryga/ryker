@@ -16,6 +16,7 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
   more file the model may read.
   """
   alias Ryker.Backoff
+  alias Ryker.Coop
   alias Ryker.CoopFleet
   alias Ryker.RepositoryKnowledge.{Custody, Document, Executor, FleetSession, Prompt, Refresh}
   alias Ryker.Settings
@@ -182,15 +183,20 @@ defmodule Ryker.RepositoryKnowledge.Dispatcher do
   end
 
   defp start(claim, policy, {repository, _binding} = target, settings, retry?) do
-    if FleetSession.placeable?(settings, repository.ref, policy),
-      do: begin(claim, target, policy, settings, retry?),
-      else:
-        Custody.hold(
-          claim,
-          "repository_knowledge_worker_unavailable",
-          @worker_hold_seconds,
-          @repeated_hold_seconds
-        )
+    if Coop.BackgroundSession.placeable?(
+         settings,
+         repository.ref,
+         policy,
+         claim.entry.checked_at || claim.entry.inserted_at
+       ),
+       do: begin(claim, target, policy, settings, retry?),
+       else:
+         Custody.hold(
+           claim,
+           "repository_knowledge_worker_unavailable",
+           @worker_hold_seconds,
+           @repeated_hold_seconds
+         )
   end
 
   # The repository's knowledge policy: the standard models Work uses for an

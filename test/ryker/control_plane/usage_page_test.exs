@@ -962,6 +962,312 @@ defmodule Ryker.ControlPlane.UsagePageTest do
              ["rerun_knowledge", "rerun_wait"]
   end
 
+  # A single release produced 13 reviews. Their retries and follow-ups lost
+  # their automation source, and a second ledger row could double-count a read.
+  test "automation costs include later work while repeated reads count each call once" do
+    turn = opened_turn!(:bot, "github_rollout")
+
+    followup =
+      Repo.insert!(%Turn{
+        episode_id: turn.episode_id,
+        session_id: turn.session_id,
+        turn_ref: "turn:event-wait:2",
+        status: :superseded
+      })
+
+    for {work, generation, price} <- [
+          {turn, "1", "2.10"},
+          {turn, "2", "0.10"},
+          {followup, "1", "0.80"}
+        ] do
+      work_execution!(work,
+        generation: generation,
+        usage_cost_recorded: true,
+        usage_cost_usd: Decimal.new(price)
+      )
+    end
+
+    for work <- [turn, followup] do
+      for tool <- ["get_action", "run_action"] do
+        assert Ryker.StateTools.CallLog.record(
+                 %{turn: work},
+                 tool,
+                 %{"action" => "status"},
+                 {:ok, %{}},
+                 Repo.now!()
+               ) == :ok
+      end
+    end
+
+    work_execution!(turn, generation: "3", recorded_at: DateTime.add(Repo.now!(), -9, :day))
+    snapshot = UsageProjection.page(%{})
+
+    assert [%{verification: "github_rollout", requests: 1, attempts: 3, tokens: 30} = row] =
+             snapshot.automation
+
+    assert Decimal.equal?(row.cost_usd, "3.00")
+    assert %{attempts: 1, cost_usd: cost} = snapshot.impact.superseded
+    assert Decimal.equal?(cost, "0.80")
+    assert %{reads: 2, repeats: 1} = snapshot.lookups
+    html = snapshot |> UsagePage.render() |> IO.iodata_to_binary()
+    assert html =~ "GitHub rollout"
+    assert html =~ "$3.00"
+    assert html =~ "Superseded work"
+    document = LazyHTML.from_document(html)
+
+    for selector <- [
+          "#usage-automation .usage-identity > a",
+          "#usage-outcomes .usage-identity > a"
+        ] do
+      [href] = document |> LazyHTML.query(selector) |> LazyHTML.attribute("href")
+      params = URI.decode_query(URI.parse(href).query)
+      assert Activity.list(params).total == 1
+    end
+
+    assert UsageProjection.page(%{"mode" => "shadow"}).automation == []
+  end
+
+  test "automation links distinguish configured routes and remove all source constraints at once" do
+    params = %{
+      "usage_origin_source" => "webhook",
+      "usage_origin_workspace" => "release-reports",
+      "usage_automation" => "release-reports",
+      "usage_verification" => "",
+      "usage_window" => "24h"
+    }
+
+    assigns = %{params: params, values: [], path: "/activity", menu: "usage_automation"}
+    html = Phoenix.LiveViewTest.render_component(&RequestFilters.render/1, assigns)
+    assert html =~ "Webhook · release-reports"
+    assert RequestFilters.remove(params, "usage_automation") == %{"usage_window" => "24h"}
+
+    assert UsagePage.automation_name("github", "changes", "github-user:1234", nil) ==
+             "GitHub · changes"
+  end
+
+  test "an outcome chip offers all outcomes under the labels from Usage" do
+    assigns = %{
+      params: %{"usage_outcome" => "actionable"},
+      values: [],
+      path: "/activity",
+      menu: "usage_outcome"
+    }
+
+    html = Phoenix.LiveViewTest.render_component(&RequestFilters.render/1, assigns)
+    assert html =~ "Deployment checks"
+    assert html =~ "Supported findings"
+    assert html =~ "Superseded work"
+  end
+
+  test "deployment checks require inspected support on completed work and exclude readiness" do
+    verified = opened_turn!(:bot, "terraform_apply")
+    readiness = opened_turn!(:app, "deployment_readiness")
+    unverified = opened_turn!(:bot, "github_rollout")
+    uncited = opened_turn!(:bot, "deployment")
+
+    for turn <- [verified, readiness, unverified, uncited] do
+      work_execution!(turn, usage_cost_recorded: true, usage_cost_usd: Decimal.new("1.50"))
+      close_request!(turn, turn == uncited)
+    end
+
+    [support | _] =
+      for turn <- [verified, readiness, uncited] do
+        record!(turn, "evidence", %{"relation" => "supports"}, true)
+      end
+
+    record!(unverified, "evidence", %{"relation" => "contradicts"}, true)
+    record!(unverified, "evidence", %{"relation" => "supports"}, false)
+    record!(unverified, "finding", %{"status" => "explained"}, true)
+    record!(unverified, "finding", %{"status" => "explained"}, true)
+    record!(unverified, "finding", %{"status" => "explained"}, false)
+    record!(verified, "finding", %{"status" => "checkpoint"}, false)
+    snapshot = UsageProjection.page(%{})
+    assert %{requests: 1, cost_usd: cost} = snapshot.impact.deployments
+    assert Decimal.equal?(cost, "1.5")
+    assert %{requests: 1, priced_units: 2} = snapshot.impact.actionable
+    assert %{requests: 3, cost_usd: quiet} = snapshot.impact.without_findings
+    assert Decimal.equal?(quiet, "4.50")
+    html = snapshot |> UsagePage.render() |> IO.iodata_to_binary()
+    assert html =~ "Deployment checks"
+    assert html =~ "Supported findings"
+    assert html =~ "$0.75"
+    assert html =~ "No new finding"
+
+    # Current support disappears if a new observation corrects the citation.
+    record!(
+      verified,
+      "evidence",
+      %{"relation" => "contradicts", "supersedes" => [support.ref]},
+      true
+    )
+
+    refute UsageProjection.page(%{}).impact[:deployments]
+  end
+
+  # An unpriced investigation contributes a finding, but dividing by it
+  # would make the priced investigations look cheaper than they were.
+  test "a supported finding with no price does not dilute a saved estimate" do
+    priced = opened_turn!(:bot, nil)
+    unpriced = opened_turn!(:bot, nil)
+
+    work_execution!(priced,
+      usage_input_tokens: 1_000,
+      usage_cached_input_tokens: 9_000,
+      usage_output_tokens: 500
+    )
+
+    work_execution!(unpriced, execution_target: "local:unknown")
+
+    for turn <- [priced, unpriced] do
+      record!(turn, "finding", %{"status" => "explained"}, true)
+    end
+
+    snapshot = UsageProjection.page(%{})
+    assert %{requests: 2, units: 2, priced_units: 1, estimated: 1} = snapshot.impact.actionable
+    html = snapshot |> UsagePage.render() |> IO.iodata_to_binary()
+    assert html =~ "≈ $0.018"
+    assert html =~ "2 findings"
+  end
+
+  # Concurrent bot jobs must not each be charged the same person's wait.
+  test "human waits count only overlapping automation runtime, once per interval and within mode" do
+    now = Repo.now!()
+
+    for {kind, mode, queued, started, finished} <- [
+          {:user, "live", -20, -10, -1},
+          {:app, "live", -23, -22, -16},
+          {:bot, "live", -19, -17, -14},
+          {:bot, "live", -10, -8, -1},
+          {:user, "shadow", -20, -10, -1}
+        ] do
+      turn = opened_turn!(kind, nil)
+
+      work_execution!(turn,
+        execution_mode: mode,
+        timing_recorded: true,
+        remote_queued_at: DateTime.add(now, queued),
+        remote_started_at: DateTime.add(now, started),
+        remote_finished_at: DateTime.add(now, finished),
+        usage_queued_ms: (started - queued) * 1000,
+        usage_provider_ms: (finished - started) * 1000
+      )
+    end
+
+    # Human waits still count in a mode without any recorded bot work.
+    assert %{measured: 2, queued_ms: 20_000, overlap_ms: 6_000} =
+             UsageProjection.page(%{"mode" => "all"}).waiting
+  end
+
+  defp opened_turn!(kind, verification) do
+    actor = %{user: "U123", bot: "B123", app: "A123"}[kind]
+    id = Ecto.UUID.generate()
+
+    {:ok, input} =
+      Input.new(%{
+        actor: %{kind: kind, ref: actor},
+        channel_ref: "C456",
+        content: %{"text" => "Is checkout healthy?"},
+        event_kind: :message,
+        event_ref: id,
+        message_ref:
+          "1787832099.#{System.unique_integer([:positive]) |> rem(1_000_000) |> Integer.to_string() |> String.pad_leading(6, "0")}",
+        occurred_at: DateTime.utc_now(),
+        revision: 1,
+        thread_ref: nil,
+        workspace_ref: "T123"
+      })
+
+    {:ok, %{entry: entry}} = Inbox.record(input)
+    turn = turn!("ingress-turn:" <> entry.id)
+
+    Repo.update!(
+      Ecto.Changeset.change(entry,
+        episode_id: turn.episode_id,
+        status: :decided,
+        decision_action: :start_episode,
+        decision_ref: "decision:" <> id,
+        decision_fingerprint: String.duplicate("a", 64),
+        decision_document: %{"action" => "start_episode", "verification" => verification}
+      )
+    )
+
+    turn
+  end
+
+  defp work_execution!(turn, attrs) do
+    execution!(
+      "work",
+      [source_id: turn.id, episode_id: turn.episode_id, session_id: turn.session_id] ++ attrs
+    )
+  end
+
+  defp close_request!(turn, reply?) do
+    document =
+      File.read!("testdata/elixir-eval/alert-controls-rejected-result.json") |> Jason.decode!()
+
+    # A saved citation outside the delivered answer cannot substantiate it.
+    delivery =
+      if reply? do
+        [
+          delivery_ref: "delivery:" <> turn.id,
+          delivery_document: document,
+          delivery_fingerprint: Ryker.CanonicalJSON.digest(document),
+          delivered_at: Repo.now!(),
+          external_receipt: %{"ok" => true},
+          external_receipt_fingerprint: Ryker.CanonicalJSON.digest(%{"ok" => true})
+        ]
+      else
+        []
+      end
+
+    Repo.update!(
+      Ecto.Changeset.change(
+        turn,
+        delivery ++
+          [
+            status: :settled,
+            candidate: Jason.encode!(document),
+            candidate_attempt: 1,
+            candidate_sha256: Ryker.CanonicalJSON.digest(document),
+            validation_intent: %{"decision" => "accept"},
+            validation_intent_fingerprint: String.duplicate("e", 64),
+            continuation: %{"kind" => "complete"},
+            validation_receipt: "fixture:accepted-recorded-response",
+            result_ref: "result:" <> turn.id,
+            accepted_at: Repo.now!()
+          ]
+      )
+    )
+
+    episode = Repo.get!(Episodes.Episode, turn.episode_id)
+
+    {:ok, _} =
+      Episodes.apply(
+        EpisodeFixtures.accept_result(%{
+          episode_key: episode.key,
+          expected_turn_ref: episode.owner_ref
+        })
+      )
+
+    {:ok, _} = Episodes.apply(EpisodeFixtures.confirm_delivery(%{episode_key: episode.key}))
+  end
+
+  defp record!(turn, kind, payload, observed) do
+    id = Ecto.UUID.generate()
+
+    Repo.insert!(%Ryker.Records.Record{
+      episode_id: turn.episode_id,
+      turn_id: turn.id,
+      kind: kind,
+      operation_id: id,
+      payload: payload,
+      payload_fingerprint: Ryker.CanonicalJSON.digest(payload),
+      directly_observed: observed,
+      ref: "record:#{kind}:#{id}",
+      status: :open
+    })
+  end
+
   test "cost per resolved request includes all its attempts and excludes unfinished and unrelated work" do
     {:ok, %{episode: episode}} = Episodes.apply(EpisodeFixtures.admit_input())
     {:ok, _} = Episodes.apply(EpisodeFixtures.accept_result())
@@ -992,6 +1298,7 @@ defmodule Ryker.ControlPlane.UsagePageTest do
       conversation = "control-plane:lab:" <> Ecto.UUID.generate()
       entry = chat_entry!(conversation, "tailscale:andrew@example.com")
       execution!("admission", source_id: entry.id, transport: "control_plane")
+      work_execution!(opened_turn!(:bot, "deployment"), [])
     end
 
     {_snapshot, statements} = QueryWork.statements(fn -> UsageProjection.page(%{}) end)

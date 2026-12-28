@@ -24,3 +24,7 @@ Do not edit one to make a Ryker test pass: take it again from Emisar.
   `portal/apps/emisar_web/test/fixtures/mcp/wait_for_run_review_pending_v1.json`.
   The double moves its creation time to the moment of the call and its
   approval's expiry a day later, as Emisar would answer then.
+- `action_inspection.json` pairs one complete candidate and the matching
+  `get_action` structured result from retained Work tool events on 2026-11-10.
+  The runner, project and pack version and digest are pseudonyms. The action
+  schema and the shape of its exact continuation are preserved.

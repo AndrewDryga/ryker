@@ -27,7 +27,7 @@ defmodule Ryker.Work.SubmissionBuilder do
   alias Ryker.Slack
   alias Ryker.StateTools
   alias Ryker.Work.{Contract, Final, PlatformTools, Prompt, Recheck, Session, Submission, Turn}
-  alias Ryker.Work.RecheckReceipt
+  alias Ryker.Work.{RecheckReceipt, Verification}
 
   @maximum_inputs 40
   @retained_cases 3
@@ -72,7 +72,8 @@ defmodule Ryker.Work.SubmissionBuilder do
          previous <- previous_turn(episode.id, turn.id),
          {:ok, contract} <- Contract.select(episode.execution_mode),
          :ok <- Contract.authorize_continuation(contract, previous, session),
-         {records, goals} <- briefing_records(episode, session, turn),
+         checkpoint = checkpoint(snapshot.active, turn),
+         {records, goals} <- briefing_records(episode, session, turn, checkpoint),
          mode = Recheck.tool_mode(claim, contract.mode),
          {:ok, metadata} <-
            context_metadata(claim, snapshot.active, mode, options),
@@ -83,13 +84,15 @@ defmodule Ryker.Work.SubmissionBuilder do
            ),
          metadata =
            metadata
+           |> Verification.put_context(claim)
+           |> Ryker.Maps.put_present("checkpoint", checkpoint)
            |> Map.put("skills", Skills.descriptions(skills))
            |> Ryker.Maps.put_present("current_goals", goals),
          {:ok, context, eligible} <-
            submission_context(claim, snapshot, records, previous, metadata),
          {receipt, context} = Map.pop(context, "thread_receipt"),
          original = contract |> Final.for_slack_thread(receipt) |> Final.for_publication(session),
-         contract = Recheck.contract(turn, original),
+         contract = turn |> Recheck.contract(original) |> Verification.contract(context),
          prompt_mode = if(Recheck.recheck?(turn.turn_ref), do: :recheck, else: contract.mode),
          {:ok, submission} <-
            Submission.new(
@@ -111,8 +114,17 @@ defmodule Ryker.Work.SubmissionBuilder do
 
   def prepare(_claim, _options), do: {:error, {:invalid_work_submission_builder, :claim}}
 
-  defp briefing_records(episode, session, turn) do
-    if Recheck.recheck?(turn.turn_ref),
+  # The input carries the original wait matcher, cursor and outstanding check.
+  # Point at that frozen input. Never copy a later view of a finding into it.
+  defp checkpoint([event], %{turn_ref: "turn:event-wait:" <> _}) do
+    input = event.payload["payload"]
+    if Verification.timer?(input), do: %{"event_wait_ref" => input["content"]["event_wait_ref"]}
+  end
+
+  defp checkpoint(_, _), do: nil
+
+  defp briefing_records(episode, session, turn, checkpoint) do
+    if Recheck.recheck?(turn.turn_ref) or is_map(session.verification) or is_map(checkpoint),
       do: Records.recheck_records(episode, session),
       else: {Records.model_records(episode, session), nil}
   end
@@ -227,7 +239,11 @@ defmodule Ryker.Work.SubmissionBuilder do
   # Only handles cross sessions. The observer must still read and cite the
   # exact run on its own turn before that observation can support a result.
   defp maybe_put_prior_runs(metadata, %{session: session, turn: turn}) do
-    case Recheck.recheck?(turn.turn_ref) && StateTools.CallLog.prior_run_ids(session) do
+    resume =
+      Recheck.recheck?(turn.turn_ref) or
+        String.starts_with?(turn.turn_ref, ["turn:rerun:", "turn:event-wait:"])
+
+    case resume && StateTools.CallLog.prior_run_ids(session) do
       [_ | _] = ids -> Map.put(metadata, "prior_emisar_run_ids", ids)
       _ -> metadata
     end
@@ -306,7 +322,7 @@ defmodule Ryker.Work.SubmissionBuilder do
            StateTools.ToolVisibility.visible?(
              name,
              episode.destination_transport,
-             mode,
+             Recheck.platform_mode(claim, mode),
              reactions
            ) and
              StateTools.ToolVisibility.discoverable?(name, Map.put(claim, :active_events, active))
@@ -326,6 +342,15 @@ defmodule Ryker.Work.SubmissionBuilder do
           is_list(notes),
           into: %{},
           do: {key, length(notes)}
+
+    # Cross-thread summaries are optional hints. Preserve guidance, scoped
+    # facts, the current thread and the exact wait even for short checks.
+    context =
+      if context["verification"] || context["checkpoint"] do
+        Enum.reduce(~w(rollups related), context, &without_notes/2)
+      else
+        context
+      end
 
     {Enum.reduce(keys, context, &fit_note(&2, &1)), eligible}
   end
@@ -388,7 +413,11 @@ defmodule Ryker.Work.SubmissionBuilder do
         "signals" => signal_summary(episode),
         "conversation_context" =>
           current_thread_backdrop(episode, active) || admission_backdrop(episode),
-        "retained_cases" => Memories.Cases.recall(episode, @retained_cases),
+        "retained_cases" =>
+          if(metadata["verification"],
+            do: [],
+            else: Memories.Cases.recall(episode, @retained_cases)
+          ),
         "linked_history_ref" => episode.linked_episode_id,
         "mode" => "full",
         "operator_context" =>
@@ -400,7 +429,11 @@ defmodule Ryker.Work.SubmissionBuilder do
         "offer_confirmation_supported" => offer_confirmation_supported?(episode),
         "records" => Enum.map(records, &record_document/1),
         "repository_ref" => session.repository_ref,
-        "related_outcomes" => Records.Outcomes.recall(episode, session.repository_ref)
+        "related_outcomes" =>
+          if(metadata["verification"],
+            do: [],
+            else: Records.Outcomes.recall(episode, session.repository_ref)
+          )
       }
       |> Records.IncidentVerification.put_outcomes(episode, session, snapshot.active)
       |> Ryker.Work.ThreadUpdates.put(episode, snapshot)
@@ -1148,7 +1181,7 @@ defmodule Ryker.Work.SubmissionBuilder do
 
     # A timer resumes a known conversation. Its operating instructions name
     # hosts, deadlines and checks that are poor subjects for workspace search.
-    authored = Enum.reject(inputs, &event_wait_wakeup?/1)
+    authored = Enum.reject(inputs, &Verification.timer?/1)
 
     input_texts =
       if inputs != [] and authored == [],
@@ -1164,14 +1197,6 @@ defmodule Ryker.Work.SubmissionBuilder do
     |> Map.put("continuity", Continuity.model_context(episode, repository, input_texts))
     |> put_person_asking(operator_ref, episode.destination_conversation_ref)
   end
-
-  defp event_wait_wakeup?(%{
-         "source" => %{"kind" => "system", "ref" => "ryker"},
-         "content" => %{"kind" => kind, "event_wait_ref" => ref}
-       })
-       when is_binary(ref) and kind in ~w(timer_due poll_fallback_due deadline_elapsed), do: true
-
-  defp event_wait_wakeup?(_input), do: false
 
   # Whom this turn answers: the sender of its newest input, or, for a turn with
   # no new input such as one an awaited event resumed, the last person who

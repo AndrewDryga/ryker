@@ -931,6 +931,33 @@ overall spend. **By work type** groups reruns by the reason saved when the previ
 turn handed over the work. The cost belongs to the new execution. A rerun can deliver
 a successful answer.
 
+### What the work produced
+
+**Work outcomes** and **By automation source** cover Work executions in the selected
+period and mode. Open a row to inspect its requests in Activity. The opening message
+names the automation source for subsequent attempts, including waits and retries.
+Averages use only requests with a price. The groups overlap, so adding them would
+count some spend twice.
+
+- **Deployment checks** counts completed requests marked as rollout or apply checks
+  at admission. A settled turn must have inspected supporting evidence and, when it
+  replied, cited it. A readiness notice alone cannot qualify. This measures checks,
+  regardless of whether the deployment was healthy.
+- **Supported findings** counts separate explained findings backed by inspected
+  evidence or a diagnosis an operator confirmed. Linked copies and findings filed
+  on the timeline are excluded. A request with two findings contributes its cost
+  once and two findings to the average.
+- **No new finding** covers completed requests with no retained finding beyond
+  routine checkpoints on those turns. Pruned history cannot establish this.
+- **Superseded work** charges only the replaced turns, even if a later turn succeeded.
+
+The lookup count compares completed Emisar action lookups and GitHub reads on the
+selected turns by tool and saved, redacted arguments in the same conversation, mode,
+environment, connection, account and repository. It counts each call after the
+first, including legitimate refreshes. The wait figure measures how much recorded worker queue time
+for requests from people overlapped automation running in the same mode. Overlapping
+jobs count once per wait. The timing alone cannot tell which job caused a delay.
+
 ### Wall-clock — recorded per attempt, except the split inside the provider
 
 The execution ledger (`execution_usage`) records `usage_queued_ms`,

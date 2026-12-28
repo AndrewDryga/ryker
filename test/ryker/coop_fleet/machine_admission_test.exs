@@ -169,6 +169,25 @@ defmodule Ryker.CoopFleet.MachineAdmissionTest do
     refute ControlPlane.worker_available?(prospective, requirements())
   end
 
+  # One background analysis could occupy the only place left to run a
+  # queued investigation. It can borrow that place if nobody needs it.
+  test "new background runs yield the last job to due work until they age", %{certificate: cert} do
+    poll = report(poll("model-worker"), "a", 3_000, 8)
+    {:ok, _} = ControlPlane.handle_poll_certificate(cert, poll)
+    queued = %Ryker.Work.Session{execution_kind: :learning, inserted_at: Repo.now!()}
+    assert ControlPlane.worker_available?(queued, requirements())
+
+    last = put_in(poll, ["worker", "capacity", "machine", "free_cpu_millis"], 1_500)
+    {:ok, _} = ControlPlane.handle_poll_certificate(cert, last)
+    refute ControlPlane.worker_available?(queued, requirements())
+    assert ControlPlane.worker_available?(%{queued | execution_kind: :admission}, requirements())
+    aged = %{queued | inserted_at: DateTime.add(queued.inserted_at, -901)}
+    assert ControlPlane.worker_available?(aged, requirements())
+
+    {:ok, _} = Ryker.Work.Custody.claim_next("worker:foreground", 60, :work)
+    assert ControlPlane.worker_available?(queued, requirements())
+  end
+
   # Each unbound session added two trips to the command table per placement
   # check, even when the worker had no commands to reconcile.
   test "capacity checks read all pending placements and their create status together", %{

@@ -101,6 +101,33 @@ PRs, companion repositories and shadow work are refused. Already-closed own PRs 
 confirmed state without another write, so a lost response can be retried. Closure preserves branches,
 commits and publication history; the existing webhook/poll lifecycle records the closed state.
 
+## Evidence across deployment checks
+
+Each turn needs its own source access. For fifteen minutes, Ryker can reuse a complete page of
+finished GitHub Actions jobs across reviews. It checks the current grant and reads the run or
+commit listing from GitHub first. The binding, repository, head SHA, run, attempt, status and
+conclusion must match. A matching run in `find_github_ci` may include `completed_jobs` with
+names, statuses, conclusions and links. Use `read_github_ci` for steps and failed-job logs.
+Ryker fetches logs on each read and skips reuse of partial or running jobs.
+
+A successful run includes its GitHub run URL as `source_ref` and a `source_excerpt` tying the
+status to the repository, commit, run and attempt. Pass both unchanged to `cite_source`.
+Reading an old attempt can explain history. Readiness requires a matching fingerprint from
+the latest `find_github_ci` for that commit on this turn. A new attempt or a refused listing
+invalidates the earlier proof. CI success alone cannot establish a running service's health.
+
+A live `find_actions` may include an extra text block with `inspected_action` when its first
+candidate names the exact action and immutable pack inspected recently under the same Emisar
+connection and key. Ryker remembers the lookup for fifteen minutes. It asks Emisar for the
+definition and current eligible runners again, records the call on this turn and stops automatic
+lookups on refusal. The original search result and continuation stay intact.
+
+A deployment verifier has read access to its usual Slack and GitHub sources. It can record
+evidence, goals and guidance results or wait for an event. It cannot use platform tools to post,
+react, review or change CI, or ask for input through a state tool. Live Emisar calls still use
+the environment's normal policy, approval and operation tracking. A separate automated recheck
+only sees Emisar tools marked read-only. No turn inherits another turn's approval or decision.
+
 ## Outbound delivery
 
 A visible Work result becomes an immutable `delivery_pending` row. A reaction admission atomically

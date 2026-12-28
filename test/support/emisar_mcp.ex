@@ -71,6 +71,16 @@ defmodule Ryker.TestSupport.EmisarMCP do
     end
   end
 
+  defp answer_request("inspection.example", %{"params" => %{"name" => name}, "id" => id}, _, _)
+       when name in ["find_actions", "get_action"] do
+    receive do
+      {:inspection, ^name, result} ->
+        respond(200, %{"result" => fixed_result(result, result["ok"] != true)}, id)
+    after
+      0 -> raise "missing inspection response"
+    end
+  end
+
   defp answer_request(
          "inline.example",
          %{"params" => %{"name" => "run_action"}} = body,

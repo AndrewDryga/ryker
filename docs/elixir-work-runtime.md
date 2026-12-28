@@ -49,6 +49,30 @@ tools own durable records. The generic Delivery module owns external message cus
    intent, renews its independent lease across bounded provider I/O, selects only a trusted transport
    adapter, and records a typed external receipt atomically.
 
+## Deployment verification
+
+The session stores the opening turn and original investigation policy and digest. Ryker gives
+a verifier the deployment instructions, scoped facts, active guidance, current goals and visible
+evidence. Facts identify what to check. Health requires new measurements. The verifier can read
+Slack and GitHub, record findings and evidence and wait for a precise event. It cannot post an
+intermediate update, request input, approve anything or change CI through those tools. Emisar
+continues to enforce its own policy and approval requirements.
+
+A readiness result needs the latest authorized CI listing on this turn for the reported repository,
+full commit and linked run. A successful build establishes readiness only. A rollout or later health
+check needs a cited observation from a successful runtime read. The host checks source identity,
+the recorded excerpt and turn. The investigator must still assess whether the measurement covers
+the affected service and time window. Conflicting evidence, mixed reported and measured support,
+an unsupported conclusion, or the verifier asking to investigate triggers a transfer before
+acceptance. The new session uses the pinned full policy and the original inputs. Its briefing
+includes available earlier run identifiers within the same Emisar account so it can inspect them.
+A later human request gets full investigation too.
+
+A scheduled check resumes from the wait reference in its current input, including the exact
+verification, matcher and cursor. The briefing carries the latest authorized goal states and the
+previous delivered outcome where available. Ryker keeps the full record history. A silent wait
+needs the normal durable wait record and cannot stand in for a completed check.
+
 ## Reliability rules
 
 - Process clocks do not decide leases or retry time; PostgreSQL does.

@@ -6551,6 +6551,81 @@ defmodule Ryker.Work.ExecutorTest do
     claim
   end
 
+  # A routine deployment answer without a fresh measurement must never
+  # consume an acceptance or post to the originating Slack thread.
+  test "verification with no independent evidence yields to investigation before acceptance" do
+    claim = claim_episode!("verify-proof")
+
+    pin = %{
+      "kind" => "deployment_readiness",
+      "opening" => claim.turn.turn_ref,
+      "policy" => claim.session.policy,
+      "policy_digest" => claim.session.policy_digest
+    }
+
+    session = claim.session |> Session.Changeset.pin_verification(pin) |> Repo.update!()
+    claim = %{claim | session: session}
+    {:ok, fake} = fake_for(claim, [simple_candidate()])
+    assert Executor.run(claim, options(fake)) == {:error, :work_verification_escalated}
+    turn = Repo.reload!(claim.turn)
+    refute turn.validation_intent
+    refute turn.delivery_document
+  end
+
+  # A reported result beside a measured one still cannot verify a rollout.
+  # A source-code excerpt cannot prove running health even when inspected.
+  test "verification needs fresh runtime evidence and escalates conflicting or mixed support" do
+    claim = claim_episode!("rollout-proof")
+    claim = %{claim | session: %{claim.session | verification: %{"kind" => "terraform_apply"}}}
+    id = Ecto.UUID.generate()
+    observed = verification_record!(claim.turn, id, "supports", true)
+    reported = verification_record!(claim.turn, id, "supports", false)
+    final = %{state: :complete, record_refs: [observed.ref]}
+    escalate = {:error, :work_verification_escalated}
+    assert Ryker.Work.Verification.validate(claim, final) == escalate
+
+    Repo.insert!(%Ryker.StateTools.CallRecord{
+      turn_id: claim.turn.id,
+      status: "completed",
+      tool: "wait_for_run",
+      called_at: @now,
+      answered_at: @now,
+      emisar_run: %{"status" => "success", "run_id" => id},
+      diagnostic_sources: %{id => [observed.payload["source_excerpt_digest"]]}
+    })
+
+    assert Ryker.Work.Verification.validate(claim, final) == :ok
+    observer = %{claim | turn: %{claim.turn | turn_ref: "turn:recheck:#{claim.turn.id}"}}
+    assert Ryker.Work.Verification.validate(observer, final) == :ok
+    mixed = %{final | record_refs: [observed.ref, reported.ref]}
+    assert Ryker.Work.Verification.validate(claim, mixed) == escalate
+    assert Ryker.Work.Verification.validate(observer, mixed) == {:error, :work_recheck_unresolved}
+    verification_record!(claim.turn, id, "contradicts", true)
+    assert Ryker.Work.Verification.validate(claim, final) == escalate
+  end
+
+  defp verification_record!(turn, source, relation, observed) do
+    id = Ecto.UUID.generate()
+
+    payload = %{
+      "source_id" => source,
+      "relation" => relation,
+      "source_excerpt_digest" => Ryker.Crypto.sha256_hex(source)
+    }
+
+    Repo.insert!(%Ryker.Records.Record{
+      episode_id: turn.episode_id,
+      turn_id: turn.id,
+      kind: "evidence",
+      operation_id: id,
+      payload: payload,
+      payload_fingerprint: Ryker.CanonicalJSON.digest(payload),
+      directly_observed: observed,
+      ref: "record:evidence:#{id}",
+      status: :open
+    })
+  end
+
   # One accepted turn with no exporter in the picture at all: the baseline every
   # evidence-collection variant above has to reproduce exactly.
   defp accepted_turn_without_evidence! do

@@ -25,6 +25,7 @@ defmodule Ryker.Emisar.Tools do
   alias Ryker.{Credentials, Rescued}
   alias Ryker.Crypto
   alias Ryker.Delivery
+  alias Ryker.Emisar.ActionInspections
   alias Ryker.InspectionRedactor
   alias Ryker.LookupCache
 
@@ -147,14 +148,21 @@ defmodule Ryker.Emisar.Tools do
   while withholding credentials and container environment values. Returns the operation ID
   sent with this request, or nil for a read-only tool.
   """
-  @spec call(pin(), map(), term()) ::
+  @spec call(pin(), map(), term(), (map(), tuple(), DateTime.t() -> :ok) | nil) ::
           {:ok, map(), String.t() | nil}
           | {:error,
              failure()
              | :answer_withheld
              | {:no_answer, String.t()}
              | {:rejected, String.t()}}
-  def call(%{connection_ref: ref, rpc_url: url}, %{"name" => name} = tool, arguments)
+  def call(pin, tool, arguments, observer \\ nil)
+
+  def call(
+        %{connection_ref: ref, rpc_url: url} = pin,
+        %{"name" => name} = tool,
+        arguments,
+        observer
+      )
       when is_binary(ref) and is_binary(url) and is_binary(name) do
     operation_id = if read_only?(tool), do: nil, else: operation_id()
     request = rpc("tools/call", %{"arguments" => arguments, "name" => name})
@@ -163,11 +171,42 @@ defmodule Ryker.Emisar.Tools do
          {:ok, client} <- client(url, key, @call_timeout_ms),
          response = post(client, request, call_headers(operation_id)),
          {:ok, answer} <- call_answer(response, key, operation_id) do
-      {:ok, answer, operation_id}
+      result =
+        if is_nil(operation_id) and is_function(observer, 3) do
+          scope = {pin, Crypto.sha256(key)}
+
+          ActionInspections.enrich(
+            name,
+            scope,
+            arguments,
+            answer,
+            &inspect_action(url, key, &1, observer)
+          )
+        else
+          answer
+        end
+
+      {:ok, result, operation_id}
     end
   end
 
-  def call(_pin, _tool, _arguments), do: {:error, :not_configured}
+  def call(_pin, _tool, _arguments, _observer), do: {:error, :not_configured}
+
+  # Bounded optional read with the very same key that received this search
+  # result. Always record the attempt on the requesting turn, even a refusal.
+  defp inspect_action(url, key, arguments, observer) do
+    called_at = DateTime.utc_now()
+    request = rpc("tools/call", %{"arguments" => arguments, "name" => "get_action"})
+
+    result =
+      with {:ok, client} <- client(url, key, @catalog_budget_ms) do
+        client |> post(request, @headers) |> call_answer(key, nil)
+      end
+
+    receipt = with {:ok, inspected} <- result, do: {:ok, inspected, nil}
+    observer.(arguments, receipt, called_at)
+    result
+  end
 
   defp call_headers(nil), do: @headers
   defp call_headers(operation_id), do: [{"emisar-operation-id", operation_id} | @headers]

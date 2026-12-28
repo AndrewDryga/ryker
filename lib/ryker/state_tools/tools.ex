@@ -20,11 +20,12 @@ defmodule Ryker.StateTools.Tools do
   # with Emisar: an evaluation run, which only observes, was offered one it
   # could never record (2026-10-04 review).
   defp approval_receipts?(options) do
-    Work.Contract.fixed_tool_allowed?(
-      FixedTools.execution_mode(options),
-      "record_emisar_approval"
-    ) and
-      match?({:ok, _authority}, emisar_authority(options))
+    match?({:ok, _authority}, emisar_authority(options)) and
+      Work.Recheck.fixed_tool?(
+        options[:binding],
+        FixedTools.execution_mode(options),
+        "record_emisar_approval"
+      )
   end
 
   @spec call(String.t(), map(), keyword() | map()) :: {:ok, map()} | {:error, String.t()}

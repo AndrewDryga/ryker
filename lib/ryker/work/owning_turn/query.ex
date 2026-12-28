@@ -14,16 +14,80 @@ defmodule Ryker.Work.OwningTurn.Query do
   alias Ryker.Work.{Session, Turn}
 
   @doc """
-  The least recently updated episode the Work pool may claim at `now` in
+  The next eligible episode the Work pool may claim at `now` in
   `phase`, leaving out `skipped` and skipping any another worker holds.
   """
   def next_claimable_episode(now, phase, skipped) do
     from(episode in Episodes.Episode.Query.all(),
       where: episode.id in subquery(claimable_episode_ids(now, phase)),
       where: episode.id not in ^skipped,
-      order_by: [asc: episode.updated_at, asc: episode.id],
       limit: 1,
-      lock: "FOR UPDATE SKIP LOCKED"
+      lock: fragment("FOR UPDATE OF ? SKIP LOCKED", episode)
+    )
+    |> order_for_claim(phase)
+  end
+
+  # Delivery has a separate pool and needs no model. Keep its FIFO order.
+  defp order_for_claim(query, :delivery),
+    do: order_by(query, [episode], asc: episode.updated_at, asc: episode.id)
+
+  # A standing rank would starve ordinary automation during a busy shift.
+  # Give each class a bounded head start on the same durable queue clock.
+  defp order_for_claim(query, _phase) do
+    current_session =
+      from(s in Session,
+        where: s.episode_id == parent_as(:episode_kernel_episodes).id,
+        order_by: [desc: s.generation],
+        limit: 1,
+        select: %{policy: s.policy}
+      )
+
+    latest =
+      from(entry in Ingress.Inbox.Entry,
+        where: entry.episode_id == parent_as(:episode_kernel_episodes).id,
+        order_by: [desc: entry.inserted_at, desc: entry.id],
+        limit: 1,
+        select: %{
+          actor: entry.actor_kind,
+          verification: fragment("?::jsonb->>'verification'", entry.decision_document),
+          class: fragment("?::jsonb->>'work_class'", entry.decision_document)
+        }
+      )
+
+    from(episode in query,
+      inner_lateral_join: session in subquery(current_session),
+      on: true,
+      left_lateral_join: input in subquery(latest),
+      on: true,
+      order_by: [
+        asc:
+          fragment(
+            """
+            ? - CASE
+              WHEN ? <> 'live' OR ? <> 'turn' THEN interval '0'
+              WHEN ? = 'ryker-incident' OR ? LIKE 'turn:incident-room:%' THEN interval '30 minutes'
+              WHEN ? = 'user' THEN interval '15 minutes'
+              WHEN ? = 'deep' OR (? LIKE 'turn:rerun:%' AND ? IS NOT NULL)
+                THEN interval '10 minutes'
+              WHEN ? IN ('github_rollout','terraform_apply','deployment') THEN interval '5 minutes'
+              WHEN ? = 'deployment_readiness' THEN interval '0'
+              ELSE interval '2 minutes'
+            END
+            """,
+            episode.updated_at,
+            episode.execution_mode,
+            episode.owner_kind,
+            session.policy,
+            episode.owner_ref,
+            input.actor,
+            input.class,
+            episode.owner_ref,
+            input.verification,
+            input.verification,
+            input.verification
+          ),
+        asc: episode.id
+      ]
     )
   end
 

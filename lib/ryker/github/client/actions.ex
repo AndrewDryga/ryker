@@ -7,9 +7,15 @@ defmodule Ryker.GitHub.Client.Actions do
   newer attempt has started or the run is no longer in a state the action
   applies to, so a decision is never carried out against a run nobody saw.
   """
+  alias Ryker.Crypto
+  alias Ryker.GitHub
   alias Ryker.GitHub.Client.{Fields, JobLog, Transport}
+  alias Ryker.LookupCache
 
   @maximum_log_jobs 3
+  @jobs_ttl_ms 15 * 60 * 1_000
+  @maximum_cached_bytes 64 * 1_024
+  @maximum_summary_bytes 8 * 1_024
 
   def read_ci_attempt(client, repository, run_id, attempt) do
     with :ok <- Fields.target(repository, run_id),
@@ -22,25 +28,94 @@ defmodule Ryker.GitHub.Client.Actions do
              nil
            ),
          {:ok, run} <- ci_run(run_response, repository, run_id, attempt),
-         {:ok, jobs_response} <-
-           Transport.request(
-             client,
-             :get,
-             "/repos/#{repository}/actions/runs/#{run_id}/attempts/#{attempt}/jobs?per_page=100",
-             nil
-           ),
-         {:ok, jobs} <- ci_jobs(jobs_response, repository) do
+         {:ok, jobs} <- attempt_jobs(client, repository, run_id, run) do
       {:ok,
        %{
          "attempt" => attempt,
          "artifacts_path" => "/repos/#{repository}/actions/runs/#{run_id}/artifacts",
          "jobs" => failed_job_logs(client, repository, jobs),
          "repository" => repository,
-         "run" => run,
+         "run" => cite_success(run, repository, run_id, run["head_sha"]),
          "run_id" => run_id
        }}
     end
   end
+
+  # A successful run has no failure log to quote. Give the model one
+  # unambiguous line from the fields GitHub confirmed, tied to its own link.
+  defp cite_success(%{"status" => "completed", "conclusion" => "success"} = run, repo, id, sha) do
+    if run["url"] == "#{GitHub.repository_url(repo)}/actions/runs/#{id}" do
+      line = "#{repo}@#{sha} run #{id} attempt #{run["attempt"]} completed successfully"
+      Map.merge(run, %{"source_ref" => run["url"], "source_excerpt" => line})
+    else
+      run
+    end
+  end
+
+  defp cite_success(run, _repo, _id, _sha), do: run
+
+  # The exact attempt has already been authorized and read on this request.
+  # Share only a complete page of terminal jobs. A rerun has another attempt,
+  # and logs have separate access and availability checks on every read.
+  defp attempt_jobs(client, repository, id, run) do
+    key = jobs_key(scope(client), repository, id, run)
+    fetch = fn -> fetch_jobs(client, repository, id, run, key) end
+
+    with :miss <- LookupCache.get(__MODULE__, key),
+         true <- run["status"] == "completed" do
+      # Concurrent reviews of the same release may arrive together. A slow
+      # reader cannot indefinitely hold up a second independently authorized read.
+      case :global.trans({{__MODULE__, key}, self()}, fetch, [node()], 4) do
+        :aborted -> fetch.()
+        result -> result
+      end
+    else
+      false -> fetch.()
+      hit -> hit
+    end
+  end
+
+  # The client includes the API origin and the installation-bound token
+  # provider. Keep a fingerprint, never the provider, in the shared table.
+  defp scope(client), do: Crypto.sha256(:erlang.term_to_binary(client))
+
+  defp jobs_key(scope, repository, id, run) do
+    {scope, repository, id, run["attempt"], run["head_sha"], run["status"], run["conclusion"]}
+  end
+
+  defp fetch_jobs(client, repository, id, run, key) do
+    with :miss <- LookupCache.get(__MODULE__, key),
+         path =
+           "/repos/#{repository}/actions/runs/#{id}/attempts/#{run["attempt"]}/jobs?per_page=100",
+         {:ok, response} <- Transport.request(client, :get, path, nil),
+         {:ok, jobs} <- ci_jobs(response, repository) do
+      if shareable?(id, run, response.body, jobs) do
+        LookupCache.put(__MODULE__, key, jobs, @jobs_ttl_ms)
+      end
+
+      {:ok, jobs}
+    end
+  end
+
+  defp shareable?(
+         id,
+         %{
+           "status" => "completed",
+           "attempt" => attempt,
+           "head_sha" => sha,
+           "conclusion" => outcome
+         },
+         %{"jobs" => raw, "total_count" => total},
+         jobs
+       )
+       when is_binary(outcome) and total > 0 and total == length(raw) do
+    Enum.all?(raw, fn job ->
+      Map.get(job, "run_id", id) == id and Map.get(job, "run_attempt", attempt) == attempt and
+        job["head_sha"] == sha and job["status"] == "completed" and is_binary(job["conclusion"])
+    end) and :erlang.external_size(jobs) <= @maximum_cached_bytes
+  end
+
+  defp shareable?(_id, _run, _body, _jobs), do: false
 
   defp failed_job_logs(client, repository, jobs) do
     {jobs, _read} =
@@ -79,15 +154,38 @@ defmodule Ryker.GitHub.Client.Actions do
              "/repos/#{repository}/actions/runs?head_sha=#{head_sha}&per_page=30",
              nil
            ),
-         {:ok, runs, total} <- ci_runs(response, head_sha) do
+         {:ok, runs, total} <- ci_runs(response, repository, head_sha) do
       {:ok,
        %{
          "head_sha" => head_sha,
          "repository" => repository,
-         "runs" => runs,
+         "runs" => summaries(client, repository, head_sha, runs),
          "total_count" => total
        }}
     end
+  end
+
+  # A fresh listing proves which attempt belongs to this commit now. Add
+  # complete summaries only, keeping all runs even when no more jobs fit.
+  defp summaries(client, repository, sha, runs) do
+    scope = scope(client)
+
+    {runs, _remaining} =
+      Enum.map_reduce(runs, @maximum_summary_bytes, fn run, remaining ->
+        run = cite_success(run, repository, run["run_id"], sha)
+        key = jobs_key(scope, repository, run["run_id"], Map.put(run, "head_sha", sha))
+
+        with {:ok, jobs} <- LookupCache.get(__MODULE__, key),
+             summary = Enum.map(jobs, &Map.take(&1, ~w(name status conclusion url))),
+             bytes = byte_size(Jason.encode!(summary)),
+             true <- bytes <= remaining do
+          {Map.put(run, "completed_jobs", summary), remaining - bytes}
+        else
+          _ -> {run, remaining}
+        end
+      end)
+
+    runs
   end
 
   def rerun_failed_ci(client, repository, run_id, attempt) do
@@ -202,19 +300,22 @@ defmodule Ryker.GitHub.Client.Actions do
 
   defp ci_runs(
          %{body: %{"total_count" => total, "workflow_runs" => runs}, status: 200},
+         repository,
          head_sha
        )
        when is_integer(total) and total >= 0 and is_list(runs) and length(runs) <= 30 do
     Enum.reduce_while(runs, {:ok, [], total}, fn run, {:ok, found, total} ->
-      case listed_run(run, head_sha) do
+      case listed_run(run, repository, head_sha) do
         {:ok, listed} -> {:cont, {:ok, found ++ [listed], total}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
   end
 
-  defp ci_runs(%{status: 200}, _head_sha), do: {:error, {:github_protocol_error, :workflow_runs}}
-  defp ci_runs(response, _head_sha), do: Transport.error(response)
+  defp ci_runs(%{status: 200}, _repository, _head_sha),
+    do: {:error, {:github_protocol_error, :workflow_runs}}
+
+  defp ci_runs(response, _repository, _head_sha), do: Transport.error(response)
 
   # A run listed for another commit is GitHub answering a different question.
   defp listed_run(
@@ -224,9 +325,11 @@ defmodule Ryker.GitHub.Client.Actions do
            "html_url" => url,
            "id" => run_id,
            "name" => name,
+           "repository" => %{"full_name" => repository},
            "run_attempt" => attempt,
            "status" => status
          } = run,
+         repository,
          head_sha
        )
        when is_integer(run_id) and run_id > 0 and is_integer(attempt) and attempt > 0 and
@@ -250,7 +353,8 @@ defmodule Ryker.GitHub.Client.Actions do
     end
   end
 
-  defp listed_run(_run, _head_sha), do: {:error, {:github_protocol_error, :workflow_run}}
+  defp listed_run(_run, _repository, _head_sha),
+    do: {:error, {:github_protocol_error, :workflow_run}}
 
   defp ci_jobs(%{body: %{"jobs" => jobs, "total_count" => total}, status: 200}, repository)
        when is_list(jobs) and is_integer(total) and total >= 0 and total <= 100 do

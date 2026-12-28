@@ -161,29 +161,80 @@ defmodule Ryker.Admission.Executor do
 
   defp review_request_decision(_context), do: nil
 
-  # Slack's unfurl of a posted link arrives as an edit with the same words, usually while routing
-  # reads the first version, which the commit then sets aside. The model's decision on those words
-  # is the decision on the unfurl: routing it again cost a second model turn, 38 s for a one-line
-  # answer (2026-10-10). A decision the host made, such as setting a version aside, is never reused.
-  defp unfurled_decision(%Context{
-         input: %Ingress.Input{event_kind: :edit, content: %{"text" => text}},
-         input_entry: %Ingress.Inbox.Entry{} = entry
-       })
-       when is_binary(text) do
-    with %Ingress.Inbox.Entry{
-           content: %{"text" => ^text},
-           decision_document: %{} = document,
-           decision_ref: "" <> decision_ref
-         } <- Repo.one(Ingress.Inbox.Entry.Query.superseded_earlier_revision(entry)),
-         false <- String.starts_with?(decision_ref, "host:"),
-         {:ok, decision} <- Decision.parse(document) do
-      decision
-    else
-      _not_reusable -> nil
+  # Slack unfurls a link with the same words while routing is reading the
+  # first version. Routing both once cost 38s for a one-line answer. Bot
+  # messages can change state entirely inside a block, so compare all content.
+  defp unfurled_decision(
+         %Context{
+           input: %Ingress.Input{event_kind: :edit},
+           input_entry: %Ingress.Inbox.Entry{source_kind: "slack"} = entry
+         } = context
+       ) do
+    previous = Repo.one(Ingress.Inbox.Entry.Query.preceding_revision(entry))
+
+    if previous && same_author?(previous, entry) do
+      reuse_revision(context, previous)
     end
   end
 
   defp unfurled_decision(_context), do: nil
+
+  defp same_author?(previous, entry) do
+    keys =
+      ~w(actor_ref actor_kind destination_conversation_ref destination_thread_ref
+              slack_audience slack_bot_user_ref work_profile work_policy work_policy_digest repository_ref)a
+
+    Map.take(previous, keys) == Map.take(entry, keys)
+  end
+
+  # Observe only a previously ignored, unchanged report, with no outstanding
+  # candidate to wake. Never suppress a different service at the same SHA.
+  defp reuse_revision(
+         %{
+           input_entry: %{actor_kind: actor, slack_audience: :ambient} = entry,
+           candidates: [],
+           batch_inputs: []
+         },
+         %{
+           status: :decided,
+           decision_action: :ignore,
+           episode_id: nil,
+           operational_pruned_at: nil
+         } = previous
+       )
+       when actor in [:app, :bot] do
+    if DateTime.diff(entry.inserted_at, previous.inserted_at) in 0..120 and
+         unchanged_message?(previous, entry) do
+      decision(:ignore, nil, :unrelated, nil, "An unchanged edit of the same passive report.")
+    end
+  end
+
+  defp reuse_revision(
+         %{input_entry: entry},
+         %{status: :superseded, decision_document: %{} = document, decision_ref: "" <> ref} =
+           previous
+       ) do
+    with false <- String.starts_with?(ref, "host:"),
+         true <- unchanged_message?(previous, entry),
+         {:ok, decision} <- Decision.parse(document) do
+      decision
+    else
+      _ -> nil
+    end
+  end
+
+  defp reuse_revision(_, _), do: nil
+
+  defp unchanged_message?(
+         %{actor_kind: :user, content: %{"text" => text}},
+         %{content: %{"text" => text}}
+       )
+       when is_binary(text), do: true
+
+  defp unchanged_message?(previous, entry) do
+    Map.delete(previous.content, "slack_event_kind") ==
+      Map.delete(entry.content, "slack_event_kind")
+  end
 
   # The reused decision was weighed against the first version's context; one the commit refuses
   # now is routed like any message.
@@ -400,20 +451,14 @@ defmodule Ryker.Admission.Executor do
   # source of it is that repository's own working copy. Every other route
   # takes the profile's default placement.
   defp work_policy(
-         %{work_profile: profile},
-         %Decision{work_class: work_class, repository: repository} = decision,
+         %{work_profile: profile} = entry,
+         %Decision{work_class: work_class} = decision,
          _settings
        )
        when is_map(profile) do
-    case Ingress.WorkProfile.restore(profile) do
-      {:ok, restored} ->
-        if Work.ReadySessions.pooled_source?(decision.repository_source) and
-             not (decision.action == :continue_episode and is_binary(repository)),
-           do: Ingress.WorkProfile.reading_placement(restored, work_class, repository),
-           else: Ingress.WorkProfile.policy_for(restored, work_class, repository)
-
-      {:error, reason} ->
-        {:error, reason}
+    with {:ok, restored} <- Ingress.WorkProfile.restore(profile),
+         {:ok, original} <- placement(restored, decision, work_class) do
+      {:ok, verification_policy(entry, decision, restored, original)}
     end
   end
 
@@ -429,6 +474,35 @@ defmodule Ryker.Admission.Executor do
   defp work_policy(_entry, %Decision{}, settings) do
     {:ok, %{digest: settings.policy_digest, name: settings.policy, repository_ref: nil}}
   end
+
+  defp placement(profile, decision, work_class) do
+    repository = decision.repository
+
+    if Work.ReadySessions.pooled_source?(decision.repository_source) and
+         not (decision.action == :continue_episode and is_binary(repository)),
+       do: Ingress.WorkProfile.reading_placement(profile, work_class, repository),
+       else: Ingress.WorkProfile.policy_for(profile, work_class, repository)
+  end
+
+  # The router can identify routine work. Only the host selects either policy,
+  # from the same immutable profile, and only the model choice may differ.
+  defp verification_policy(entry, %{verification: kind} = decision, profile, original)
+       when is_binary(kind) and is_binary(original.authority_digest) do
+    with true <- Work.Verification.eligible?(kind, entry.content),
+         {:ok, light} <- placement(profile, decision, :conversational),
+         true <- Map.drop(light, [:name, :digest]) == Map.drop(original, [:name, :digest]) do
+      Map.put(light, :verification, %{
+        "kind" => kind,
+        "opening" => "ingress-turn:#{entry.id}",
+        "policy" => original.name,
+        "policy_digest" => original.digest
+      })
+    else
+      _ -> original
+    end
+  end
+
+  defp verification_policy(_, _, _, original), do: original
 
   defp admission_context(input_ref, settings) do
     Admission.context(input_ref,

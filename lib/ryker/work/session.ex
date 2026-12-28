@@ -31,6 +31,7 @@ defmodule Ryker.Work.Session do
     field(:policy, :string)
     field(:policy_digest, :string)
     field(:authority_digest, :string)
+    field(:verification, :map)
     field(:worker_job_document, Ryker.CanonicalJSON.Type)
     field(:worker_job_digest, :string)
     field(:repository_ref, :string)
@@ -129,6 +130,7 @@ defmodule Ryker.Work.Session do
           policy: String.t() | nil,
           policy_digest: String.t() | nil,
           authority_digest: String.t() | nil,
+          verification: map() | nil,
           worker_job_document: map() | nil,
           worker_job_digest: String.t() | nil,
           repository_ref: String.t() | nil,

@@ -5,7 +5,6 @@ defmodule Ryker.Improvement.FleetSession do
   (execution kind `improvement`). Cleanup closes it once the run has stopped
   (`Ryker.Retention.Custody`).
   """
-  alias Ryker.Adapter
   alias Ryker.Improvement.AnalysisRun
   alias Ryker.Repo
   alias Ryker.Work
@@ -13,21 +12,6 @@ defmodule Ryker.Improvement.FleetSession do
   @doc "The task reference Coop knows the run's session by."
   @spec external_ref(AnalysisRun.t()) :: String.t()
   def external_ref(%AnalysisRun{id: id}), do: "ryker-improvement:#{id}"
-
-  @doc """
-  Whether a worker would take a new analysis session of this policy now,
-  asked without taking a slot. A transport that cannot say is not asked.
-  """
-  @spec placeable?(map()) :: boolean()
-  def placeable?(%{api: api, client: client, policy: policy, policy_digest: digest}) do
-    session = %Work.Session{execution_kind: :improvement, policy: policy, policy_digest: digest}
-
-    if Adapter.implements?(api, accepts_session?: 2),
-      do: api.accepts_session?(client, session),
-      else: true
-  end
-
-  def placeable?(_settings), do: true
 
   @doc """
   The run's session, created once with the run's exact policy, and announced

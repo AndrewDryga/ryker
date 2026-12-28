@@ -947,6 +947,96 @@ defmodule Ryker.GitHub.ClientTest do
              "https://app.terraform.io/app/sample-org/workspaces/sample-observability/runs/run-example123"
   end
 
+  # One burst read 28 CI attempts with only 17 distinct arguments. Share the
+  # finished jobs after verifying the exact run on each caller's own binding.
+  test "a fresh listing can supply completed jobs to another review of the exact commit" do
+    sha = String.duplicate("a", 40)
+    run = workflow_run(91, 2, "completed", sha)
+    job = workflow_job(301, sha)
+
+    listing =
+      response(200, %{"total_count" => 1, "workflow_runs" => [Map.put(run, "name", "test")]})
+
+    newer = run |> Map.put("name", "test") |> Map.put("run_attempt", 3)
+    crossed = run |> Map.put("name", "test") |> put_in(["repository", "full_name"], "octo/other")
+
+    {:ok, requester} =
+      FakeRequester.start([
+        response(200, run),
+        response(200, %{"jobs" => [job], "total_count" => 1}),
+        response(403, %{"message" => "Logs unavailable"}),
+        listing,
+        response(200, %{"total_count" => 1, "workflow_runs" => [newer]}),
+        response(200, %{"total_count" => 1, "workflow_runs" => [crossed]}),
+        response(200, run),
+        response(403, %{"message" => "Logs unavailable"}),
+        response(403, %{"message" => "Access revoked"})
+      ])
+
+    assert {:ok, %{"jobs" => [first]}} =
+             Client.read_ci_attempt(client(requester), "octo/example", 91, 2)
+
+    assert {:ok, %{"runs" => [same]}} =
+             Client.find_ci_runs(client(requester), "octo/example", sha)
+
+    assert same["completed_jobs"] == [Map.take(first, ~w(name status conclusion url))]
+
+    assert {:ok, %{"runs" => [retry]}} =
+             Client.find_ci_runs(client(requester), "octo/example", sha)
+
+    refute Map.has_key?(retry, "completed_jobs")
+
+    assert Client.find_ci_runs(client(requester), "octo/example", sha) ==
+             {:error, {:github_protocol_error, :workflow_run}}
+
+    # Logs and the permission to read the run are never borrowed.
+    assert {:ok, %{"jobs" => [^first]}} =
+             Client.read_ci_attempt(client(requester), "octo/example", 91, 2)
+
+    assert {:error, {:github_api_error, 403, _}} =
+             Client.read_ci_attempt(client(requester), "octo/example", 91, 2)
+
+    assert Enum.count(FakeRequester.requests(requester), fn {_, path, _, _} ->
+             path =~ "/jobs?"
+           end) == 1
+
+    {:ok, another_installation} = FakeRequester.start([listing])
+
+    assert {:ok, %{"runs" => [isolated]}} =
+             Client.find_ci_runs(client(another_installation), "octo/example", sha)
+
+    refute Map.has_key?(isolated, "completed_jobs")
+  end
+
+  test "incomplete job pages and running checks cannot become shared evidence" do
+    sha = String.duplicate("a", 40)
+    run = workflow_run(91, 2, "completed", sha)
+    job = %{workflow_job(301, sha) | "conclusion" => "success"}
+
+    for {current, jobs, total} <- [
+          {run, [job], 2},
+          {run, [%{job | "status" => "in_progress", "conclusion" => nil}], 1},
+          {run, [%{job | "head_sha" => String.duplicate("b", 40)}], 1},
+          {run, [Map.put(job, "run_attempt", 1)], 1},
+          {run, [Map.put(job, "run_id", 92)], 1},
+          {%{run | "status" => "in_progress", "conclusion" => nil}, [job], 1}
+        ] do
+      {:ok, requester} =
+        FakeRequester.start([
+          response(200, current),
+          response(200, %{"jobs" => jobs, "total_count" => total}),
+          response(200, %{"total_count" => 1, "workflow_runs" => [Map.put(run, "name", "test")]})
+        ])
+
+      assert {:ok, _} = Client.read_ci_attempt(client(requester), "octo/example", 91, 2)
+
+      assert {:ok, %{"runs" => [listed]}} =
+               Client.find_ci_runs(client(requester), "octo/example", sha)
+
+      refute Map.has_key?(listed, "completed_jobs")
+    end
+  end
+
   test "reads and acts on only the exact current Actions attempt" do
     sha = String.duplicate("a", 40)
     run = workflow_run(91, 2, "completed", sha)

@@ -36,6 +36,7 @@ defmodule Ryker.Admission.Decision do
   @actions [:start_episode, :continue_episode, :reply, :ask, :quick_reply, :react, :ignore]
   @relations [:same_work, :history_only, :unrelated]
   @work_classes [:conversational, :standard, :deep]
+  @verification_kinds ~w(deployment_readiness terraform_apply github_rollout deployment)
   @fields ~w(action episode_ref messages reactions relation reason repository repository_source work_class)
   @maximum_message 1_000
   @maximum_messages 3
@@ -58,6 +59,7 @@ defmodule Ryker.Admission.Decision do
                 reactions: nil,
                 repository: nil,
                 sentiment: nil,
+                verification: nil,
                 unrequested_observation: false,
                 same_request_inputs: [],
                 reply_placement: nil,
@@ -66,6 +68,7 @@ defmodule Ryker.Admission.Decision do
               ]
 
   @type t :: %__MODULE__{
+          verification: String.t() | nil,
           unrequested_observation: boolean(),
           action:
             :start_episode | :continue_episode | :reply | :ask | :quick_reply | :react | :ignore,
@@ -91,6 +94,7 @@ defmodule Ryker.Admission.Decision do
   @spec parse(map()) :: {:ok, t()} | {:error, term()}
   def parse(%{} = value) do
     {sentiment, value} = Map.pop(value, "sentiment")
+    {verification, value} = Map.pop(value, "verification")
     {observation, value} = Map.pop(value, "unrequested_observation", false)
     {batch, value} = Map.pop(value, "same_request_inputs", [])
     {placement, value} = Map.pop(value, "reply_placement")
@@ -111,6 +115,7 @@ defmodule Ryker.Admission.Decision do
          {:ok, reactions} <- parse_reactions(action, value["reactions"]),
          :ok <- validate_shape(action, value["episode_ref"], relation),
          :ok <- validate_work_class(action, work_class),
+         :ok <- verification_shape(verification, action, work_class, batch),
          {:ok, repository} <- parse_repository(action, work_class, value["repository"]),
          {:ok, repository_source} <-
            parse_repository_source(action, value["repository_source"]) do
@@ -124,6 +129,7 @@ defmodule Ryker.Admission.Decision do
          reason: value["reason"],
          repository: repository,
          repository_source: repository_source,
+         verification: verification,
          unrequested_observation: observation,
          same_request_inputs: batch,
          reply_placement: placement,
@@ -160,6 +166,7 @@ defmodule Ryker.Admission.Decision do
       "repository_source" => decision.repository_source,
       "work_class" => work_class_document(decision.work_class)
     }
+    |> Maps.put_present("verification", decision.verification)
     |> put_same_request_inputs(decision.same_request_inputs)
     |> Maps.put_present("reply_placement", decision.reply_placement)
     |> then(&if(decision.separate_question, do: Map.put(&1, "separate_question", true), else: &1))
@@ -206,6 +213,41 @@ defmodule Ryker.Admission.Decision do
     |> put_in(["properties", "reply_placement"], %{"enum" => Slack.ReplyPlacement.choices()})
     |> put_in(["properties", "separate_question"], %{"type" => "boolean"})
     |> put_in(["properties", "placement_only"], %{"type" => "boolean"})
+  end
+
+  defp verification_shape(nil, _, _, _), do: :ok
+
+  defp verification_shape(kind, :start_episode, :standard, []) when kind in @verification_kinds,
+    do: :ok
+
+  defp verification_shape(_, _, _, _), do: invalid(:verification)
+
+  def validate_verification(_entry, %{verification: nil}), do: :ok
+
+  def validate_verification(entry, _decision) do
+    if automation?(entry), do: :ok, else: {:error, {:admission_rejected, :verification}}
+  end
+
+  defp automation?(%{
+         source_kind: "slack",
+         actor_kind: actor,
+         slack_audience: :ambient,
+         execution_mode: :live
+       })
+       when actor in [:app, :bot], do: true
+
+  defp automation?(_entry), do: false
+
+  def verification_schema(schema, entry) do
+    if automation?(entry), do: offer_verification(schema), else: schema
+  end
+
+  defp offer_verification(schema) do
+    put_in(schema, ["properties", "verification"], %{
+      "enum" => [nil | @verification_kinds],
+      "description" =>
+        "For an unambiguous, routine, read-only deployment check starting standard work, name the report kind. Use deployment_readiness before rollout, terraform_apply or github_rollout for a successful report, deployment for another successful rollout. Leave null on failures, alerts, conflicting signals, unclear scope, material risk, human requests, assignments and continuations."
+    })
   end
 
   defp observation(false, _action, _batch), do: :ok
@@ -347,6 +389,9 @@ defmodule Ryker.Admission.Decision do
          properties["repository_source"] != %{"type" => "null"},
          recorded_choices(properties["repository"]),
          sentiment?
+       )
+       |> then(
+         &if(Map.has_key?(properties, "verification"), do: offer_verification(&1), else: &1)
        )
        |> then(
          &if(Map.has_key?(properties, "reply_placement"), do: offer_slack_reply(&1), else: &1)

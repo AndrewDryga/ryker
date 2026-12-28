@@ -1,6 +1,7 @@
 defmodule Ryker.Learning.Dispatcher do
   @moduledoc "Dispatches exclusively assigned original inputs; replying is a separate decision."
   alias Ryker.Backoff
+  alias Ryker.Coop
   alias Ryker.Learning
   alias Ryker.Learning.{Batches, EmptyChat, Executor, FleetSession, LearningRun, ProviderReceipt}
   alias Ryker.Repo
@@ -143,7 +144,7 @@ defmodule Ryker.Learning.Dispatcher do
 
       # No worker would take the session now, so an attempt could only spend a
       # start proving nothing was created. Wait for one instead.
-      not FleetSession.placeable?(settings) ->
+      not Coop.BackgroundSession.placeable?(settings, :learning, claim.batch.inserted_at) ->
         Batches.yield(claim, @worker_hold_seconds)
 
       true ->

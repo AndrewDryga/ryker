@@ -566,6 +566,88 @@ defmodule Ryker.Admission.CommitTest do
     assert Repo.aggregate(Ryker.Knowledge.ConversationKnowledge, :count) == 0
   end
 
+  # Thirteen reviews from one deployment batch competed with the same
+  # four slots used to answer a person or investigate an active incident.
+  test "the next free worker serves incidents and people before routine reviews, with bounded aging" do
+    start = fn channel, actor, policy, extra ->
+      input = input!(channel_ref: channel, actor: actor, event_ref: "Ev-#{channel}")
+
+      assert {:ok, %{entry: entry}} =
+               Inbox.record(input, slack_audience: :ambient, slack_bot_user_ref: "UBOT")
+
+      context = context!(entry)
+      decision = decision!(:start_episode, nil, :unrelated) |> struct!(extra)
+      assert {:ok, result} = Admission.commit(context, decision, "start:#{channel}")
+
+      pin =
+        if decision.verification do
+          %{
+            "kind" => decision.verification,
+            "opening" => result.episode.owner_ref,
+            "policy" => policy,
+            "policy_digest" => String.duplicate("a", 64)
+          }
+        end
+
+      assert {:ok, _} =
+               WorkSessions.pin_episode(
+                 result.episode.id,
+                 if(pin, do: "verify", else: policy),
+                 String.duplicate("b", 64),
+                 verification: pin
+               )
+
+      result
+    end
+
+    bot = %{kind: :bot, ref: "B123"}
+    # An uncertain verifier has already requested the full investigator.
+    # It should not go back to the tail of the routine-check queue.
+    escalated = start.("C099", bot, "work-read-only", verification: "deployment_readiness")
+    assert {:ok, claim} = Custody.claim_next("worker:verify", 60, :work)
+
+    assert {:ok, _} =
+             Custody.request_rerun(
+               claim.episode.id,
+               claim.episode.key,
+               claim.turn.turn_ref,
+               claim.turn.id,
+               claim.lease_ref
+             )
+
+    assert {:ok, stop} = Custody.claim_next("worker:stop", 60, :work)
+
+    assert {:ok, receipt} =
+             Cancellation.absent_receipt(OperationKeys.create(stop.session), nil, nil, nil, nil)
+
+    assert {:ok, _} =
+             Custody.settle_cancellation(
+               stop.episode.id,
+               stop.episode.key,
+               stop.turn.turn_ref,
+               stop.lease_ref,
+               receipt
+             )
+
+    aged = start.("C100", bot, "work-read-only", verification: "deployment_readiness")
+
+    Repo.update_all(from(e in Episodes.Episode, where: e.id == ^aged.episode.id),
+      set: [updated_at: DateTime.add(Repo.now!(), -3600)]
+    )
+
+    routine = start.("C101", bot, "work-read-only", verification: "deployment_readiness")
+    investigation = start.("C102", bot, "work-read-only", [])
+    deployment = start.("C103", bot, "work-read-only", verification: "github_rollout")
+    deep = start.("C104", bot, "work-read-only", work_class: :deep)
+    person = start.("C105", %{kind: :user, ref: "U123"}, "work-read-only", [])
+    incident = start.("C106", bot, "ryker-incident", [])
+
+    for expected <- [aged, incident, person, escalated, deep, deployment, investigation, routine] do
+      assert {:ok, claim} = Custody.claim_next("worker:priority", 60, :work)
+      assert claim.episode.id == expected.episode.id
+    end
+  end
+
   test "starts one episode under the current Slack message and reconciles a lost response" do
     entry = record_input!(content: %{"text" => "Please investigate this unfamiliar app card"})
     context = context!(entry)

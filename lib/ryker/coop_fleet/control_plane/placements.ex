@@ -9,6 +9,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
   session at all without taking a slot to find out.
   """
   alias Ryker.CanonicalJSON
+  alias Ryker.Coop
   alias Ryker.CoopFleet.{Bodies, Command, JobAuthority, MachineResources, Placement}
   alias Ryker.CoopFleet.ControlPlane.{Commands, Shared}
   alias Ryker.CoopFleet.{Worker, WorkspaceCheckpointTransfer}
@@ -69,9 +70,14 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
       {:ok, prepared} ->
         now = Repo.now!()
 
-        Worker.Query.all()
-        |> Repo.all()
-        |> Enum.any?(&is_nil(placement_blocker(&1, session, prepared, now)))
+        workers =
+          Worker.Query.all()
+          |> Repo.all()
+          |> Stream.filter(&is_nil(placement_blocker(&1, session, prepared, now)))
+
+        if Coop.BackgroundSession.yield_last_slot?(session, now),
+          do: room_for_two?(workers, session, now),
+          else: Enum.any?(workers)
 
       {:error, _reason} ->
         false
@@ -79,6 +85,16 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
   end
 
   def worker_available?(_session, _requirements), do: false
+
+  # Two compatible workers can each take one job. With a single worker,
+  # account for every pending placement before borrowing the spare slot.
+  defp room_for_two?(workers, session, now) do
+    case Enum.take(workers, 2) do
+      [] -> false
+      [only] -> MachineResources.fits?(only, session, MachineResources.creating_since(now), 2)
+      [_, _] -> true
+    end
+  end
 
   @doc """
   First current refusal for new placement, using the same checks as candidate

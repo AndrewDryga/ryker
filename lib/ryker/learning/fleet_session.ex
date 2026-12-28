@@ -1,6 +1,5 @@
 defmodule Ryker.Learning.FleetSession do
   @moduledoc "A source-free execution session owned by one frozen learning judgment."
-  alias Ryker.Adapter
   alias Ryker.Learning.{Batches, LearningRun}
   alias Ryker.Reference
   alias Ryker.Repo
@@ -71,20 +70,6 @@ defmodule Ryker.Learning.FleetSession do
   end
 
   defp storage_refusal?(_operation), do: false
-
-  @doc """
-  Whether a worker would take a new learning session of this policy now, asked
-  without taking a slot. A transport that cannot say is not asked.
-  """
-  def placeable?(%{api: api, client: client, policy: policy, policy_digest: digest}) do
-    session = %Work.Session{execution_kind: :learning, policy: policy, policy_digest: digest}
-
-    if Adapter.implements?(api, accepts_session?: 2),
-      do: api.accepts_session?(client, session),
-      else: true
-  end
-
-  def placeable?(_settings), do: true
 
   def ensure(%LearningRun{} = run) do
     Repo.transaction(fn ->

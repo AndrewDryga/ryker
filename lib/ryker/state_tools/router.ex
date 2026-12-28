@@ -319,14 +319,28 @@ defmodule Ryker.StateTools.Router do
     with {:ok, pin} <- emisar_pin(options),
          {:ok, catalog} <- Emisar.Tools.catalog(pin),
          %{} = tool <- Enum.find(allowed_emisar_tools(catalog, options), &(&1["name"] == name)) do
-      with :ok <- authorize_write(Emisar.Tools.read_only?(tool), options),
-           do: pin |> Emisar.Tools.call(tool, arguments) |> emisar_answer()
+      with :ok <- authorize_write(Emisar.Tools.read_only?(tool), options) do
+        observer = inspection_observer(name, catalog, options)
+        pin |> Emisar.Tools.call(tool, arguments, observer) |> emisar_answer()
+      end
     else
       :no_emisar -> {:error, "unknown_tool"}
       nil -> {:error, "unknown_tool"}
       {:error, _reason} = error -> emisar_answer(error)
     end
   end
+
+  defp inspection_observer(name, catalog, options) when name in ["find_actions", "get_action"] do
+    if Ryker.StateTools.FixedTools.execution_mode(options) == :live and
+         not Enum.any?(options.additional_tools, &(&1["name"] == "get_action")) and
+         Enum.any?(catalog.tools, &(&1["name"] == "get_action" and Emisar.Tools.read_only?(&1))) do
+      fn args, answer, called_at ->
+        CallLog.record(options.binding, "get_action", args, emisar_answer(answer), called_at)
+      end
+    end
+  end
+
+  defp inspection_observer(_name, _catalog, _options), do: nil
 
   defp emisar_pin(options) do
     case Tools.emisar_pin(options) do
@@ -405,6 +419,8 @@ defmodule Ryker.StateTools.Router do
         _unbound_or_synthetic ->
           {nil, :live, []}
       end
+
+    mode = Work.Recheck.platform_mode(options.binding, mode)
 
     Enum.filter(
       options.additional_tools,

@@ -375,6 +375,55 @@ defmodule Ryker.Work.DispatcherTest do
     assert turn.result_ref == nil
   end
 
+  # An uncertain rollout must get the complete investigation before a reply.
+  test "verification hands off once with the original full policy and authority" do
+    opening = "ingress-turn:verification"
+    command = EpisodeFixtures.admit_input(%{turn_ref: opening})
+    assert {:ok, _} = Episodes.apply(command)
+    authority = String.duplicate("e", 64)
+    full = String.duplicate("c", 64)
+
+    pin = %{
+      "kind" => "deployment_readiness",
+      "opening" => opening,
+      "policy" => "work-read-only",
+      "policy_digest" => full
+    }
+
+    assert {:ok, _} =
+             WorkSessions.pin_episode(command.episode_id, "verify", String.duplicate("b", 64),
+               authority_digest: authority,
+               verification: pin
+             )
+
+    reason = :work_verification_escalated
+
+    assert {:ok, {:deferred, {:work_rerun_pending, ^reason}}} =
+             Dispatcher.run_once(options({:error, reason}))
+
+    assert {:ok, stop} = Custody.claim_next("worker:stop", 60, :work)
+    assert stop.session.policy == "verify"
+
+    {:ok, receipt} =
+      Cancellation.absent_receipt(OperationKeys.create(stop.session), nil, nil, nil, nil)
+
+    assert {:ok, _} =
+             Custody.settle_cancellation(
+               command.episode_id,
+               command.episode_key,
+               opening,
+               stop.lease_ref,
+               receipt
+             )
+
+    assert {:ok, rerun} = Custody.claim_next("worker:investigate", 60, :work)
+    assert rerun.session.policy == "work-read-only"
+    assert rerun.session.policy_digest == full
+    assert rerun.session.authority_digest == authority
+    assert rerun.session.verification == nil
+    assert rerun.episode.active_input_refs == stop.episode.active_input_refs
+  end
+
   test "a finished answer whose briefing was withdrawn is answered again from what is current" do
     command = create_episode!("withdrawn-briefing")
     reason = {:work_completion_blocked, %{"state" => "completed"}, :work_knowledge_context_stale}

@@ -138,7 +138,7 @@ defmodule Ryker.Ingress.Inbox do
   end
 
   @doc """
-  Claims the oldest eligible input without waiting behind work another executor owns.
+  Claims the next eligible input without waiting behind work another executor owns.
 
   Expired leases are eligible again. The opaque lease reference fences the later
   admission commit or retry update.
@@ -575,7 +575,7 @@ defmodule Ryker.Ingress.Inbox do
   defp claimable(now) do
     now
     |> Entry.Query.claimable_at()
-    |> Entry.Query.ordered_by_oldest()
+    |> Entry.Query.ordered_for_admission()
     |> Entry.Query.limit_to(1)
     |> Entry.Query.lock_next_free()
     |> Repo.peek()

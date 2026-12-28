@@ -1,0 +1,103 @@
+{
+  "candidate": {
+    "action_id": "gcp.metric_descriptors",
+    "matched_fields": [
+      "action_id",
+      "title",
+      "summary"
+    ],
+    "next": {
+      "arguments": {
+        "action_id": "gcp.metric_descriptors",
+        "pack_ref": "gcp-monitoring@1.2.3/sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "tool": "get_action"
+    },
+    "pack_ref": "gcp-monitoring@1.2.3/sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "risk": "low",
+    "side_effects": [
+      "One gcloud token read and one read-only Monitoring API request.",
+      "Result count is bounded by page_size."
+    ],
+    "summary": "List active metric descriptors in one project, optionally restricted to a metric-type prefix. Returns a next_page_cursor when another page exists.",
+    "title": "List Cloud Monitoring metric descriptors"
+  },
+  "inspection": {
+    "action": {
+      "action_id": "gcp.metric_descriptors",
+      "args_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "active_only": {
+            "default": true,
+            "description": "Exclude descriptors with no recent data.",
+            "type": "boolean"
+          },
+          "page_cursor": {
+            "description": "Opaque continuation cursor from the previous result. Pass the token that result returned, with the other arguments unchanged.",
+            "pattern": "^[A-Za-z0-9._~+/=-]*$",
+            "type": "string",
+            "x-emisar-maxUtf8Bytes": 2048
+          },
+          "page_size": {
+            "default": 100,
+            "description": "Maximum descriptors in this page.",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "project": {
+            "description": "Google Cloud project ID.",
+            "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$",
+            "type": "string",
+            "x-emisar-maxUtf8Bytes": 32768
+          },
+          "type_prefix": {
+            "description": "Optional metric-type prefix.",
+            "pattern": "^([A-Za-z][A-Za-z0-9._/-]{0,255})?$",
+            "type": "string",
+            "x-emisar-maxUtf8Bytes": 32768
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object",
+        "x-emisar-maxEncodedBytes": 32768
+      },
+      "description": "List active metric descriptors in one project, optionally restricted to a metric-type prefix. Returns a next_page_cursor when another page exists.",
+      "examples": [
+        {
+          "args": {
+            "active_only": true,
+            "project": "sample-project",
+            "type_prefix": "interconnect.googleapis.com/"
+          },
+          "title": "Interconnect metric descriptors"
+        }
+      ],
+      "pack_ref": "gcp-monitoring@1.2.3/sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "risk": "low",
+      "side_effects": [
+        "One gcloud token read and one read-only Monitoring API request.",
+        "Result count is bounded by page_size."
+      ],
+      "title": "List Cloud Monitoring metric descriptors"
+    },
+    "compatible_runners": [
+      {
+        "enforce_signatures": false,
+        "group": "ops",
+        "hostname": "cloud.example",
+        "name": "cloud",
+        "runner_ref": "cloud~33333333333333333333333333333333",
+        "status": "connected"
+      }
+    ],
+    "more_compatible_runners": false,
+    "next": null,
+    "observed_at": "2026-11-10T20:53:13.939413Z",
+    "ok": true
+  }
+}

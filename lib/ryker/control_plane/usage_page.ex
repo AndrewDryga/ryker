@@ -61,6 +61,8 @@ defmodule Ryker.ControlPlane.UsagePage do
       "</section><section class=\"usage-timing-panel\"><h2>Where the time went</h2>",
       timing(totals),
       "</section></div>",
+      outcomes(snapshot),
+      automation(snapshot),
       performance(Map.get(snapshot, :performance, []), snapshot),
       section("By account", "profiles", Map.get(snapshot, :profiles, []), snapshot, :profile),
       section(
@@ -92,6 +94,99 @@ defmodule Ryker.ControlPlane.UsagePage do
   end
 
   defp resolved_cost(_), do: []
+
+  @outcomes [
+    {:deployments, "Deployment checks",
+     "Completed rollout and apply checks with inspected supporting evidence"},
+    {:actionable, "Supported findings",
+     "backed by inspected evidence or an operator’s confirmation"},
+    {:without_findings, "No new finding",
+     "Completed requests with no retained finding beyond checkpoints in this window"},
+    {:superseded, "Superseded work", "Only turns replaced or cancelled before settlement"}
+  ]
+
+  def outcome_options,
+    do: for({key, label, _detail} <- @outcomes, do: {Atom.to_string(key), label, nil})
+
+  def outcome_name(value) do
+    Enum.find_value(@outcomes, "Unknown outcome", fn {key, label, _} ->
+      if Atom.to_string(key) == value, do: label
+    end)
+  end
+
+  defp outcomes(%{impact: impact} = snapshot) when map_size(impact) > 0 do
+    [
+      ~s(<section class="usage-section" id="usage-outcomes"><h2>Work outcomes</h2>),
+      ~s(<div class="table-wrap"><table class="usage-breakdown-table usage-users-table">),
+      "<thead><tr><th>Outcome</th><th>Requests</th><th>Cost</th><th>Average</th></tr></thead><tbody>",
+      for {key, label, detail} <- @outcomes, row = impact[key] do
+        [
+          ~s(<tr><td class="usage-identity">),
+          entity_link(label, %{outcome: Atom.to_string(key)}, snapshot),
+          secondary(
+            if(key == :actionable,
+              do: "#{Wording.count(row.units, "finding")} #{detail}",
+              else: detail
+            )
+          ),
+          "</td><td>",
+          e(Wording.number(row.requests)),
+          ~s(</td><td class="usage-money">),
+          e(Units.cost(row)),
+          ~s(</td><td class="usage-money">),
+          e(average_cost(row)),
+          average_unit(row, key),
+          "</td></tr>"
+        ]
+      end,
+      "</tbody></table></div>",
+      secondary(
+        "Groups overlap. Averages include only requests with priced work in this window."
+      ),
+      observations(snapshot),
+      "</section>"
+    ]
+  end
+
+  defp outcomes(snapshot), do: observations(snapshot)
+
+  defp average_unit(%{priced_units: 0}, _key), do: []
+
+  defp average_unit(_row, :actionable),
+    do: secondary("per finding")
+
+  defp average_unit(_row, _key), do: secondary("per request")
+
+  defp average_cost(%{priced_units: 0}), do: "—"
+
+  defp average_cost(row) do
+    amount = Decimal.add(row.cost_usd, row.estimated_cost_usd)
+    Units.money(Decimal.div(amount, row.priced_units), row.estimated > 0)
+  end
+
+  defp observations(snapshot), do: [repeats(snapshot[:lookups]), waiting(snapshot[:waiting])]
+
+  defp repeats(%{reads: reads, repeats: repeated}) when reads > 0 do
+    secondary(
+      "#{Wording.number(repeated)} of #{Wording.number(reads)} Emisar and GitHub lookups repeated the same saved arguments in the same scope."
+    )
+  end
+
+  defp repeats(_), do: []
+
+  defp waiting(%{measured: count, queued_ms: queued, overlap_ms: overlap})
+       when count > 0 and queued > 0 do
+    secondary(
+      "Requests from people spent #{Units.duration(queued)} in the worker queue. Recorded automation overlapped #{Units.duration(overlap)} of that time."
+    )
+  end
+
+  defp waiting(_), do: []
+
+  defp automation(%{automation: [_ | _] = rows} = snapshot),
+    do: section("By automation source", "automation", rows, snapshot, :automation)
+
+  defp automation(_), do: []
 
   defp performance([], _), do: []
 
@@ -199,19 +294,21 @@ defmodule Ryker.ControlPlane.UsagePage do
     Kit.empty_html(variant: :hint, icon: :usage, title: title, text: text)
   end
 
-  defp breakdown(rows, snapshot, :user) do
+  defp breakdown(rows, snapshot, kind) when kind in [:user, :automation] do
+    label = if kind == :user, do: "User", else: "Source"
+
     [
-      "<div class=\"table-wrap\"><table class=\"usage-breakdown-table usage-users-table\"><thead><tr><th>User</th><th>Requests</th><th>Tokens</th><th>Cost</th></tr></thead><tbody>",
+      "<div class=\"table-wrap\"><table class=\"usage-breakdown-table usage-users-table\"><thead><tr><th>#{label}</th><th>Requests</th><th>Tokens</th><th>Cost</th></tr></thead><tbody>",
       Enum.map(Enum.take(rows, 500), fn row ->
         [
           "<tr><td class=\"usage-identity\">",
-          identity(row, snapshot, :user),
+          identity(row, snapshot, kind),
           "</td><td>",
           primary(Wording.number(value(row, :requests)), ""),
           "</td><td>",
           primary(tokens(row, :tokens), ""),
           "</td><td class=\"usage-money\">",
-          e(money(row)),
+          e(Units.cost(row, kind == :automation)),
           "</td></tr>"
         ]
       end),
@@ -344,6 +441,28 @@ defmodule Ryker.ControlPlane.UsagePage do
   defp identity(row, snapshot, :kind),
     do: kind_link(row.work_kind, kind_name(row.work_kind), %{work_kind: row.work_kind}, snapshot)
 
+  defp identity(row, snapshot, :automation) do
+    label =
+      automation_name(
+        row.origin_source,
+        row.origin_workspace,
+        row.origin_actor,
+        row.verification,
+        row[:github_actor_login]
+      )
+
+    entity_link(
+      label,
+      %{
+        automation: row.origin_actor,
+        origin_source: row.origin_source,
+        origin_workspace: row.origin_workspace,
+        verification: row.verification
+      },
+      snapshot
+    )
+  end
+
   defp identity(row, snapshot, :user) do
     [
       entity_link(
@@ -354,6 +473,29 @@ defmodule Ryker.ControlPlane.UsagePage do
       source_line(row)
     ]
   end
+
+  def automation_name(source, workspace, actor, verification, login \\ nil) do
+    origin = automation_source(source, workspace, actor, login)
+
+    case verification do
+      "terraform_apply" -> "Terraform apply · " <> origin
+      "github_rollout" -> "GitHub rollout · " <> origin
+      "deployment_readiness" -> "Deployment readiness · " <> origin
+      "deployment" -> "Deployment · " <> origin
+      _ -> origin
+    end
+  end
+
+  defp automation_source("slack", workspace, actor, _login), do: Slack.name(workspace, actor)
+
+  defp automation_source("github", workspace, _actor, login) when is_binary(login),
+    do: "GitHub · #{workspace} · @#{login}"
+
+  defp automation_source(route, workspace, _actor, _login)
+       when route in ~w(webhook github) and is_binary(workspace),
+       do: "#{source_name(route)} · #{workspace}"
+
+  defp automation_source(source, _workspace, _actor, _login), do: source_name(source)
 
   # Where a user comes from, under the name in small grey text with the
   # place's mark. A Slack member's opens their profile; the name opens their
@@ -483,6 +625,7 @@ defmodule Ryker.ControlPlane.UsagePage do
   defp user(row), do: row.actor
 
   # Where a user comes from, said quietly under the name.
+  defp source_name(nil), do: "Automation"
   defp source_name("slack"), do: "Slack"
   defp source_name("control_plane"), do: "Chat"
   defp source_name("github"), do: "GitHub"

@@ -2,9 +2,9 @@ defmodule Ryker.Observability.Fleet do
   @moduledoc """
   The Coop worker fleet as readiness and metrics see it.
 
-  A worker counts only while its heartbeat is fresh, and is eligible only when
-  it serves this installation's workspace with every required capability and a
-  free session, turn and workspace slot. Storage is each worker's own
+  A fresh compatible worker can be temporarily occupied. Count it as
+  eligible only with a free session, turn and workspace slot and, when
+  reported, enough CPU and memory for a default job. Storage is each worker's own
   measurement: a worker that reported nothing is unknown and a stale heartbeat
   is a stale measurement, and neither is folded into the live totals as zero.
   """
@@ -57,12 +57,16 @@ defmodule Ryker.Observability.Fleet do
          {:ok, expired} <- Reads.count(expired_placements),
          {:ok, placements} <- Reads.counts(current_placements, :state) do
       fresh = Enum.filter(workers, &fresh?(&1, cutoff))
-      eligible = Enum.filter(fresh, &eligible?(&1, settings.workspace_ref, settings.capabilities))
+      compatible = Enum.filter(fresh, &compatible?(&1, settings))
+      eligible = Enum.filter(compatible, &available?/1)
+      receiving = if eligible == [], do: compatible, else: eligible
+      admission_storage = storage(receiving, cutoff, now)
 
       {:ok,
        %{
-         admission_storage: storage(eligible, cutoff, now),
-         capacity: capacity(eligible),
+         admission_storage: admission_storage,
+         capacity: capacity(compatible),
+         saturated: compatible != [] and eligible == [] and not refused?(admission_storage),
          checkpoints: %{
            latest_age_seconds: UTCDateTime.age_seconds(now, latest_checkpoint),
            total: checkpoints
@@ -86,26 +90,24 @@ defmodule Ryker.Observability.Fleet do
   end
 
   @doc """
-  Why a required fleet cannot start work, in a fixed order; a fleet this
-  installation does not execute on has no issues.
+  Faults on a required fleet, in a fixed order. Temporary saturation is
+  reported separately. A stalled queue or lease still fails readiness.
   """
   @spec issues(map(), pos_integer()) :: [atom()]
   def issues(%{required: false}, _stall_after_seconds), do: []
 
   def issues(fleet, stall_after_seconds) do
     checks = [
-      {fleet.eligible_workers == 0, :no_eligible_workers},
-      {fleet.capacity.session.free == 0, :no_session_capacity},
-      {fleet.capacity.turn.free == 0, :no_turn_capacity},
-      {fleet.capacity.workspace.free == 0, :no_workspace_capacity},
+      {not fleet.saturated and fleet.eligible_workers == 0, :no_eligible_workers},
+      {not fleet.saturated and fleet.capacity.session.free == 0, :no_session_capacity},
+      {not fleet.saturated and fleet.capacity.turn.free == 0, :no_turn_capacity},
+      {not fleet.saturated and fleet.capacity.workspace.free == 0, :no_workspace_capacity},
       # Slot capacity and storage are separate refusals. On 2026-09-13 every
       # Slack message stopped being processed while workers still advertised
       # free session slots, because Coop refused every workspace on the volume
       # watermark — and readiness said "ready" throughout. A fleet that cannot
       # allocate a workspace cannot start work, whatever its slot counts say.
-      {fleet.admission_storage.reporting > 0 and
-         fleet.admission_storage.refused >= fleet.admission_storage.reporting,
-       :no_workspace_storage},
+      {refused?(fleet.admission_storage), :no_workspace_storage},
       {fleet.expired_current_placements > 0, :expired_current_placements},
       {fleet.event_cursor_lag > 0, :event_cursor_lag},
       {fleet.oldest_queued_command_age_seconds > stall_after_seconds, :stalled_queued_commands}
@@ -113,6 +115,8 @@ defmodule Ryker.Observability.Fleet do
 
     for {true, issue} <- checks, do: issue
   end
+
+  defp refused?(storage), do: storage.reporting > 0 and storage.refused >= storage.reporting
 
   defp storage(workers, cutoff, now) do
     {reported, unreported} = Enum.split_with(workers, &is_map(&1.storage))
@@ -183,13 +187,38 @@ defmodule Ryker.Observability.Fleet do
 
   defp fresh?(_worker, _cutoff), do: false
 
-  defp eligible?(worker, workspace_ref, capabilities) do
-    worker.protocol_version == "2" and worker.workspace_ref == workspace_ref and
-      worker.state == :eligible and
+  defp compatible?(worker, settings) do
+    worker.protocol_version == "2" and worker.workspace_ref == settings.workspace_ref and
+      accepting?(worker) and capabilities?(worker, settings.capabilities) and
+      CoopFleet.Machine.available?(worker) and resources?(worker, :total)
+  end
+
+  defp accepting?(worker) do
+    worker.state in [:eligible, :busy] and provider_state(worker) in ["eligible", "busy"] and
       is_nil(worker.drain_requested_at) and is_nil(worker.admission_stopped_at) and
-      is_nil(worker.revoked_at) and
-      provider_state(worker) == "eligible" and capabilities?(worker, capabilities) and
-      Enum.all?(@slot_kinds, &(slot(worker, &1, :free) > 0))
+      is_nil(worker.revoked_at)
+  end
+
+  defp available?(worker) do
+    worker.state == :eligible and provider_state(worker) == "eligible" and
+      resources?(worker, :free)
+  end
+
+  # The heartbeat measures the default job. Placement still checks each
+  # exact job and unbound reservation under the worker lock.
+  defp resources?(worker, bound) do
+    Enum.all?(@slot_kinds, &(slot(worker, &1, bound) > 0)) and
+      machine_fits?(worker.capacity["machine"], bound)
+  end
+
+  defp machine_fits?(nil, _bound), do: true
+
+  defp machine_fits?(machine, bound) do
+    job = CoopFleet.JobTemplates.resources()
+    prefix = if bound == :free, do: "free_", else: ""
+
+    machine[prefix <> "cpu_millis"] >= job["cpu_millis"] and
+      machine[prefix <> "memory_bytes"] >= job["memory_bytes"]
   end
 
   defp capabilities?(worker, required) do

@@ -197,7 +197,11 @@ defmodule Ryker.ControlPlane.NativePagesTest do
 
   test "worker problems remain actionable without filling an empty inbox with decorative widgets" do
     # The old rail hid worker status at tablet widths and showed invented account status.
-    for fleet <- [%{required: true, eligible_workers: 0}, %{unavailable: true}] do
+    for fleet <- [
+          %{required: true, eligible_workers: 0},
+          %{unavailable: true},
+          %{required: true, eligible_workers: 0, saturated: true}
+        ] do
       html =
         render_component(&ActivityPage.render/1,
           fleet: fleet,
@@ -212,17 +216,26 @@ defmodule Ryker.ControlPlane.NativePagesTest do
 
       document = LazyHTML.from_fragment(html)
 
-      assert LazyHTML.query(document, ".kit-count[href='#workers'][data-tone=warn]")
+      tone = if fleet[:saturated], do: "busy", else: "warn"
+
+      assert LazyHTML.query(document, ".kit-count[href='#workers'][data-tone=#{tone}]")
              |> Enum.count() == 1
 
       # The row carries its two buttons, so its state sits beside its name.
-      assert LazyHTML.query(document, "#workers h3.entity-name .state-word[data-tone=warn]")
+      assert LazyHTML.query(document, "#workers h3.entity-name .state-word[data-tone=#{tone}]")
              |> Enum.count() == 1
 
       assert LazyHTML.query(document, "#workers a[href='/settings/advanced']") |> Enum.count() ==
                1
 
       assert LazyHTML.query(document, "#workers a[href='/working-copies']") |> Enum.count() == 1
+
+      if fleet[:saturated] do
+        assert html =~ "All workers are busy"
+        assert html =~ "queue"
+        refute html =~ "Needs attention"
+      end
+
       assert html =~ "No activity yet"
       refute html =~ "Coming up"
       refute html =~ "Test your ryker"

@@ -23,7 +23,13 @@ defmodule Ryker.Application do
         Ryker.PubSub,
         Ryker.CoopFleet.ModelPermitSupervisor,
         {Registry, keys: :unique, name: Ryker.CoopFleet.ServiceConnections},
-        {Ryker.LookupCache, [Ryker.Emisar.Tools, Ryker.GitHub.PublicRepositories]},
+        {Ryker.LookupCache,
+         [
+           Ryker.Emisar.Tools,
+           Ryker.Emisar.ActionInspections,
+           Ryker.GitHub.PublicRepositories,
+           Ryker.GitHub.Client.Actions
+         ]},
         ControlPlane.RepositoryChoices,
         {DynamicSupervisor, name: Ryker.Runtime.Supervisor, strategy: :one_for_one}
       ] ++ bundled_coop_reconciler() ++ runtime_owner()

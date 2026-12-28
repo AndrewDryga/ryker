@@ -18,7 +18,7 @@ defmodule Ryker.Work.Executor.Validation do
   alias Ryker.Repo
   alias Ryker.Work.{Custody, FailureCause, OperationKeys}
   alias Ryker.Work.Executor.{Remote, States}
-  alias Ryker.Work.{Recheck, StateBinding, Validator}
+  alias Ryker.Work.{Recheck, StateBinding, Validator, Verification}
 
   @terminal_turn_states States.terminal()
   @turn_waiting_states States.waiting()
@@ -53,7 +53,8 @@ defmodule Ryker.Work.Executor.Validation do
 
   defp validate_and_freeze(claim, requirements, artifacts, workspace, settings) do
     with :ok <- unchanged_workspace_requirements(claim, requirements),
-         :ok <- Ryker.Work.ThreadUpdates.before_final(claim) do
+         :ok <- Ryker.Work.ThreadUpdates.before_final(claim),
+         :ok <- Verification.check_candidate(claim) do
       case validate(claim, claim.turn.candidate, artifacts, workspace, settings) do
         {:accept, result} -> freeze_verdict(claim, :accept, result)
         {:reject, violations} -> freeze_verdict(claim, {:reject, violations}, nil)
@@ -90,6 +91,7 @@ defmodule Ryker.Work.Executor.Validation do
     with {:ok, context} <- validation_context(claim, artifacts, workspace, settings),
          {:accept, %{final: final, result: result}} <-
            Validator.validate(message, context, Repo.now!()),
+         :ok <- Verification.validate(claim, final),
          :ok <- Recheck.validate(claim, final, result),
          :ok <- GitHub.ReviewFollowup.before_complete(claim, final.state),
          selected = Enum.filter(artifacts, &(&1["id"] in final.artifact_refs)),

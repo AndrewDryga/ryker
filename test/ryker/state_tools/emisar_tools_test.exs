@@ -64,6 +64,128 @@ defmodule Ryker.StateTools.EmisarToolsTest do
                      }}
   end
 
+  # 13 reviews asked for action definitions 168 times with 35 distinct
+  # argument sets. The runner list can change even while the pack stays put.
+  test "related reviews get the exact inspection with fresh runners and their own receipt" do
+    connect!("https://inspection.example/api/mcp/rpc")
+    prior = bound_options(claim!("first", "ops"))
+    current = bound_options(claim!("related", "ops"))
+    {search, args, result} = inspection()
+    send(self(), {:inspection, "get_action", result})
+    assert call(prior, "get_action", args)["structuredContent"] == result
+
+    fresh = %{result | "compatible_runners" => []}
+    send(self(), {:inspection, "find_actions", search})
+    send(self(), {:inspection, "get_action", fresh})
+    answer = call(current, "find_actions", %{"query" => "metric descriptors"})
+    assert answer["structuredContent"] == search
+    assert [_, %{"text" => attachment}] = answer["content"]
+    assert Jason.decode!(attachment) == %{"inspected_action" => fresh}
+    calls = Ryker.StateTools.CallLog.list_for_episode(current.binding.episode.id)
+
+    assert Enum.any?(
+             calls,
+             &(&1.tool == "get_action" and &1.arguments == args and &1.status == "completed")
+           )
+
+    assert length(calls) == 2
+  end
+
+  test "another key or another immutable pack cannot inherit an inspection" do
+    connect!("https://inspection.example/api/mcp/rpc")
+    options = bound_options(claim!("other", "ops"))
+    {search, args, result} = inspection()
+    send(self(), {:inspection, "get_action", result})
+    assert call(options, "get_action", args)["structuredContent"] == result
+    changed = String.replace(args["pack_ref"], "sha256:a", "sha256:b")
+
+    other =
+      search
+      |> Map.update!("candidates", fn [candidate] ->
+        [
+          candidate
+          |> Map.put("pack_ref", changed)
+          |> put_in(["next", "arguments", "pack_ref"], changed)
+        ]
+      end)
+
+    send(self(), {:inspection, "find_actions", other})
+
+    assert %{"structuredContent" => ^other, "content" => [%{"text" => _}]} =
+             call(options, "find_actions", %{"query" => "metric descriptors"})
+
+    assert {:ok, _} = Credentials.put(:emisar, "production", Ecto.UUID.generate(), @actor)
+    send(self(), {:inspection, "find_actions", search})
+
+    assert %{"structuredContent" => ^search, "content" => [%{"text" => _}]} =
+             call(options, "find_actions", %{"query" => "metric descriptors"})
+  end
+
+  test "a refused inspection cannot return another review's previously visible runners" do
+    connect!("https://inspection.example/api/mcp/rpc")
+    options = bound_options(claim!("denied", "ops"))
+    {search, args, result} = inspection()
+    send(self(), {:inspection, "get_action", result})
+    assert call(options, "get_action", args)["structuredContent"] == result
+    send(self(), {:inspection, "find_actions", search})
+
+    send(
+      self(),
+      {:inspection, "get_action", %{"ok" => false, "error" => %{"code" => "not_allowed"}}}
+    )
+
+    answer = call(options, "find_actions", %{"query" => "metric descriptors"})
+    refute Jason.encode!(answer) =~ "compatible_runners"
+    calls = Ryker.StateTools.CallLog.list_for_episode(options.binding.episode.id)
+    assert Enum.any?(calls, &(&1.tool == "get_action" and &1.status == "failed"))
+    assert [_, %{"text" => refusal}] = answer["content"]
+
+    assert %{"inspected_action" => %{"ok" => false, "error" => %{"code" => "not_allowed"}}} =
+             Jason.decode!(refusal)
+
+    # No further automatic retry until a successful explicit inspection.
+    send(self(), {:inspection, "find_actions", search})
+
+    assert %{"structuredContent" => ^search, "content" => [%{"text" => _}]} =
+             call(options, "find_actions", %{"query" => "metric descriptors"})
+  end
+
+  test "direct refusal stops follow-up inspections and a shadow turn cannot request one" do
+    connect!("https://inspection.example/api/mcp/rpc")
+    live = bound_options(claim!("live", "ops"))
+    shadow = bound_options(claim!("evaluation", "ops", execution_mode: :shadow))
+    {search, args, result} = inspection()
+
+    send(self(), {:inspection, "get_action", result})
+    assert call(live, "get_action", args)["structuredContent"] == result
+    send(self(), {:inspection, "find_actions", search})
+
+    assert %{"structuredContent" => ^search, "content" => [%{"text" => _}]} =
+             call(shadow, "find_actions", %{"query" => "metric descriptors"})
+
+    send(
+      self(),
+      {:inspection, "get_action", %{"ok" => false, "error" => %{"code" => "not_allowed"}}}
+    )
+
+    assert call(live, "get_action", args)["isError"]
+    send(self(), {:inspection, "find_actions", search})
+
+    assert %{"structuredContent" => ^search, "content" => [%{"text" => _}]} =
+             call(live, "find_actions", %{"query" => "metric descriptors"})
+
+    calls = Ryker.StateTools.CallLog.list_for_episode(live.binding.episode.id)
+    assert Enum.count(calls, &(&1.tool == "get_action")) == 2
+  end
+
+  defp inspection do
+    %{"candidate" => candidate, "inspection" => result} =
+      File.read!("testdata/emisar/action_inspection.json") |> Jason.decode!()
+
+    search = %{find_actions() | "candidates" => [candidate], "next" => nil}
+    {search, candidate["next"]["arguments"], result}
+  end
+
   # An evaluation run only observes. It was offered the approval receipt it
   # could never record (2026-10-04 review).
   test "an evaluation run in an environment with Emisar is not offered the approval receipt" do
@@ -134,6 +256,38 @@ defmodule Ryker.StateTools.EmisarToolsTest do
     assert message =~ "Do not repeat"
     assert_received {:emisar_mcp, %{body: %{"method" => "tools/call"}, headers: headers}}
     assert {"emisar-operation-id", operation_id} in headers
+    refute_received {:emisar_mcp, %{body: %{"method" => "tools/call"}}}
+  end
+
+  test "a live verifier keeps Emisar policy and operation tracking but cannot register an approval" do
+    connect!("https://silent.example/api/mcp/rpc")
+    claim = claim!("verifier", "ops")
+    pin = %{"kind" => "deployment", "opening" => claim.turn.turn_ref}
+    claim = put_in(claim.session.verification, pin)
+    options = bound_options(claim)
+    names = options |> list() |> Enum.map(& &1["name"])
+    refute "record_emisar_approval" in names
+    assert Enum.filter(names, &(&1 in @emisar_names)) == @emisar_names
+
+    assert %{"isError" => true, "structuredContent" => %{"error" => "unknown_tool"}} =
+             call(options, "record_emisar_approval", %{})
+
+    assert %{
+             "structuredContent" => %{
+               "error" => %{"code" => "emisar_no_answer", "operation_id" => operation}
+             }
+           } =
+             call(options, "run_action", run_arguments())
+
+    assert_received {:emisar_mcp, %{body: %{"method" => "tools/call"}, headers: headers}}
+    assert {"emisar-operation-id", operation} in headers
+
+    recheck = bound_options(put_in(claim.turn.turn_ref, "turn:recheck:verify"))
+    refute Enum.any?(list(recheck), &(&1["name"] == "run_action"))
+
+    assert %{"isError" => true, "structuredContent" => %{"error" => "unknown_tool"}} =
+             call(recheck, "run_action", run_arguments())
+
     refute_received {:emisar_mcp, %{body: %{"method" => "tools/call"}}}
   end
 

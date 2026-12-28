@@ -2,7 +2,7 @@ defmodule Ryker.Work.Custody.Claims do
   @moduledoc """
   Worker claims and the fenced lease on one turn.
 
-  A worker claims the least recently updated eligible episode under
+  A worker claims the next eligible episode in priority order under
   `FOR UPDATE SKIP LOCKED`, checks its owning turn again under the turn's own
   lock, starts or resumes one attempt, and holds an opaque lease that it renews
   while healthy, yields at the end of a polling window, or defers after a

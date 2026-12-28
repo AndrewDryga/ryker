@@ -13,6 +13,7 @@ defmodule Ryker.StateTools.RouterTest do
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Fixtures.Publication, as: PublicationFixture
   alias Ryker.Fixtures.WorkSessions
+  alias Ryker.GitHub.Client, as: GitHubClient
   alias Ryker.Inspectors
   alias Ryker.Knowledge.KnowledgeSnapshot
   alias Ryker.Publication
@@ -22,7 +23,8 @@ defmodule Ryker.StateTools.RouterTest do
   alias Ryker.Schedules.Schedule
   alias Ryker.Settings
   alias Ryker.Slack.ChannelMembership
-  alias Ryker.StateTools.{FixedTools, Router, Tools, ToolVisibility}
+  alias Ryker.StateTools.{DiagnosticSources, FixedTools, Router, Tools, ToolVisibility}
+  alias Ryker.TestSupport.GitHubRequester
   alias Ryker.Work.{Custody, Prompt}
 
   @options Router.init(cursor_secret: Ryker.Secret.new("trusted-state-tools-token"))
@@ -190,6 +192,58 @@ defmodule Ryker.StateTools.RouterTest do
     end
   end
 
+  # Each deployment in a burst needs an independent check. A verifier must
+  # never multiply posts, requests for input or CI reruns across the burst.
+  test "a live deployment verifier can read, record evidence and wait, without platform writes" do
+    claim = claim!("verifier")
+    pin = %{"kind" => "deployment", "opening" => claim.turn.turn_ref}
+    claim = put_in(claim.session.verification, pin)
+    assert claim.episode.execution_mode == :live
+
+    writes =
+      ~w(post_slack_message post_slack_update set_slack_reaction rerun_github_ci cancel_github_ci submit_github_review unknown_capability)
+
+    schema = %{
+      "description" => "Test platform capability.",
+      "inputSchema" => %{"additionalProperties" => false, "properties" => %{}, "type" => "object"}
+    }
+
+    options =
+      Router.init(
+        binding: bound_options(claim).binding,
+        additional_tools: Enum.map(["read_github_ci" | writes], &Map.put(schema, "name", &1)),
+        additional_call: fn
+          "read_github_ci", _, _ -> {:ok, %{"status" => "completed"}}
+          _, _, _ -> flunk("a verifier called an effectful platform tool")
+        end
+      )
+
+    assert %{"result" => %{"tools" => tools}} =
+             rpc("tools/list", %{}, options).resp_body |> Jason.decode!()
+
+    assert Enum.map(tools, & &1["name"]) == ~w(
+      get_work_state read_skill cite_source record_finding wait_for list_automations
+      get_automation plan_goal update_goal search_memory record_guidance_result read_github_ci
+    )
+
+    call = fn name ->
+      rpc("tools/call", %{"arguments" => %{}, "name" => name}, options).resp_body
+      |> Jason.decode!()
+      |> get_in(["result", "structuredContent"])
+    end
+
+    assert call.("read_github_ci") == %{"status" => "completed"}
+
+    for name <-
+          writes ++
+            ~w(request_input request_task propose_automation propose_memory remember_answer record_feedback) do
+      assert call.(name) == %{"error" => "unknown_tool"}
+    end
+
+    assert Tools.call("request_input", %{}, options) == {:error, "unknown_tool"}
+    assert_observational(put_in(claim.turn.turn_ref, "turn:recheck:verification"))
+  end
+
   defp assert_observational(claim) do
     options = bound_options(claim)
     list = rpc("tools/list", %{}, options)
@@ -342,6 +396,135 @@ defmodule Ryker.StateTools.RouterTest do
       assert Ryker.Work.Recheck.settlement(episode, claim.turn, result) ==
                {:error, :work_recheck_unresolved}
     end
+  end
+
+  # Successful workflows have no failed-job log. Requiring one as the only
+  # source forced a second investigation even when CI was the whole check.
+  test "only the latest successful CI listing on this turn verifies the exact repository and commit" do
+    claim = claim!("ci-proof")
+    sha = String.duplicate("a", 40)
+    repo = "octo/example"
+    url = "https://github.com/octo/example/actions/runs/91"
+
+    run = %{
+      "conclusion" => "success",
+      "head_sha" => sha,
+      "html_url" => url,
+      "id" => 91,
+      "name" => "test",
+      "repository" => %{"full_name" => repo},
+      "run_attempt" => 2,
+      "status" => "completed"
+    }
+
+    pending = %{run | "status" => "in_progress", "conclusion" => nil, "run_attempt" => 3}
+    other = %{run | "html_url" => "https://github.com/octo/other/actions/runs/91"}
+    response = fn body -> {:ok, %{body: body, headers: [], status: 200}} end
+    listing = fn item -> response.(%{"total_count" => 1, "workflow_runs" => [item]}) end
+
+    {:ok, http} =
+      GitHubRequester.start([
+        response.(run),
+        response.(%{"total_count" => 0, "jobs" => []}),
+        listing.(run),
+        listing.(pending),
+        listing.(other),
+        listing.(run),
+        {:ok, %{status: 403, body: %{"message" => "Access revoked"}, headers: []}}
+      ])
+
+    {:ok, client} = GitHubClient.new(http: http, requester: GitHubRequester)
+    options = ci_options(claim, client, repo)
+
+    call = fn name, args ->
+      rpc("tools/call", %{"name" => name, "arguments" => args}, options).resp_body
+      |> Jason.decode!()
+      |> get_in(["result", "structuredContent"])
+    end
+
+    list = fn -> call.("find_github_ci", %{"head_sha" => sha}) end
+    read = call.("read_github_ci", %{"run_id" => 91, "attempt" => 2})
+    assert %{"source_ref" => ^url, "source_excerpt" => line} = read["run"]
+    assert line =~ repo and line =~ sha and line =~ "attempt 2"
+
+    cite = fn excerpt, subject ->
+      result =
+        call.("cite_source", %{
+          "observation" => "The workflow succeeded.",
+          "relation" => "supports",
+          "source_ref" => url,
+          "source_excerpt" => excerpt,
+          "subject" => subject,
+          "supersedes" => []
+        })
+
+      [row] = Ryker.Records.DiagnosticEvidence.cited(claim.episode.id, [result["record_ref"]])
+      row
+    end
+
+    row = cite.(line, "Read exact attempt")
+    assert row.directly_observed
+    refute DiagnosticSources.successful_ci?(row, repo, sha)
+    assert %{"runs" => [%{"source_ref" => ^url, "source_excerpt" => ^line}]} = list.()
+    row = cite.(line, "Latest CI run")
+    assert DiagnosticSources.successful_ci?(row, repo, sha)
+    refute DiagnosticSources.successful_ci?(row, "octo/other", sha)
+    refute DiagnosticSources.successful_ci?(row, repo, String.duplicate("b", 40))
+    refute DiagnosticSources.successful_ci?(%{row | turn_id: Ecto.UUID.generate()}, repo, sha)
+    refute cite.(line <> " altered", "Altered source").directly_observed
+
+    # One green workflow cannot speak for its sibling, even at the very same SHA.
+    verify = fn content ->
+      input = %{"current" => true, "content" => %{"content" => content}}
+      submission = %{"context" => %{"inputs" => %{"items" => [input]}}}
+      pin = %{"kind" => "deployment_readiness", "opening" => claim.turn.turn_ref}
+      claim = put_in(claim.session.verification, pin)
+      claim = put_in(claim.turn.submission, submission)
+      Ryker.Work.Verification.validate(claim, %{state: :complete, record_refs: [row.ref]})
+    end
+
+    report = %{"text" => "Ready to deploy #{sha}", "blocks" => [%{"url" => url}]}
+    escalate = {:error, :work_verification_escalated}
+    assert verify.(report) == :ok
+    assert verify.(%{"text" => "#{url} #{sha}"}) == :ok
+    assert verify.(%{"text" => "https://github.com/#{repo}/actions/runs/92 #{sha}"}) == escalate
+    assert verify.(%{"text" => "#{url} #{String.duplicate("b", 40)}"}) == escalate
+
+    assert verify.(%{"text" => "https://github.com/octo/other/actions/runs/91 #{sha}"}) ==
+             escalate
+
+    assert verify.(%{"text" => "https://github.com/#{repo} #{sha}"}) == escalate
+
+    assert %{"runs" => [retry]} = list.()
+    refute Map.has_key?(retry, "source_ref")
+    assert verify.(report) == escalate
+    refute DiagnosticSources.successful_ci?(row, repo, sha)
+    assert %{"runs" => [crossed]} = list.()
+    refute Map.has_key?(crossed, "source_ref")
+    assert %{"runs" => [%{"source_ref" => ^url}]} = list.()
+    assert DiagnosticSources.successful_ci?(row, repo, sha)
+    assert %{"error" => _} = list.()
+    refute DiagnosticSources.successful_ci?(row, repo, sha)
+  end
+
+  defp ci_options(claim, client, repo) do
+    schema = %{"description" => "CI", "inputSchema" => %{"type" => "object"}}
+    tools = Enum.map(~w(find_github_ci read_github_ci), &Map.put(schema, "name", &1))
+
+    Router.init(
+      binding: bound_options(claim).binding,
+      additional_tools: tools,
+      additional_call: fn
+        "find_github_ci", args ->
+          case GitHubClient.find_ci_runs(client, repo, args["head_sha"]) do
+            {:ok, result} -> {:ok, result}
+            {:error, _} -> {:error, "unavailable"}
+          end
+
+        "read_github_ci", args ->
+          GitHubClient.read_ci_attempt(client, repo, args["run_id"], args["attempt"])
+      end
+    )
   end
 
   test "source citations accept a short human-readable subject" do

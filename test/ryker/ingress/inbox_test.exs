@@ -596,6 +596,57 @@ defmodule Ryker.Ingress.InboxTest do
     assert next.revision == 1_001
   end
 
+  # A deployment burst filled all four available worker slots. An addressed
+  # question in another conversation should reach routing first.
+  test "routing gives people a bounded lead without passing older messages in their channel" do
+    assert {:ok, %{entry: routine}} = Inbox.record(input!(event_ref: "Ev-first"))
+    human = %{kind: :user, ref: "U123"}
+
+    assert {:ok, _} =
+             Inbox.record(
+               input!(actor: human, event_ref: "Ev-second", message_ref: "1787832001.000100"),
+               slack_audience: :mention,
+               slack_bot_user_ref: "UBOT"
+             )
+
+    assert {:ok, %{entry: question}} =
+             Inbox.record(
+               input!(
+                 actor: human,
+                 channel_ref: "C789",
+                 event_ref: "Ev-third",
+                 message_ref: "1787832002.000100"
+               ),
+               slack_audience: :mention,
+               slack_bot_user_ref: "UBOT"
+             )
+
+    assert {:ok, %{entry: first}} = Inbox.claim_next("router", DateTime.add(Repo.now!(), 10), 60)
+    assert first.id == question.id
+    assert {:ok, %{entry: second}} = Inbox.claim_next("router", DateTime.add(Repo.now!(), 10), 60)
+    assert second.id == routine.id
+  end
+
+  test "a stream of new questions cannot starve an older automated input" do
+    assert {:ok, %{entry: routine}} = Inbox.record(input!(event_ref: "Ev-first"))
+    old = DateTime.add(Repo.now!(), -3600)
+    Repo.update_all(from(e in Entry, where: e.id == ^routine.id), set: [inserted_at: old])
+
+    assert {:ok, _} =
+             Inbox.record(
+               input!(
+                 actor: %{kind: :user, ref: "U123"},
+                 channel_ref: "C789",
+                 event_ref: "Ev-person"
+               ),
+               slack_audience: :direct,
+               slack_bot_user_ref: "UBOT"
+             )
+
+    assert {:ok, %{entry: first}} = Inbox.claim_next("router", DateTime.add(Repo.now!(), 10), 60)
+    assert first.id == routine.id
+  end
+
   test "claims the oldest eligible input and fences retry updates with its lease" do
     assert {:ok, %{entry: first}} = Inbox.record(input!(event_ref: "Ev-first"))
 

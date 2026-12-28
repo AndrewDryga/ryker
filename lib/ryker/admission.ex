@@ -46,6 +46,7 @@ defmodule Ryker.Admission do
       Enum.map(context.repository_choices, & &1["ref"]),
       Context.sentiment_offered?(context)
     )
+    |> Decision.verification_schema(context.input_entry)
     |> Decision.observation_schema(context.input_entry)
     |> Decision.slack_reply_schema(context.input_entry)
     |> Ryker.Admission.BatchRouting.schema(context.batch_inputs)
@@ -340,6 +341,7 @@ defmodule Ryker.Admission do
   def validate(%Context{} = context, %Decision{} = decision) do
     with :ok <- reauthorize_work_scope(context),
          {:ok, decision} <- Decision.prepare(decision),
+         :ok <- Decision.validate_verification(context.input_entry, decision),
          :ok <- Decision.validate_observation(context.input_entry, decision),
          :ok <- Decision.validate_slack_reply(context.input_entry, decision),
          :ok <- Ryker.Admission.BatchRouting.validate_selection(context, decision),
@@ -1553,6 +1555,7 @@ defmodule Ryker.Admission do
            authority_digest: Map.get(work_policy, :authority_digest),
            environment_ref: Map.get(work_policy, :environment_ref),
            ready: true,
+           verification: work_policy[:verification],
            repository_context: Map.get(work_policy, :repository_context),
            repository_ref: Map.get(work_policy, :repository_ref),
            repository_source: decision.repository_source

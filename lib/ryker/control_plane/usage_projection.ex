@@ -2,24 +2,32 @@ defmodule Ryker.ControlPlane.UsageProjection do
   @moduledoc "Comparable usage breakdowns from the same deduplicated execution ledger."
   alias Ryker.Accounting
   alias Ryker.ControlPlane.{Activity, GitHubNames, RepositoryNames, Usage}
+  alias Ryker.ControlPlane.Usage.Impact
   alias Ryker.Repo
   alias Ryker.Work
 
-  @filters %{
-    "usage_profile" => :profile,
-    "usage_provider" => :provider,
-    "usage_model" => :model,
-    "usage_effort" => :effort,
-    "usage_channel" => :conversation_ref,
-    "usage_repository" => :repository_ref,
-    "usage_work_kind" => :work_kind,
-    "usage_actor" => :actor,
-    "usage_actor_kind" => :actor_kind,
-    "usage_workspace" => :workspace,
-    "usage_source" => :source
+  @automation_filters %{
+    "usage_automation" => :origin_actor,
+    "usage_origin_source" => :origin_source,
+    "usage_origin_workspace" => :origin_workspace,
+    "usage_verification" => :verification
   }
 
-  def filter_keys, do: Map.keys(@filters) ++ ["usage_window"]
+  @filters Map.merge(@automation_filters, %{
+             "usage_profile" => :profile,
+             "usage_provider" => :provider,
+             "usage_model" => :model,
+             "usage_effort" => :effort,
+             "usage_channel" => :conversation_ref,
+             "usage_repository" => :repository_ref,
+             "usage_work_kind" => :work_kind,
+             "usage_actor" => :actor,
+             "usage_actor_kind" => :actor_kind,
+             "usage_workspace" => :workspace,
+             "usage_source" => :source
+           })
+
+  def filter_keys, do: Map.keys(@filters) ++ ["usage_window", "usage_outcome"]
   def filtered?(params), do: Enum.any?(filter_keys(), &Map.has_key?(params, &1))
 
   def link_params(params),
@@ -61,6 +69,7 @@ defmodule Ryker.ControlPlane.UsageProjection do
         |> since()
         |> Accounting.Execution.Query.ledger(mode)
         |> Usage.Query.dimensions()
+        |> impact_filter(params)
 
       selected =
         Enum.reduce(@filters, executions, fn {key, field}, selected ->
@@ -71,6 +80,14 @@ defmodule Ryker.ControlPlane.UsageProjection do
     else
       query
     end
+  end
+
+  defp impact_filter(query, params) do
+    automated = Enum.any?(Map.keys(@automation_filters), &Map.has_key?(params, &1))
+    outcome = Map.has_key?(params, "usage_outcome")
+    query = if automated or outcome, do: Impact.Query.attributed(query), else: query
+    query = if automated, do: Impact.Query.automated(query), else: query
+    if outcome, do: Impact.Query.in_metric(query, params["usage_outcome"]), else: query
   end
 
   defp filter_dimension(query, field, {:ok, value})
@@ -87,10 +104,11 @@ defmodule Ryker.ControlPlane.UsageProjection do
   def since("30d"), do: DateTime.add(DateTime.utc_now(), -30, :day)
   def since(_), do: DateTime.add(DateTime.utc_now(), -7, :day)
 
-  def snapshot(query) do
-    prices = Accounting.Pricing.used(query)
-    resolved = query |> Usage.Query.resolved_cost() |> Repo.one!()
-    query = Usage.Query.dimensions(query)
+  def snapshot(ledger) do
+    prices = Accounting.Pricing.used(ledger)
+    resolved = ledger |> Usage.Query.resolved_cost() |> Repo.one!()
+    query = Usage.Query.dimensions(ledger)
+    totals = totals(query)
 
     targets =
       groups(query, [:execution_target])
@@ -101,7 +119,7 @@ defmodule Ryker.ControlPlane.UsageProjection do
       end)
 
     %{
-      totals: totals(query),
+      totals: totals,
       resolved: resolved,
       profiles: groups(query, [:provider, :profile]),
       targets: targets,
@@ -111,9 +129,34 @@ defmodule Ryker.ControlPlane.UsageProjection do
       repositories: query |> groups([:repository_ref]) |> named_repositories(),
       kinds: groups(query, [:work_kind]),
       users:
-        query |> Usage.Query.people() |> groups([:source, :workspace, :actor]) |> named_users(),
+        query |> Usage.Query.people() |> groups([:source, :workspace, :actor]) |> named_actors(),
       days: days(query),
       prices: prices
+    }
+    |> Map.merge(impact(ledger, totals.work))
+  end
+
+  defp impact(_ledger, 0), do: %{automation: [], impact: %{}, lookups: nil, waiting: nil}
+
+  defp impact(ledger, _count) do
+    work = Impact.Query.attributed(ledger)
+    outcomes = work |> Impact.Query.outcomes() |> Repo.all() |> Map.new()
+
+    metrics =
+      for key <- Impact.Query.metrics(),
+          row = outcomes[Atom.to_string(key)],
+          into: %{},
+          do: {key, row}
+
+    %{
+      automation:
+        work
+        |> Impact.Query.automated()
+        |> groups([:origin_actor, :origin_source, :origin_workspace, :verification])
+        |> named_actors(:origin_source, :origin_actor),
+      impact: metrics,
+      lookups: ledger |> Impact.Query.lookups() |> Repo.one!(),
+      waiting: work |> Impact.Query.waiting() |> Repo.one!()
     }
   end
 
@@ -135,7 +178,7 @@ defmodule Ryker.ControlPlane.UsageProjection do
 
     rows
     |> include_selected_github_user(params)
-    |> named_users()
+    |> named_actors()
   end
 
   # An older selection linked from Usage can be outside the bounded Activity menu.
@@ -151,13 +194,16 @@ defmodule Ryker.ControlPlane.UsageProjection do
 
   defp include_selected_github_user(rows, _params), do: rows
 
-  defp named_users(rows) do
-    github_rows = Enum.filter(rows, &(&1.source == "github"))
-    logins = GitHubNames.read(Enum.map(github_rows, & &1.actor))
+  defp named_actors(rows, source \\ :source, actor \\ :actor) do
+    accounts = for row <- rows, row[source] == "github", do: row[actor]
+    logins = GitHubNames.read(accounts)
 
     Enum.map(rows, fn
-      %{source: "github", actor: actor} = row -> Map.put(row, :github_actor_login, logins[actor])
-      row -> row
+      %{^source => "github", ^actor => account} = row ->
+        Map.put(row, :github_actor_login, logins[account])
+
+      row ->
+        row
     end)
   end
 

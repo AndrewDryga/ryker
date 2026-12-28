@@ -202,6 +202,29 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
 
   def ordered_by_id(queryable), do: order_by(queryable, [ingress_inbox_entries: e], asc: e.id)
 
+  # Keep the conversation predecessor fence in claimable_at/1. The credit
+  # only orders different conversations and eventually expires against age.
+  def ordered_for_admission(queryable) do
+    from(e in queryable,
+      order_by: [
+        asc:
+          fragment(
+            """
+            ? - CASE
+              WHEN ? = 'live' AND ? = 'user'
+              THEN interval '15 minutes'
+              ELSE interval '0'
+            END
+            """,
+            e.inserted_at,
+            e.execution_mode,
+            e.actor_kind
+          ),
+        asc: e.id
+      ]
+    )
+  end
+
   def ordered_by_oldest(queryable),
     do: order_by(queryable, [ingress_inbox_entries: e], asc: e.inserted_at, asc: e.id)
 
@@ -491,15 +514,14 @@ defmodule Ryker.Ingress.Inbox.Entry.Query do
   end
 
   @doc """
-  The newest earlier revision of `entry`'s message, in its execution mode,
-  that a later revision set aside.
+  The immediately preceding revision in the same execution mode.
   """
-  def superseded_earlier_revision(entry) do
+  def preceding_revision(entry) do
     from([ingress_inbox_entries: e] in all(),
       where:
         e.source_kind == ^entry.source_kind and e.source_ref == ^entry.source_ref and
           e.native_input_id == ^entry.native_input_id and e.revision < ^entry.revision and
-          e.execution_mode == ^entry.execution_mode and e.status == :superseded,
+          e.execution_mode == ^entry.execution_mode,
       order_by: [desc: e.revision],
       limit: 1
     )

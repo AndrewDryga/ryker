@@ -29,6 +29,21 @@ defmodule Ryker.ControlPlane.ProductReadinessTest do
     assert readiness.slack.state == :ready
   end
 
+  # Exhausting the last worker slot stopped chat from accepting a question
+  # even though the controller could safely keep it in its durable queue.
+  test "a busy fleet accepts chat and keeps the real Slack connection state" do
+    ready =
+      ProductReadiness.from(
+        %{slack: %{enabled: true}},
+        {:ok, %{eligible_workers: 0, required: true, saturated: true}},
+        %{chat_profile: @profile, slack_configured: true, slack_connected: false}
+      )
+
+    assert ready.chat.state == :ready
+    assert ready.chat.detail =~ "queue"
+    assert ready.slack.state == :connecting
+  end
+
   test "saved connections never masquerade as runtime readiness" do
     snapshot = %{slack: %{enabled: true}}
 

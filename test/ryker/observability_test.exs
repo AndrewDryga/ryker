@@ -310,6 +310,7 @@ defmodule Ryker.ObservabilityTest do
         "ryker_coop_fleet_fresh_workers 1",
         "ryker_coop_fleet_stale_workers 0",
         "ryker_coop_fleet_eligible_workers 1",
+        "ryker_coop_fleet_saturated 0",
         "ryker_coop_fleet_current_placements 0",
         "ryker_coop_fleet_expired_current_placements 0",
         "ryker_coop_fleet_event_cursor_lag 0",
@@ -639,6 +640,84 @@ defmodule Ryker.ObservabilityTest do
 
     assert Repo.query!("SELECT cycle_count FROM ryker_runtime_progress WHERE lane = 'learning'").rows ==
              [[2]]
+  end
+
+  # A rollout filled the workers and made /readyz return 503 while all four
+  # jobs were progressing. Broken workers and storage refusals must still fail it.
+  test "temporary slot saturation stays ready and exposes the capacity shortage" do
+    workspace = "workspace-saturated"
+    worker = "worker-saturated"
+
+    assert {:ok, client} =
+             Client.new(capability_names: ["controller-tools"], workspace_ref: workspace)
+
+    Config.put_override(:work, %{api: Client, client: client})
+    assert {:ok, _} = CoopWorkers.authorize(worker, workspace, digest(worker))
+
+    poll =
+      fleet_poll(worker, workspace)
+      |> put_in(["worker", "capacity", "turn_slots_free"], 0)
+      |> put_in(["worker", "capacity", "state"], "busy")
+      |> put_in(["worker", "state"], "busy")
+
+    assert {:ok, _} = ControlPlane.handle_poll_certificate(worker, poll)
+    assert {:ok, readiness} = Observability.ready(check_progress: false, check_runtimes: false)
+    assert readiness.fleet.saturated
+    assert readiness.fleet.eligible_workers == 0
+    assert readiness.fleet.capacity.turn.total == 4
+    assert {:ok, metrics} = Observability.metrics()
+    assert metrics =~ "ryker_coop_fleet_saturated 1"
+
+    refused =
+      storage_poll(worker, workspace, 0, "refused")
+      |> put_in(["worker", "capacity", "turn_slots_free"], 0)
+
+    assert {:ok, _} = ControlPlane.handle_poll_certificate(worker, refused)
+    assert {:error, broken} = Observability.ready(check_progress: false, check_runtimes: false)
+    assert :no_workspace_storage in broken.fleet_issues
+    refute broken.fleet.saturated
+  end
+
+  test "machine saturation is distinct from an undersized worker or missing machine report" do
+    workspace = "workspace-machine"
+    worker = "worker-machine"
+
+    assert {:ok, client} =
+             Client.new(capability_names: ["controller-tools"], workspace_ref: workspace)
+
+    Config.put_override(:work, %{api: Client, client: client})
+    assert {:ok, _} = CoopWorkers.authorize(worker, workspace, digest(worker))
+
+    machine = %{
+      "daemon" => String.duplicate("a", 64),
+      "cpu_millis" => 3000,
+      "free_cpu_millis" => 0,
+      "memory_bytes" => 8_589_934_592,
+      "free_memory_bytes" => 4_294_967_296
+    }
+
+    poll = put_in(fleet_poll(worker, workspace), ["worker", "capacity", "machine"], machine)
+    assert {:ok, _} = ControlPlane.handle_poll_certificate(worker, poll)
+    assert {:ok, readiness} = Observability.ready(check_progress: false, check_runtimes: false)
+    assert readiness.fleet.eligible_workers == 0
+    assert readiness.fleet.saturated
+
+    small = put_in(poll, ["worker", "capacity", "machine", "cpu_millis"], 500)
+    assert {:ok, _} = ControlPlane.handle_poll_certificate(worker, small)
+
+    assert {:error, undersized} =
+             Observability.ready(check_progress: false, check_runtimes: false)
+
+    assert :no_eligible_workers in undersized.fleet_issues
+    refute undersized.fleet.saturated
+
+    assert {:ok, _} = ControlPlane.handle_poll_certificate(worker, fleet_poll(worker, workspace))
+
+    assert {:error, unavailable} =
+             Observability.ready(check_progress: false, check_runtimes: false)
+
+    assert :no_eligible_workers in unavailable.fleet_issues
+    refute unavailable.fleet.saturated
   end
 
   test "fleet execution requires fresh compatible worker capacity" do
