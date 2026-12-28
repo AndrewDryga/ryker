@@ -67,11 +67,11 @@ defmodule Ryker.Work.BlockedRecovery do
 
   def eligible?(_, _, _, _, _), do: false
 
-  # One observation reached the model but the host cancelled its first
-  # candidate instead of asking for a corrected citation list. Only an
-  # unused socket stop may precede it, so a replacement cannot repeat.
+  # The host cancelled a first candidate with a mixed citation list or
+  # omitted a completed check from its briefing. An unused socket stop
+  # must immediately precede it, so a replacement cannot repeat.
   defp observation(
-         %{active_input_refs: [_], queued_input_refs: []} = episode,
+         %{active_input_refs: [_ | _], queued_input_refs: []} = episode,
          %Session{worker_job_document: %{"model_credentials" => "controller"}} = session,
          %Turn{turn_ref: "turn:recheck:" <> _, candidate_attempt: 1} = turn
        ) do

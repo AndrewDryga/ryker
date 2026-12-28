@@ -230,6 +230,46 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     assert Repo.reload!(stopped).status == :blocked
   end
 
+  # The baseline was complete before a half-hour follow-up. A correction
+  # hid its final state from the observer and left only "working" in view.
+  test "a saved working state cannot strand an already completed health check" do
+    {episode, client, stopped} = stale_observer!(:working)
+    assert stopped.candidate_attempt == 1
+    poll_fleet!(client)
+    assert Repo.reload!(episode).owner_ref == "turn:recheck:#{stopped.id}"
+    assert Repo.reload!(stopped).candidate == stopped.candidate
+    assert RecheckJob.restricted?(Repo.one!(Session.Query.latest_of_episode(episode.id)))
+
+    repeated = empty_observation!(Repo.reload!(episode), stopped.submission["context"])
+    poll_fleet!(client)
+    assert Repo.reload!(repeated).status == :blocked
+  end
+
+  test "a missing goal beyond the history window gets one fresh observation" do
+    {episode, client, stopped} = stale_observer!(:missing)
+    poll_fleet!(client)
+    assert Repo.reload!(episode).owner_ref == "turn:recheck:#{stopped.id}"
+  end
+
+  test "a complete goal already in the briefing cannot justify a second observation" do
+    {_episode, client, stopped} = stale_observer!(:completed)
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "an observation with the current goal projection cannot repeat on an empty conclusion" do
+    {_episode, client, stopped} = stale_observer!(:projected)
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "a stale goal cannot authorize a second observation after an unexpected action" do
+    {_episode, client, stopped} = stale_observer!(:working)
+    Ryker.StateTools.CallLog.record(%{turn: stopped}, "run_action", %{}, {:ok, %{}}, Repo.now!())
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
   # One report among six inspected sources cancelled an entire observation
   # before Coop could ask for a corrected list. Its session was already closed.
   test "a closed observation with one reported Slack citation gets one fresh read and keeps its evidence" do
@@ -1058,7 +1098,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     Corrections.deliver!(claim, accepted)
   end
 
-  defp terminal!(episode, outcome, reason, before_stop \\ fn -> :ok end) do
+  defp terminal!(episode, outcome, reason, before_stop \\ fn -> :ok end, context \\ %{}) do
     {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
     id = episode.id
     ref = episode.owner_ref
@@ -1069,7 +1109,12 @@ defmodule Ryker.Work.BlockedRecoveryTest do
         do: {Final.json_schema(:shadow), "work-final-live-v4"},
         else: {%{"type" => "object"}, "work-final-live-v3"}
 
-    {:ok, submission} = Submission.new(%{}, "Answer the person.", schema, version)
+    prompt =
+      if context == %{},
+        do: "Answer the person.",
+        else: Ryker.Work.Prompt.build(context, :recheck, nil)
+
+    {:ok, submission} = Submission.new(context, prompt, schema, version)
 
     {:ok, _} =
       Custody.freeze_submission(id, ref, lease, submission,
@@ -1235,6 +1280,102 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     current = Repo.reload!(episode)
     assert current.owner_ref == "turn:recheck:#{stopped.id}"
     launch_stop!(current, network_exit)
+  end
+
+  defp stale_observer!(view) do
+    episode = controller_alert!()
+
+    terminal!(episode, "interrupted", :lost_placement, fn ->
+      token = Records.token(Repo.fetch!(Turn.Query.current(episode)))
+
+      {:ok, _} =
+        Records.create(token, "baseline", "goal", %{
+          "id" => "baseline",
+          "stage" => "planning",
+          "kind" => "check",
+          "authority" => "read_only",
+          "requested_outcome" => "Review the plan and establish affected-service baseline",
+          "completion_contract" =>
+            "Verify running revision and readiness before apply where observable.",
+          "required" => true
+        })
+
+      for state <- ["working", "completed"] do
+        {:ok, _} =
+          Records.create(token, state, "goal_state", %{
+            "goal_id" => "baseline",
+            "state" => state
+          })
+      end
+    end)
+
+    {:ok, client} = Client.new(workspace_ref: "observer-pool")
+    heartbeat!("observer", "v20.1.0")
+    poll_fleet!(client)
+    network_stop!(Repo.reload!(episode), client, @relay_exit, @long_network_exit)
+    poll_fleet!(client)
+    current = Repo.reload!(episode)
+    records = Records.retained_records(episode.id)
+    earlier = Enum.reject(records, &(&1["payload"]["state"] == "completed"))
+
+    context =
+      case view do
+        :missing ->
+          %{"records" => []}
+
+        :working ->
+          %{"records" => earlier}
+
+        :completed ->
+          %{"records" => records}
+
+        :projected ->
+          %{"records" => [], "current_goals" => [%{"id" => "baseline", "state" => "completed"}]}
+      end
+
+    {current, client, empty_observation!(current, context)}
+  end
+
+  defp empty_observation!(episode, context) do
+    terminal!(
+      episode,
+      "cancelled",
+      :work_recheck_unresolved,
+      fn ->
+        turn = Repo.fetch!(Turn.Query.current(episode))
+
+        Ryker.StateTools.CallLog.record(
+          %{turn: turn},
+          "get_work_state",
+          %{},
+          {:ok, %{}},
+          Repo.now!()
+        )
+
+        body =
+          Jason.encode!(%{
+            "decision_reason" =>
+              "Production passed, but development returned HTTP 503. The baseline review remains open.",
+            "delivery" => "none",
+            "message" => nil,
+            "title" => nil,
+            "outcome" => %{"state" => "complete", "record_refs" => [], "artifact_refs" => []}
+          })
+
+        {:ok, _} =
+          Custody.stage_candidate(
+            episode.id,
+            turn.turn_ref,
+            turn.lease_ref,
+            nil,
+            nil,
+            body,
+            Ryker.Crypto.sha256_hex(body),
+            1
+          )
+      end,
+      context
+    )
   end
 
   defp mixed_observer! do

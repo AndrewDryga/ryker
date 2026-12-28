@@ -2,6 +2,15 @@ defmodule Ryker.Work.PromptTest do
   use ExUnit.Case, async: true
   alias Ryker.Work.{Final, Prompt}
 
+  test "a recheck distinguishes a negative observation from an unfinished repair" do
+    instructions =
+      Prompt.build(%{}, :recheck, nil) |> Jason.decode!() |> Map.fetch!("instructions")
+
+    assert instructions =~ "current_goals"
+    assert instructions =~ "A failed health check can answer a request to measure health"
+    assert instructions =~ "independent confirmation"
+  end
+
   test "only work that can answer a PR push offer receives its approval instructions" do
     # A PR approval question should not change how the model answers an unrelated investigation.
     ordinary = Prompt.build(%{"source_and_action_tools" => []}) |> Jason.decode!()

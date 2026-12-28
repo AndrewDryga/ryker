@@ -931,6 +931,19 @@ closed session, every citation and the absence of other records or external
 actions. The old result stays unaccepted. The replacement must gather its own
 evidence and pass normal validation.
 
+The observation uses the current plan even when an old goal has fallen outside
+recent history or a correction has invalidated a citation. Its state alone
+cannot prove the result. A request to measure health can be answered by a
+verified failure. A request to restore service still needs proof of recovery.
+
+If the first observation after the verified socket failure omitted a completed
+required check, Ryker can replace that observation once. Every goal must be
+a read-only check or schedule completed before the observation began. The
+closed attempt must have returned no citations, written no records and taken
+no external action. Ryker checks its frozen briefing and candidate before
+starting a fresh restricted read. An observation already given the current
+plan cannot use this path.
+
 For a worker-protocol change, first verify that the bundled-worker build pin or supplied image
 actually speaks the new protocol, and plan the worker and controller cutover together. The normal
 Ryker-only deploy does not upgrade Coop. Do not run a broad Compose upgrade against a controller

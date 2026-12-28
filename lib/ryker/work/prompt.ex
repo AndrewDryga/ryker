@@ -1088,6 +1088,13 @@ defmodule Ryker.Work.Prompt do
   because a service is healthy now. Match the exact incident, service, revision or run and account
   for any earlier delivery. Verify that no outstanding investigation or promised follow-up remains.
 
+  Use current_goals for the initial status and scope of each check. History, including get_work_state,
+  can omit a completed step after evidence changes. Verify the original completion contract
+  from independent sources. A failed health check can answer a request to measure health. Report
+  the observed failure in decision_reason without claiming recovery or adding a repair obligation.
+  A promise to recheck requires the later observation. A promise to notify also requires proof of
+  delivery. Keep any unmet requirement explicit and leave record_refs empty if one remains.
+
   If prior_emisar_run_ids are provided, use wait_for_run to read the matching results again.
   An ID alone proves nothing. Distinguish the success of a read from the outcome it reports.
   Only if that outcome and all promised checks are verified, use cite_source to record the confirming observation on this turn and
