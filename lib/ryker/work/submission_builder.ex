@@ -27,6 +27,7 @@ defmodule Ryker.Work.SubmissionBuilder do
   alias Ryker.Slack
   alias Ryker.StateTools
   alias Ryker.Work.{Contract, Final, PlatformTools, Prompt, Recheck, Session, Submission, Turn}
+  alias Ryker.Work.RecheckReceipt
 
   @maximum_inputs 40
   @retained_cases 3
@@ -419,7 +420,13 @@ defmodule Ryker.Work.SubmissionBuilder do
         context
       end
 
-    optional = if Recheck.recheck?(turn.turn_ref), do: @recheck_notes, else: @optional_notes
+    {context, optional} =
+      if Recheck.recheck?(turn.turn_ref) do
+        at = RecheckReceipt.delivered_at(episode, context)
+        {Ryker.Maps.put_present(context, "prior_reply_delivered_at", at), @recheck_notes}
+      else
+        {context, @optional_notes}
+      end
 
     fit_inputs(
       context,

@@ -24,7 +24,7 @@ defmodule Ryker.Work.SubmissionBuilderTest do
   alias Ryker.Records.Record
   alias Ryker.Slack.SourceRef
   alias Ryker.StateTools.FixedTools
-  alias Ryker.Work.{Contract, Custody, DeliveryReceipt, Final, Result, Submission}
+  alias Ryker.Work.{Contract, Custody, DeliveryReceipt, Final, RecheckReceipt, Result, Submission}
   alias Ryker.Work.SubmissionBuilder
 
   # An hour before this file compiles, which is every test run: in the past, as
@@ -1338,6 +1338,90 @@ defmodule Ryker.Work.SubmissionBuilderTest do
 
     assert Enum.all?(Records.retained_records(next.episode.id), &(&1["kind"] == "evidence"))
     assert check.(next)["context"]["current_goals"] == [goal]
+  end
+
+  # An elapsed observation spent two restricted runs rechecking limits already
+  # disclosed in a reply. An accepted draft alone cannot prove it was sent.
+  test "only a fresh alert recheck sees when its visible Slack reply was delivered" do
+    {accepted, _} = pending_thread_reply!()
+    episode = accepted.episode
+    prior = Records.DerivedContext.delivery_document(accepted.turn)
+    refute RecheckReceipt.delivered_at(episode, %{"prior_outcome" => prior})
+    {:ok, delivery} = Custody.claim_next("worker:prior-reply", 60, :delivery)
+
+    {:ok, _} =
+      Episodes.apply(
+        EpisodeFixtures.admit_input(%{
+          destination: destination(delivery),
+          episode_id: episode.id,
+          episode_key: episode.key,
+          occurred_at: DateTime.add(@now, 10, :second)
+        })
+      )
+
+    {:ok, receipt} =
+      DeliveryReceipt.new(
+        accepted.turn.delivery_ref,
+        "slack",
+        episode.destination_conversation_ref,
+        episode.destination_thread_ref,
+        "1787932807.004100"
+      )
+
+    {:ok, delivered} =
+      Custody.confirm_delivery(
+        episode.id,
+        episode.key,
+        accepted.turn.turn_ref,
+        delivery.lease_ref,
+        receipt
+      )
+
+    {:ok, next} = Custody.claim_next("worker:reconsider", 60)
+
+    {:ok, rotated} =
+      Custody.rotate_session(
+        episode.id,
+        next.turn.turn_ref,
+        next.lease_ref,
+        next.session.generation
+      )
+
+    claim = %{next | session: rotated.session, turn: rotated.turn}
+    assert {:ok, normal} = Inspectors.submission(claim)
+    assert normal["context"]["prior_outcome"]["source_turn_ref"] == accepted.turn.id
+    refute Map.has_key?(normal["context"], "prior_reply_delivered_at")
+
+    observer = %{claim | turn: %{claim.turn | turn_ref: "turn:recheck:#{next.turn.id}"}}
+    assert {:ok, check} = Inspectors.submission(observer)
+    context = check["context"]
+    assert context["prior_outcome"] == normal["context"]["prior_outcome"]
+    assert context["prior_reply_delivered_at"] == DateTime.to_iso8601(delivered.turn.delivered_at)
+    assert Jason.decode!(check["prompt"])["work"] == context
+
+    refute RecheckReceipt.delivered_at(%{episode | id: Ecto.UUID.generate()}, context)
+    refute RecheckReceipt.delivered_at(%{episode | destination_thread_ref: "other"}, context)
+    refute RecheckReceipt.delivered_at(episode, Map.delete(context, "prior_outcome"))
+
+    refute RecheckReceipt.delivered_at(
+             episode,
+             put_in(context, ["prior_outcome", "delivery", "message"], "changed")
+           )
+
+    for {changed, fingerprint} <- [
+          {receipt, digest("different")},
+          {Map.put(receipt, "delivery_ref", "delivery:other"), nil},
+          {Map.delete(receipt, "message_ref"), nil}
+        ] do
+      Repo.update_all(from(t in Ryker.Work.Turn, where: t.id == ^accepted.turn.id),
+        set: [
+          external_receipt: changed,
+          external_receipt_fingerprint: fingerprint || DeliveryReceipt.fingerprint(changed)
+        ]
+      )
+
+      refute RecheckReceipt.delivered_at(episode, context)
+    end
   end
 
   # Old alerts can describe a completed apply or a message already sent.
