@@ -55,9 +55,9 @@ defmodule Ryker.Work.BlockedRecovery do
         client
       ) do
     case observation(episode, session, turn) do
-      {:ok, original, setup_ids} ->
+      {:ok, original, stop_ids} ->
         Repo.peek(candidates(nil) |> Turn.Query.by_ids([id])) == owner and
-          settled_stop?(episode, turn, {:observation, original, setup_ids}) and
+          settled_stop?(episode, turn, {:observation, original, stop_ids}) and
           current_alert?(episode, session, turn) and RecheckJob.available?(session, client)
 
       _ ->
@@ -67,8 +67,8 @@ defmodule Ryker.Work.BlockedRecovery do
 
   def eligible?(_, _, _, _, _), do: false
 
-  # An observation that never started can be replaced once. The only
-  # earlier observer allowed in that chain is an unsubmitted setup refusal.
+  # Each identified failure can occur only once, in order. A repeat,
+  # an unknown stop or any actual work ends automatic recovery.
   defp observation(
          %{queued_input_refs: []},
          %Session{worker_job_document: %{"model_credentials" => "controller"}} = session,
@@ -78,7 +78,8 @@ defmodule Ryker.Work.BlockedRecovery do
          {:ok, prior, previous} <- predecessor(turn, session) do
       cond do
         setup_refusal?(turn, session) -> original(prior, [])
-        launch_failure?(turn) -> before_launch(prior, previous)
+        launch_failure?(turn) -> before_launch(prior, previous, [])
+        socket_failure?(turn) -> before_socket(prior, previous)
         true -> :skip
       end
     end
@@ -86,18 +87,27 @@ defmodule Ryker.Work.BlockedRecovery do
 
   defp observation(_, _, turn), do: original(turn, [])
 
-  defp before_launch(%Turn{turn_ref: "turn:recheck:" <> _} = turn, session) do
-    with true <- setup_refusal?(turn, session) and unused?(turn),
-         {:ok, prior, _} <- predecessor(turn, session) do
-      original(prior, [turn.id])
+  defp before_socket(%Turn{turn_ref: "turn:recheck:" <> _} = turn, session) do
+    with true <- launch_failure?(turn) and unused?(turn),
+         {:ok, prior, previous} <- predecessor(turn, session) do
+      before_launch(prior, previous, [turn.id])
     end
   end
 
-  defp before_launch(turn, _), do: original(turn, [])
+  defp before_socket(_, _), do: :skip
 
-  defp original(turn, setup_ids) do
+  defp before_launch(%Turn{turn_ref: "turn:recheck:" <> _} = turn, session, stop_ids) do
+    with true <- setup_refusal?(turn, session) and unused?(turn),
+         {:ok, prior, _} <- predecessor(turn, session) do
+      original(prior, [turn.id | stop_ids])
+    end
+  end
+
+  defp before_launch(turn, _, stop_ids), do: original(turn, stop_ids)
+
+  defp original(turn, stop_ids) do
     if not Recheck.recheck?(turn.turn_ref) and stopped?(turn, turn.cancellation_receipt),
-      do: {:ok, turn, setup_ids}
+      do: {:ok, turn, stop_ids}
   end
 
   defp predecessor(%Turn{turn_ref: "turn:recheck:" <> id = ref} = turn, session) do
@@ -147,31 +157,6 @@ defmodule Ryker.Work.BlockedRecovery do
 
   defp setup_refusal?(_, _), do: false
 
-  # Coop refused the controller-tools URL before starting the filtered
-  # box. A generic ACP error, a different endpoint or a later failure
-  # in a running box cannot stand in for that refusal.
-  defp launch_failure?(%Turn{
-         submission: %{},
-         coop_turn_id: id,
-         state_tools_endpoint: endpoint,
-         cancellation_receipt: %{
-           "kind" => "terminal_turn",
-           "remote_state" => "failed",
-           "session_state" => "closed"
-         },
-         last_error_detail: detail
-       })
-       when is_binary(id) and is_binary(endpoint) do
-    reason =
-      {:work_turn_terminal, "failed", "acp_process_error",
-       "ACP child closed before its response (exit status 1; stderr 1 lines, 120 bytes, shape 450de0129969)"}
-
-    %URI{scheme: scheme, port: port, path: path} = URI.parse(endpoint)
-
-    scheme == "https" and port not in [nil, 443] and path == "/v1/state-tools/mcp" and
-      saved?(detail, reason)
-  end
-
   defp launch_failure?(%Turn{
          submission: nil,
          coop_turn_id: nil,
@@ -189,7 +174,47 @@ defmodule Ryker.Work.BlockedRecovery do
     end
   end
 
-  defp launch_failure?(_), do: false
+  # Coop refused the controller-tools URL before starting the filtered box.
+  defp launch_failure?(turn) do
+    gateway_exit?(
+      turn,
+      "ACP child closed before its response (exit status 1; stderr 1 lines, 120 bytes, shape 450de0129969)"
+    )
+  end
+
+  # The first relay exceeded the Unix socket path limit. The worker's
+  # temporary directory suffix accounts for the one-byte difference.
+  defp socket_failure?(turn) do
+    Enum.any?([163, 164], fn bytes ->
+      gateway_exit?(
+        turn,
+        "ACP child closed before its response (exit status 1; stderr 1 lines, #{bytes} bytes, shape 4a7d7da46d45; mentions network)"
+      )
+    end)
+  end
+
+  defp gateway_exit?(
+         %Turn{
+           submission: %{},
+           coop_turn_id: id,
+           state_tools_endpoint: endpoint,
+           cancellation_receipt: %{
+             "kind" => "terminal_turn",
+             "remote_state" => "failed",
+             "session_state" => "closed"
+           },
+           last_error_detail: detail
+         },
+         message
+       )
+       when is_binary(id) and is_binary(endpoint) do
+    %URI{scheme: scheme, port: port, path: path} = URI.parse(endpoint)
+
+    scheme == "https" and port not in [nil, 443] and path == "/v1/state-tools/mcp" and
+      saved?(detail, {:work_turn_terminal, "failed", "acp_process_error", message})
+  end
+
+  defp gateway_exit?(_, _), do: false
 
   defp refused_setup?(saved) do
     failure =
@@ -225,7 +250,7 @@ defmodule Ryker.Work.BlockedRecovery do
     commands =
       CoopFleet.Command.Query.by_episode_id(episode.id) |> CoopFleet.Command.Query.unsettled()
 
-    {pending, setup_ids} =
+    {pending, stop_ids} =
       case purpose do
         {:observation, original, ids} ->
           {CoopFleet.Command.Query.excluding_lost_turn_read(commands, original), ids}
@@ -234,7 +259,7 @@ defmodule Ryker.Work.BlockedRecovery do
           {commands, []}
       end
 
-    not Repo.exists?(Turn.Query.prevents_recheck(episode.id, [turn.id | setup_ids])) and
+    not Repo.exists?(Turn.Query.prevents_recheck(episode.id, [turn.id | stop_ids])) and
       not Repo.exists?(pending) and
       not Repo.exists?(Publication.Publication.Query.by_episode_id(episode.id)) and
       not Repo.exists?(Emisar.Approval.Query.by_episode_id(episode.id)) and

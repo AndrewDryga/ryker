@@ -857,7 +857,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
   defp filtered_observer?(_), do: false
 
   # The connector's build cannot prove what its local session daemon supports.
-  defp filtered_relay?(worker), do: Worker.advertises?(worker, "controller-tools-relay", "1")
+  defp filtered_relay?(worker), do: Worker.advertises?(worker, "controller-tools-relay", "2")
 
   defp worker_eligible?(worker, requirements, now) do
     capabilities_available?(

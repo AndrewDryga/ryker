@@ -543,7 +543,7 @@ defmodule Ryker.Work.Turn.Query do
     if cursor, do: where(query, [episode_work_turns: t], t.id > ^cursor), else: query
   end
 
-  @doc "Only a proven, superseded setup refusal may precede this observation."
+  @doc "Only verified, superseded launch stops may precede this observation."
   def prevents_recheck(episode_id, verified_stop_ids) do
     from(t in by_episode_id(episode_id),
       where: t.id not in ^verified_stop_ids,

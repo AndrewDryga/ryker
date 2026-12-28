@@ -892,8 +892,9 @@ document or builds a file outline, then waits for the next daily check. After fi
 worker, use **Refresh knowledge** to retry immediately. Weekly reviews use the same policy.
 
 For read-only Work observations with controller credentials and no allowed destinations,
-Ryker requires the worker to advertise `controller-tools-relay` at version `1`. The Coop
-connector checks its local session daemon for that capability. Upgrade the daemon and
+Ryker requires the worker to advertise `controller-tools-relay` at version `2`. Version 1
+could exceed the Unix socket path limit during filtered startup. The Coop connector
+checks its local session daemon for that capability. Upgrade the daemon and
 connector together. The build number alone cannot establish support. If a later poll
 withdraws the capability or reports a different version, Ryker revokes the placement.
 
@@ -909,7 +910,12 @@ submission. Ryker permits one fresh observation after either failure. It checks 
 exact failure, terminal or absent turn receipt, prior transfers and worker support.
 A recorded tool call, model usage, candidate, delivery or unresolved operation keeps
 the failure blocked. Only the removed-account setup refusal may precede that failed
-attempt. The new observation cannot post a Slack message.
+attempt.
+
+If that replacement then failed to open the relay socket, Ryker checks both launch
+failures in order and verifies every transfer back to the original stop. Only the
+recorded socket error after the URL refusal or briefing overflow qualifies. The
+new observation cannot post a Slack message. A repeated socket error stays blocked.
 
 For a worker-protocol change, first verify that the bundled-worker build pin or supplied image
 actually speaks the new protocol, and plan the worker and controller cutover together. The normal

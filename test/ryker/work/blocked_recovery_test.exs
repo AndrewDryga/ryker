@@ -66,7 +66,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
 
     # A stable build and the original controller-tools interface say nothing
     # about whether filtered setup can reach the relay on this worker.
-    for {build, relay} <- [{"v18.2.0-5-gabcdef01", nil}, {"v20.1.0", nil}, {"21.0.0", "2"}] do
+    for {build, relay} <- [{"v18.2.0-5-gabcdef01", nil}, {"v20.1.0", "1"}, {"21.0.0", "3"}] do
       worker = heartbeat!("a-old", build, relay)
 
       assert Placements.placement_blocker(worker, original, requirements, Repo.now!()) ==
@@ -97,7 +97,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     assert {:ok, %{worker_id: "b-upgraded"} = placement} =
              Bridge.place(claim.session, client.bridge_options)
 
-    downgraded = heartbeat!("b-upgraded", "20.1.0+local", "2")
+    downgraded = heartbeat!("b-upgraded", "20.1.0+local", "1")
     Placements.renew_worker_placements(downgraded, Repo.now!(), 60)
     assert Repo.reload!(placement).state == :revoking
     heartbeat!("b-upgraded", "20.1.0+local")
@@ -124,11 +124,18 @@ defmodule Ryker.Work.BlockedRecoveryTest do
   @old_gateway "https://ryker.example:4322/v1/state-tools/mcp"
   @relay_exit {:work_turn_terminal, "failed", "acp_process_error",
                "ACP child closed before its response (exit status 1; stderr 1 lines, 120 bytes, shape 450de0129969)"}
+  @network_exit {:work_turn_terminal, "failed", "acp_process_error",
+                 "ACP child closed before its response (exit status 1; stderr 1 lines, 163 bytes, shape 4a7d7da46d45; mentions network)"}
+  @long_network_exit {:work_turn_terminal, "failed", "acp_process_error",
+                      "ACP child closed before its response (exit status 1; stderr 1 lines, 164 bytes, shape 4a7d7da46d45; mentions network)"}
 
   test "the original owner waits for a worker capable of running a restricted observation" do
     episode = controller_alert!()
     stopped = terminal!(episode, "interrupted", :lost_placement)
     {:ok, client} = Client.new(workspace_ref: "observer-pool")
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+    heartbeat!("ready", "v20.1.0", "1")
     poll_fleet!(client)
     assert Repo.reload!(stopped).status == :blocked
     heartbeat!("ready", "v20.1.0")
@@ -167,6 +174,60 @@ defmodule Ryker.Work.BlockedRecoveryTest do
       poll_fleet!(client)
       assert Repo.reload!(again).status == :blocked
     end
+  end
+
+  # Ten observers cleared the first launch checks only to get socket
+  # paths too long for the filtered worker. A repeated exit must stop.
+  for {prior, failure, network_exit} <- [
+        {:lost_read, @relay_exit, @network_exit},
+        {:refusal, @relay_exit, @long_network_exit},
+        {:original, {:work_active_input_bytes_overflow, 176_293, 163_840}, @network_exit},
+        {:refusal, {:work_active_input_bytes_overflow, 168_562, 163_840}, @long_network_exit}
+      ] do
+    test "a network stop after #{elem(failure, 0)} and #{prior} gets one restricted replacement" do
+      {episode, client} = observer!(unquote(prior))
+      failure = unquote(Macro.escape(failure))
+      stopped = network_stop!(episode, client, failure, unquote(Macro.escape(network_exit)))
+      heartbeat!("observer", "v20.1.0", "1")
+      poll_fleet!(client)
+      assert Repo.reload!(stopped).status == :blocked
+      heartbeat!("observer", "v20.1.0")
+      poll_fleet!(client)
+      current = Repo.reload!(episode)
+      assert current.owner_ref == "turn:recheck:#{stopped.id}"
+      assert current.active_input_refs == episode.active_input_refs
+      assert Repo.reload!(stopped).cancellation_receipt == stopped.cancellation_receipt
+      assert RecheckJob.restricted?(Repo.one!(Session.Query.latest_of_episode(episode.id)))
+
+      repeated = launch_stop!(current, @network_exit)
+      poll_fleet!(client)
+      assert Repo.reload!(repeated).status == :blocked
+    end
+  end
+
+  test "a network stop alone cannot renew an observation" do
+    {episode, client} = observer!(:original)
+    stopped = launch_stop!(episode, @network_exit)
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "another network error of the same size leaves the failure visible" do
+    {episode, client} = observer!(:original)
+    other = String.replace(elem(@network_exit, 3), "4a7d7da46d45", "450de0129969")
+    stopped = network_stop!(episode, client, @relay_exit, put_elem(@network_exit, 3, other))
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "a network stop cannot hide work by the preceding observer" do
+    {episode, client} = observer!(:refusal)
+    stopped = network_stop!(episode, client, @relay_exit, @network_exit)
+    "turn:recheck:" <> parent_id = stopped.turn_ref
+    parent = Repo.get!(Ryker.Work.Turn, parent_id)
+    Ryker.StateTools.CallLog.record(%{turn: parent}, "list_goals", %{}, {:ok, []}, Repo.now!())
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
   end
 
   test "the only ignored command remains the original verified lost read" do
@@ -1015,7 +1076,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     )
   end
 
-  defp heartbeat!(id, version, relay_version \\ "1") do
+  defp heartbeat!(id, version, relay_version \\ "2") do
     cert = :crypto.hash(:sha256, id) |> Base.encode16(case: :lower)
     {:ok, worker} = CoopWorkers.authorize(id, "observer-pool", cert)
     now = Repo.now!()
@@ -1094,6 +1155,14 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     Repo.update!(Ecto.Changeset.change(worker, last_seen_at: DateTime.add(Repo.now!(), -61)))
     {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
     {claim.episode, refuse_setup!(claim, failure)}
+  end
+
+  defp network_stop!(episode, client, failure, network_exit) do
+    stopped = launch_stop!(episode, failure)
+    poll_fleet!(client)
+    current = Repo.reload!(episode)
+    assert current.owner_ref == "turn:recheck:#{stopped.id}"
+    launch_stop!(current, network_exit)
   end
 
   defp launch_stop!(episode, {:work_active_input_bytes_overflow, _, _} = reason) do
