@@ -15,7 +15,7 @@ defmodule Ryker.CoopFleet.ClientTest do
   alias Ryker.Fixtures.WorkspaceCheckpoint, as: WorkspaceCheckpointFixture
   alias Ryker.Inspectors
   alias Ryker.{Records, Repo, Settings, Slack}
-  alias Ryker.Work.{Custody, Session}
+  alias Ryker.Work.{Cancellation, Custody, OperationKeys, Session, Submission}
 
   @authority_digest String.duplicate("d", 64)
   @policy "work-read-only"
@@ -1922,12 +1922,7 @@ defmodule Ryker.CoopFleet.ClientTest do
   } do
     {source, workspace_task} = submitted_source!(session, "stopped-run")
 
-    close =
-      command!(source, "stopped-close",
-        kind: "close_session",
-        payload: %{"coop_session_id" => source.coop_session_id, "expected_revision" => 3},
-        key: "ryker:work:cancel-close:#{Ecto.UUID.generate()}:g1"
-      )
+    close = stop_close!(source)
 
     complete_command!(close, :succeeded, %{
       "session" => %{"id" => source.coop_session_id, "revision" => 4, "state" => "closed"}
@@ -1946,6 +1941,81 @@ defmodule Ryker.CoopFleet.ClientTest do
 
     assert_receive {:fleet_command, ^replacement, "ensure_workspace", payload, _ensure_key, _}
     refute Map.has_key?(payload, "checkpoint")
+  end
+
+  # The transport also succeeds when Coop refuses the close. Counting that as
+  # a deliberate stop lets a replacement skip the only copy of unsaved work.
+  for {status, code} <- [{409, "revision_conflict"}, {503, "internal_error"}] do
+    test "HTTP #{status} from a stop keeps the checkpoint requirement", %{session: session} do
+      {source, task} = submitted_source!(session, "refused-close")
+      complete_http_refusal!(stop_close!(source), unquote(status), unquote(code))
+      assert Client.replacement_needs_checkpoint?(source)
+      refute Client.initial_workspace?(replacement!(source, task))
+    end
+  end
+
+  test "a successful response naming a different session cannot waive a checkpoint", %{
+    session: session
+  } do
+    {source, _task} = submitted_source!(session, "wrong-close")
+
+    complete_command!(stop_close!(source), :succeeded, %{
+      "session" => %{"id" => "other-session", "revision" => 4, "state" => "closed"}
+    })
+
+    assert Client.replacement_needs_checkpoint?(source)
+  end
+
+  test "a lost close needs its exact reconciled stop receipt before restarting from source", %{
+    session: session
+  } do
+    {source, task} = submitted_source!(session, "reconciled-stop")
+    {:ok, claim} = Custody.claim_next("worker:run", 60, :work)
+    id = source.episode_id
+    ref = claim.turn.turn_ref
+    lease = claim.lease_ref
+
+    {:ok, submission} =
+      Submission.new(%{}, "Add the file.", %{"type" => "object"}, "work-final-live-v3")
+
+    {:ok, _} = Custody.freeze_submission(id, ref, lease, submission)
+    {:ok, _} = Custody.bind_turn(id, ref, lease, source.generation, 1, "coop-turn:#{id}")
+    {:ok, _} = Custody.request_block(id, claim.episode.key, ref, lease, "worker stopped")
+    {:ok, cancel} = Custody.claim_next("worker:stop", 60, :work)
+    key = OperationKeys.cancel_close(cancel.turn)
+    lost = complete_command!(stop_close!(source, key), :uncertain, nil)
+    assert Client.replacement_needs_checkpoint?(source)
+
+    {:ok, receipt} =
+      Cancellation.terminal_receipt(
+        source.coop_session_id,
+        cancel.turn.coop_turn_id,
+        "cancelled",
+        OperationKeys.cancel(cancel.turn.id, cancel.turn.cancel_generation),
+        "closed",
+        key
+      )
+
+    assert {:ok, %{turn: stopped}} =
+             Custody.settle_cancellation(id, claim.episode.key, ref, cancel.lease_ref, receipt)
+
+    refute Client.replacement_needs_checkpoint?(source)
+    assert Client.initial_workspace?(replacement!(source, task))
+    assert Repo.reload!(lost) == lost
+
+    stopped
+    |> Ecto.Changeset.change(cancellation_receipt_fingerprint: digest("different receipt"))
+    |> Repo.update!()
+
+    assert Client.replacement_needs_checkpoint?(source)
+  end
+
+  defp stop_close!(source, key \\ "ryker:work:cancel-close:#{Ecto.UUID.generate()}:g1") do
+    command!(source, "stopped-close",
+      kind: "close_session",
+      payload: %{"coop_session_id" => source.coop_session_id, "expected_revision" => 3},
+      key: key
+    )
   end
 
   # Found with the stop above: the refused replacement was stopped in turn, its stop fenced

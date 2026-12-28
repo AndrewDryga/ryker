@@ -1844,7 +1844,7 @@ defmodule Ryker.CoopFleet.Client do
   # run again (2026-10-09).
   defp missing_checkpoint(%Work.Session{} = previous_session) do
     if workspace_changes_possible?(previous_session.id) and
-         not closed_by_stop?(previous_session.id) do
+         not closed_by_stop?(previous_session) do
       {:error,
        {:coop_workspace_checkpoint_required, previous_session.id, previous_session.generation}}
     else
@@ -1855,12 +1855,27 @@ defmodule Ryker.CoopFleet.Client do
   defp workspace_changes_possible?(session_id),
     do: turn_submission_attempted?(session_id) or checkpoint_restore_attempted?(session_id)
 
-  defp closed_by_stop?(session_id) do
-    session_id
-    |> Command.Query.by_session_id()
-    |> Command.Query.by_kind("close_session")
-    |> Command.Query.succeeded_with_key_prefix(Work.OperationKeys.cancel_close_prefix())
-    |> Repo.exists?()
+  # The command's transport can succeed with an HTTP refusal. A lost
+  # response can also leave a valid close proved later by cancellation.
+  defp closed_by_stop?(%Work.Session{coop_session_id: remote} = session) do
+    session
+    |> Command.Query.select_stop_closes()
+    |> Repo.all()
+    |> Enum.any?(fn
+      {_, %{"status" => status, "body" => %{"session" => %{"id" => ^remote, "state" => state}}},
+       _}
+      when status in 200..299 and state in ~w(closed discarded) ->
+        true
+
+      {key, _, %Work.Turn{cancellation_receipt: receipt} = turn} ->
+        key == Work.OperationKeys.cancel_close(turn) and receipt["remote_session_id"] == remote and
+          receipt["session_state"] in ~w(closed discarded) and
+          Work.Cancellation.prepare_receipt(receipt) == {:ok, receipt} and
+          Work.Cancellation.fingerprint(receipt) == turn.cancellation_receipt_fingerprint
+
+      _ ->
+        false
+    end)
   end
 
   defp turn_submission_attempted?(session_id) do

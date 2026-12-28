@@ -135,12 +135,32 @@ defmodule Ryker.CoopFleet.Command.Query do
 
   def by_kind(queryable, kind), do: where(queryable, [coop_worker_commands: c], c.kind == ^kind)
 
-  @doc "The commands that succeeded under a key starting with `prefix`."
-  def succeeded_with_key_prefix(queryable, prefix) when is_binary(prefix) do
-    where(
-      queryable,
-      [coop_worker_commands: c],
-      c.status == :succeeded and fragment("starts_with(?, ?)", c.idempotency_key, ^prefix)
+  @doc "Stop closes for this exact remote session and any matching settled cancellation proof."
+  def select_stop_closes(%Work.Session{} = session) do
+    prefix = Work.OperationKeys.cancel_close_prefix()
+
+    from(c in by_session_id(session.id),
+      left_join: t in Work.Turn,
+      on:
+        t.session_id == c.session_id and not is_nil(t.cancelled_at) and
+          fragment(
+            "?::jsonb ->> 'close_operation_ref' = ?",
+            t.cancellation_receipt,
+            c.operation_key
+          ),
+      where:
+        c.kind == "close_session" and c.status in [:succeeded, :uncertain] and
+          c.operation_key == c.idempotency_key and
+          fragment("starts_with(?, ?)", c.operation_key, ^prefix) and
+          fragment("?::jsonb ->> 'coop_session_id' = ?", c.payload, ^session.coop_session_id),
+      select:
+        {c.operation_key, c.result,
+         struct(t, [
+           :id,
+           :cancel_generation,
+           :cancellation_receipt,
+           :cancellation_receipt_fingerprint
+         ])}
     )
   end
 
