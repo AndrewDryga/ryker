@@ -95,6 +95,38 @@ defmodule Ryker.CoopFleet.Command.Query do
     )
   end
 
+  # A lost GET cannot change the turn. Only exclude that read when the
+  # controller subsequently verified the exact turn's terminal state.
+  def excluding_lost_turn_read(
+        queryable,
+        %Work.Turn{
+          cancelled_at: %DateTime{} = stopped,
+          cancellation_receipt: %{"kind" => "terminal_turn"} = receipt
+        } = turn
+      ) do
+    prefix = Command.read_key_prefix() <> "get_turn:"
+
+    payload = %{
+      "coop_session_id" => receipt["remote_session_id"],
+      "coop_turn_id" => receipt["remote_turn_id"]
+    }
+
+    where(
+      queryable,
+      [coop_worker_commands: c],
+      not coalesce(
+        c.status == :uncertain and c.kind == "get_turn" and c.session_id == ^turn.session_id and
+          c.payload == ^payload and c.delivered_at < ^stopped and
+          c.operation_key == c.idempotency_key and
+          fragment("starts_with(?, ?)", c.idempotency_key, ^prefix) and
+          fragment("?::jsonb ->> 'code' = 'worker_never_reported'", c.error),
+        false
+      )
+    )
+  end
+
+  def excluding_lost_turn_read(queryable, _turn), do: queryable
+
   def by_placement_id(queryable \\ all(), placement_id),
     do: where(queryable, [coop_worker_commands: c], c.placement_id == ^placement_id)
 

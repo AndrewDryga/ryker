@@ -1,13 +1,13 @@
 defmodule Ryker.Work.BlockedRecoveryTest do
   use Ryker.DataCase, async: true
-  alias Ryker.CoopFleet.{Bridge, Client, JobAuthority, JobSpec}
+  alias Ryker.CoopFleet.{Bridge, Client, Command, ControlPlane, JobAuthority, JobSpec, Placement}
   alias Ryker.CoopFleet.ControlPlane.Placements
   alias Ryker.Episodes
   alias Ryker.ErrorDetail
   alias Ryker.Fixtures.{Answers, CoopWorkers, WorkerJob, WorkSessions}
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Operator.FailureDismissals
-  alias Ryker.Work.{Cancellation, Custody, Dispatcher, OperationKeys}
+  alias Ryker.Work.{BlockedRecovery, Cancellation, Custody, Dispatcher, OperationKeys}
   alias Ryker.Work.{RecheckJob, Session, Submission, Worker}
 
   defmodule StaleWait do
@@ -481,6 +481,70 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     poll!()
     assert Repo.reload!(stopped).status == :blocked
     assert Repo.reload!(episode).owner_ref == stopped.turn_ref
+  end
+
+  # A worker never returned a GET. A day after the interruption the orphan
+  # sweep recorded it as uncertain, stranding the alert for another ten days.
+  test "a lost read of the stopped turn permits only a restricted observation" do
+    episode = alert!()
+    stopped = terminal!(episode, "interrupted", :lost_placement)
+    read = delivered!(stopped, "get_turn", stopped.coop_turn_id)
+    poll!()
+    assert Repo.reload!(stopped).status == :blocked
+
+    assert ControlPlane.settle_orphaned_commands(DateTime.add(Repo.now!(), 2, :day)) == {:ok, 1}
+    lost = Repo.reload!(read)
+    assert lost.status == :uncertain
+    refute BlockedRecovery.settled_stop?(episode, stopped)
+    poll!()
+    assert Repo.reload!(episode).owner_ref == "turn:recheck:#{stopped.id}"
+    assert Repo.reload!(stopped).cancellation_receipt == stopped.cancellation_receipt
+    assert Repo.reload!(lost) == lost
+    assert {:ok, observer} = Custody.claim_next("worker:check", 60, :work)
+    assert RecheckJob.restricted?(observer.session)
+  end
+
+  for {kind, target} <- [{"get_turn", :other}, {"cancel_turn", :same}] do
+    test "an uncertain #{kind} for the #{target} turn still blocks observation" do
+      episode = alert!()
+      stopped = terminal!(episode, "interrupted", :lost_placement)
+      turn_id = if unquote(target) == :other, do: "coop-turn:other", else: stopped.coop_turn_id
+      delivered!(stopped, unquote(kind), turn_id)
+      assert ControlPlane.settle_orphaned_commands(DateTime.add(Repo.now!(), 2, :day)) == {:ok, 1}
+      poll!()
+      assert Repo.reload!(stopped).status == :blocked
+    end
+  end
+
+  defp delivered!(stopped, kind, turn_id) do
+    worker = heartbeat!("old-worker", "v18.2.0")
+    receipt = stopped.cancellation_receipt
+    payload = %{"coop_session_id" => receipt["remote_session_id"], "coop_turn_id" => turn_id}
+
+    placement =
+      Repo.insert!(%Placement{
+        session_id: stopped.session_id,
+        worker_id: worker.id,
+        generation: 1,
+        lease_ref: "lease:#{stopped.id}",
+        lease_expires_at: stopped.cancelled_at,
+        state: :replaced,
+        requirements: %{},
+        requirements_fingerprint: Ryker.CanonicalJSON.digest(%{})
+      })
+
+    Repo.insert!(%Command{
+      placement_id: placement.id,
+      worker_id: worker.id,
+      session_id: stopped.session_id,
+      placement_generation: placement.generation,
+      kind: kind,
+      payload: payload,
+      payload_fingerprint: Ryker.CanonicalJSON.digest(payload),
+      idempotency_key: Command.read_key("get_turn"),
+      status: :delivered,
+      delivered_at: DateTime.add(stopped.cancelled_at, -60, :minute)
+    })
   end
 
   test "a policy refusal is terminal even with a matching worker receipt" do

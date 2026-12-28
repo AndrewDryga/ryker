@@ -55,7 +55,7 @@ defmodule Ryker.Work.BlockedRecovery do
       ) do
     eligible_stop?(episode, session, turn, client) and
       Repo.peek(candidates(nil) |> Turn.Query.by_ids([id])) == owner and
-      settled_stop?(episode, turn) and
+      settled_stop?(episode, turn, :observation) and
       current_alert?(episode, turn)
   end
 
@@ -116,10 +116,12 @@ defmodule Ryker.Work.BlockedRecovery do
   end
 
   @doc "Validate the exact stop and exclude conflicting effects before either automatic transfer."
-  def settled_stop?(episode, %Turn{cancellation_receipt: %{} = receipt} = turn),
-    do: consistent?(turn, receipt) and settled?(episode, turn)
+  def settled_stop?(episode, turn), do: settled_stop?(episode, turn, :checkpoint)
 
-  def settled_stop?(_, _), do: false
+  defp settled_stop?(episode, %Turn{cancellation_receipt: %{} = receipt} = turn, purpose),
+    do: consistent?(turn, receipt) and settled?(episode, turn, purpose)
+
+  defp settled_stop?(_, _, _), do: false
 
   defp consistent?(turn, receipt) do
     turn.cancellation_intent["reason"] == turn.last_error_detail and
@@ -131,12 +133,18 @@ defmodule Ryker.Work.BlockedRecovery do
          Submission.fingerprint(turn.submission) == turn.submission_fingerprint)
   end
 
-  defp settled?(episode, turn) do
+  defp settled?(episode, turn, purpose) do
+    commands =
+      CoopFleet.Command.Query.by_episode_id(episode.id) |> CoopFleet.Command.Query.unsettled()
+
+    pending =
+      case purpose do
+        :observation -> CoopFleet.Command.Query.excluding_lost_turn_read(commands, turn)
+        :checkpoint -> commands
+      end
+
     not Repo.exists?(Turn.Query.prevents_recheck(episode.id, turn.id)) and
-      not Repo.exists?(
-        CoopFleet.Command.Query.by_episode_id(episode.id)
-        |> CoopFleet.Command.Query.unsettled()
-      ) and
+      not Repo.exists?(pending) and
       not Repo.exists?(Publication.Publication.Query.by_episode_id(episode.id)) and
       not Repo.exists?(Emisar.Approval.Query.by_episode_id(episode.id)) and
       not Repo.exists?(
