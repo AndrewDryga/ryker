@@ -7,7 +7,7 @@ defmodule Ryker.Work.BlockedRecovery do
   alias Ryker.{ErrorDetail, Ingress, Operator, Publication, Records, Repo, Waits}
   alias Ryker.StateTools
   alias Ryker.Work.{Cancellation, Custody, Recheck, RecheckJob, RetainedCheckpoint}
-  alias Ryker.Work.{Session, Submission, Turn}
+  alias Ryker.Work.{RecheckCorrection, Session, Submission, Turn}
 
   @doc "Check one owner, moving past it even when evidence is incomplete."
   def next(cursor, dispatcher_options) do
@@ -67,8 +67,28 @@ defmodule Ryker.Work.BlockedRecovery do
 
   def eligible?(_, _, _, _, _), do: false
 
-  # Each identified failure can occur only once, in order. A repeat,
-  # an unknown stop or any actual work ends automatic recovery.
+  # One observation reached the model but the host cancelled its first
+  # candidate instead of asking for a corrected citation list. Only an
+  # unused socket stop may precede it, so a replacement cannot repeat.
+  defp observation(
+         %{active_input_refs: [_], queued_input_refs: []} = episode,
+         %Session{worker_job_document: %{"model_credentials" => "controller"}} = session,
+         %Turn{turn_ref: "turn:recheck:" <> _, candidate_attempt: 1} = turn
+       ) do
+    with true <- saved?(turn.last_error_detail, :work_recheck_unresolved),
+         {:ok, %Turn{turn_ref: "turn:recheck:" <> _} = socket, previous} <-
+           predecessor(turn, session),
+         true <- socket_failure?(socket) and unused?(socket),
+         {:ok, prior, launch_session} <- predecessor(socket, previous),
+         {:ok, original, stops} <- before_socket(prior, launch_session),
+         true <- RecheckCorrection.eligible?(episode, turn) do
+      {:ok, original, [socket.id | stops]}
+    else
+      _ -> :skip
+    end
+  end
+
+  # Each setup failure can occur only once, in order.
   defp observation(
          %{queued_input_refs: []},
          %Session{worker_job_document: %{"model_credentials" => "controller"}} = session,

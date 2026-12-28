@@ -10,7 +10,7 @@ defmodule Ryker.Work.BlockedRecoveryTest do
   alias Ryker.Operator.FailureDismissals
   alias Ryker.Records
   alias Ryker.Work.{BlockedRecovery, Cancellation, Custody, Dispatcher, OperationKeys}
-  alias Ryker.Work.{RecheckJob, Session, Submission, Worker}
+  alias Ryker.Work.{CandidateResponse, Final, RecheckJob, Session, Submission, Turn, Worker}
 
   defmodule StaleWait do
     @moduledoc false
@@ -226,6 +226,74 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     "turn:recheck:" <> parent_id = stopped.turn_ref
     parent = Repo.get!(Ryker.Work.Turn, parent_id)
     Ryker.StateTools.CallLog.record(%{turn: parent}, "list_goals", %{}, {:ok, []}, Repo.now!())
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  # One report among six inspected sources cancelled an entire observation
+  # before Coop could ask for a corrected list. Its session was already closed.
+  test "a closed observation with one reported Slack citation gets one fresh read and keeps its evidence" do
+    {episode, client, stopped} = mixed_observer!()
+
+    records =
+      episode.id
+      |> Records.Record.Query.by_episode_id()
+      |> Records.Record.Query.ordered_by_sequence()
+
+    evidence = Repo.all(records)
+    assert length(evidence) == 7
+    assert Enum.count(evidence, & &1.directly_observed) == 6
+
+    poll_fleet!(client)
+    current = Repo.reload!(episode)
+    assert current.owner_ref == "turn:recheck:#{stopped.id}"
+    assert current.active_input_refs == episode.active_input_refs
+    next = Repo.one!(Session.Query.latest_of_episode(episode.id))
+    assert next.id != stopped.session_id
+    assert RecheckJob.restricted?(next)
+    prior = Repo.reload!(stopped)
+    assert prior.candidate == stopped.candidate
+    assert prior.cancellation_receipt == stopped.cancellation_receipt
+    assert Repo.all(records) == evidence
+
+    repeated = citation_stop!(current)
+    poll_fleet!(client)
+    assert Repo.reload!(repeated).status == :blocked
+  end
+
+  test "a missing candidate receipt prevents a citation retry" do
+    {_episode, client, stopped} = mixed_observer!()
+    Repo.delete_all(CandidateResponse.Query.current_attempt(stopped))
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "a citation without its retained diagnostic read cannot support a replacement" do
+    {_episode, client, stopped} = mixed_observer!()
+    Repo.delete_all(Ryker.StateTools.CallRecord.Query.by_turn_id(stopped.id))
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+  end
+
+  test "an action outside the observed reads prevents a citation retry" do
+    {episode, client, stopped} = mixed_observer!()
+    Ryker.StateTools.CallLog.record(%{turn: stopped}, "run_action", %{}, {:ok, %{}}, Repo.now!())
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+    assert Repo.reload!(episode).owner_ref == stopped.turn_ref
+  end
+
+  test "a later input keeps a mixed observation with its original owner" do
+    {episode, client, stopped} = mixed_observer!()
+    current = queue!(episode)
+    poll_fleet!(client)
+    assert Repo.reload!(stopped).status == :blocked
+    assert Repo.reload!(episode).queued_input_refs == current.queued_input_refs
+  end
+
+  test "an unresolved observation outside the verified launch history cannot renew itself" do
+    {episode, client} = observer!(:original)
+    stopped = citation_stop!(episode)
     poll_fleet!(client)
     assert Repo.reload!(stopped).status == :blocked
   end
@@ -996,8 +1064,12 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     ref = episode.owner_ref
     lease = claim.lease_ref
 
-    {:ok, submission} =
-      Submission.new(%{}, "Answer the person.", %{"type" => "object"}, "work-final-live-v3")
+    {schema, version} =
+      if reason == :work_recheck_unresolved,
+        do: {Final.json_schema(:shadow), "work-final-live-v4"},
+        else: {%{"type" => "object"}, "work-final-live-v3"}
+
+    {:ok, submission} = Submission.new(%{}, "Answer the person.", schema, version)
 
     {:ok, _} =
       Custody.freeze_submission(id, ref, lease, submission,
@@ -1163,6 +1235,56 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     current = Repo.reload!(episode)
     assert current.owner_ref == "turn:recheck:#{stopped.id}"
     launch_stop!(current, network_exit)
+  end
+
+  defp mixed_observer! do
+    {episode, client} = observer!(:refusal)
+    network_stop!(episode, client, @relay_exit, @long_network_exit)
+    poll_fleet!(client)
+    current = Repo.reload!(episode)
+    {current, client, citation_stop!(current)}
+  end
+
+  defp citation_stop!(episode) do
+    terminal!(episode, "cancelled", :work_recheck_unresolved, fn ->
+      turn = Repo.fetch!(Turn.Query.current(episode))
+      excerpt = "connection attempt exhausted its deadline"
+      slack = "slack-source:v1:T123:C456:message:1787832000.000100"
+      sources = for n <- 1..6, do: Ryker.Fixtures.Cases.read_log!(turn, excerpt, "logs:#{n}")
+
+      refs =
+        for {source, n} <- Enum.with_index(sources ++ [slack]) do
+          payload = %{
+            "claim_id" => "check-#{n}",
+            "source_type" => if(source == slack, do: "slack", else: "emisar"),
+            "source_name" => "Worker status",
+            "source_id" => source,
+            "source_excerpt" => excerpt,
+            "supersedes" => [],
+            "relation" => "supports",
+            "observation" => "The worker timed out."
+          }
+
+          {:ok, evidence} =
+            Records.create(Records.token(turn), "citation-#{n}", "evidence", payload)
+
+          evidence.ref
+        end
+
+      body =
+        Jason.encode!(%{
+          "decision_reason" => "The worker timed out.",
+          "delivery" => "none",
+          "message" => nil,
+          "title" => nil,
+          "outcome" => %{"state" => "complete", "record_refs" => refs, "artifact_refs" => []}
+        })
+
+      sha = Ryker.Crypto.sha256_hex(body)
+
+      {:ok, _} =
+        Custody.stage_candidate(episode.id, turn.turn_ref, turn.lease_ref, nil, nil, body, sha, 1)
+    end)
   end
 
   defp launch_stop!(episode, {:work_active_input_bytes_overflow, _, _} = reason) do

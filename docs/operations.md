@@ -924,6 +924,13 @@ within the existing validation budget. A Slack message alone cannot prove a
 recovery. Ryker never discards a citation to accept a result. Missing evidence,
 contradictions and unverified outcomes stay open.
 
+An older controller closed a first candidate that mixed a Slack report with
+independent evidence. After the verified socket failure above, Ryker can open a
+fresh, restricted observation once. It verifies the archived candidate, the
+closed session, every citation and the absence of other records or external
+actions. The old result stays unaccepted. The replacement must gather its own
+evidence and pass normal validation.
+
 For a worker-protocol change, first verify that the bundled-worker build pin or supplied image
 actually speaks the new protocol, and plan the worker and controller cutover together. The normal
 Ryker-only deploy does not upgrade Coop. Do not run a broad Compose upgrade against a controller
