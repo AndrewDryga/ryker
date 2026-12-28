@@ -1,9 +1,9 @@
 defmodule Ryker.Work.BlockedRecoveryTest do
   use Ryker.DataCase, async: true
-  alias Ryker.CoopFleet.{JobAuthority, JobSpec}
+  alias Ryker.CoopFleet.{Bridge, Client, JobAuthority, JobSpec}
   alias Ryker.Episodes
   alias Ryker.ErrorDetail
-  alias Ryker.Fixtures.{Answers, WorkerJob, WorkSessions}
+  alias Ryker.Fixtures.{Answers, CoopWorkers, WorkerJob, WorkSessions}
   alias Ryker.Fixtures.Episodes, as: EpisodeFixtures
   alias Ryker.Operator.FailureDismissals
   alias Ryker.Work.{Cancellation, Custody, Dispatcher, OperationKeys}
@@ -51,6 +51,81 @@ defmodule Ryker.Work.BlockedRecoveryTest do
 
     assert held.owner_ref == second.turn_ref
     assert Repo.reload!(second).status == :blocked
+  end
+
+  # Five observations stopped during filtered setup before a single prompt
+  # reached the provider. An ordinary operator retry would drop their limits.
+  test "a fixed worker can take one fresh restricted setup after an account refusal" do
+    {episode, refused} = refused_observer!(:direct)
+    original = Repo.get!(Session, refused.session_id)
+    {:ok, client} = Client.new(workspace_ref: "observer-pool")
+
+    for version <- ["v18.2.0-5-gabcdef01", "20.0.9", "v20.1.0-rc.1", "20.1.0+local", "unknown"] do
+      heartbeat!("a-old", version)
+      poll_fleet!(client)
+      assert Repo.reload!(refused).status == :blocked
+    end
+
+    heartbeat!("b-upgraded", "v20.1.0")
+    poll_fleet!(client)
+    assert Repo.reload!(episode).owner_ref == "turn:recheck:#{refused.id}"
+    assert Repo.reload!(refused).cancellation_receipt == refused.cancellation_receipt
+    assert Repo.reload!(refused).last_error_detail == refused.last_error_detail
+    assert {:ok, claim} = Custody.claim_next("worker:check", 60, :work)
+    assert claim.session.id != original.id
+    assert RecheckJob.restricted?(claim.session)
+    assert claim.session.worker_job_document["model_credentials"] == "controller"
+
+    heartbeat!("b-upgraded", "20.0.0")
+
+    assert {:error, {:coop_worker_capacity_unavailable, _}} =
+             Bridge.place(claim.session, client.bridge_options)
+
+    heartbeat!("b-upgraded", "20.1.1")
+
+    assert {:ok, %{worker_id: "b-upgraded"} = placement} =
+             Bridge.place(claim.session, client.bridge_options)
+
+    downgraded = heartbeat!("b-upgraded", "20.0.0")
+    Ryker.CoopFleet.ControlPlane.Placements.renew_worker_placements(downgraded, Repo.now!(), 60)
+    assert Repo.reload!(placement).state == :revoking
+    heartbeat!("b-upgraded", "20.1.1")
+    again = refuse_setup!(claim, :direct)
+    poll_fleet!(client)
+    assert Repo.reload!(again).status == :blocked
+  end
+
+  test "exhausted setup can resume only with a current, capable worker in the same workspace" do
+    {episode, refused} = refused_observer!(:exhausted)
+    {:ok, client} = Client.new(workspace_ref: "observer-pool")
+    {:ok, elsewhere} = Client.new(workspace_ref: "another-pool")
+    current = heartbeat!("observer", "20.1.0")
+    poll_fleet!(elsewhere)
+    assert Repo.reload!(refused).status == :blocked
+    Repo.update!(Ecto.Changeset.change(current, last_seen_at: DateTime.add(Repo.now!(), -61)))
+    poll_fleet!(client)
+    assert Repo.reload!(refused).status == :blocked
+    heartbeat!("observer", "20.1.0")
+    poll_fleet!(client)
+    assert Repo.reload!(episode).owner_ref == "turn:recheck:#{refused.id}"
+  end
+
+  test "a worker upgrade cannot change the cause or scope of a stopped observer" do
+    {episode, refused} = refused_observer!(:different_failure)
+    {:ok, client} = Client.new(workspace_ref: "observer-pool")
+    heartbeat!("observer", "20.1.0")
+    poll_fleet!(client)
+    assert Repo.reload!(episode).owner_ref == refused.turn_ref
+  end
+
+  test "an intervening message keeps setup blocked after a worker upgrade" do
+    {episode, refused} = refused_observer!(:direct)
+    current = queue!(episode)
+    {:ok, client} = Client.new(workspace_ref: "observer-pool")
+    heartbeat!("observer", "20.1.0")
+    poll_fleet!(client)
+    assert Repo.reload!(refused).status == :blocked
+    assert Repo.reload!(episode).queued_input_refs == current.queued_input_refs
   end
 
   test "a message admitted after the stop cannot be consumed by a background transfer" do
@@ -512,6 +587,70 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     Worker.poll(state)
   end
 
+  defp poll_fleet!(client) do
+    poll!(
+      client: client,
+      state_tools_endpoint: "https://ryker.example/v1/state-tools/mcp",
+      state_tools_secret: String.duplicate("s", 32)
+    )
+  end
+
+  defp heartbeat!(id, version) do
+    cert = :crypto.hash(:sha256, id) |> Base.encode16(case: :lower)
+    {:ok, worker} = CoopWorkers.authorize(id, "observer-pool", cert)
+    now = Repo.now!()
+
+    worker
+    |> Ryker.CoopFleet.Worker.Changeset.heartbeat(%{
+      protocol_version: "2",
+      build_version: version,
+      clock_at: now,
+      last_seen_at: now,
+      sandbox_digest: String.duplicate("a", 64),
+      state: :eligible,
+      capabilities:
+        for(name <- ~w(controller-tools model-proxy), do: %{"name" => name, "version" => "1"}),
+      capacity: %{
+        "state" => "eligible",
+        "session_slots_free" => 2,
+        "turn_slots_free" => 2,
+        "workspace_slots_free" => 2
+      }
+    })
+    |> Repo.update!()
+  end
+
+  defp refused_observer!(failure) do
+    episode = alert!()
+    session = Repo.get_by!(Session, episode_id: episode.id)
+    job = Map.put(session.worker_job_document, "model_credentials", "controller")
+    {:ok, digest} = JobSpec.digest(job)
+    session |> Session.Changeset.pin_worker_job(job, digest) |> Repo.update!()
+    terminal!(episode, "interrupted", :lost_placement)
+    poll!()
+    {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
+    {claim.episode, refuse_setup!(claim, failure)}
+  end
+
+  defp refuse_setup!(claim, failure) do
+    message = "controller job network rules: native account is removed or needs host recovery"
+    refusal = {:coop_operation_failed, "network_unavailable", message}
+
+    reason =
+      case failure do
+        :direct ->
+          refusal
+
+        :exhausted ->
+          {:work_retry_exhausted, refusal}
+
+        :different_failure ->
+          {:coop_operation_failed, "network_unavailable", "network unavailable"}
+      end
+
+    block_setup!(claim.episode, claim, reason)
+  end
+
   defp alert!(pin \\ true, actor_kind \\ :bot) do
     entry =
       Answers.slack_message!(
@@ -586,8 +725,11 @@ defmodule Ryker.Work.BlockedRecoveryTest do
     {:ok, claim} = Custody.claim_next("worker:work", 60, :work)
     site = "lib/ryker/records/derived_context.ex:71: Ryker.Records.DerivedContext.filter/4"
 
-    {code, detail} =
-      ErrorDetail.describe({:work_host_exception, exception, site}, :work_execution_failed)
+    block_setup!(episode, claim, {:work_host_exception, exception, site})
+  end
+
+  defp block_setup!(episode, claim, reason) do
+    {code, detail} = ErrorDetail.describe(reason, :work_execution_failed)
 
     {:ok, _} =
       Custody.request_block(

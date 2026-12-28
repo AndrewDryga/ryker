@@ -229,12 +229,12 @@ defmodule Ryker.Work.Custody.Cancellation do
   end
 
   @doc "Recheck a failed briefing and its inputs under normal custody locks before a single transfer."
-  def recheck({id, episode_id, key, version, false} = owner) do
+  def recheck({id, episode_id, key, version, false} = owner, client) do
     Repo.transaction(fn ->
       with {:ok, %Episodes.Episode{id: ^episode_id, semantic_version: ^version} = episode} <-
              Episodes.fetch_and_lock_current_in_transaction(key),
            {:ok, session, %Turn{id: ^id} = turn} <- fetch_and_lock_retry_owner(episode),
-           true <- BlockedRecovery.eligible?(owner, episode, session, turn),
+           true <- BlockedRecovery.eligible?(owner, episode, session, turn, client),
            ref = "turn:recheck:#{id}",
            true <- Recheck.recheck?(ref),
            {:ok, intent} <-

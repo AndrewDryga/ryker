@@ -4,8 +4,9 @@ defmodule Ryker.Work.BlockedRecovery do
   one isolated observation. A later alert by itself never closes an incident.
   """
   alias Ryker.{Admission, CoopFleet, Delivery, Emisar, Episodes}
-  alias Ryker.{Ingress, Operator, Publication, Repo}
-  alias Ryker.Work.{Cancellation, Custody, Recheck, RetainedCheckpoint, Session, Submission, Turn}
+  alias Ryker.{ErrorDetail, Ingress, Operator, Publication, Repo}
+  alias Ryker.Work.{Cancellation, Custody, Recheck, RecheckJob, RetainedCheckpoint}
+  alias Ryker.Work.{Session, Submission, Turn}
 
   @doc "Check one owner, moving past it even when evidence is incomplete."
   def next(cursor, dispatcher_options) do
@@ -22,7 +23,7 @@ defmodule Ryker.Work.BlockedRecovery do
         executor = dispatcher_options[:executor_options]
 
         if executor[:state_tools_endpoint] && executor[:state_tools_secret],
-          do: Custody.Cancellation.recheck(owner)
+          do: Custody.Cancellation.recheck(owner, executor[:client])
 
         id
     end
@@ -37,7 +38,7 @@ defmodule Ryker.Work.BlockedRecovery do
   def eligible?(
         {id, _, _, _, false} = owner,
         %Episodes.Episode{destination_transport: "slack"} = episode,
-        %Session{execution_kind: :work, workspace_task: nil, publication_target: nil},
+        %Session{execution_kind: :work, workspace_task: nil, publication_target: nil} = session,
         %Turn{
           status: :blocked,
           last_error_code: "work_execution_blocked",
@@ -48,17 +49,71 @@ defmodule Ryker.Work.BlockedRecovery do
           external_receipt: nil,
           slack_write_started_at: nil,
           cancellation_intent: %{"action" => "block", "cancel_ref" => nil},
-          cancellation_receipt: %{} = receipt
-        } = turn
+          cancellation_receipt: %{}
+        } = turn,
+        client
       ) do
-    not Recheck.recheck?(turn.turn_ref) and
-      stopped?(turn, receipt) and
+    eligible_stop?(episode, session, turn, client) and
       Repo.peek(candidates(nil) |> Turn.Query.by_ids([id])) == owner and
       settled_stop?(episode, turn) and
       current_alert?(episode, turn)
   end
 
-  def eligible?(_, _, _, _), do: false
+  def eligible?(_, _, _, _, _), do: false
+
+  # Setup on an old worker failed before the observer could submit a prompt.
+  # The replacement remains an observer. Its predecessor also has a recheck
+  # ref, so prevents_recheck/2 will reject a further attempt.
+  defp eligible_stop?(
+         %{queued_input_refs: []} = episode,
+         %Session{
+           coop_session_id: nil,
+           worker_job_document: %{"model_credentials" => "controller"}
+         } = session,
+         %Turn{
+           turn_ref: "turn:recheck:" <> origin,
+           submission: nil,
+           coop_turn_id: nil,
+           candidate: nil,
+           validation_intent: nil,
+           cancellation_receipt: %{
+             "kind" => "absent_turn",
+             "submit_operation_ref" => nil,
+             "remote_session_id" => nil
+           }
+         } = turn,
+         %CoopFleet.Client{bridge: CoopFleet.Bridge} = client
+       ) do
+    refused_setup?(turn.last_error_detail) and RecheckJob.restricted?(session) and
+      CoopFleet.Client.accepts_session?(client, session) and
+      first_observer?(episode.id, origin, turn.turn_ref)
+  end
+
+  defp eligible_stop?(_episode, _session, turn, _client),
+    do: not Recheck.recheck?(turn.turn_ref) and stopped?(turn, turn.cancellation_receipt)
+
+  defp first_observer?(episode_id, id, ref) do
+    with {:ok, ^id} <- Ecto.UUID.cast(id),
+         %Turn{status: :superseded, cancellation_receipt: %{} = receipt} = prior <-
+           Repo.peek(Turn.Query.by_episode_id(episode_id) |> Turn.Query.by_id(id)),
+         {:ok, intent} <-
+           Cancellation.new_transfer(ref, "transfer:recheck:#{id}", nil, prior.last_error_detail) do
+      prior.cancellation_intent == intent and consistent?(prior, receipt) and
+        stopped?(prior, receipt)
+    else
+      _ -> false
+    end
+  end
+
+  defp refused_setup?(saved) do
+    failure =
+      {:coop_operation_failed, "network_unavailable", Ryker.Coop.Documents.account_refusal()}
+
+    Enum.any?([failure, {:work_retry_exhausted, failure}], fn reason ->
+      {code, description} = ErrorDetail.describe(reason, :work_execution_failed)
+      saved == "#{code}: #{description}"
+    end)
+  end
 
   @doc "Validate the exact stop and exclude conflicting effects before either automatic transfer."
   def settled_stop?(episode, %Turn{cancellation_receipt: %{} = receipt} = turn),

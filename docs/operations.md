@@ -891,6 +891,18 @@ restore a revoked account. Keep the restricted policy in place. Ryker keeps the 
 document or builds a file outline, then waits for the next daily check. After fixing the
 worker, use **Refresh knowledge** to retry immediately. Weekly reviews use the same policy.
 
+Coop 20.1.0 is the first stable release that supports the controller model relay during
+filtered network setup. Ryker places read-only Work observations with controller credentials
+and no allowed destinations only on eligible workers reporting this release or a newer
+stable release. Development builds, prereleases and versions with build metadata do not
+qualify. A downgrade also ends the placement lease.
+
+When the first observation of an automated Slack alert stopped on the exact removed-account
+refusal, Ryker can start setup once more after a compatible worker becomes available.
+It verifies the original transfer and the recorded absence of a remote session or prompt.
+The alert must still be current and unacknowledged, with no new input or unsettled effects.
+The replacement keeps the same read-only limits. A second refusal remains visible.
+
 For a worker-protocol change, first verify that the bundled-worker build pin or supplied image
 actually speaks the new protocol, and plan the worker and controller cutover together. The normal
 Ryker-only deploy does not upgrade Coop. Do not run a broad Compose upgrade against a controller

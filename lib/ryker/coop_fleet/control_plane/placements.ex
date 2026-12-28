@@ -74,7 +74,8 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
         |> Enum.any?(fn worker ->
           is_nil(worker.admission_stopped_at) and
             worker_current?(worker, prepared.workspace_ref, now) and
-            worker_eligible?(worker, prepared, now) and
+            not storage_refused?(worker, session) and
+            supports_relay?(worker, session) and worker_eligible?(worker, prepared, now) and
             worker.capacity["state"] == "eligible" and worker_has_capacity?(worker, now, session)
         end)
 
@@ -416,7 +417,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
          true <-
            holder_reachable?(worker, requirements.workspace_ref, now) and
              is_nil(worker.drain_requested_at) and worker.state in [:eligible, :busy] and
-             worker_eligible?(worker, requirements, now) and
+             supports_relay?(worker, session) and worker_eligible?(worker, requirements, now) and
              placement_authority_current?(previous.requirements, worker) do
       {:ok, insert_placement_on_worker(session, worker, requirements, lease_seconds, now)}
     else
@@ -785,7 +786,7 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
       storage_refused?(worker, session) ->
         skip(session, requirements, now, cutoff, excluded_ids, worker, storage_refusal(worker))
 
-      worker_eligible?(worker, requirements, now) and
+      supports_relay?(worker, session) and worker_eligible?(worker, requirements, now) and
         worker.capacity["state"] == "eligible" and worker_has_capacity?(worker, now, session) ->
         worker
 
@@ -843,6 +844,33 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
     MachineResources.fits?(worker, session, MachineResources.creating_since(now))
   end
 
+  defp supports_relay?(worker, session),
+    do: not filtered_observer?(session) or filtered_relay?(worker)
+
+  defp filtered_observer?(%Work.Session{
+         execution_kind: :work,
+         worker_job_document: %{
+           "model_credentials" => "controller",
+           "repository_read_only" => true,
+           "egress" => %{"mode" => "filtered", "rules" => [], "export_destinations" => false}
+         }
+       }),
+       do: true
+
+  defp filtered_observer?(_), do: false
+
+  # Coop 20.1.0 was the first published release to admit a filtered
+  # controller relay without looking up a worker-local model account.
+  # A development build or a prerelease does not prove this support.
+  defp filtered_relay?(%Worker{build_version: version}) when is_binary(version) do
+    case Version.parse(String.replace_prefix(version, "v", "")) do
+      {:ok, %Version{pre: [], build: nil} = release} -> Version.compare(release, "20.1.0") != :lt
+      _ -> false
+    end
+  end
+
+  defp filtered_relay?(_), do: false
+
   defp worker_eligible?(worker, requirements, now) do
     capabilities_available?(
       worker.capabilities,
@@ -873,15 +901,17 @@ defmodule Ryker.CoopFleet.ControlPlane.Placements do
       "workspace_ref" => requirements.workspace_ref
     }
 
-    case Map.get(requirements, :purpose) do
-      nil -> document
-      purpose -> Map.put(document, "purpose", purpose)
+    cond do
+      purpose = Map.get(requirements, :purpose) -> Map.put(document, "purpose", purpose)
+      filtered_observer?(session) -> Map.put(document, "filtered_relay", true)
+      true -> document
     end
   end
 
   defp placement_authority_current?(requirements, worker) do
     worker.workspace_ref == requirements["workspace_ref"] and
       worker.sandbox_digest == requirements["sandbox_digest"] and
+      (requirements["filtered_relay"] != true or filtered_relay?(worker)) and
       capabilities_available?(
         worker.capabilities,
         requirements["capability_names"],
