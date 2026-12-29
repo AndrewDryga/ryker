@@ -1,0 +1,112 @@
+name: Controller snapshot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: controller-snapshot-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/andrewdryga/ryker
+
+jobs:
+  build:
+    if: github.repository == 'AndrewDryga/ryker' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the controller at its exact source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          RYKER_VERSION=$(scripts/elixir-release-version.sh)
+          test "$RYKER_VERSION" = "0.1.0-g$GITHUB_SHA"
+          export RYKER_VERSION
+          docker buildx bake -f deploy/worker-vm/docker-bake.hcl controller --load
+          test "$(docker run --rm --network none --entrypoint /opt/ryker/bin/ryker "$IMAGE:$RYKER_VERSION" version)" = "ryker $RYKER_VERSION"
+          docker image save "$IMAGE:$RYKER_VERSION" | gzip -1 > controller.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: controller
+          path: controller.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      # A snapshot can build while main CI runs. Only the newest push result
+      # for this exact revision can authorize the separate publishing job.
+      - name: Require passing main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          while :; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main" \
+              --jq '.workflow_runs | max_by(.id) |
+                if . == null then "missing"
+                elif .status != "completed" then "waiting"
+                else .conclusion end')
+            case "$result" in
+              success) break ;;
+              waiting) sleep 30 ;;
+              *) echo "CI for $GITHUB_SHA returned $result" >&2; exit 1 ;;
+            esac
+          done
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: controller
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish only the controller
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="0.1.0-g$GITHUB_SHA"
+          tag="$IMAGE:$version"
+          docker image load --input controller.tar.gz
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$tag")" = "$version"
+          if docker buildx imagetools inspect "$tag" >/dev/null 2>lookup.log; then
+            echo "Refusing to replace an existing snapshot" >&2
+            exit 1
+          fi
+          grep -Eiq '(: not found|manifest unknown|manifest_unknown)' lookup.log || { cat lookup.log >&2; exit 1; }
+          docker push "$tag"
+          ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$tag" |
+            awk -F@ -v image="$IMAGE" '$1 == image { print }')
+          digest=${ref#*@}
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "$ref" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true

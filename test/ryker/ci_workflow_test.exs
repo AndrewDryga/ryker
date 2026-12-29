@@ -37,6 +37,39 @@ defmodule Ryker.CiWorkflowTest do
              Enum.to_list(0..step["env"]["RYKER_TEST_PARTITIONS"])
   end
 
+  # Building from a cherry-picked branch forced operators to reconcile
+  # two histories before every controller update.
+  test "a controller snapshot publishes only the tested main revision" do
+    workflow =
+      read!(".github/workflows/controller-snapshot.yml") |> YamlElixir.read_from_string!()
+
+    assert Map.keys(workflow["on"]) == ["workflow_dispatch"]
+    assert workflow["on"]["workflow_dispatch"] == nil
+    assert workflow["permissions"] == %{"contents" => "read", "actions" => "read"}
+    %{"build" => build, "publish" => publish} = workflow["jobs"]
+    assert build["if"] =~ "github.ref == 'refs/heads/main'"
+    refute Map.has_key?(build, "permissions")
+    assert publish["needs"] == "build"
+    assert publish["environment"] == "release"
+    assert publish["permissions"]["packages"] == "write"
+
+    commands = Enum.map_join(build["steps"], "\n", &(&1["run"] || ""))
+    assert commands =~ ~s|test "$(git rev-parse HEAD)" = "$GITHUB_SHA"|
+    assert commands =~ "docker-bake.hcl controller --load"
+    refute commands =~ "docker push"
+    [gate] = for %{"run" => run} <- build["steps"], run =~ "ci.yml/runs", do: run
+    assert gate =~ "head_sha=$GITHUB_SHA"
+    assert gate =~ "event=push"
+    assert gate =~ "branch=main"
+
+    for result <- ~w(success failure cancelled missing) do
+      script = ~s|gh() { echo "$CI_RESULT"; }\n| <> gate
+      env = [{"CI_RESULT", result}, {"GITHUB_SHA", "test"}, {"GITHUB_REPOSITORY", "test/repo"}]
+      {_, status} = System.cmd("bash", ["-c", script], env: env, stderr_to_stdout: true)
+      assert status == 0 == (result == "success")
+    end
+  end
+
   # Every cached test job failed after the November dependency update: the
   # OS-only fallback restored old package directories, so the wrapper skipped
   # fetching and Mix refused their lock mismatch before any test could run.

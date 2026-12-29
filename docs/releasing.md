@@ -16,8 +16,37 @@ includes their digest references in `container-images.txt`. Use those references
 Pushing a version tag is the release-publication boundary. All release preparation before that
 push is reversible without rewriting a published release.
 
-No release of the Elixir code has been published yet. The only tag, `v0.1.0`, is the earlier Go
-release: it is not in `main`'s history, and its changelog section describes that release.
+## Controller updates between releases
+
+For an installation that needs an untagged controller update, run
+[`Controller snapshot`](../.github/workflows/controller-snapshot.yml) on `main`.
+Use the same source as every other installation. Keep optional features such as
+[operator access](operator-api.md) disabled by leaving their grants unset.
+
+```bash
+gh workflow run controller-snapshot.yml --ref main
+```
+
+The workflow builds only the Linux amd64 controller. It checks the embedded version
+and waits for the latest push CI run on that exact commit to pass. The release
+environment publishes the image once as `0.1.0-g<full commit>`. It leaves the worker
+image, release tags and running installations alone.
+
+Copy the full commit from the run and the image reference with its digest from the
+job summary. Set `SHA` and `IMAGE` to those values and verify them before changing
+the installation's controller pin.
+
+```bash
+gh attestation verify "oci://$IMAGE" --repo AndrewDryga/ryker \
+  --signer-workflow AndrewDryga/ryker/.github/workflows/controller-snapshot.yml \
+  --source-ref refs/heads/main --source-digest "$SHA" --deny-self-hosted-runners
+```
+
+After deployment, check that both `/healthz` and `/readyz` return 200 with
+`x-ryker-version` equal to `0.1.0-g$SHA`. Check that both the worker identities and
+their running versions match the pre-deployment inventory.
+
+## Release checks
 
 Local release checks require the Erlang and Elixir versions from `.tool-versions` and ShellCheck.
 
